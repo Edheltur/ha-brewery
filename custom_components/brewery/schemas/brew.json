@@ -7,11 +7,6 @@
       "const": 1,
       "description": "Версия формата документа варки. По ней выбирается схема чтения и при необходимости миграция."
     },
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Стабильный идентификатор конкретной варки."
-    },
     "recipe_record_id": {
       "type": "string",
       "minLength": 1,
@@ -41,13 +36,16 @@
             "$ref": "#/$defs/ingredient_added"
           },
           {
-            "$ref": "#/$defs/sparge_water_added"
+            "$ref": "#/$defs/water_addition"
           },
           {
             "$ref": "#/$defs/transfer"
           },
           {
             "$ref": "#/$defs/note"
+          },
+          {
+            "$ref": "#/$defs/water_salted"
           }
         ]
       },
@@ -66,7 +64,6 @@
   },
   "required": [
     "schema_version",
-    "id",
     "recipe_record_id",
     "journal",
     "planned_at"
@@ -228,7 +225,7 @@
       "unevaluatedProperties": false
     },
     "ingredient_added": {
-      "description": "Фактическое внесение ингредиента.",
+      "description": "Подтверждение рецептурной навески или запись фактической дозы кислоты.",
       "type": "object",
       "properties": {
         "type": {
@@ -236,28 +233,17 @@
           "description": "Тип записи журнала."
         },
         "ingredient_kind": {
-          "description": "Вид ингредиента. Определяет допустимую величину навески и правила для формы кислоты."
+          "description": "Вид внесения определяет коллекцию позиций рецепта и поля записи."
         },
-        "ingredient": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Название или код фактически внесённого ингредиента. Для соли из плана партии используется name формы из salts.json, для кислоты — код конкретной формы."
-        },
-        "amount": {
-          "description": "Положительная масса или объём фактического внесения в единицах BeerJSON."
-        },
-        "recipe_item_pointer": {
-          "type": "string",
-          "minLength": 1,
-          "description": "JSON Pointer от корня recipe закреплённой редакции. Поле указывается только при ссылке на позицию рецептуры.",
-          "pattern": "^/ingredients/(fermentable|hop|miscellaneous)_additions/(0|[1-9][0-9]*)$"
+        "recipe_addition_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Индекс с нуля в исходном массиве закреплённой редакции BeerJSON. Хмель использует hop_additions, солод — fermentable_additions, прочие добавки и плановая кислота — miscellaneous_additions. Тип прочей добавки читается из позиции рецепта."
         }
       },
       "required": [
         "type",
-        "ingredient_kind",
-        "ingredient",
-        "amount"
+        "ingredient_kind"
       ],
       "allOf": [
         {
@@ -272,18 +258,13 @@
               "enum": [
                 "hop",
                 "malt",
-                "salt"
+                "miscellaneous"
               ]
-            },
-            "amount": {
-              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
-              "properties": {
-                "value": {
-                  "exclusiveMinimum": 0
-                }
-              }
             }
-          }
+          },
+          "required": [
+            "recipe_addition_index"
+          ]
         },
         {
           "properties": {
@@ -291,7 +272,8 @@
               "const": "acid"
             },
             "ingredient": {
-              "const": "citric_acid"
+              "const": "citric_acid",
+              "description": "Форма фактически внесённой кислоты."
             },
             "amount": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
@@ -303,9 +285,14 @@
                   "const": "mg",
                   "description": "Единица дозировки этой формы кислоты."
                 }
-              }
+              },
+              "description": "Фактически внесённая доза."
             }
-          }
+          },
+          "required": [
+            "ingredient",
+            "amount"
+          ]
         },
         {
           "properties": {
@@ -313,7 +300,8 @@
               "const": "acid"
             },
             "ingredient": {
-              "const": "lactic_acid_80_percent"
+              "const": "lactic_acid_80_percent",
+              "description": "Форма фактически внесённой кислоты."
             },
             "amount": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
@@ -325,40 +313,16 @@
                   "const": "ml",
                   "description": "Единица дозировки этой формы кислоты."
                 }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "sparge_water_added": {
-      "description": "Фактическая порция воды, добавленная при промывке.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "sparge_water_added",
-          "description": "Тип записи журнала."
-        },
-        "volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "exclusiveMinimum": 0
+              },
+              "description": "Фактически внесённая доза."
             }
           },
-          "description": "Положительный объём внесённой порции. Сумма порций даёт прогресс промывки."
+          "required": [
+            "ingredient",
+            "amount"
+          ]
         }
-      },
-      "required": [
-        "type",
-        "volume"
-      ],
-      "allOf": [
-        {
-          "$ref": "#/$defs/journal_entry"
-        }
-      ],
-      "unevaluatedProperties": false
+      ]
     },
     "transfer": {
       "description": "Перелив охлаждённого сусла в ферментер.",
@@ -413,13 +377,62 @@
         }
       ],
       "unevaluatedProperties": false
+    },
+    "water_salted": {
+      "description": "Пивовар подтвердил минерализацию всей воды по плану партии.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "water_salted"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "water_addition": {
+      "description": "Внесение порции промывной воды или долив воды в сусло для коррекции плотности.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "sparge_water_added",
+            "top_up_water_added"
+          ],
+          "description": "Назначение порции воды. В прогресс промывки входят только записи sparge_water_added."
+        },
+        "volume": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {
+            "value": {
+              "exclusiveMinimum": 0
+            }
+          },
+          "description": "Фактически внесённый объём воды."
+        }
+      },
+      "required": [
+        "type",
+        "volume"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
     }
   },
   "description": "Фактические данные одной варки и ссылки на закреплённые рецепт и правила процесса.",
   "examples": [
     {
       "schema_version": 1,
-      "id": "brew_1",
       "recipe_record_id": "recipe_1",
       "recipe_revision": 1,
       "process_version": "1",
@@ -428,8 +441,7 @@
           "id": "entry_1",
           "stage": "preparation",
           "occurred_at": "2026-11-27T09:10:00+05:00",
-          "type": "note",
-          "text": "Вода подготовлена"
+          "type": "water_salted"
         },
         {
           "id": "entry_2",
@@ -444,12 +456,7 @@
           "occurred_at": "2026-11-27T09:21:00+05:00",
           "type": "ingredient_added",
           "ingredient_kind": "malt",
-          "ingredient": "Pilsner",
-          "amount": {
-            "value": 5,
-            "unit": "kg"
-          },
-          "recipe_item_pointer": "/ingredients/fermentable_additions/0"
+          "recipe_addition_index": 0
         },
         {
           "id": "entry_4",
