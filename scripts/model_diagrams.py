@@ -109,7 +109,7 @@ class Diagram:
             label = class_name(key)
             if label not in self.classes and definition.get("type") != "object":
                 self.classes[label] = [f"value : {self.value(definition, root, key)}"]
-        lines = ["classDiagram", "    direction TB"]
+        lines = []
         for label, members in self.classes.items():
             if members:
                 lines.append(f"    class {label} {{")
@@ -118,7 +118,7 @@ class Diagram:
             else:
                 lines.append(f"    class {label}")
         lines.extend(f"    {edge}" for edge in self.edges)
-        return "\n".join(lines)
+        return lines
 
 
 def main():
@@ -145,10 +145,20 @@ def main():
                      "Стрелки обозначают предметные ссылки по ID и версии. "
                      "Версия процесса закрепляется при старте варки.",
                      "```mermaid\n" + "\n".join(overview) + "\n```"])
+    sections.append("[Все схемы на одной диаграмме](models-all.md).")
+    combined = ["classDiagram", "    direction TB"]
+    # Composition is already generated from the owning schema.
+    combined.extend(line for line in overview[2:] if " --> " in line)
     for path in schemas:
-        diagram = Diagram(path, schemas).render()
+        body = Diagram(path, schemas).render()
+        combined.extend(body)
+        diagram = "\n".join(["classDiagram", "    direction TB", *body])
         sections.append(f"## [{path}](../custom_components/brewery/schemas/{path})\n\n"
                         f"```mermaid\n{diagram}\n```")
+    OUTPUT.with_name("models-all.md").write_text(
+        "# Все модели ha-brewery\n\n[Диаграммы по схемам](models.md)\n\n"
+        + "```mermaid\n" + "\n".join(combined) + "\n```\n"
+    )
     OUTPUT.write_text("\n\n".join(sections) + "\n")
 
 

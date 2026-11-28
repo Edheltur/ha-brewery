@@ -14,6 +14,8 @@ classDiagram
     Brew --> "0..1" Process : process_version
 ```
 
+[Все схемы на одной диаграмме](models-all.md).
+
 ## [batch.json](../custom_components/brewery/schemas/batch.json)
 
 ```mermaid
