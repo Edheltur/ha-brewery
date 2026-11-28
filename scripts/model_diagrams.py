@@ -6,7 +6,6 @@ from urllib.parse import urldefrag
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "custom_components/brewery/schemas"
-OUTPUT = ROOT / "docs/models.md"
 
 
 def class_name(name):
@@ -145,7 +144,6 @@ def main():
                      "Стрелки обозначают предметные ссылки по ID и версии. "
                      "Версия процесса закрепляется при старте варки.",
                      "```mermaid\n" + "\n".join(overview) + "\n```"])
-    sections.append("[Все схемы на одной диаграмме](models-all.md).")
     combined = ["classDiagram", "    direction TB"]
     # Composition is already generated from the owning schema.
     combined.extend(line for line in overview[2:] if " --> " in line)
@@ -153,13 +151,11 @@ def main():
         body = Diagram(path, schemas).render()
         combined.extend(body)
         diagram = "\n".join(["classDiagram", "    direction TB", *body])
-        sections.append(f"## [{path}](../custom_components/brewery/schemas/{path})\n\n"
+        sections.append(f"## {path}\n\n"
                         f"```mermaid\n{diagram}\n```")
-    OUTPUT.with_name("models-all.md").write_text(
-        "# Все модели ha-brewery\n\n[Диаграммы по схемам](models.md)\n\n"
-        + "```mermaid\n" + "\n".join(combined) + "\n```\n"
-    )
-    OUTPUT.write_text("\n\n".join(sections) + "\n")
+    sections.append("## Все схемы на одной диаграмме\n\n"
+                    + "```mermaid\n" + "\n".join(combined) + "\n```")
+    print("\n\n".join(sections))
 
 
 if __name__ == "__main__":
