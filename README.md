@@ -21,4 +21,4 @@ python -m unittest discover -s tests
 
 ## Выпуск
 
-Обновите версию в `custom_components/brewery/manifest.json` и запустите workflow **Build brewery** из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.
+Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.

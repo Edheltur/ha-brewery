@@ -1,0 +1,29 @@
+name: Release brewery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/validate-catalogs.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: brewery
+      - name: Publish HACS release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version custom_components/brewery/manifest.json)
+          gh release create "v$version" brewery.zip --target "$GITHUB_SHA" --title "Brewery $version" --generate-notes
