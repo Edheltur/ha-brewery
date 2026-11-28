@@ -225,7 +225,7 @@
       "unevaluatedProperties": false
     },
     "ingredient_added": {
-      "description": "Фактическое внесение ингредиента.",
+      "description": "Подтверждение рецептурного внесения хмеля или солода либо запись фактической дозы кислоты.",
       "type": "object",
       "properties": {
         "type": {
@@ -233,27 +233,17 @@
           "description": "Тип записи журнала."
         },
         "ingredient_kind": {
-          "description": "Вид ингредиента. Определяет допустимую величину навески и правила для формы кислоты."
+          "description": "Вид внесения определяет коллекцию позиций рецепта и поля записи."
         },
-        "ingredient": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Название или код фактически внесённого ингредиента. Для кислоты используется код конкретной формы."
-        },
-        "amount": {
-          "description": "Положительная масса или объём фактического внесения в единицах BeerJSON."
-        },
-        "recipe_item_pointer": {
-          "type": "string",
-          "minLength": 1,
-          "description": "JSON Pointer на существующую позицию закреплённой рецептуры. Коллекцию определяет ingredient_kind. При внеплановом внесении поле опускается."
+        "recipe_addition_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Индекс с нуля в исходном массиве внесений закреплённой редакции BeerJSON. Для хмеля используется hop_additions, для солода fermentable_additions, для плановой кислоты miscellaneous_additions."
         }
       },
       "required": [
         "type",
-        "ingredient_kind",
-        "ingredient",
-        "amount"
+        "ingredient_kind"
       ],
       "allOf": [
         {
@@ -265,38 +255,15 @@
         {
           "properties": {
             "ingredient_kind": {
-              "const": "hop"
-            },
-            "amount": {
-              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
-              "properties": {
-                "value": {
-                  "exclusiveMinimum": 0
-                }
-              }
-            },
-            "recipe_item_pointer": {
-              "pattern": "^/ingredients/hop_additions/(0|[1-9][0-9]*)$"
+              "enum": [
+                "hop",
+                "malt"
+              ]
             }
-          }
-        },
-        {
-          "properties": {
-            "ingredient_kind": {
-              "const": "malt"
-            },
-            "amount": {
-              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
-              "properties": {
-                "value": {
-                  "exclusiveMinimum": 0
-                }
-              }
-            },
-            "recipe_item_pointer": {
-              "pattern": "^/ingredients/fermentable_additions/(0|[1-9][0-9]*)$"
-            }
-          }
+          },
+          "required": [
+            "recipe_addition_index"
+          ]
         },
         {
           "properties": {
@@ -304,7 +271,8 @@
               "const": "acid"
             },
             "ingredient": {
-              "const": "citric_acid"
+              "const": "citric_acid",
+              "description": "Форма фактически внесённой кислоты."
             },
             "amount": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
@@ -316,12 +284,14 @@
                   "const": "mg",
                   "description": "Единица дозировки этой формы кислоты."
                 }
-              }
-            },
-            "recipe_item_pointer": {
-              "pattern": "^/ingredients/miscellaneous_additions/(0|[1-9][0-9]*)$"
+              },
+              "description": "Фактически внесённая доза."
             }
-          }
+          },
+          "required": [
+            "ingredient",
+            "amount"
+          ]
         },
         {
           "properties": {
@@ -329,7 +299,8 @@
               "const": "acid"
             },
             "ingredient": {
-              "const": "lactic_acid_80_percent"
+              "const": "lactic_acid_80_percent",
+              "description": "Форма фактически внесённой кислоты."
             },
             "amount": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
@@ -341,12 +312,14 @@
                   "const": "ml",
                   "description": "Единица дозировки этой формы кислоты."
                 }
-              }
-            },
-            "recipe_item_pointer": {
-              "pattern": "^/ingredients/miscellaneous_additions/(0|[1-9][0-9]*)$"
+              },
+              "description": "Фактически внесённая доза."
             }
-          }
+          },
+          "required": [
+            "ingredient",
+            "amount"
+          ]
         }
       ]
     },
@@ -479,12 +452,7 @@
           "occurred_at": "2026-11-27T09:21:00+05:00",
           "type": "ingredient_added",
           "ingredient_kind": "malt",
-          "ingredient": "Pilsner",
-          "amount": {
-            "value": 5,
-            "unit": "kg"
-          },
-          "recipe_item_pointer": "/ingredients/fermentable_additions/0"
+          "recipe_addition_index": 0
         },
         {
           "id": "entry_4",
