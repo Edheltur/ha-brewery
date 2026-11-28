@@ -2,6 +2,8 @@
 
 Интеграция Home Assistant для планирования партий и ведения журнала варки. [Дизайн и модели предметной области](docs/ha-brewery.md).
 
+Диаграммы схем данных доступны на вкладке **Summary** каждого запуска [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
+
 ## Разработка и проверка
 
 Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Для локальной проверки из корня репозитория с Node.js 26, npm 11 и Python 3.12 установите зависимости разработки и запустите тот же скрипт, который использует CI.
@@ -19,4 +21,4 @@ python -m unittest discover -s tests
 
 ## Выпуск
 
-Обновите версию в `custom_components/brewery/manifest.json` и запустите workflow **Build brewery** из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.
+Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.
