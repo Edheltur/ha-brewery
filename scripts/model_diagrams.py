@@ -1,0 +1,156 @@
+"""Generate the Markdown class diagrams from the integration's JSON Schemas."""
+
+import json
+from pathlib import Path
+from urllib.parse import urldefrag
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMAS = ROOT / "custom_components/brewery/schemas"
+OUTPUT = ROOT / "docs/models.md"
+
+
+def class_name(name):
+    return "".join(part.capitalize() for part in name.split("_"))
+
+
+class Diagram:
+    def __init__(self, path, schemas):
+        self.path = path
+        self.schemas = schemas
+        self.classes = {}
+        self.edges = []
+
+    def reference(self, ref):
+        filename, fragment = urldefrag(ref)
+        if filename.startswith("https://"):
+            return fragment.split("/")[-1]
+        schema = self.schemas[filename or self.path]
+        for part in fragment.split("/")[1:]:
+            schema = schema[part.replace("~1", "/").replace("~0", "~")]
+        name = class_name(fragment.split("/")[-1] if fragment else Path(filename).stem)
+        if schema.get("type") == "object" and filename in ("", self.path):
+            self.object(name, schema)
+        return name
+
+    def value(self, schema, owner, field, suffix=""):
+        """Describe a field type and expand inline object types."""
+        if "$ref" in schema:
+            return self.reference(schema["$ref"])
+        if schema.get("type") == "array":
+            return self.value(schema["items"], owner, field, suffix) + "[]"
+        if schema.get("type") == "object":
+            extra = schema.get("additionalProperties")
+            if isinstance(extra, dict) and not schema.get("properties"):
+                return "map of " + self.value(extra, owner, field, suffix + "Value")
+            name = owner + class_name(field) + suffix
+            self.object(name, schema)
+            return name
+        for keyword in ("oneOf", "anyOf"):
+            if keyword in schema:
+                return " or ".join(
+                    self.value(option, owner, field, suffix + str(index))
+                    for index, option in enumerate(schema[keyword], 1)
+                )
+        if "const" in schema:
+            return str(schema["const"])
+        if "enum" in schema:
+            return " or ".join(map(str, schema["enum"]))
+        kind = schema.get("type", "variant")
+        return schema.get("format") or (" or ".join(kind) if isinstance(kind, list) else kind)
+
+    def object(self, name, schema):
+        if name in self.classes:
+            return
+        members = self.classes[name] = []
+        for base in schema.get("allOf", []):
+            if "$ref" in base:
+                self.edges.append(f"{self.reference(base['$ref'])} <|-- {name}")
+        for field, prop in schema.get("properties", {}).items():
+            required = field in schema.get("required", [])
+            value = self.value(prop, name, field)
+            items = prop.get("items", {})
+            variants = items.get("oneOf", [])
+            if variants and all("$ref" in v and v["$ref"].startswith("#/$defs/") for v in variants):
+                definitions = self.schemas[self.path]["$defs"]
+                bases = [
+                    {base["$ref"] for base in definitions[v["$ref"].split("/")[-1]].get("allOf", [])
+                     if "$ref" in base}
+                    for v in variants
+                ]
+                shared = set.intersection(*bases)
+                if len(shared) == 1:
+                    value = self.reference(shared.pop()) + "[]"
+            element = value.removesuffix("[]").removeprefix("map of ")
+            if element in self.classes or (
+                "$ref" in prop and prop["$ref"].endswith(".json")
+                and self.schemas[prop["$ref"]].get("type") == "object"
+            ):
+                count = "0..*" if value.endswith("[]") or value.startswith("map of ") else ("1" if required else "0..1")
+                if value.endswith("[]") and required and prop.get("minItems"):
+                    count = f"{prop['minItems']}..*"
+                label = f"{field} by key" if value.startswith("map of ") else field
+                self.edges.append(f'{name} *-- "{count}" {element} : {label}')
+            else:
+                members.append(f"{field}{'' if required else '?'} : {value}")
+        # Discriminator branches add fields or narrow the types of existing fields.
+        for index, option in enumerate(schema.get("oneOf", []), 1):
+            if option.get("properties"):
+                variant = f"{name}Variant{index}"
+                self.object(variant, {**option, "required": schema.get("required", []) + option.get("required", [])})
+                self.edges.append(f"{name} <|-- {variant}")
+
+    def render(self):
+        schema = self.schemas[self.path]
+        root = class_name(Path(self.path).stem)
+        self.object(root, schema)
+        if schema.get("type") != "object":
+            self.classes[root].append(f"value : {self.value(schema, root, 'value')}")
+        for key, definition in schema.get("$defs", {}).items():
+            label = class_name(key)
+            if label not in self.classes and definition.get("type") != "object":
+                self.classes[label] = [f"value : {self.value(definition, root, key)}"]
+        lines = ["classDiagram", "    direction TB"]
+        for label, members in self.classes.items():
+            if members:
+                lines.append(f"    class {label} {{")
+                lines.extend(f"        {member}" for member in members)
+                lines.append("    }")
+            else:
+                lines.append(f"    class {label}")
+        lines.extend(f"    {edge}" for edge in self.edges)
+        return "\n".join(lines)
+
+
+def main():
+    schemas = {p.name: json.loads(p.read_text()) for p in sorted(SCHEMAS.glob("*.json"))}
+    sections = [
+        "# Модели ha-brewery",
+        "Из корня репозитория выполните `python3 scripts/model_diagrams.py`. "
+        "Каждая схема показана отдельно. Ромб обозначает вложенное значение, "
+        "треугольник — общий тип или вариант. У поля со знаком ? значение можно опустить. "
+        "Для вариантов обязательность полей читается вместе с общим типом. "
+        "Массивы обозначены [], словари — map of. Типы BeerJSON показаны по имени. "
+        "Ограничения значений и междокументные ссылки по ID описаны в исходных контрактах.",
+    ]
+    # Instance references are domain rules. JSON Schema describes these as scalar fields.
+    overview = ["classDiagram", "    direction TB"]
+    for owner, field, target, relation in [
+        ("batch", "brew", "brew", '*-- "1"'),
+        ("brew", "recipe_record_id", "recipe_record", '--> "1"'),
+        ("brew", "process_version", "process", '--> "0..1"'),
+    ]:
+        if field in schemas[f"{owner}.json"]["properties"]:
+            overview.append(f"    {class_name(owner)} {relation} {class_name(target)} : {field}")
+    sections.extend(["## Связи основных документов",
+                     "Стрелки обозначают предметные ссылки по ID и версии. "
+                     "Версия процесса закрепляется при старте варки.",
+                     "```mermaid\n" + "\n".join(overview) + "\n```"])
+    for path in schemas:
+        diagram = Diagram(path, schemas).render()
+        sections.append(f"## [{path}](../custom_components/brewery/schemas/{path})\n\n"
+                        f"```mermaid\n{diagram}\n```")
+    OUTPUT.write_text("\n\n".join(sections) + "\n")
+
+
+if __name__ == "__main__":
+    main()
