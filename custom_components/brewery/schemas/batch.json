@@ -9,7 +9,8 @@
     },
     "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Стабильный идентификатор партии и вложенной в неё единственной варки."
     },
     "brew": {
       "$ref": "brew.json"
@@ -330,7 +331,6 @@
       "id": "batch_1",
       "brew": {
         "schema_version": 1,
-        "id": "brew_1",
         "recipe_record_id": "cascade_smash",
         "planned_at": "2026-12-05T10:00:00+05:00",
         "journal": []

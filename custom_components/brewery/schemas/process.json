@@ -76,8 +76,9 @@
             "items": {
               "type": "object",
               "properties": {
-                "action": {
-                  "$ref": "name.json"
+                "name": {
+                  "$ref": "name.json",
+                  "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
                 },
                 "title": {
                   "type": "string",
@@ -88,7 +89,7 @@
                 }
               },
               "required": [
-                "action",
+                "name",
                 "title",
                 "to"
               ],
@@ -138,7 +139,7 @@
           ],
           "transitions": [
             {
-              "action": "finish_lautering",
+              "name": "finish_lautering",
               "title": "Закончить фильтрацию и промывку",
               "to": "pre_boil"
             }

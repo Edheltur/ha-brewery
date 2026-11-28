@@ -7,11 +7,6 @@
       "const": 1,
       "description": "Версия формата документа варки. По ней выбирается схема чтения и при необходимости миграция."
     },
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Стабильный идентификатор конкретной варки."
-    },
     "recipe_record_id": {
       "type": "string",
       "minLength": 1,
@@ -69,7 +64,6 @@
   },
   "required": [
     "schema_version",
-    "id",
     "recipe_record_id",
     "journal",
     "planned_at"
@@ -252,8 +246,7 @@
         "recipe_item_pointer": {
           "type": "string",
           "minLength": 1,
-          "description": "JSON Pointer от корня recipe закреплённой редакции. Поле указывается только при ссылке на позицию рецептуры.",
-          "pattern": "^/ingredients/(fermentable|hop|miscellaneous)_additions/(0|[1-9][0-9]*)$"
+          "description": "JSON Pointer на существующую позицию закреплённой рецептуры. Коллекцию определяет ingredient_kind. При внеплановом внесении поле опускается."
         }
       },
       "required": [
@@ -272,10 +265,7 @@
         {
           "properties": {
             "ingredient_kind": {
-              "enum": [
-                "hop",
-                "malt"
-              ]
+              "const": "hop"
             },
             "amount": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
@@ -284,6 +274,27 @@
                   "exclusiveMinimum": 0
                 }
               }
+            },
+            "recipe_item_pointer": {
+              "pattern": "^/ingredients/hop_additions/(0|[1-9][0-9]*)$"
+            }
+          }
+        },
+        {
+          "properties": {
+            "ingredient_kind": {
+              "const": "malt"
+            },
+            "amount": {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+              "properties": {
+                "value": {
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "recipe_item_pointer": {
+              "pattern": "^/ingredients/fermentable_additions/(0|[1-9][0-9]*)$"
             }
           }
         },
@@ -306,6 +317,9 @@
                   "description": "Единица дозировки этой формы кислоты."
                 }
               }
+            },
+            "recipe_item_pointer": {
+              "pattern": "^/ingredients/miscellaneous_additions/(0|[1-9][0-9]*)$"
             }
           }
         },
@@ -328,6 +342,9 @@
                   "description": "Единица дозировки этой формы кислоты."
                 }
               }
+            },
+            "recipe_item_pointer": {
+              "pattern": "^/ingredients/miscellaneous_additions/(0|[1-9][0-9]*)$"
             }
           }
         }
@@ -439,7 +456,6 @@
   "examples": [
     {
       "schema_version": 1,
-      "id": "brew_1",
       "recipe_record_id": "recipe_1",
       "recipe_revision": 1,
       "process_version": "1",
