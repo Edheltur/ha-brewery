@@ -48,6 +48,9 @@
           },
           {
             "$ref": "#/$defs/note"
+          },
+          {
+            "$ref": "#/$defs/water_salted"
           }
         ]
       },
@@ -241,7 +244,7 @@
         "ingredient": {
           "type": "string",
           "minLength": 1,
-          "description": "Название или код фактически внесённого ингредиента. Для соли из плана партии используется name формы из salts.json, для кислоты — код конкретной формы."
+          "description": "Название или код фактически внесённого ингредиента. Для кислоты используется код конкретной формы."
         },
         "amount": {
           "description": "Положительная масса или объём фактического внесения в единицах BeerJSON."
@@ -271,8 +274,7 @@
             "ingredient_kind": {
               "enum": [
                 "hop",
-                "malt",
-                "salt"
+                "malt"
               ]
             },
             "amount": {
@@ -413,6 +415,24 @@
         }
       ],
       "unevaluatedProperties": false
+    },
+    "water_salted": {
+      "description": "Пивовар подтвердил минерализацию всей воды по плану партии.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "water_salted"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
     }
   },
   "description": "Фактические данные одной варки и ссылки на закреплённые рецепт и правила процесса.",
@@ -428,8 +448,7 @@
           "id": "entry_1",
           "stage": "preparation",
           "occurred_at": "2026-11-27T09:10:00+05:00",
-          "type": "note",
-          "text": "Вода подготовлена"
+          "type": "water_salted"
         },
         {
           "id": "entry_2",
