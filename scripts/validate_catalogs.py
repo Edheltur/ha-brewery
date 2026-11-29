@@ -3,8 +3,8 @@
 import json
 import math
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
@@ -12,7 +12,9 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = Path(os.environ.get("BREWERY_PACKAGE_DIR", ROOT / "dist" / "brewery")).resolve()
+PACKAGE = Path(
+    os.environ.get("BREWERY_PACKAGE_DIR", ROOT / "dist" / "brewery")
+).resolve()
 SCHEMAS = PACKAGE / "schemas"
 DATA = PACKAGE / "data"
 CATALOG_SCHEMAS = {
@@ -63,7 +65,9 @@ def check_references(node, resolver, location):
             try:
                 resolver.lookup(reference)
             except Unresolvable as error:
-                raise ValueError(f"{location}.$ref: unresolved reference {reference!r}") from error
+                raise ValueError(
+                    f"{location}.$ref: unresolved reference {reference!r}"
+                ) from error
         for key, value in node.items():
             check_references(value, resolver, f"{location}.{key}")
     elif isinstance(node, list):
@@ -88,7 +92,9 @@ def load_validators():
         if not schema_id:
             raise ValueError(f"{path.relative_to(PACKAGE)}: missing schema ID")
         if schema_id in ids:
-            raise ValueError(f"{path.relative_to(PACKAGE)}: duplicate schema ID {schema_id}")
+            raise ValueError(
+                f"{path.relative_to(PACKAGE)}: duplicate schema ID {schema_id}"
+            )
         ids.add(schema_id)
         registry = registry.with_resource(schema_id, Resource.from_contents(schema))
     validators = {}
@@ -99,7 +105,9 @@ def load_validators():
         )
     for schema_name in CATALOG_SCHEMAS.values():
         if schema_name not in validators:
-            raise ValueError(f"{SCHEMAS.relative_to(PACKAGE) / schema_name}: missing catalog schema")
+            raise ValueError(
+                f"{SCHEMAS.relative_to(PACKAGE) / schema_name}: missing catalog schema"
+            )
     return validators
 
 
@@ -112,7 +120,9 @@ def check_catalog_links(catalogs):
     codes = set()
     for category_index, category in enumerate(bjcp["categories"]):
         for style_index, style in enumerate(category["styles"]):
-            location = f"bjcp-2021.json: categories[{category_index}].styles[{style_index}]"
+            location = (
+                f"bjcp-2021.json: categories[{category_index}].styles[{style_index}]"
+            )
             identity = style["code"], style["name"]
             if identity in styles:
                 yield f"{location}: duplicate BJCP style {identity!r}"
@@ -150,11 +160,13 @@ def check_catalog_links(catalogs):
             names.add(name)
 
 
-def main():
+def main() -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
         validators = load_validators()
-        catalogs = {filename: read_json(DATA / filename) for filename in CATALOG_SCHEMAS}
+        catalogs = {
+            filename: read_json(DATA / filename) for filename in CATALOG_SCHEMAS
+        }
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
@@ -176,7 +188,9 @@ def main():
         print("\n".join(errors), file=sys.stderr)
         return 1
 
-    print(f"Validated {len(catalogs)} catalogs, schema examples, and local schema references.")
+    print(
+        f"Validated {len(catalogs)} catalogs, schema examples, and local schema references."
+    )
     return 0
 
 

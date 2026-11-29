@@ -6,18 +6,35 @@
 
 ## Разработка и проверка
 
-Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Для локальной проверки из корня репозитория с Node.js 26, npm 11 и Python 3.12 установите зависимости разработки и запустите тот же скрипт, который использует CI.
+Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Интеграция поддерживает Home Assistant 2026.11.0 и новее. Для разработки нужны Node.js 26, npm 11 и [uv](https://docs.astral.sh/uv/) версии от 0.13.6 до 0.14 (исключая 0.14). uv управляет Python 3.14 (не ниже 3.14.2), виртуальным окружением и зависимостями проекта. Из корня репозитория:
 
 ```sh
+uv sync --locked
 npm ci --ignore-scripts
-npm run build
-python -m zipfile -e dist/brewery.zip dist/brewery
-python -m pip install -r requirements-dev.txt
-python scripts/validate_catalogs.py
-python -m unittest discover -s tests
+uv run --locked npm run build
+uv run --locked python -m zipfile -e dist/brewery.zip dist/brewery
+uv run --locked python scripts/validate_catalogs.py
+uv run --locked python -m unittest discover -s tests
 ```
 
 Проверка валидирует встроенные примеры, использует локальный реестр схем и сверяет редакцию BJCP, коды стилей, идентификаторы записей и порядок границ диапазонов.
+
+### Качество Python-кода
+
+Локально группа `dev` включает зависимости сборки и проверок качества. В CI устанавливаются только нужные группы (`build` или `quality`) из общего `uv.lock`:
+
+```sh
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked lint-imports
+uv run --locked mypy
+```
+
+Те же команды запускаются в CI **Python quality**. Ruff проверяет весь Python-код, включая скрипты и тесты. Существующие тесты используют unittest. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0; утилиты сборки и проверки JSON пока не входят в область проверки типов.
+
+Предметный код размещайте в `custom_components/brewery/domain/`. Чистые функции пивоваренных расчётов размещайте в `domain/calculations/`. Import Linter запрещает домену импортировать Home Assistant и соседние модули интеграции. При добавлении модуля или пакета непосредственно в `domain/` укажите его место в списке `layers` в `pyproject.toml`. Модули внутри существующих слоёв и точки входа Home Assistant в корне интеграции, например `sensor.py`, добавляются без правки списка.
+
+Зависимости разработки описаны в `pyproject.toml`. При их изменении обновите `uv.lock` командой `uv lock` и закоммитьте оба файла. Runtime-зависимостями интеграции по-прежнему управляет Home Assistant через `manifest.json`.
 
 ## Выпуск
 

@@ -1,0 +1,99 @@
+[project]
+name = "ha-brewery"
+version = "0.0.0"
+requires-python = ">=3.14.2,<3.15"
+dependencies = []
+
+[dependency-groups]
+build = [
+    "jsonschema==4.26.0",
+    "rfc3339-validator==0.1.4",
+    "rfc3986-validator==0.1.1",
+]
+quality = [
+    "homeassistant==2026.11.0",
+    "ruff==0.17.6",
+    "import-linter==2.17",
+    "mypy==2.4.1",
+]
+dev = [
+    { include-group = "build" },
+    { include-group = "quality" },
+]
+
+[tool.uv]
+package = false
+required-version = ">=0.13.6,<0.14"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+preview = false
+unsafe-fixes = false
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "UP",
+    "B", "ASYNC", "A", "BLE", "DTZ",
+    "S", "RUF", "G", "LOG", "PT",
+    "SIM", "C4", "C90", "TID", "T20",
+    "PTH",
+    "D100", "D101", "D102", "D103",
+    "PGH003",
+]
+ignore = [
+    "E501",    # The formatter handles line wrapping.
+    "SIM108",  # Do not force ternary expressions.
+    "SIM102",  # Do not force merging nested conditions.
+    "RUF001",  # Cyrillic and mathematical notation are intentional.
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D100", "D101", "D102", "D103", "PT009", "PT027"]
+"scripts/**" = ["T20"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pytz".msg = "Use zoneinfo instead"
+"async_timeout".msg = "Use asyncio.timeout instead"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.14"
+files = ["custom_components/brewery"]
+explicit_package_bases = true
+strict = true
+warn_unreachable = true
+show_error_codes = true
+
+[tool.importlinter]
+root_package = "custom_components.brewery"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain is independent of Home Assistant and integration adapters"
+type = "forbidden"
+source_modules = ["custom_components.brewery.domain"]
+forbidden_modules = ["homeassistant", "custom_components.brewery.*"]
+
+[[tool.importlinter.contracts]]
+name = "Brewery domain layers"
+type = "layers"
+containers = ["custom_components.brewery.domain"]
+layers = ["calculations"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "No cyclic dependencies between sibling modules and packages"
+type = "acyclic_siblings"
+ancestors = ["custom_components.brewery"]
