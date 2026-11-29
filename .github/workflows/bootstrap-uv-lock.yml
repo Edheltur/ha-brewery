@@ -1,0 +1,22 @@
+name: Bootstrap uv lock
+on:
+  push:
+    branches: [chore/python-quality-tooling]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.6'
+          enable-cache: false
+      - name: Resolve project lock
+        run: uv lock
+      - name: Export generated lock
+        run: |
+          echo UV_LOCK_BEGIN
+          cat uv.lock
+          echo UV_LOCK_END

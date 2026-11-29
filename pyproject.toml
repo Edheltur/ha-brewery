@@ -1,3 +1,30 @@
+[project]
+name = "ha-brewery"
+version = "0.0.0"
+requires-python = ">=3.14.2,<3.15"
+dependencies = []
+
+[dependency-groups]
+build = [
+    "jsonschema==4.26.0",
+    "rfc3339-validator==0.1.4",
+    "rfc3986-validator==0.1.1",
+]
+quality = [
+    "homeassistant==2026.11.0",
+    "ruff==0.17.6",
+    "import-linter==2.17",
+    "mypy==2.4.1",
+]
+dev = [
+    { include-group = "build" },
+    { include-group = "quality" },
+]
+
+[tool.uv]
+package = false
+required-version = "==0.13.6"
+
 [tool.ruff]
 target-version = "py314"
 line-length = 88
