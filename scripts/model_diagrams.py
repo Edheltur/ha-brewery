@@ -9,10 +9,13 @@ SCHEMAS = ROOT / "custom_components/brewery/schemas"
 
 
 def class_name(name):
+    """Convert a schema identifier to a diagram class name."""
     return "".join(part.capitalize() for part in name.split("_"))
 
 
 class Diagram:
+    """Build a Mermaid class diagram for a schema."""
+
     def __init__(self, path, schemas):
         self.path = path
         self.schemas = schemas
@@ -20,6 +23,7 @@ class Diagram:
         self.edges = []
 
     def reference(self, ref):
+        """Resolve a reference to a diagram class name."""
         filename, fragment = urldefrag(ref)
         if filename.startswith("https://"):
             return fragment.split("/")[-1]
@@ -55,9 +59,12 @@ class Diagram:
         if "enum" in schema:
             return " or ".join(map(str, schema["enum"]))
         kind = schema.get("type", "variant")
-        return schema.get("format") or (" or ".join(kind) if isinstance(kind, list) else kind)
+        return schema.get("format") or (
+            " or ".join(kind) if isinstance(kind, list) else kind
+        )
 
     def object(self, name, schema):
+        """Expand a schema object into class members and relationships."""
         if name in self.classes:
             return
         members = self.classes[name] = []
@@ -69,11 +76,18 @@ class Diagram:
             value = self.value(prop, name, field)
             items = prop.get("items", {})
             variants = items.get("oneOf", [])
-            if variants and all("$ref" in v and v["$ref"].startswith("#/$defs/") for v in variants):
+            if variants and all(
+                "$ref" in v and v["$ref"].startswith("#/$defs/") for v in variants
+            ):
                 definitions = self.schemas[self.path]["$defs"]
                 bases = [
-                    {base["$ref"] for base in definitions[v["$ref"].split("/")[-1]].get("allOf", [])
-                     if "$ref" in base}
+                    {
+                        base["$ref"]
+                        for base in definitions[v["$ref"].split("/")[-1]].get(
+                            "allOf", []
+                        )
+                        if "$ref" in base
+                    }
                     for v in variants
                 ]
                 shared = set.intersection(*bases)
@@ -81,10 +95,15 @@ class Diagram:
                     value = self.reference(shared.pop()) + "[]"
             element = value.removesuffix("[]").removeprefix("map of ")
             if element in self.classes or (
-                "$ref" in prop and prop["$ref"].endswith(".json")
+                "$ref" in prop
+                and prop["$ref"].endswith(".json")
                 and self.schemas[prop["$ref"]].get("type") == "object"
             ):
-                count = "0..*" if value.endswith("[]") or value.startswith("map of ") else ("1" if required else "0..1")
+                count = (
+                    "0..*"
+                    if value.endswith("[]") or value.startswith("map of ")
+                    else ("1" if required else "0..1")
+                )
                 if value.endswith("[]") and required and prop.get("minItems"):
                     count = f"{prop['minItems']}..*"
                 label = f"{field} by key" if value.startswith("map of ") else field
@@ -95,10 +114,18 @@ class Diagram:
         for index, option in enumerate(schema.get("oneOf", []), 1):
             if option.get("properties"):
                 variant = f"{name}Variant{index}"
-                self.object(variant, {**option, "required": schema.get("required", []) + option.get("required", [])})
+                self.object(
+                    variant,
+                    {
+                        **option,
+                        "required": schema.get("required", [])
+                        + option.get("required", []),
+                    },
+                )
                 self.edges.append(f"{name} <|-- {variant}")
 
     def render(self):
+        """Render the accumulated class diagram."""
         schema = self.schemas[self.path]
         root = class_name(Path(self.path).stem)
         self.object(root, schema)
@@ -120,8 +147,11 @@ class Diagram:
         return lines
 
 
-def main():
-    schemas = {p.name: json.loads(p.read_text()) for p in sorted(SCHEMAS.glob("*.json"))}
+def main() -> None:
+    """Generate and print the Markdown diagrams."""
+    schemas = {
+        p.name: json.loads(p.read_text()) for p in sorted(SCHEMAS.glob("*.json"))
+    }
     sections = [
         "# Модели ha-brewery",
         "Каждая схема показана отдельно. Ромб обозначает вложенное значение, "
@@ -139,11 +169,17 @@ def main():
         ("brew", "process_version", "process", '--> "0..1"'),
     ]:
         if field in schemas[f"{owner}.json"]["properties"]:
-            overview.append(f"    {class_name(owner)} {relation} {class_name(target)} : {field}")
-    sections.extend(["## Связи основных документов",
-                     "Стрелки обозначают предметные ссылки по ID и версии. "
-                     "Версия процесса закрепляется при старте варки.",
-                     "```mermaid\n" + "\n".join(overview) + "\n```"])
+            overview.append(
+                f"    {class_name(owner)} {relation} {class_name(target)} : {field}"
+            )
+    sections.extend(
+        [
+            "## Связи основных документов",
+            "Стрелки обозначают предметные ссылки по ID и версии. "
+            "Версия процесса закрепляется при старте варки.",
+            "```mermaid\n" + "\n".join(overview) + "\n```",
+        ]
+    )
     combined = ["classDiagram", "    direction TB"]
     # Composition is already generated from the owning schema.
     combined.extend(line for line in overview[2:] if " --> " in line)
@@ -151,10 +187,13 @@ def main():
         body = Diagram(path, schemas).render()
         combined.extend(body)
         diagram = "\n".join(["classDiagram", "    direction TB", *body])
-        sections.append(f"## {path}\n\n"
-                        f"```mermaid\n{diagram}\n```")
-    sections.append("## Все схемы на одной диаграмме\n\n"
-                    + "```mermaid\n" + "\n".join(combined) + "\n```")
+        sections.append(f"## {path}\n\n```mermaid\n{diagram}\n```")
+    sections.append(
+        "## Все схемы на одной диаграмме\n\n"
+        + "```mermaid\n"
+        + "\n".join(combined)
+        + "\n```"
+    )
     print("\n\n".join(sections))
 
 

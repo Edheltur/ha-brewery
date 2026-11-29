@@ -1,0 +1,5 @@
+# Development only. Keep separate from the Python 3.12 build environment.
+homeassistant==2026.11.0
+ruff==0.17.6
+import-linter==2.17
+mypy==2.4.1

@@ -19,6 +19,24 @@ python -m unittest discover -s tests
 
 Проверка валидирует встроенные примеры, использует локальный реестр схем и сверяет редакцию BJCP, коды стилей, идентификаторы записей и порядок границ диапазонов.
 
+### Качество Python-кода
+
+В отдельном окружении Python 3.14 (не в окружении сборки на Python 3.12):
+
+```sh
+python3.14 -m venv .venv-quality
+source .venv-quality/bin/activate
+python -m pip install -r requirements-quality.txt
+ruff check .
+ruff format --check .
+lint-imports
+mypy
+```
+
+Те же команды запускаются в CI **Python quality**. Ruff проверяет весь Python-код, включая скрипты и тесты; для последних сохранена совместимость с Python 3.12 и unittest. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0; утилиты сборки и проверки JSON пока не входят в область проверки типов.
+
+Import Linter контролирует направление зависимостей: адаптеры → `domain` → `calculations`. Домен и расчёты не импортируют Home Assistant (включая косвенные импорты в пределах графа проекта), циклы между соседними пакетами запрещены. При добавлении нового модуля на верхнем уровне интеграции необходимо явно определить его слой в `pyproject.toml`. Эти границы не заменяют проверку чистоты функций и предметных инвариантов на ревью.
+
 ## Выпуск
 
 Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.

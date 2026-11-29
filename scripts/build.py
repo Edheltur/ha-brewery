@@ -10,7 +10,8 @@ BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
 DIST = ROOT / "dist"
 
 
-def main():
+def main() -> None:
+    """Build the release archive."""
     upstream_schemas = BEERJSON / "json"
     if not (upstream_schemas / "beer.json").is_file():
         raise SystemExit("Install build dependencies with npm ci before building.")
@@ -20,9 +21,16 @@ def main():
         archive = Path(temporary) / "brewery.zip"
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
             for path in sorted(COMPONENT.rglob("*")):
-                if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                if (
+                    path.is_file()
+                    and "__pycache__" not in path.parts
+                    and path.suffix != ".pyc"
+                ):
                     bundle.write(path, path.relative_to(COMPONENT))
-            for path in [*sorted(upstream_schemas.glob("*.json")), BEERJSON / "LICENSE"]:
+            for path in [
+                *sorted(upstream_schemas.glob("*.json")),
+                BEERJSON / "LICENSE",
+            ]:
                 bundle.write(path, f"schemas/vendor/beerjson/{path.name}")
         archive.replace(DIST / archive.name)
 
