@@ -4,11 +4,6 @@ line-length = 88
 preview = false
 unsafe-fixes = false
 
-# The existing build and catalog utilities also run on Python 3.12.
-[tool.ruff.per-file-target-version]
-"scripts/**" = "py312"
-"tests/**" = "py312"
-
 [tool.ruff.lint]
 select = [
     "E", "W", "F", "I", "UP",

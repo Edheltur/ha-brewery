@@ -21,7 +21,7 @@ jobs:
           cache: npm
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version-file: '.python-version'
       - name: Generate model diagrams
         run: python3 scripts/model_diagrams.py >> "$GITHUB_STEP_SUMMARY"
       - run: npm ci --ignore-scripts

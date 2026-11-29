@@ -1,4 +1,4 @@
-# Development only. Keep separate from the Python 3.12 build environment.
+# Development only. Dependencies for checking the integration against Home Assistant.
 homeassistant==2026.11.0
 ruff==0.17.6
 import-linter==2.17
