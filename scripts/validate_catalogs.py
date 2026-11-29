@@ -12,7 +12,9 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = Path(os.environ.get("BREWERY_PACKAGE_DIR", ROOT / "dist" / "brewery")).resolve()
+PACKAGE = Path(
+    os.environ.get("BREWERY_PACKAGE_DIR", ROOT / "dist" / "brewery")
+).resolve()
 SCHEMAS = PACKAGE / "schemas"
 DATA = PACKAGE / "data"
 CATALOG_SCHEMAS = {
