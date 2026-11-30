@@ -164,11 +164,11 @@ def process_diagram(process):
             lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
             lines.append(f"    s_{name} -.- a_{name}")
     lines.append("    planned([Запланирована])")
-    lines.append(f'    planned -->|Начать варку| s_{process["initial_stage"]}')
+    lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
     for stage in stages:
         for transition in stage.get("transitions", []):
             lines.append(
-                f'    s_{stage["name"]} -->|{transition["title"]}| s_{transition["to"]}'
+                f"    s_{stage['name']} -->|{transition['title']}| s_{transition['to']}"
             )
     return "\n".join(lines)
 
