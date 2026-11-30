@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/recipe.json",
+  "description": "Рецептура пива: канонические данные BeerJSON и дополнительные технологические требования пивоварни.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Стабильный идентификатор рецепта в каталоге; в снимке варки сохраняет происхождение рецептуры."
+    },
+    "beerjson": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/recipe.json#/$defs/RecipeType",
+      "description": "Рецептура BeerJSON (RecipeType). Повторный импорт заменяет только это поле."
+    },
+    "target_ions": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ConcentrationUnitType"
+        },
+        "values": {
+          "$ref": "ions.json"
+        }
+      },
+      "required": [
+        "unit",
+        "values"
+      ],
+      "additionalProperties": false,
+      "description": "Целевые концентрации в подготовленной заторной и промывной воде. Пивовар задаёт их по описанию автора, по шаблону профиля или вручную. Пропущенный ион не участвует в подборе, явный ноль задаёт цель 0."
+    }
+  },
+  "required": [
+    "id",
+    "beerjson"
+  ],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "id": "cascade_smash",
+      "beerjson": {
+        "name": "Cascade SMaSH",
+        "type": "all grain",
+        "author": "Edheltur",
+        "batch_size": {
+          "value": 20,
+          "unit": "l"
+        },
+        "efficiency": {
+          "brewhouse": {
+            "value": 72,
+            "unit": "%"
+          }
+        },
+        "ingredients": {
+          "fermentable_additions": [
+            {
+              "name": "Pale Ale",
+              "type": "grain",
+              "amount": {
+                "value": 4.5,
+                "unit": "kg"
+              },
+              "yield": {
+                "fine_grind": {
+                  "value": 80,
+                  "unit": "%"
+                }
+              },
+              "color": {
+                "value": 6,
+                "unit": "EBC"
+              }
+            }
+          ]
+        }
+      },
+      "target_ions": {
+        "unit": "mg/l",
+        "values": {
+          "chloride": 50,
+          "sulfate": 120
+        }
+      }
+    }
+  ]
+}
