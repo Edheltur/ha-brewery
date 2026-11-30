@@ -60,42 +60,51 @@
     "journal",
     "planned_at"
   ],
-  "dependentRequired": {
-    "started_at": [
-      "recipe",
-      "process"
-    ],
-    "recipe": [
-      "started_at",
-      "process"
-    ],
-    "process": [
-      "started_at",
-      "recipe"
-    ]
-  },
-  "if": {
-    "required": [
-      "started_at"
-    ]
-  },
-  "then": {
-    "not": {
+  "oneOf": [
+    {
+      "title": "Запланированная варка",
       "required": [
         "recipe_id"
-      ]
-    }
-  },
-  "else": {
-    "required": [
-      "recipe_id"
-    ],
-    "properties": {
-      "journal": {
-        "maxItems": 0
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "started_at"
+            ]
+          },
+          {
+            "required": [
+              "recipe"
+            ]
+          },
+          {
+            "required": [
+              "process"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "journal": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "title": "Начатая варка",
+      "required": [
+        "started_at",
+        "recipe",
+        "process"
+      ],
+      "not": {
+        "required": [
+          "recipe_id"
+        ]
       }
     }
-  },
+  ],
   "additionalProperties": false,
   "$defs": {
     "journal_entry": {

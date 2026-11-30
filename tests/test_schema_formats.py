@@ -109,3 +109,48 @@ class SchemaFormatsTest(unittest.TestCase):
         self.assertNotEqual(recipe["beerjson"]["name"], snapshot["beerjson"]["name"])
         self.assertEqual(snapshot["target_ions"]["values"]["sulfate"], 120)
         self.assertTrue(self.validators["recipe.json"].is_valid(snapshot))
+
+    def test_planned_brew_rejects_journal_entries(self) -> None:
+        validator = self.validators["brew.json"]
+        planned = deepcopy(self.validators["batch.json"].schema["examples"][0]["brew"])
+        self.assertTrue(validator.is_valid(planned))
+        planned["journal"] = deepcopy(validator.schema["examples"][0]["journal"])
+        self.assertFalse(validator.is_valid(planned))
+
+    def test_planned_brew_rejects_partial_start_fields(self) -> None:
+        validator = self.validators["brew.json"]
+        planned = self.validators["batch.json"].schema["examples"][0]["brew"]
+        started = validator.schema["examples"][0]
+        for field in ("started_at", "recipe", "process"):
+            with self.subTest(field=field):
+                candidate = deepcopy(planned)
+                candidate[field] = deepcopy(started[field])
+                self.assertFalse(validator.is_valid(candidate))
+
+    def test_started_brew_rejects_catalog_reference_with_empty_journal(self) -> None:
+        validator = self.validators["brew.json"]
+        brew = deepcopy(validator.schema["examples"][0])
+        brew["journal"] = []
+        self.assertTrue(validator.is_valid(brew))
+        brew["recipe_id"] = brew["recipe"]["id"]
+        self.assertFalse(validator.is_valid(brew))
+
+    def test_portioned_addition_requires_target_and_portion(self) -> None:
+        validator = self.validators["process.json"]
+        example = validator.schema["examples"][0]
+        self.assertTrue(validator.is_valid(example))
+        for field in ("target", "portion"):
+            with self.subTest(field=field):
+                process = deepcopy(example)
+                del process["stages"][0]["actions"][0][field]
+                self.assertFalse(validator.is_valid(process))
+
+    def test_other_actions_do_not_require_portion_fields(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(validator.schema["examples"][0])
+        action = process["stages"][0]["actions"][0]
+        action["type"] = "measurement"
+        self.assertTrue(validator.is_valid(process))
+        del action["target"]
+        del action["portion"]
+        self.assertTrue(validator.is_valid(process))
