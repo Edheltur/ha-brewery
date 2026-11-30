@@ -1,6 +1,6 @@
 # ha-brewery
 
-Интеграция Home Assistant для планирования партий и ведения журнала варки. [Дизайн и модели предметной области](docs/ha-brewery.md).
+Интеграция Home Assistant для планирования партий и ведения журнала варки. [Дизайн и модели предметной области](docs/ha-brewery.md) · [Реестр технологических решений](docs/adr/technology.md#4-реестр-технологических-решений).
 
 Диаграммы схем данных доступны на вкладке **Summary** каждого запуска [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
 
