@@ -22,6 +22,17 @@ class SchemaFormatsTest(unittest.TestCase):
         brew["journal"][0]["occurred_at"] = "yesterday"
         self.assertFalse(validator.is_valid(brew))
 
+    def test_volume_measurement_accepts_optional_stage_boundary(self) -> None:
+        validator = self.validators["brew.json"]
+        brew = deepcopy(validator.schema["examples"][0])
+        volume = next(
+            entry for entry in brew["journal"] if entry.get("metric") == "volume"
+        )
+        del volume["checkpoint"]
+        self.assertTrue(validator.is_valid(brew))
+        volume["checkpoint"] = "unexpected"
+        self.assertFalse(validator.is_valid(brew))
+
     def test_rejects_invalid_start_timestamp(self) -> None:
         validator = self.validators["brew.json"]
         brew = {**validator.schema["examples"][0], "journal": []}
