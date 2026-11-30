@@ -530,6 +530,12 @@
                 }
               }
             ]
+          },
+          "boil": {
+            "boil_time": {
+              "value": 60,
+              "unit": "min"
+            }
           }
         },
         "target_ions": {

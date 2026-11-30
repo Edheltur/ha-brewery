@@ -69,6 +69,18 @@ class ProcessTest(unittest.TestCase):
         del batch["clarifications"]["grain_conditioning"]
         self.assertTrue(validator.is_valid(batch))
 
+    def test_equipment_snapshot(self) -> None:
+        validator = self.validators["brew.json"]
+        brew = deepcopy(validator.schema["examples"][0])
+        for kind in ("immersion", "counterflow", "plate", "none"):
+            with self.subTest(kind=kind):
+                brew["equipment"]["chiller_type"] = kind
+                self.assertTrue(validator.is_valid(brew))
+        brew["equipment"] = {}
+        self.assertTrue(validator.is_valid(brew))
+        brew["equipment"]["chiller_type"] = "unexpected"
+        self.assertFalse(validator.is_valid(brew))
+
     def test_operation_requires_action(self) -> None:
         validator = self.validators["brew.json"]
         brew = deepcopy(validator.schema["examples"][0])
