@@ -21,6 +21,7 @@ CATALOG_SCHEMAS = {
     "bjcp-2021.json": "bjcp.json",
     "water_profiles.json": "water_profiles.json",
     "salts.json": "salts.json",
+    "process.json": "process.json",
 }
 
 
@@ -160,6 +161,78 @@ def check_catalog_links(catalogs):
             names.add(name)
 
 
+def reachable(initial, edges):
+    """Return all nodes reachable from the initial node."""
+    visited = set()
+    pending = [initial]
+    while pending:
+        node = pending.pop()
+        if node not in visited:
+            visited.add(node)
+            pending.extend(edges.get(node, ()))
+    return visited
+
+
+def check_stage_commands(stage, names):
+    """Check command references and prerequisite cycles within one stage."""
+    location = f"process.json: {stage['name']}"
+    actions = stage.get("actions", [])
+    transitions = stage.get("transitions", [])
+    action_names = {action["name"]: action for action in actions}
+    commands = [command["name"] for command in actions + transitions]
+    if len(set(commands)) != len(commands):
+        yield f"{location}: duplicate command name"
+    if actions and not transitions:
+        yield f"{location}: terminal stage has actions"
+    dependencies = {}
+    for action in actions:
+        name = action["name"]
+        required = action.get("requires", [])
+        dependencies[name] = required
+        for dependency in required:
+            target = action_names.get(dependency)
+            if target is None or target["type"] != "confirm_operation":
+                yield f"{location}.{name}: invalid prerequisite {dependency!r}"
+        if "before_end" in action and "planned_duration" not in stage:
+            yield f"{location}.{name}: before_end requires planned_duration"
+    for name, required in dependencies.items():
+        if any(name in reachable(dependency, dependencies) for dependency in required):
+            yield f"{location}.{name}: cyclic prerequisites"
+    for transition in transitions:
+        if transition["to"] not in names:
+            yield f"{location}: unknown target {transition['to']!r}"
+        for action_name in transition.get("warn_if_incomplete", []):
+            if action_name not in action_names:
+                yield f"{location}: unknown warning action {action_name!r}"
+
+
+def check_process_links(process):
+    """Check names, references, reachability and terminal paths."""
+    stages = process["stages"]
+    names = {stage["name"] for stage in stages}
+    if len(names) != len(stages):
+        yield "process.json: duplicate stage name"
+        return
+    initial = process["initial_stage"]
+    if initial not in names:
+        yield f"process.json: unknown initial stage {initial!r}"
+        return
+    edges = {
+        stage["name"]: [t["to"] for t in stage.get("transitions", [])]
+        for stage in stages
+    }
+    terminals = {name for name, targets in edges.items() if not targets}
+    if initial in terminals:
+        yield "process.json: initial stage is terminal"
+    for stage in stages:
+        yield from check_stage_commands(stage, names)
+    for name in sorted(names - reachable(initial, edges)):
+        yield f"process.json: unreachable stage {name!r}"
+    for name in sorted(names):
+        if not reachable(name, edges) & terminals:
+            yield f"process.json: no terminal path from {name!r}"
+
+
 def main() -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
@@ -178,6 +251,7 @@ def main() -> int:
     ]
     if not errors:
         errors.extend(check_catalog_links(catalogs))
+        errors.extend(check_process_links(catalogs["process.json"]))
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
         for filename, validator in validators.items()

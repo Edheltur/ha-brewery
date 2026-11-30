@@ -17,10 +17,21 @@
       "properties": {
         "use_prechiller": {
           "type": "boolean"
+        },
+        "grain_conditioning": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType",
+          "properties": {
+            "value": {
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "description": "Масса добавляемой воды в процентах от массы зерна до помола. 0 — сухой помол; отсутствие — режим не задан."
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Уточнения партии, влияющие на подготовку и исполнение процесса; после старта варки закреплены."
     },
     "packagings": {
       "type": "array",
@@ -292,7 +303,11 @@
         "journal": []
       },
       "clarifications": {
-        "use_prechiller": true
+        "use_prechiller": true,
+        "grain_conditioning": {
+          "value": 2,
+          "unit": "%"
+        }
       },
       "packagings": [
         {

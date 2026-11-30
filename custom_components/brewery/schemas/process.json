@@ -31,7 +31,8 @@
                   "$ref": "name.json"
                 },
                 "target": {
-                  "$ref": "name.json"
+                  "const": "sparge_water_volume",
+                  "description": "Цель порционного внесения из закреплённого плана воды."
                 },
                 "portion": {
                   "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
@@ -43,7 +44,34 @@
                 },
                 "parameters": {
                   "type": "object",
-                  "description": "Параметры зарегистрированного обработчика. Их предметные ограничения проверяет обработчик."
+                  "description": "Параметры зарегистрированного обработчика; структура определяется типом действия."
+                },
+                "applicable_when": {
+                  "enum": [
+                    "has_salt_additions",
+                    "has_grain",
+                    "grain_conditioning_requested",
+                    "immersion_chiller"
+                  ],
+                  "description": "Зарегистрированное предметное условие применимости. Без поля действие применимо по правилам своего обработчика."
+                },
+                "requires": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "name.json"
+                  },
+                  "uniqueItems": true,
+                  "minItems": 1,
+                  "description": "Имена однократных подтверждений того же этапа. Неприменимые подтверждения не блокируют действие."
+                },
+                "before_end": {
+                  "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TimeType",
+                  "properties": {
+                    "value": {
+                      "minimum": 0
+                    }
+                  },
+                  "description": "Плановый момент относительно планового конца этапа; не ограничивает момент подтверждения."
                 }
               },
               "required": [
@@ -67,9 +95,187 @@
                 {
                   "properties": {
                     "type": {
-                      "not": {
+                      "const": "confirm_operation"
+                    },
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "instruction": {
+                          "enum": [
+                            "salt_additions",
+                            "grain_bill",
+                            "grain_conditioning"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "instruction"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "recipe_addition"
+                    },
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "ingredient_kind": {
+                          "enum": [
+                            "malt",
+                            "hop",
+                            "miscellaneous"
+                          ]
+                        },
+                        "phase": {
+                          "enum": [
+                            "mash",
+                            "boil",
+                            "cooling"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "ingredient_kind",
+                        "phase"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "parameters"
+                  ]
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "measurement"
+                    },
+                    "parameters": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "metric": {
+                              "const": "volume"
+                            },
+                            "checkpoint": {
+                              "enum": [
+                                "start",
+                                "end"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "metric"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "metric": {
+                              "enum": [
+                                "density",
+                                "ph",
+                                "temperature"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "metric"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "parameters"
+                  ]
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "acid_addition"
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "top_up_water"
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "transfer"
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "const": "note"
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                }
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
                         "const": "portioned_addition"
                       }
+                    }
+                  },
+                  "then": {
+                    "not": {
+                      "required": [
+                        "parameters"
+                      ]
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "target"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "portion"
+                          ]
+                        }
+                      ]
                     }
                   }
                 }
@@ -91,6 +297,15 @@
                 },
                 "to": {
                   "$ref": "name.json"
+                },
+                "warn_if_incomplete": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "name.json"
+                  },
+                  "uniqueItems": true,
+                  "minItems": 1,
+                  "description": "Имена действий текущего этапа, незавершённость которых требует предупреждения и явного подтверждения перехода, но не запрещает его."
                 }
               },
               "required": [
@@ -100,6 +315,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "planned_duration": {
+            "const": "recipe_boil_time",
+            "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
           }
         },
         "required": [
@@ -107,7 +326,8 @@
           "title"
         ],
         "additionalProperties": false
-      }
+      },
+      "minItems": 1
     },
     "initial_stage": {
       "$ref": "name.json"

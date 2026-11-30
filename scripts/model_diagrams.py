@@ -147,6 +147,32 @@ class Diagram:
         return lines
 
 
+def process_diagram(process):
+    """Render the process stages, actions and transitions from the bundled config."""
+    stages = process["stages"]
+    lines = ["flowchart TD"]
+    for stage in stages:
+        lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
+    for stage in stages:
+        titles = [
+            action["title"]
+            for action in stage.get("actions", [])
+            if action["type"] != "note"
+        ]
+        if titles:
+            name = stage["name"]
+            lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
+            lines.append(f"    s_{name} -.- a_{name}")
+    lines.append("    planned([Запланирована])")
+    lines.append(f'    planned -->|Начать варку| s_{process["initial_stage"]}')
+    for stage in stages:
+        for transition in stage.get("transitions", []):
+            lines.append(
+                f'    s_{stage["name"]} -->|{transition["title"]}| s_{transition["to"]}'
+            )
+    return "\n".join(lines)
+
+
 def main() -> None:
     """Generate and print the Markdown diagrams."""
     schemas = {
@@ -168,6 +194,7 @@ def main() -> None:
         ("brew", "recipe_id", "recipe", '--> "0..1"'),
         ("brew", "recipe", "recipe", '*-- "0..1"'),
         ("brew", "process", "process", '*-- "0..1"'),
+        ("brew", "equipment", "equipment", '*-- "0..1"'),
     ]:
         if field in schemas[f"{owner}.json"]["properties"]:
             overview.append(
@@ -195,6 +222,8 @@ def main() -> None:
         + "\n".join(combined)
         + "\n```"
     )
+    process = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+    sections.append("## Процесс варки\n\n```mermaid\n" + process_diagram(process) + "\n```")
     print("\n\n".join(sections))
 
 
