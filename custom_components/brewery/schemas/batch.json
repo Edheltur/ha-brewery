@@ -4,9 +4,6 @@
   "description": "История партии от планирования варочного дня до отзывов о готовом пиве.",
   "type": "object",
   "properties": {
-    "schema_version": {
-      "const": 1
-    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -220,7 +217,7 @@
     },
     "water_plan": {
       "type": "object",
-      "description": "План подготовки воды конкретной партии. При старте варки закрепляется вместе с редакцией рецепта.",
+      "description": "План подготовки воды конкретной партии. При старте варки закрепляется вместе со снимками рецепта и процесса.",
       "properties": {
         "mash_water_volume": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
@@ -282,18 +279,15 @@
     }
   },
   "required": [
-    "schema_version",
     "id",
     "brew"
   ],
   "additionalProperties": false,
   "examples": [
     {
-      "schema_version": 1,
       "id": "batch_1",
       "brew": {
-        "schema_version": 1,
-        "recipe_record_id": "cascade_smash",
+        "recipe_id": "cascade_smash",
         "planned_at": "2026-12-05T10:00:00+05:00",
         "journal": []
       },

@@ -165,8 +165,9 @@ def main() -> None:
     overview = ["classDiagram", "    direction TB"]
     for owner, field, target, relation in [
         ("batch", "brew", "brew", '*-- "1"'),
-        ("brew", "recipe_record_id", "recipe_record", '--> "1"'),
-        ("brew", "process_version", "process", '--> "0..1"'),
+        ("brew", "recipe_id", "recipe", '--> "0..1"'),
+        ("brew", "recipe", "recipe", '*-- "0..1"'),
+        ("brew", "process", "process", '*-- "0..1"'),
     ]:
         if field in schemas[f"{owner}.json"]["properties"]:
             overview.append(
@@ -175,8 +176,8 @@ def main() -> None:
     sections.extend(
         [
             "## Связи основных документов",
-            "Стрелки обозначают предметные ссылки по ID и версии. "
-            "Версия процесса закрепляется при старте варки.",
+            "Стрелки обозначают предметные ссылки по ID. "
+            "Ссылка на рецепт используется только до старта; после старта варка содержит снимки рецепта и процесса.",
             "```mermaid\n" + "\n".join(overview) + "\n```",
         ]
     )
