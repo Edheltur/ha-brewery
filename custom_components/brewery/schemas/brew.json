@@ -547,43 +547,90 @@
                 "name": "mineralize_water",
                 "title": "Минерализовать воду",
                 "type": "confirm_operation",
-                "parameters": {
-                  "instruction": "salt_additions"
-                },
-                "applicable_when": "has_salt_additions"
+                "applicable_when": "has_salt_additions",
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/water/salt_additions",
+                    "item_key": "salt_amount",
+                    "args": {
+                      "salt": "/salt",
+                      "vessel": "/vessel",
+                      "amount": "/mass"
+                    }
+                  }
+                ]
               },
               {
                 "name": "weigh_grain",
                 "title": "Отмерить солод",
                 "type": "confirm_operation",
-                "parameters": {
-                  "instruction": "grain_bill"
-                },
-                "applicable_when": "has_grain"
+                "applicable_when": "has_grain",
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/grain/items",
+                    "item_key": "ingredient_amount",
+                    "args": {
+                      "name": "/name",
+                      "amount": "/mass"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "key": "total_mass",
+                    "args": {
+                      "mass": "/grain/total_mass"
+                    }
+                  }
+                ]
               },
               {
                 "name": "condition_grain",
                 "title": "Кондиционировать солод",
                 "type": "confirm_operation",
-                "parameters": {
-                  "instruction": "grain_conditioning"
-                },
                 "applicable_when": "grain_conditioning_requested",
                 "requires": [
                   "weigh_grain"
+                ],
+                "hints": [
+                  {
+                    "type": "text",
+                    "key": "conditioning_instruction",
+                    "args": {
+                      "grain": "/grain/total_mass",
+                      "percentage": "/grain/conditioning/percentage",
+                      "water": "/grain/conditioning/water_mass"
+                    }
+                  }
                 ]
               },
               {
                 "name": "mill_grain",
                 "title": "Помолоть солод",
                 "type": "confirm_operation",
-                "parameters": {
-                  "instruction": "grain_bill"
-                },
                 "applicable_when": "has_grain",
                 "requires": [
                   "weigh_grain",
                   "condition_grain"
+                ],
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/grain/items",
+                    "item_key": "ingredient_amount",
+                    "args": {
+                      "name": "/name",
+                      "amount": "/mass"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "key": "total_mass",
+                    "args": {
+                      "mass": "/grain/total_mass"
+                    }
+                  }
                 ]
               },
               {

@@ -72,6 +72,14 @@
                     }
                   },
                   "description": "Плановый момент относительно планового конца этапа; не ограничивает момент подтверждения."
+                },
+                "hints": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/hint"
+                  },
+                  "minItems": 1,
+                  "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
                 }
               },
               "required": [
@@ -96,23 +104,12 @@
                   "properties": {
                     "type": {
                       "const": "confirm_operation"
-                    },
-                    "parameters": {
-                      "type": "object",
-                      "properties": {
-                        "instruction": {
-                          "enum": [
-                            "salt_additions",
-                            "grain_bill",
-                            "grain_conditioning"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "instruction"
-                      ],
-                      "additionalProperties": false
                     }
+                  },
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
                   }
                 },
                 {
@@ -371,5 +368,78 @@
       ],
       "initial_stage": "lautering"
     }
-  ]
+  ],
+  "$defs": {
+    "data_ref": {
+      "type": "string",
+      "pattern": "^(?:/(?:[^~/]|~[01])*)+$",
+      "description": "Непустой JSON Pointer (RFC 6901): путь по полям объекта контекста или элемента списка."
+    },
+    "text_hint": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "key": {
+          "$ref": "name.json"
+        },
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "name.json"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/data_ref"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "key",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    "list_hint": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "list"
+        },
+        "source": {
+          "$ref": "#/$defs/data_ref"
+        },
+        "item_key": {
+          "$ref": "name.json"
+        },
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "name.json"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/data_ref"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "source",
+        "item_key",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    "hint": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/text_hint"
+        },
+        {
+          "$ref": "#/$defs/list_hint"
+        }
+      ]
+    }
+  }
 }

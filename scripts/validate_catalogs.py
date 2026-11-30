@@ -233,6 +233,48 @@ def check_process_links(process):
             yield f"process.json: no terminal path from {name!r}"
 
 
+def context_field(schema, pointer):
+    """Resolve a field pointer against the context contract, not sample data."""
+    if not pointer.startswith("/"):
+        return None
+    for part in pointer[1:].split("/"):
+        name = part.replace("~1", "/").replace("~0", "~")
+        schema = schema.get("properties", {}).get(name)
+        if schema is None:
+            return None
+        # Quantities and other referenced values are atomic for hint binding.
+        if "$ref" in schema:
+            schema = {key: value for key, value in schema.items() if key != "properties"}
+    return schema
+
+
+def check_hint(hint, context, location):
+    """Check list sources and scalar or quantity arguments."""
+    root = context
+    if hint["type"] == "list":
+        source = hint["source"]
+        field = context_field(context, source) or {}
+        if field.get("type") != "array" or field["items"].get("type") != "object":
+            yield f"{location}: list source {source!r} is not an array of objects"
+            return
+        root = field["items"]
+    for argument, pointer in hint["args"].items():
+        field = context_field(root, pointer)
+        if field is None or field.get("type") in ("array", "object"):
+            yield f"{location}.args.{argument}: invalid value reference {pointer!r}"
+
+
+def check_process_hints(process, context):
+    """Check all hint bindings using the BrewContext schema."""
+    for stage in process["stages"]:
+        for action in stage.get("actions", []):
+            for index, hint in enumerate(action.get("hints", [])):
+                location = (
+                    f"process.json: {stage['name']}.{action['name']}.hints[{index}]"
+                )
+                yield from check_hint(hint, context, location)
+
+
 def main() -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
@@ -252,12 +294,25 @@ def main() -> int:
     if not errors:
         errors.extend(check_catalog_links(catalogs))
         errors.extend(check_process_links(catalogs["process.json"]))
+        errors.extend(
+            check_process_hints(
+                catalogs["process.json"], validators["brew_context.json"].schema
+            )
+        )
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
         for filename, validator in validators.items()
         for index, example in enumerate(validator.schema.get("examples", []))
         for error in validator.iter_errors(example)
     )
+    if not errors:
+        for example in validators["brew.json"].schema.get("examples", []):
+            if "process" in example:
+                errors.extend(
+                    check_process_hints(
+                        example["process"], validators["brew_context.json"].schema
+                    )
+                )
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

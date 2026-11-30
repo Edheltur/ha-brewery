@@ -6,6 +6,7 @@ from copy import deepcopy
 from scripts.model_diagrams import ROOT, process_diagram
 from scripts.validate_catalogs import (
     DATA,
+    check_process_hints,
     check_process_links,
     load_validators,
     read_json,
@@ -21,8 +22,58 @@ class ProcessTest(unittest.TestCase):
     def test_bundled_process(self) -> None:
         self.assertTrue(self.validators["process.json"].is_valid(self.process))
         self.assertEqual(list(check_process_links(self.process)), [])
+        context = self.validators["brew_context.json"].schema
+        self.assertEqual(list(check_process_hints(self.process, context)), [])
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         self.assertIn(process_diagram(self.process), doc)
+
+    def test_invalid_hint_references(self) -> None:
+        context = self.validators["brew_context.json"].schema
+        for defect in (
+            "unknown",
+            "not_list",
+            "array_arg",
+            "quantity_part",
+            "row_scope",
+        ):
+            with self.subTest(defect=defect):
+                process = deepcopy(self.process)
+                grain_hints = process["stages"][0]["actions"][1]["hints"]
+                match defect:
+                    case "unknown":
+                        grain_hints[1]["args"]["mass"] = "/grain/unknown"
+                    case "not_list":
+                        grain_hints[0]["source"] = "/grain/total_mass"
+                    case "array_arg":
+                        grain_hints[1]["args"]["mass"] = "/grain/items"
+                    case "quantity_part":
+                        grain_hints[1]["args"]["mass"] = "/grain/total_mass/value"
+                    case "row_scope":
+                        grain_hints[0]["args"]["name"] = "/grain/total_mass"
+                self.assertTrue(list(check_process_hints(process, context)))
+
+    def test_hint_structure(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(self.process)
+        action = process["stages"][0]["actions"][1]
+        self.assertTrue(validator.is_valid(process))
+        action["parameters"] = {"instruction": "grain_bill"}
+        self.assertFalse(validator.is_valid(process))
+        del action["parameters"]
+        action["hints"][0]["source"] = "grain.items"
+        self.assertFalse(validator.is_valid(process))
+
+    def test_context_unknown_is_not_zero(self) -> None:
+        validator = self.validators["brew_context.json"]
+        context = {
+            "grain": {"items": [], "total_mass": {"value": 0, "unit": "kg"}},
+            "water": {},
+        }
+        self.assertTrue(validator.is_valid(context))
+        context["water"]["salt_additions"] = []
+        self.assertTrue(validator.is_valid(context))
+        context["water"]["mash_volume"] = None
+        self.assertFalse(validator.is_valid(context))
 
     def test_preparation_dependencies(self) -> None:
         actions = {a["name"]: a for a in self.process["stages"][0]["actions"]}
