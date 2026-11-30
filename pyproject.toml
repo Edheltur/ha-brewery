@@ -90,7 +90,7 @@ forbidden_modules = ["homeassistant", "custom_components.brewery.*"]
 name = "Brewery domain layers"
 type = "layers"
 containers = ["custom_components.brewery.domain"]
-layers = ["calculations"]
+layers = ["calculations | storage"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

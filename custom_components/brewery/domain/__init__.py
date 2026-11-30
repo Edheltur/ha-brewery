@@ -1,1 +1,1 @@
-"""Brewery domain rules independent of Home Assistant and infrastructure."""
+"""Brewery domain rules and supporting layers independent of Home Assistant."""
