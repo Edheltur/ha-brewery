@@ -6,7 +6,7 @@ from copy import deepcopy
 from scripts.model_diagrams import ROOT, process_diagram
 from scripts.validate_catalogs import (
     DATA,
-    check_process_hints,
+    check_process_bindings,
     check_process_links,
     load_validators,
     read_json,
@@ -23,7 +23,7 @@ class ProcessTest(unittest.TestCase):
         self.assertTrue(self.validators["process.json"].is_valid(self.process))
         self.assertEqual(list(check_process_links(self.process)), [])
         context = self.validators["brew_context.json"].schema
-        self.assertEqual(list(check_process_hints(self.process, context)), [])
+        self.assertEqual(list(check_process_bindings(self.process, context)), [])
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         self.assertIn(process_diagram(self.process), doc)
 
@@ -50,7 +50,50 @@ class ProcessTest(unittest.TestCase):
                         grain_hints[1]["args"]["mass"] = "/grain/total_mass/value"
                     case "row_scope":
                         grain_hints[0]["args"]["name"] = "/grain/total_mass"
-                self.assertTrue(list(check_process_hints(process, context)))
+                self.assertTrue(list(check_process_bindings(process, context)))
+
+    def test_invalid_applicability_references(self) -> None:
+        context = self.validators["brew_context.json"].schema
+        for pointer in (
+            "/grain/unknown",
+            "/grain/items",
+            "/grain/total_mass",
+            "/grain/conditioning",
+            "/grain/items/0/name",
+        ):
+            with self.subTest(pointer=pointer):
+                process = deepcopy(self.process)
+                action = process["stages"][0]["actions"][1]
+                action["applicable_when"] = pointer
+                errors = list(check_process_bindings(process, context))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("applicable_when", errors[0])
+
+    def test_applicability_pointer_syntax(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(self.process)
+        action = process["stages"][0]["actions"][1]
+        self.assertTrue(validator.is_valid(process))
+        action["applicable_when"] = "has_grain"
+        self.assertFalse(validator.is_valid(process))
+        del action["applicable_when"]
+        self.assertTrue(validator.is_valid(process))
+
+    def test_context_requires_boolean_facts(self) -> None:
+        validator = self.validators["brew_context.json"]
+        example = validator.schema["examples"][0]
+        for group, field in (
+            ("grain", "has_grain"),
+            ("grain", "requires_conditioning"),
+            ("water", "has_salt_additions"),
+            ("cooling", "uses_immersion_chiller"),
+        ):
+            with self.subTest(group=group, field=field):
+                context = deepcopy(example)
+                del context[group][field]
+                self.assertFalse(validator.is_valid(context))
+                context[group][field] = 1
+                self.assertFalse(validator.is_valid(context))
 
     def test_hint_structure(self) -> None:
         validator = self.validators["process.json"]
@@ -66,8 +109,14 @@ class ProcessTest(unittest.TestCase):
     def test_context_unknown_is_not_zero(self) -> None:
         validator = self.validators["brew_context.json"]
         context = {
-            "grain": {"items": [], "total_mass": {"value": 0, "unit": "kg"}},
-            "water": {},
+            "grain": {
+                "items": [],
+                "total_mass": {"value": 0, "unit": "kg"},
+                "has_grain": False,
+                "requires_conditioning": False,
+            },
+            "water": {"has_salt_additions": False},
+            "cooling": {"uses_immersion_chiller": False},
         }
         self.assertTrue(validator.is_valid(context))
         context["water"]["salt_additions"] = []

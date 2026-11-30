@@ -68,11 +68,21 @@
           ],
           "additionalProperties": false,
           "description": "Присутствует только при применимом кондиционировании."
+        },
+        "has_grain": {
+          "type": "boolean",
+          "description": "Есть хотя бы одна позиция зерна, включённая в grain.items."
+        },
+        "requires_conditioning": {
+          "type": "boolean",
+          "description": "Есть зерно и закреплена положительная доля кондиционирования; true тогда и только тогда, когда присутствует grain.conditioning."
         }
       },
       "required": [
         "items",
-        "total_mass"
+        "total_mass",
+        "has_grain",
+        "requires_conditioning"
       ],
       "additionalProperties": false,
       "description": "Зерновая засыпь и вычисленные величины подготовки."
@@ -127,16 +137,37 @@
             "additionalProperties": false
           },
           "description": "Одна строка на положительную навеску соли в ёмкость. Отсутствует до принятия расчёта, пустой массив — принятый план без солей."
+        },
+        "has_salt_additions": {
+          "type": "boolean",
+          "description": "Принятый план содержит хотя бы одну положительную навеску соли. Непринятый план не подтверждает наличие навесок."
         }
       },
-      "required": [],
+      "required": [
+        "has_salt_additions"
+      ],
       "additionalProperties": false,
       "description": "Закреплённый план воды в представлении для потребителей."
+    },
+    "cooling": {
+      "type": "object",
+      "properties": {
+        "uses_immersion_chiller": {
+          "type": "boolean",
+          "description": "В закреплённых уточнениях партии chiller_type равен immersion. Незаданный тип не подтверждает использование погружного чиллера."
+        }
+      },
+      "required": [
+        "uses_immersion_chiller"
+      ],
+      "additionalProperties": false,
+      "description": "Предметные факты о способе охлаждения."
     }
   },
   "required": [
     "grain",
-    "water"
+    "water",
+    "cooling"
   ],
   "additionalProperties": false,
   "examples": [
@@ -171,7 +202,9 @@
             "value": 106,
             "unit": "g"
           }
-        }
+        },
+        "has_grain": true,
+        "requires_conditioning": true
       },
       "water": {
         "mash_volume": {
@@ -199,7 +232,28 @@
               "unit": "g"
             }
           }
-        ]
+        ],
+        "has_salt_additions": true
+      },
+      "cooling": {
+        "uses_immersion_chiller": true
+      }
+    },
+    {
+      "grain": {
+        "items": [],
+        "total_mass": {
+          "value": 0,
+          "unit": "kg"
+        },
+        "has_grain": false,
+        "requires_conditioning": false
+      },
+      "water": {
+        "has_salt_additions": false
+      },
+      "cooling": {
+        "uses_immersion_chiller": false
       }
     }
   ]

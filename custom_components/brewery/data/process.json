@@ -9,7 +9,7 @@
           "name": "mineralize_water",
           "title": "Минерализовать воду",
           "type": "confirm_operation",
-          "applicable_when": "has_salt_additions",
+          "applicable_when": "/water/has_salt_additions",
           "hints": [
             {
               "type": "list",
@@ -27,7 +27,7 @@
           "name": "weigh_grain",
           "title": "Отмерить солод",
           "type": "confirm_operation",
-          "applicable_when": "has_grain",
+          "applicable_when": "/grain/has_grain",
           "hints": [
             {
               "type": "list",
@@ -51,7 +51,7 @@
           "name": "condition_grain",
           "title": "Кондиционировать солод",
           "type": "confirm_operation",
-          "applicable_when": "grain_conditioning_requested",
+          "applicable_when": "/grain/requires_conditioning",
           "requires": [
             "weigh_grain"
           ],
@@ -71,7 +71,7 @@
           "name": "mill_grain",
           "title": "Помолоть солод",
           "type": "confirm_operation",
-          "applicable_when": "has_grain",
+          "applicable_when": "/grain/has_grain",
           "requires": [
             "weigh_grain",
             "condition_grain"
@@ -283,7 +283,7 @@
           "name": "insert_chiller",
           "title": "Установить погружной чиллер",
           "type": "confirm_operation",
-          "applicable_when": "immersion_chiller",
+          "applicable_when": "/cooling/uses_immersion_chiller",
           "before_end": {
             "value": 10,
             "unit": "min"

@@ -47,13 +47,8 @@
                   "description": "Параметры зарегистрированного обработчика; структура определяется типом действия."
                 },
                 "applicable_when": {
-                  "enum": [
-                    "has_salt_additions",
-                    "has_grain",
-                    "grain_conditioning_requested",
-                    "immersion_chiller"
-                  ],
-                  "description": "Зарегистрированное предметное условие применимости. Без поля действие применимо по правилам своего обработчика."
+                  "$ref": "#/$defs/data_ref",
+                  "description": "Ссылка на булево поле вычисляемого BrewContext. Действие применимо только при true; отсутствие ограничения не отменяет правила обработчика."
                 },
                 "requires": {
                   "type": "array",

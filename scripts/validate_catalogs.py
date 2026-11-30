@@ -244,7 +244,9 @@ def context_field(schema, pointer):
             return None
         # Quantities and other referenced values are atomic for hint binding.
         if "$ref" in schema:
-            schema = {key: value for key, value in schema.items() if key != "properties"}
+            schema = {
+                key: value for key, value in schema.items() if key != "properties"
+            }
     return schema
 
 
@@ -264,15 +266,21 @@ def check_hint(hint, context, location):
             yield f"{location}.args.{argument}: invalid value reference {pointer!r}"
 
 
-def check_process_hints(process, context):
-    """Check all hint bindings using the BrewContext schema."""
+def check_process_bindings(process, context):
+    """Check applicability and hint bindings using the BrewContext schema."""
     for stage in process["stages"]:
         for action in stage.get("actions", []):
+            location = f"process.json: {stage['name']}.{action['name']}"
+            if "applicable_when" in action:
+                pointer = action["applicable_when"]
+                field = context_field(context, pointer) or {}
+                if field.get("type") != "boolean":
+                    yield (
+                        f"{location}.applicable_when: "
+                        f"reference {pointer!r} is not boolean"
+                    )
             for index, hint in enumerate(action.get("hints", [])):
-                location = (
-                    f"process.json: {stage['name']}.{action['name']}.hints[{index}]"
-                )
-                yield from check_hint(hint, context, location)
+                yield from check_hint(hint, context, f"{location}.hints[{index}]")
 
 
 def main() -> int:
@@ -295,7 +303,7 @@ def main() -> int:
         errors.extend(check_catalog_links(catalogs))
         errors.extend(check_process_links(catalogs["process.json"]))
         errors.extend(
-            check_process_hints(
+            check_process_bindings(
                 catalogs["process.json"], validators["brew_context.json"].schema
             )
         )
@@ -309,7 +317,7 @@ def main() -> int:
         for example in validators["brew.json"].schema.get("examples", []):
             if "process" in example:
                 errors.extend(
-                    check_process_hints(
+                    check_process_bindings(
                         example["process"], validators["brew_context.json"].schema
                     )
                 )
