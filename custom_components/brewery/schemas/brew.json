@@ -54,10 +54,6 @@
       "type": "string",
       "format": "date-time",
       "description": "Фактический вход в начальный этап по команде пивовара."
-    },
-    "equipment": {
-      "$ref": "equipment.json",
-      "description": "Независимый снимок существенных характеристик оборудования при старте варки."
     }
   },
   "required": [
@@ -86,11 +82,6 @@
             "required": [
               "process"
             ]
-          },
-          {
-            "required": [
-              "equipment"
-            ]
           }
         ]
       },
@@ -105,8 +96,7 @@
       "required": [
         "started_at",
         "recipe",
-        "process",
-        "equipment"
+        "process"
       ],
       "not": {
         "required": [
@@ -1105,10 +1095,7 @@
         }
       ],
       "started_at": "2026-11-27T09:00:00+05:00",
-      "planned_at": "2026-11-27T10:00:00+05:00",
-      "equipment": {
-        "chiller_type": "immersion"
-      }
+      "planned_at": "2026-11-27T10:00:00+05:00"
     }
   ]
 }

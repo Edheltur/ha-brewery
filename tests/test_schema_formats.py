@@ -56,7 +56,7 @@ class SchemaFormatsTest(unittest.TestCase):
         validator = self.validators["brew.json"]
         brew = deepcopy(validator.schema["examples"][0])
         self.assertTrue(validator.is_valid(brew))
-        for field in ("started_at", "recipe", "process", "equipment"):
+        for field in ("started_at", "recipe", "process"):
             with self.subTest(field=field):
                 incomplete = deepcopy(brew)
                 del incomplete[field]
@@ -132,7 +132,7 @@ class SchemaFormatsTest(unittest.TestCase):
         validator = self.validators["brew.json"]
         planned = self.validators["batch.json"].schema["examples"][0]["brew"]
         started = validator.schema["examples"][0]
-        for field in ("started_at", "recipe", "process", "equipment"):
+        for field in ("started_at", "recipe", "process"):
             with self.subTest(field=field):
                 candidate = deepcopy(planned)
                 candidate[field] = deepcopy(started[field])
