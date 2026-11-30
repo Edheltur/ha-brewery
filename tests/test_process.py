@@ -4,7 +4,12 @@ import unittest
 from copy import deepcopy
 
 from scripts.model_diagrams import ROOT, process_diagram
-from scripts.validate_catalogs import DATA, check_process_links, load_validators, read_json
+from scripts.validate_catalogs import (
+    DATA,
+    check_process_links,
+    load_validators,
+    read_json,
+)
 
 
 class ProcessTest(unittest.TestCase):
@@ -84,7 +89,9 @@ class ProcessTest(unittest.TestCase):
     def test_operation_requires_action(self) -> None:
         validator = self.validators["brew.json"]
         brew = deepcopy(validator.schema["examples"][0])
-        operation = next(e for e in brew["journal"] if e["type"] == "operation_completed")
+        operation = next(
+            e for e in brew["journal"] if e["type"] == "operation_completed"
+        )
         del operation["action"]
         self.assertFalse(validator.is_valid(brew))
 

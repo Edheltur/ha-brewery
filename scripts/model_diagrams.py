@@ -223,7 +223,9 @@ def main() -> None:
         + "\n```"
     )
     process = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
-    sections.append("## Процесс варки\n\n```mermaid\n" + process_diagram(process) + "\n```")
+    sections.append(
+        "## Процесс варки\n\n```mermaid\n" + process_diagram(process) + "\n```"
+    )
     print("\n\n".join(sections))
 
 
