@@ -4,9 +4,6 @@
   "description": "История партии от планирования варочного дня до отзывов о готовом пиве.",
   "type": "object",
   "properties": {
-    "schema_version": {
-      "const": 1
-    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -282,17 +279,14 @@
     }
   },
   "required": [
-    "schema_version",
     "id",
     "brew"
   ],
   "additionalProperties": false,
   "examples": [
     {
-      "schema_version": 1,
       "id": "batch_1",
       "brew": {
-        "schema_version": 1,
         "recipe_record_id": "cascade_smash",
         "planned_at": "2026-12-05T10:00:00+05:00",
         "journal": []

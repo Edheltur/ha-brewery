@@ -4,9 +4,6 @@
   "description": "Запись каталога рецептов с одним рабочим черновиком и закреплёнными при старте варок редакциями.",
   "type": "object",
   "properties": {
-    "schema_version": {
-      "const": 1
-    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -37,7 +34,6 @@
     }
   },
   "required": [
-    "schema_version",
     "id",
     "draft",
     "revisions"
@@ -77,7 +73,6 @@
   },
   "examples": [
     {
-      "schema_version": 1,
       "id": "cascade_smash",
       "draft": {
         "recipe": {

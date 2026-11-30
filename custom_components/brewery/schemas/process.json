@@ -104,18 +104,12 @@
         "additionalProperties": false
       }
     },
-    "version": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Идентификатор закрепляемой версии правил процесса."
-    },
     "initial_stage": {
       "$ref": "name.json"
     }
   },
   "required": [
     "stages",
-    "version",
     "initial_stage"
   ],
   "additionalProperties": false,
@@ -150,7 +144,6 @@
           "title": "Подготовка к кипячению"
         }
       ],
-      "version": "1",
       "initial_stage": "lautering"
     }
   ]

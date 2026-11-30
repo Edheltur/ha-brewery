@@ -3,10 +3,6 @@
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/brew.json",
   "type": "object",
   "properties": {
-    "schema_version": {
-      "const": 1,
-      "description": "Версия формата документа варки. По ней выбирается схема чтения и при необходимости миграция."
-    },
     "recipe_record_id": {
       "type": "string",
       "minLength": 1,
@@ -17,10 +13,9 @@
       "minimum": 1,
       "description": "Номер неизменяемой редакции рецепта, закреплённой за варкой."
     },
-    "process_version": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Идентификатор версии правил процесса, закреплённой за варкой."
+    "process": {
+      "$ref": "process.json",
+      "description": "Неизменяемый снимок актуального процесса, сохранённый при старте варки."
     },
     "journal": {
       "type": "array",
@@ -63,11 +58,24 @@
     }
   },
   "required": [
-    "schema_version",
     "recipe_record_id",
     "journal",
     "planned_at"
   ],
+  "dependentRequired": {
+    "started_at": [
+      "recipe_revision",
+      "process"
+    ],
+    "recipe_revision": [
+      "started_at",
+      "process"
+    ],
+    "process": [
+      "started_at",
+      "recipe_revision"
+    ]
+  },
   "additionalProperties": false,
   "$defs": {
     "journal_entry": {
@@ -429,13 +437,11 @@
       "unevaluatedProperties": false
     }
   },
-  "description": "Фактические данные одной варки и ссылки на закреплённые рецепт и правила процесса.",
+  "description": "Фактические данные одной варки, ссылка на закреплённую редакцию рецепта и снимок правил процесса.",
   "examples": [
     {
-      "schema_version": 1,
       "recipe_record_id": "recipe_1",
       "recipe_revision": 1,
-      "process_version": "1",
       "journal": [
         {
           "id": "entry_1",
@@ -546,7 +552,105 @@
         }
       ],
       "started_at": "2026-11-27T09:00:00+05:00",
-      "planned_at": "2026-11-27T10:00:00+05:00"
+      "planned_at": "2026-11-27T10:00:00+05:00",
+      "process": {
+        "stages": [
+          {
+            "name": "preparation",
+            "title": "Подготовка",
+            "transitions": [
+              {
+                "name": "to_mashing",
+                "title": "Затирание",
+                "to": "mashing"
+              }
+            ]
+          },
+          {
+            "name": "mashing",
+            "title": "Затирание",
+            "transitions": [
+              {
+                "name": "to_lautering",
+                "title": "Фильтрация и промывка",
+                "to": "lautering"
+              }
+            ]
+          },
+          {
+            "name": "lautering",
+            "title": "Фильтрация и промывка",
+            "transitions": [
+              {
+                "name": "to_pre_boil",
+                "title": "Подготовка к кипячению",
+                "to": "pre_boil"
+              }
+            ],
+            "actions": [
+              {
+                "name": "add_sparge_water",
+                "type": "portioned_addition",
+                "target": "sparge_water_volume",
+                "portion": {
+                  "value": 2,
+                  "unit": "l"
+                },
+                "title": "Внести {amount} воды"
+              }
+            ]
+          },
+          {
+            "name": "pre_boil",
+            "title": "Подготовка к кипячению",
+            "transitions": [
+              {
+                "name": "to_boil",
+                "title": "Кипячение",
+                "to": "boil"
+              }
+            ]
+          },
+          {
+            "name": "boil",
+            "title": "Кипячение",
+            "transitions": [
+              {
+                "name": "to_cooling",
+                "title": "Охлаждение",
+                "to": "cooling"
+              }
+            ]
+          },
+          {
+            "name": "cooling",
+            "title": "Охлаждение",
+            "transitions": [
+              {
+                "name": "to_transfer",
+                "title": "Перелив",
+                "to": "transfer"
+              }
+            ]
+          },
+          {
+            "name": "transfer",
+            "title": "Перелив",
+            "transitions": [
+              {
+                "name": "to_completed",
+                "title": "Завершено",
+                "to": "completed"
+              }
+            ]
+          },
+          {
+            "name": "completed",
+            "title": "Завершено"
+          }
+        ],
+        "initial_stage": "preparation"
+      }
     }
   ]
 }

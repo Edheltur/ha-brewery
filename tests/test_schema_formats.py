@@ -40,3 +40,37 @@ class SchemaFormatsTest(unittest.TestCase):
                     )
                     operation["planned_at"] = value
                     self.assertFalse(validator.is_valid(batch))
+
+    def test_process_snapshot_is_required_after_start(self) -> None:
+        validator = self.validators["brew.json"]
+        brew = deepcopy(validator.schema["examples"][0])
+        self.assertTrue(validator.is_valid(brew))
+        for field in ("started_at", "recipe_revision", "process"):
+            with self.subTest(field=field):
+                incomplete = deepcopy(brew)
+                del incomplete[field]
+                self.assertFalse(validator.is_valid(incomplete))
+
+    def test_planned_brew_rejects_process_snapshot(self) -> None:
+        validator = self.validators["batch.json"]
+        batch = deepcopy(validator.schema["examples"][0])
+        self.assertTrue(validator.is_valid(batch))
+        batch["brew"]["process"] = deepcopy(
+            self.validators["process.json"].schema["examples"][0]
+        )
+        self.assertFalse(validator.is_valid(batch))
+
+    def test_invalid_nested_process_is_rejected(self) -> None:
+        validator = self.validators["brew.json"]
+        brew = deepcopy(validator.schema["examples"][0])
+        del brew["process"]["initial_stage"]
+        self.assertFalse(validator.is_valid(brew))
+
+    def test_document_versions_are_not_domain_fields(self) -> None:
+        for name in ("batch.json", "brew.json", "recipe_record.json", "process.json"):
+            with self.subTest(schema=name):
+                validator = self.validators[name]
+                document = deepcopy(validator.schema["examples"][0])
+                field = "version" if name == "process.json" else "schema_version"
+                document[field] = 1
+                self.assertFalse(validator.is_valid(document))
