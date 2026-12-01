@@ -5,17 +5,14 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-from scripts.validate_catalogs import (
-    DATA,
+from scripts.catalog_validation.locales import (
     bjcp_locale_keys,
     check_locale_links,
     check_locales,
-    load_validators,
     process_locale_keys,
-    read_json,
 )
+from scripts.catalog_validation.schemas import DATA, load_validators, read_json
 
 
 class LocaleLinksTest(unittest.TestCase):
@@ -152,12 +149,10 @@ class LocaleCatalogTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        package = Path(temporary.name)
-        self.directory = package / "data" / "locales"
+        self.package = Path(temporary.name)
+        self.directory = self.package / "data" / "locales"
         self.directory.mkdir(parents=True)
         self.validator = load_validators()["locale.json"]
-        for name, value in (("PACKAGE", package), ("DATA", package / "data")):
-            self.enterContext(patch(f"scripts.validate_catalogs.{name}", value))
         self.catalogs = {
             "process.json": {"stages": [{"name": "prepare"}]},
             "salts.json": {"salts": [{"name": "test_salt"}]},
@@ -195,7 +190,7 @@ class LocaleCatalogTest(unittest.TestCase):
         )
 
     def errors(self):
-        return list(check_locales(self.catalogs, self.validator))
+        return list(check_locales(self.catalogs, self.validator, self.package))
 
     def test_complete_catalogs(self) -> None:
         self.assertEqual(self.errors(), [])

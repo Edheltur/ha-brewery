@@ -1,0 +1,106 @@
+"""Validate brewery schemas, examples, and bundled catalogs."""
+
+import sys
+
+from .locales import check_locales
+from .process import check_process_bindings, check_process_links
+from .schemas import CATALOG_SCHEMAS, DATA, PACKAGE, load_validators, read_json
+
+
+def check_catalog_links(catalogs):
+    """Check catalog rules spanning multiple entries or documents."""
+    bjcp = catalogs["bjcp-2021.json"]
+    profiles = catalogs["water_profiles.json"]
+    salts = catalogs["salts.json"]
+    styles = set()
+    codes = set()
+    for category_index, category in enumerate(bjcp["categories"]):
+        for style_index, style in enumerate(category["styles"]):
+            location = (
+                f"bjcp-2021.json: categories[{category_index}].styles[{style_index}]"
+            )
+            identity = style["code"], style["name"]
+            if identity in styles:
+                yield f"{location}: duplicate BJCP style {identity!r}"
+            styles.add(identity)
+            codes.add(style["code"])
+            for metric, entry in style["ranges"].items():
+                intervals = {"": entry} if "min" in entry else entry
+                for variant, bounds in intervals.items():
+                    suffix = f".{variant}" if variant else ""
+                    if bounds["min"] > bounds["max"]:
+                        yield f"{location}.ranges.{metric}{suffix}: min exceeds max"
+
+    if profiles["bjcp_edition"] != bjcp["edition"]:
+        yield (
+            "water_profiles.json: bjcp_edition "
+            f"{profiles['bjcp_edition']} does not match catalog edition {bjcp['edition']}"
+        )
+    for index, profile in enumerate(profiles["profiles"]):
+        for code_index, code in enumerate(profile["bjcp_styles"]):
+            if code not in codes:
+                yield (
+                    f"water_profiles.json: profiles[{index}].bjcp_styles[{code_index}]: "
+                    f"unknown code {code!r} in BJCP {bjcp['edition']}"
+                )
+
+    for filename, key, entries in (
+        ("water_profiles.json", "profiles", profiles["profiles"]),
+        ("salts.json", "salts", salts["salts"]),
+    ):
+        names = set()
+        for index, entry in enumerate(entries):
+            name = entry["name"]
+            if name in names:
+                yield f"{filename}: {key}[{index}].name: duplicate name {name!r}"
+            names.add(name)
+
+
+def main() -> int:
+    """Return a nonzero exit status if any validation fails."""
+    try:
+        validators = load_validators()
+        catalogs = {
+            filename: read_json(DATA / filename) for filename in CATALOG_SCHEMAS
+        }
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+    errors = [
+        f"{filename}: {error.json_path}: {error.message}"
+        for filename, schema in CATALOG_SCHEMAS.items()
+        for error in validators[schema].iter_errors(catalogs[filename])
+    ]
+    if not errors:
+        errors.extend(check_catalog_links(catalogs))
+        errors.extend(check_process_links(catalogs["process.json"]))
+        errors.extend(
+            check_process_bindings(
+                catalogs["process.json"], validators["brew_context.json"].schema
+            )
+        )
+    if not errors:
+        errors.extend(check_locales(catalogs, validators["locale.json"], PACKAGE))
+    errors.extend(
+        f"{filename}: examples[{index}] {error.json_path}: {error.message}"
+        for filename, validator in validators.items()
+        for index, example in enumerate(validator.schema.get("examples", []))
+        for error in validator.iter_errors(example)
+    )
+    if not errors:
+        for example in validators["brew.json"].schema.get("examples", []):
+            if "process" in example:
+                errors.extend(
+                    check_process_bindings(
+                        example["process"], validators["brew_context.json"].schema
+                    )
+                )
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+
+    print(
+        f"Validated {len(catalogs)} catalogs, schema examples, and local schema references."
+    )
+    return 0

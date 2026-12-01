@@ -3,15 +3,13 @@
 import unittest
 from copy import deepcopy
 
-from scripts.model_diagrams import ROOT, process_diagram
-from scripts.validate_catalogs import (
-    DATA,
+from scripts.catalog_validation.process import (
     check_process_bindings,
     check_process_links,
-    load_validators,
-    read_json,
     stage_commands,
 )
+from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.model_diagrams import ROOT, process_diagram
 
 
 class ProcessTest(unittest.TestCase):
