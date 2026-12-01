@@ -238,9 +238,11 @@ def check_process_links(process):
         yield from check_stage_commands(stage, names, stage_commands(process, stage))
     for name in sorted(names - reachable(initial, edges)):
         yield f"process.json: unreachable stage {name!r}"
-    for name in sorted(names):
-        if not reachable(name, edges) & terminals:
-            yield f"process.json: no terminal path from {name!r}"
+    if "completed" not in terminals:
+        yield "process.json: completed must be a terminal stage"
+    for name in sorted(names - terminals):
+        if "completed" not in reachable(name, edges):
+            yield f"process.json: no path to completed from {name!r}"
 
 
 def context_field(schema, pointer):

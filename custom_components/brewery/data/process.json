@@ -59,7 +59,7 @@
               "type": "text",
               "key": "conditioning_instruction",
               "args": {
-                "grain": "/grain/total_mass",
+                "grain": "/grain/milling_mass",
                 "percentage": "/grain/conditioning/percentage",
                 "water": "/grain/conditioning/water_mass"
               }
@@ -74,11 +74,11 @@
           "name": "mill_grain",
           "title": "Помолоть солод",
           "type": "confirm_operation",
-          "applicable_when": "/grain/has_grain",
+          "applicable_when": "/grain/requires_milling",
           "hints": [
             {
               "type": "list",
-              "source": "/grain/items",
+              "source": "/grain/milling_items",
               "item_key": "ingredient_amount",
               "args": {
                 "name": "/name",
@@ -89,7 +89,7 @@
               "type": "text",
               "key": "total_mass",
               "args": {
-                "mass": "/grain/total_mass"
+                "mass": "/grain/milling_mass"
               }
             }
           ],

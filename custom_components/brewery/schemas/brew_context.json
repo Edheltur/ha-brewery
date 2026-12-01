@@ -75,14 +75,55 @@
         },
         "requires_conditioning": {
           "type": "boolean",
-          "description": "Есть зерно и закреплена положительная доля кондиционирования; true тогда и только тогда, когда присутствует grain.conditioning."
+          "description": "Для выбранного зерна предусмотрено кондиционирование с положительной долей воды."
+        },
+        "milling_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mass": {
+                "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+                "properties": {
+                  "value": {
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "required": [
+              "name",
+              "mass"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "milling_mass": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+          "properties": {
+            "value": {
+              "minimum": 0
+            }
+          },
+          "description": "Сумма масс выбранного для помола зерна."
+        },
+        "requires_milling": {
+          "type": "boolean",
+          "description": "Список milling_items непуст."
         }
       },
       "required": [
         "items",
         "total_mass",
         "has_grain",
-        "requires_conditioning"
+        "requires_conditioning",
+        "milling_items",
+        "milling_mass",
+        "requires_milling"
       ],
       "additionalProperties": false,
       "description": "Зерновая засыпь и вычисленные величины подготовки."
@@ -177,12 +218,19 @@
           {
             "name": "Pale Ale",
             "mass": {
-              "value": 4.8,
+              "value": 4,
               "unit": "kg"
             }
           },
           {
-            "name": "Munich",
+            "name": "Овсяные хлопья",
+            "mass": {
+              "value": 0.5,
+              "unit": "kg"
+            }
+          },
+          {
+            "name": "Дроблёный Munich",
             "mass": {
               "value": 0.5,
               "unit": "kg"
@@ -190,7 +238,7 @@
           }
         ],
         "total_mass": {
-          "value": 5.3,
+          "value": 5,
           "unit": "kg"
         },
         "conditioning": {
@@ -199,12 +247,26 @@
             "unit": "%"
           },
           "water_mass": {
-            "value": 106,
+            "value": 80,
             "unit": "g"
           }
         },
         "has_grain": true,
-        "requires_conditioning": true
+        "requires_conditioning": true,
+        "milling_items": [
+          {
+            "name": "Pale Ale",
+            "mass": {
+              "value": 4,
+              "unit": "kg"
+            }
+          }
+        ],
+        "milling_mass": {
+          "value": 4,
+          "unit": "kg"
+        },
+        "requires_milling": true
       },
       "water": {
         "mash_volume": {
@@ -247,7 +309,13 @@
           "unit": "kg"
         },
         "has_grain": false,
-        "requires_conditioning": false
+        "requires_conditioning": false,
+        "milling_items": [],
+        "milling_mass": {
+          "value": 0,
+          "unit": "kg"
+        },
+        "requires_milling": false
       },
       "water": {
         "has_salt_additions": false

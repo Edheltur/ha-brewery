@@ -112,6 +112,9 @@ class ProcessTest(unittest.TestCase):
         context = {
             "grain": {
                 "items": [],
+                "milling_items": [],
+                "milling_mass": {"value": 0, "unit": "kg"},
+                "requires_milling": False,
                 "total_mass": {"value": 0, "unit": "kg"},
                 "has_grain": False,
                 "requires_conditioning": False,
@@ -223,6 +226,18 @@ class ProcessTest(unittest.TestCase):
         process = deepcopy(self.process)
         process["stages"][0]["commands"].append(deepcopy(common[0]))
         self.assertTrue(list(check_process_links(process)))
+
+    def test_cancellation_is_not_successful_completion(self) -> None:
+        process = deepcopy(self.process)
+        preparation, mash = process["stages"][:2]
+        preparation["commands"].append(
+            {"name": "skip_mash", "title": "Пропустить", "to": "lautering"}
+        )
+        next(c for c in mash["commands"] if "to" in c)["to"] = "mashing"
+        self.assertIn(
+            "process.json: no path to completed from 'mashing'",
+            list(check_process_links(process)),
+        )
 
     def test_invalid_graphs(self) -> None:
         for defect in (
