@@ -15,91 +15,12 @@
             "type": "string",
             "minLength": 1
           },
-          "actions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "$ref": "name.json"
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "type": {
-                  "$ref": "name.json"
-                },
-                "target": {
-                  "$ref": "name.json"
-                },
-                "portion": {
-                  "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-                  "properties": {
-                    "value": {
-                      "exclusiveMinimum": 0
-                    }
-                  }
-                },
-                "parameters": {
-                  "type": "object",
-                  "description": "Параметры зарегистрированного обработчика. Их предметные ограничения проверяет обработчик."
-                }
-              },
-              "required": [
-                "name",
-                "title",
-                "type"
-              ],
-              "additionalProperties": false,
-              "oneOf": [
-                {
-                  "properties": {
-                    "type": {
-                      "const": "portioned_addition"
-                    }
-                  },
-                  "required": [
-                    "portion",
-                    "target"
-                  ]
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "not": {
-                        "const": "portioned_addition"
-                      }
-                    }
-                  }
-                }
-              ]
-            }
+          "planned_duration": {
+            "const": "recipe_boil_time",
+            "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
           },
-          "transitions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "$ref": "name.json",
-                  "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "to": {
-                  "$ref": "name.json"
-                }
-              },
-              "required": [
-                "name",
-                "title",
-                "to"
-              ],
-              "additionalProperties": false
-            }
+          "commands": {
+            "$ref": "#/$defs/commands"
           }
         },
         "required": [
@@ -107,10 +28,14 @@
           "title"
         ],
         "additionalProperties": false
-      }
+      },
+      "minItems": 1
     },
     "initial_stage": {
       "$ref": "name.json"
+    },
+    "common_commands": {
+      "$ref": "#/$defs/commands"
     }
   },
   "required": [
@@ -124,7 +49,7 @@
         {
           "name": "lautering",
           "title": "Фильтрация и промывка",
-          "actions": [
+          "commands": [
             {
               "name": "add_sparge_water",
               "type": "portioned_addition",
@@ -133,10 +58,9 @@
                 "value": 2,
                 "unit": "l"
               },
-              "title": "Внести {amount} воды"
-            }
-          ],
-          "transitions": [
+              "title": "Внести {amount} воды",
+              "on_stage_exit": "warn"
+            },
             {
               "name": "finish_lautering",
               "title": "Закончить фильтрацию и промывку",
@@ -151,5 +75,397 @@
       ],
       "initial_stage": "lautering"
     }
-  ]
+  ],
+  "$defs": {
+    "data_ref": {
+      "type": "string",
+      "pattern": "^(?:/(?:[^~/]|~[01])*)+$",
+      "description": "Непустой JSON Pointer (RFC 6901): путь по полям объекта контекста или элемента списка."
+    },
+    "text_hint": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "key": {
+          "$ref": "name.json"
+        },
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "name.json"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/data_ref"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "key",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    "list_hint": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "list"
+        },
+        "source": {
+          "$ref": "#/$defs/data_ref"
+        },
+        "item_key": {
+          "$ref": "name.json"
+        },
+        "args": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "name.json"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/data_ref"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "source",
+        "item_key",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    "hint": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/text_hint"
+        },
+        {
+          "$ref": "#/$defs/list_hint"
+        }
+      ]
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "relative_to": {
+          "enum": [
+            "stage_start",
+            "stage_end"
+          ]
+        },
+        "offset": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TimeType",
+          "description": "Знаковое смещение от выбранной точки отсчёта; отрицательное — раньше, положительное — позже."
+        }
+      },
+      "required": [
+        "relative_to",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "$ref": "name.json"
+        },
+        "target": {
+          "const": "sparge_water_volume",
+          "description": "Цель порционного внесения из закреплённого плана воды."
+        },
+        "portion": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {
+            "value": {
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Параметры зарегистрированного обработчика; структура определяется типом действия."
+        },
+        "applicable_when": {
+          "$ref": "#/$defs/data_ref",
+          "description": "Ссылка на булево поле вычисляемого BrewContext. Действие применимо только при true; отсутствие ограничения не отменяет правила обработчика."
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "name.json"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "Имена однократных подтверждений того же этапа. Неприменимые подтверждения не блокируют действие."
+        },
+        "timing": {
+          "$ref": "#/$defs/timing",
+          "description": "Плановый момент технологического действия относительно начала или планового конца этапа. Не ограничивает исполнение."
+        },
+        "hints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hint"
+          },
+          "minItems": 1,
+          "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
+        },
+        "on_stage_exit": {
+          "enum": [
+            "allow",
+            "warn"
+          ],
+          "description": "Поведение при обычном выходе из этапа, если применимое действие не выполнено."
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "type",
+        "on_stage_exit"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "portioned_addition"
+            }
+          },
+          "required": [
+            "portion",
+            "target"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "confirm_operation"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "recipe_addition"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "ingredient_kind": {
+                  "enum": [
+                    "malt",
+                    "hop",
+                    "miscellaneous"
+                  ]
+                },
+                "phase": {
+                  "enum": [
+                    "mash",
+                    "boil",
+                    "cooling"
+                  ]
+                }
+              },
+              "required": [
+                "ingredient_kind",
+                "phase"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "parameters"
+          ],
+          "not": {
+            "required": [
+              "timing"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "measurement"
+            },
+            "parameters": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "metric": {
+                      "const": "volume"
+                    },
+                    "checkpoint": {
+                      "enum": [
+                        "start",
+                        "end"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "metric"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "metric": {
+                      "enum": [
+                        "density",
+                        "ph",
+                        "temperature"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "metric"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "parameters"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "acid_addition"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "top_up_water"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "transfer"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "note"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "portioned_addition"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "parameters"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target"
+                  ]
+                },
+                {
+                  "required": [
+                    "portion"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "transition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json",
+          "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "$ref": "name.json"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/action"
+          },
+          {
+            "$ref": "#/$defs/transition"
+          }
+        ]
+      }
+    }
+  }
 }

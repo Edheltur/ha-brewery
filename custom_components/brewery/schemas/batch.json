@@ -17,10 +17,39 @@
       "properties": {
         "use_prechiller": {
           "type": "boolean"
+        },
+        "grain_conditioning": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType",
+          "properties": {
+            "value": {
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "description": "Количество воды в процентах от массы выбранного для помола зерна. Ноль означает сухой помол."
+        },
+        "chiller_type": {
+          "enum": [
+            "immersion",
+            "counterflow",
+            "plate",
+            "none"
+          ],
+          "description": "Тип чиллера для этой варки. Отсутствие означает, что тип не задан, и не подтверждает наличие погружного чиллера."
+        },
+        "milling_indices": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uniqueItems": true,
+          "description": "Индексы выбранного для помола зерна в полном массиве fermentable_additions. Пустой список означает, что вся засыпь готова к внесению."
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Уточнения партии, влияющие на подготовку и исполнение процесса; после старта варки закреплены."
     },
     "packagings": {
       "type": "array",
@@ -292,7 +321,12 @@
         "journal": []
       },
       "clarifications": {
-        "use_prechiller": true
+        "use_prechiller": true,
+        "grain_conditioning": {
+          "value": 2,
+          "unit": "%"
+        },
+        "chiller_type": "immersion"
       },
       "packagings": [
         {

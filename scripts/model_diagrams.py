@@ -147,6 +147,50 @@ class Diagram:
         return lines
 
 
+def process_diagram(process):
+    """Render the process stages, actions and transitions from the bundled config."""
+    stages = process["stages"]
+    lines = [
+        "---",
+        "config:",
+        "  flowchart:",
+        "    wrappingWidth: 360",
+        "---",
+        "flowchart TD",
+    ]
+    local_targets = {process["initial_stage"]} | {
+        command["to"]
+        for stage in stages
+        for command in stage.get("commands", [])
+        if "to" in command
+    }
+    for stage in stages:
+        if stage["name"] not in local_targets and not stage.get("commands"):
+            continue
+        lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
+    lines.append("    planned([Запланирована])")
+    lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
+    for stage in stages:
+        local = stage.get("commands", [])
+        if not any("to" in command for command in local):
+            continue
+        name = stage["name"]
+        common = process.get("common_commands", [])
+        titles = [c["title"] for c in local + common if "type" in c]
+        if titles:
+            lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
+            lines.append(f"    s_{name} -.- a_{name}")
+        for command in local:
+            if "to" in command:
+                lines.append(f"    s_{name} -->|{command['title']}| s_{command['to']}")
+        for index, command in enumerate(common):
+            if "to" in command:
+                end = f"end_{name}_{index}"
+                lines.append(f'    s_{name} -->|{command["title"]}| {end}[" "]')
+                lines.append(f"    style {end} fill:none,stroke:none")
+    return "\n".join(lines)
+
+
 def main() -> None:
     """Generate and print the Markdown diagrams."""
     schemas = {
@@ -194,6 +238,10 @@ def main() -> None:
         + "```mermaid\n"
         + "\n".join(combined)
         + "\n```"
+    )
+    process = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+    sections.append(
+        "## Процесс варки\n\n```mermaid\n" + process_diagram(process) + "\n```"
     )
     print("\n\n".join(sections))
 

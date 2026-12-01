@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/brew_context.json",
+  "description": "Вычисляемая проекция данных варки для потребителей, не сохраняется. Отсутствие необязательного поля означает отсутствие значения.",
+  "type": "object",
+  "properties": {
+    "grain": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mass": {
+                "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+                "properties": {
+                  "value": {
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "required": [
+              "name",
+              "mass"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total_mass": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+          "properties": {
+            "value": {
+              "minimum": 0
+            }
+          },
+          "description": "Суммарная масса зерна, вычисленная с учётом единиц. При отсутствии зерна — ноль."
+        },
+        "conditioning": {
+          "type": "object",
+          "properties": {
+            "percentage": {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType",
+              "properties": {
+                "value": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100
+                }
+              }
+            },
+            "water_mass": {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+              "properties": {
+                "value": {
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": [
+            "percentage",
+            "water_mass"
+          ],
+          "additionalProperties": false,
+          "description": "Присутствует только при применимом кондиционировании."
+        },
+        "has_grain": {
+          "type": "boolean",
+          "description": "Есть хотя бы одна позиция зерна, включённая в grain.items."
+        },
+        "requires_conditioning": {
+          "type": "boolean",
+          "description": "Для выбранного зерна предусмотрено кондиционирование с положительной долей воды."
+        },
+        "milling_items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mass": {
+                "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+                "properties": {
+                  "value": {
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "required": [
+              "name",
+              "mass"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "milling_mass": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+          "properties": {
+            "value": {
+              "minimum": 0
+            }
+          },
+          "description": "Сумма масс выбранного для помола зерна."
+        },
+        "requires_milling": {
+          "type": "boolean",
+          "description": "Список milling_items непуст."
+        }
+      },
+      "required": [
+        "items",
+        "total_mass",
+        "has_grain",
+        "requires_conditioning",
+        "milling_items",
+        "milling_mass",
+        "requires_milling"
+      ],
+      "additionalProperties": false,
+      "description": "Зерновая засыпь и вычисленные величины подготовки."
+    },
+    "water": {
+      "type": "object",
+      "properties": {
+        "mash_volume": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {
+            "value": {
+              "minimum": 0
+            }
+          }
+        },
+        "sparge_volume": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {
+            "value": {
+              "minimum": 0
+            }
+          }
+        },
+        "salt_additions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "salt": {
+                "$ref": "name.json"
+              },
+              "vessel": {
+                "enum": [
+                  "mash",
+                  "sparge"
+                ]
+              },
+              "mass": {
+                "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+                "properties": {
+                  "value": {
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            },
+            "required": [
+              "salt",
+              "vessel",
+              "mass"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Одна строка на положительную навеску соли в ёмкость. Отсутствует до принятия расчёта, пустой массив — принятый план без солей."
+        },
+        "has_salt_additions": {
+          "type": "boolean",
+          "description": "Принятый план содержит хотя бы одну положительную навеску соли. Непринятый план не подтверждает наличие навесок."
+        }
+      },
+      "required": [
+        "has_salt_additions"
+      ],
+      "additionalProperties": false,
+      "description": "Закреплённый план воды в представлении для потребителей."
+    },
+    "cooling": {
+      "type": "object",
+      "properties": {
+        "uses_immersion_chiller": {
+          "type": "boolean",
+          "description": "В закреплённых уточнениях партии chiller_type равен immersion. Незаданный тип не подтверждает использование погружного чиллера."
+        }
+      },
+      "required": [
+        "uses_immersion_chiller"
+      ],
+      "additionalProperties": false,
+      "description": "Предметные факты о способе охлаждения."
+    }
+  },
+  "required": [
+    "grain",
+    "water",
+    "cooling"
+  ],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "grain": {
+        "items": [
+          {
+            "name": "Pale Ale",
+            "mass": {
+              "value": 4,
+              "unit": "kg"
+            }
+          },
+          {
+            "name": "Овсяные хлопья",
+            "mass": {
+              "value": 0.5,
+              "unit": "kg"
+            }
+          },
+          {
+            "name": "Дроблёный Munich",
+            "mass": {
+              "value": 0.5,
+              "unit": "kg"
+            }
+          }
+        ],
+        "total_mass": {
+          "value": 5,
+          "unit": "kg"
+        },
+        "conditioning": {
+          "percentage": {
+            "value": 2,
+            "unit": "%"
+          },
+          "water_mass": {
+            "value": 80,
+            "unit": "g"
+          }
+        },
+        "has_grain": true,
+        "requires_conditioning": true,
+        "milling_items": [
+          {
+            "name": "Pale Ale",
+            "mass": {
+              "value": 4,
+              "unit": "kg"
+            }
+          }
+        ],
+        "milling_mass": {
+          "value": 4,
+          "unit": "kg"
+        },
+        "requires_milling": true
+      },
+      "water": {
+        "mash_volume": {
+          "value": 20,
+          "unit": "l"
+        },
+        "sparge_volume": {
+          "value": 9,
+          "unit": "l"
+        },
+        "salt_additions": [
+          {
+            "salt": "calcium_chloride_anhydrous",
+            "vessel": "mash",
+            "mass": {
+              "value": 4,
+              "unit": "g"
+            }
+          },
+          {
+            "salt": "calcium_chloride_anhydrous",
+            "vessel": "sparge",
+            "mass": {
+              "value": 2.2,
+              "unit": "g"
+            }
+          }
+        ],
+        "has_salt_additions": true
+      },
+      "cooling": {
+        "uses_immersion_chiller": true
+      }
+    },
+    {
+      "grain": {
+        "items": [],
+        "total_mass": {
+          "value": 0,
+          "unit": "kg"
+        },
+        "has_grain": false,
+        "requires_conditioning": false,
+        "milling_items": [],
+        "milling_mass": {
+          "value": 0,
+          "unit": "kg"
+        },
+        "requires_milling": false
+      },
+      "water": {
+        "has_salt_additions": false
+      },
+      "cooling": {
+        "uses_immersion_chiller": false
+      }
+    }
+  ]
+}

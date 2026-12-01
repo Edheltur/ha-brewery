@@ -39,7 +39,7 @@
             "$ref": "#/$defs/note"
           },
           {
-            "$ref": "#/$defs/water_salted"
+            "$ref": "#/$defs/operation_completed"
           }
         ]
       },
@@ -174,7 +174,8 @@
           "enum": [
             "volume",
             "density",
-            "ph"
+            "ph",
+            "temperature"
           ],
           "description": "Измеряемая величина. Определяет единицы и обязательный контекст замера."
         },
@@ -254,6 +255,17 @@
             }
           },
           "required": []
+        },
+        {
+          "properties": {
+            "metric": {
+              "const": "temperature"
+            },
+            "value": {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
+              "description": "Фактическая температура сусла."
+            }
+          }
         }
       ],
       "unevaluatedProperties": false
@@ -412,24 +424,6 @@
       ],
       "unevaluatedProperties": false
     },
-    "water_salted": {
-      "description": "Пивовар подтвердил минерализацию всей воды по плану партии.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "water_salted"
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "allOf": [
-        {
-          "$ref": "#/$defs/journal_entry"
-        }
-      ],
-      "unevaluatedProperties": false
-    },
     "water_addition": {
       "description": "Внесение порции промывной воды или долив воды в сусло для коррекции плотности.",
       "type": "object",
@@ -454,6 +448,29 @@
       "required": [
         "type",
         "volume"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "operation_completed": {
+      "description": "Однократное подтверждение операции из закреплённого процесса без дополнительных фактических величин.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "operation_completed"
+        },
+        "action": {
+          "$ref": "name.json",
+          "description": "Имя действия типа confirm_operation в этапе записи."
+        }
+      },
+      "required": [
+        "type",
+        "action"
       ],
       "allOf": [
         {
@@ -503,6 +520,12 @@
                 }
               }
             ]
+          },
+          "boil": {
+            "boil_time": {
+              "value": 60,
+              "unit": "min"
+            }
           }
         },
         "target_ions": {
@@ -514,14 +537,109 @@
         }
       },
       "process": {
+        "initial_stage": "preparation",
         "stages": [
           {
             "name": "preparation",
             "title": "Подготовка",
-            "transitions": [
+            "commands": [
               {
-                "name": "to_mashing",
-                "title": "Затирание",
+                "name": "mineralize_water",
+                "title": "Минерализовать воду",
+                "type": "confirm_operation",
+                "applicable_when": "/water/has_salt_additions",
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/water/salt_additions",
+                    "item_key": "salt_amount",
+                    "args": {
+                      "salt": "/salt",
+                      "vessel": "/vessel",
+                      "amount": "/mass"
+                    }
+                  }
+                ],
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "weigh_grain",
+                "title": "Отмерить солод",
+                "type": "confirm_operation",
+                "applicable_when": "/grain/has_grain",
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/grain/items",
+                    "item_key": "ingredient_amount",
+                    "args": {
+                      "name": "/name",
+                      "amount": "/mass"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "key": "total_mass",
+                    "args": {
+                      "mass": "/grain/total_mass"
+                    }
+                  }
+                ],
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "condition_grain",
+                "title": "Кондиционировать солод",
+                "type": "confirm_operation",
+                "applicable_when": "/grain/requires_conditioning",
+                "hints": [
+                  {
+                    "type": "text",
+                    "key": "conditioning_instruction",
+                    "args": {
+                      "grain": "/grain/milling_mass",
+                      "percentage": "/grain/conditioning/percentage",
+                      "water": "/grain/conditioning/water_mass"
+                    }
+                  }
+                ],
+                "prerequisites": [
+                  "weigh_grain"
+                ],
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "mill_grain",
+                "title": "Помолоть солод",
+                "type": "confirm_operation",
+                "applicable_when": "/grain/requires_milling",
+                "hints": [
+                  {
+                    "type": "list",
+                    "source": "/grain/milling_items",
+                    "item_key": "ingredient_amount",
+                    "args": {
+                      "name": "/name",
+                      "amount": "/mass"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "key": "total_mass",
+                    "args": {
+                      "mass": "/grain/milling_mass"
+                    }
+                  }
+                ],
+                "prerequisites": [
+                  "weigh_grain",
+                  "condition_grain"
+                ],
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "start_mashing",
+                "title": "Начать затирание",
                 "to": "mashing"
               }
             ]
@@ -529,10 +647,55 @@
           {
             "name": "mashing",
             "title": "Затирание",
-            "transitions": [
+            "commands": [
               {
-                "name": "to_lautering",
-                "title": "Фильтрация и промывка",
+                "name": "add_malt",
+                "title": "Внести солод",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "malt",
+                  "phase": "mash"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "add_hop",
+                "title": "Внести хмель",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "hop",
+                  "phase": "mash"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "add_spice",
+                "title": "Внести специи",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "miscellaneous",
+                  "phase": "mash"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "measure_ph",
+                "title": "Измерить pH",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "ph"
+                },
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "add_acid",
+                "title": "Внести кислоту",
+                "type": "acid_addition",
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "finish_mashing",
+                "title": "Закончить затирание",
                 "to": "lautering"
               }
             ]
@@ -540,33 +703,32 @@
           {
             "name": "lautering",
             "title": "Фильтрация и промывка",
-            "transitions": [
-              {
-                "name": "to_pre_boil",
-                "title": "Подготовка к кипячению",
-                "to": "pre_boil"
-              }
-            ],
-            "actions": [
+            "commands": [
               {
                 "name": "add_sparge_water",
+                "title": "Внести {amount} воды",
                 "type": "portioned_addition",
                 "target": "sparge_water_volume",
                 "portion": {
                   "value": 2,
                   "unit": "l"
                 },
-                "title": "Внести {amount} воды"
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "finish_lautering",
+                "title": "Закончить фильтрацию и промывку",
+                "to": "pre_boil"
               }
             ]
           },
           {
             "name": "pre_boil",
             "title": "Подготовка к кипячению",
-            "transitions": [
+            "commands": [
               {
-                "name": "to_boil",
-                "title": "Кипячение",
+                "name": "start_boil",
+                "title": "Начать кипячение",
                 "to": "boil"
               }
             ]
@@ -574,10 +736,89 @@
           {
             "name": "boil",
             "title": "Кипячение",
-            "transitions": [
+            "planned_duration": "recipe_boil_time",
+            "commands": [
               {
-                "name": "to_cooling",
-                "title": "Охлаждение",
+                "name": "measure_start_volume",
+                "title": "Записать объём начала кипа",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "volume",
+                  "checkpoint": "start"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "add_hop",
+                "title": "Внести хмель",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "hop",
+                  "phase": "boil"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "add_spice",
+                "title": "Внести специи",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "miscellaneous",
+                  "phase": "boil"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "insert_chiller",
+                "title": "Установить погружной чиллер",
+                "type": "confirm_operation",
+                "applicable_when": "/cooling/uses_immersion_chiller",
+                "timing": {
+                  "relative_to": "stage_end",
+                  "offset": {
+                    "value": -10,
+                    "unit": "min"
+                  }
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "measure_volume",
+                "title": "Измерить объём",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "volume"
+                },
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "measure_density",
+                "title": "Измерить плотность",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "density"
+                },
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "add_top_up_water",
+                "title": "Долить воду",
+                "type": "top_up_water",
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "measure_end_volume",
+                "title": "Записать объём конца кипа",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "volume",
+                  "checkpoint": "end"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "finish_boil",
+                "title": "Закончить кипячение",
                 "to": "cooling"
               }
             ]
@@ -585,38 +826,114 @@
           {
             "name": "cooling",
             "title": "Охлаждение",
-            "transitions": [
+            "commands": [
               {
-                "name": "to_transfer",
-                "title": "Перелив",
+                "name": "measure_temperature",
+                "title": "Измерить температуру сусла",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "temperature"
+                },
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "add_hop",
+                "title": "Внести хмель",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "hop",
+                  "phase": "cooling"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "add_spice",
+                "title": "Внести специи",
+                "type": "recipe_addition",
+                "parameters": {
+                  "ingredient_kind": "miscellaneous",
+                  "phase": "cooling"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "finish_cooling",
+                "title": "Закончить охлаждение",
                 "to": "transfer"
               }
             ]
           },
           {
             "name": "transfer",
-            "title": "Перелив",
-            "transitions": [
+            "title": "Перелив в ферментеры",
+            "commands": [
               {
-                "name": "to_completed",
-                "title": "Завершено",
+                "name": "record_transfer",
+                "title": "Записать перелив",
+                "type": "transfer",
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "measure_residual",
+                "title": "Записать остаток в котле",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "volume",
+                  "checkpoint": "end"
+                },
+                "on_stage_exit": "warn"
+              },
+              {
+                "name": "finish_brew",
+                "title": "Завершить варочный день",
                 "to": "completed"
               }
             ]
           },
           {
             "name": "completed",
-            "title": "Завершено"
+            "title": "Завершена"
+          },
+          {
+            "name": "cancelled",
+            "title": "Отменена"
           }
         ],
-        "initial_stage": "preparation"
+        "common_commands": [
+          {
+            "name": "add_note",
+            "title": "Добавить заметку",
+            "type": "note",
+            "on_stage_exit": "allow"
+          },
+          {
+            "name": "cancel_brew",
+            "title": "Отменить варку",
+            "to": "cancelled"
+          }
+        ]
       },
       "journal": [
         {
           "id": "entry_1",
           "stage": "preparation",
           "occurred_at": "2026-11-27T09:10:00+05:00",
-          "type": "water_salted"
+          "type": "operation_completed",
+          "action": "mineralize_water"
+        },
+        {
+          "id": "weigh",
+          "stage": "preparation",
+          "occurred_at": "2026-11-27T09:11:00+05:00",
+          "type": "operation_completed",
+          "action": "weigh_grain"
+        },
+        {
+          "id": "mill",
+          "stage": "preparation",
+          "occurred_at": "2026-11-27T09:15:00+05:00",
+          "type": "operation_completed",
+          "action": "mill_grain"
         },
         {
           "id": "entry_2",
@@ -677,11 +994,40 @@
           }
         },
         {
+          "id": "chiller",
+          "stage": "boil",
+          "occurred_at": "2026-11-27T12:35:00+05:00",
+          "type": "operation_completed",
+          "action": "insert_chiller"
+        },
+        {
           "id": "entry_9",
           "stage": "boil",
           "occurred_at": "2026-11-27T12:45:00+05:00",
           "type": "transition",
           "to": "cooling"
+        },
+        {
+          "id": "cool_start",
+          "stage": "cooling",
+          "occurred_at": "2026-11-27T12:45:00+05:00",
+          "type": "measurement",
+          "metric": "temperature",
+          "value": {
+            "value": 98,
+            "unit": "C"
+          }
+        },
+        {
+          "id": "cool_end",
+          "stage": "cooling",
+          "occurred_at": "2026-11-27T13:15:00+05:00",
+          "type": "measurement",
+          "metric": "temperature",
+          "value": {
+            "value": 20,
+            "unit": "C"
+          }
         },
         {
           "id": "entry_10",
