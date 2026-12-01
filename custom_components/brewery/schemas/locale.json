@@ -1,44 +1,3663 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/locale.json",
-  "description": "Каталог системных сообщений на одном языке. Каждый раздел содержит дерево именованных сообщений.",
+  "description": "Каталог собственных системных сообщений на одном языке. Фиксированный инвентарь текущих поставляемых данных и описанных сценариев. Имена ключей следуют name.json; языковые исключения, сверка с данными и историей, а также синтаксис и параметры шаблонов требуют отдельных проверок.",
   "type": "object",
-  "minProperties": 1,
+  "properties": {
+    "process": {
+      "description": "Представление EFSM и его вычисляемого плана.",
+      "type": "object",
+      "properties": {
+        "stages": {
+          "description": "Подписи этапов и локальных команд. Сохранять ключи удалённых или перемещённых операций для поддерживаемых исторических снимков.",
+          "type": "object",
+          "properties": {
+            "preparation": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "mineralize_water": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "weigh_grain": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "condition_grain": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "mill_grain": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "start_mashing": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "mineralize_water",
+                    "weigh_grain",
+                    "condition_grain",
+                    "mill_grain",
+                    "start_mashing"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "mashing": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "add_malt": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_hop": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_spice": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "measure_ph": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_acid": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "finish_mashing": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "add_malt",
+                    "add_hop",
+                    "add_spice",
+                    "measure_ph",
+                    "add_acid",
+                    "finish_mashing"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "lautering": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "add_sparge_water": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "$ref": "#/$defs/message",
+                          "description": "Параметр amount — отформатированный объём исполняемой порции."
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "finish_lautering": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "add_sparge_water",
+                    "finish_lautering"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "pre_boil": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "start_boil": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "start_boil"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "boil": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "measure_start_volume": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_hop": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_spice": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "insert_chiller": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "measure_volume": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "measure_density": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_top_up_water": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "measure_end_volume": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "finish_boil": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "measure_start_volume",
+                    "add_hop",
+                    "add_spice",
+                    "insert_chiller",
+                    "measure_volume",
+                    "measure_density",
+                    "add_top_up_water",
+                    "measure_end_volume",
+                    "finish_boil"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "cooling": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "measure_temperature": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_hop": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "add_spice": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "finish_cooling": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "measure_temperature",
+                    "add_hop",
+                    "add_spice",
+                    "finish_cooling"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "transfer": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                },
+                "commands": {
+                  "type": "object",
+                  "properties": {
+                    "record_transfer": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "measure_residual": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "finish_brew": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "record_transfer",
+                    "measure_residual",
+                    "finish_brew"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "title",
+                "commands"
+              ],
+              "additionalProperties": false
+            },
+            "completed": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                }
+              },
+              "required": [
+                "title"
+              ],
+              "additionalProperties": false
+            },
+            "cancelled": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/message"
+                }
+              },
+              "required": [
+                "title"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "preparation",
+            "mashing",
+            "lautering",
+            "pre_boil",
+            "boil",
+            "cooling",
+            "transfer",
+            "completed",
+            "cancelled"
+          ],
+          "additionalProperties": false
+        },
+        "common_commands": {
+          "description": "Общие команды для всех рабочих этапов.",
+          "type": "object",
+          "properties": {
+            "add_note": {
+              "$ref": "#/$defs/title"
+            },
+            "cancel_brew": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "add_note",
+            "cancel_brew"
+          ],
+          "additionalProperties": false
+        },
+        "hints": {
+          "description": "Ключи и параметры подсказок из process.json и BrewContext.",
+          "type": "object",
+          "properties": {
+            "salt_amount": {
+              "$ref": "#/$defs/message",
+              "description": "Именованные параметры: salt, vessel, amount."
+            },
+            "ingredient_amount": {
+              "$ref": "#/$defs/message",
+              "description": "Именованные параметры: name, amount."
+            },
+            "total_mass": {
+              "$ref": "#/$defs/message",
+              "description": "Именованные параметры: mass."
+            },
+            "conditioning_instruction": {
+              "$ref": "#/$defs/message",
+              "description": "Именованные параметры: grain, percentage, water."
+            }
+          },
+          "required": [
+            "salt_amount",
+            "ingredient_amount",
+            "total_mass",
+            "conditioning_instruction"
+          ],
+          "additionalProperties": false
+        },
+        "operation_states": {
+          "description": "Состояния однократной операции.",
+          "type": "object",
+          "properties": {
+            "not_applicable": {
+              "$ref": "#/$defs/title"
+            },
+            "blocked": {
+              "$ref": "#/$defs/title"
+            },
+            "available": {
+              "$ref": "#/$defs/title"
+            },
+            "completed": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "not_applicable",
+            "blocked",
+            "available",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "timing": {
+          "description": "Относительный тайминг технологических действий и внесений; абсолютное время форматируется отдельно.",
+          "type": "object",
+          "properties": {
+            "at_stage_start": {
+              "$ref": "#/$defs/message"
+            },
+            "at_stage_end": {
+              "$ref": "#/$defs/message"
+            },
+            "before_stage_start": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр duration — отформатированная длительность."
+            },
+            "after_stage_start": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр duration — отформатированная длительность."
+            },
+            "before_stage_end": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр duration — отформатированная длительность."
+            },
+            "after_stage_end": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр duration — отформатированная длительность."
+            },
+            "after_mash_step_start": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры step, duration — номер паузы и длительность."
+            },
+            "unscheduled": {
+              "$ref": "#/$defs/message"
+            },
+            "incomplete": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "at_stage_start",
+            "at_stage_end",
+            "before_stage_start",
+            "after_stage_start",
+            "before_stage_end",
+            "after_stage_end",
+            "after_mash_step_start",
+            "unscheduled",
+            "incomplete"
+          ],
+          "additionalProperties": false
+        },
+        "stage_exit": {
+          "description": "Единое предупреждение о пропущенных применимых действиях; их подписи берутся из stages и common_commands.",
+          "type": "object",
+          "properties": {
+            "title": {
+              "$ref": "#/$defs/message"
+            },
+            "warning": {
+              "$ref": "#/$defs/message"
+            },
+            "confirm": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "title",
+            "warning",
+            "confirm"
+          ],
+          "additionalProperties": false
+        },
+        "recipe_addition": {
+          "description": "Подписи отдельных рецептурных внесений.",
+          "type": "object",
+          "properties": {
+            "numbered": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры command, number, name, amount — подпись команды, номер позиции, оригинальное название и отформатированное количество."
+            },
+            "unnumbered": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры command, name, amount — подпись команды, оригинальное название и отформатированное количество."
+            }
+          },
+          "required": [
+            "numbered",
+            "unnumbered"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "stages",
+        "common_commands",
+        "hints",
+        "operation_states",
+        "timing",
+        "stage_exit",
+        "recipe_addition"
+      ],
+      "additionalProperties": false
+    },
+    "salts": {
+      "description": "Подписи поставляемых форм солей. Описание обязательно у формы, для которой оно предусмотрено справочником.",
+      "type": "object",
+      "properties": {
+        "calcium_chloride_anhydrous": {
+          "$ref": "#/$defs/title"
+        },
+        "calcium_chloride_dihydrate": {
+          "$ref": "#/$defs/title"
+        },
+        "calcium_sulfate_dihydrate": {
+          "$ref": "#/$defs/title"
+        },
+        "magnesium_sulfate_heptahydrate": {
+          "$ref": "#/$defs/title"
+        },
+        "sodium_bicarbonate": {
+          "$ref": "#/$defs/title"
+        },
+        "sodium_chloride": {
+          "$ref": "#/$defs/title"
+        },
+        "calcium_carbonate": {
+          "$ref": "#/$defs/described_title"
+        }
+      },
+      "required": [
+        "calcium_chloride_anhydrous",
+        "calcium_chloride_dihydrate",
+        "calcium_sulfate_dihydrate",
+        "magnesium_sulfate_heptahydrate",
+        "sodium_bicarbonate",
+        "sodium_chloride",
+        "calcium_carbonate"
+      ],
+      "additionalProperties": false
+    },
+    "water_profiles": {
+      "description": "Подписи поставляемых шаблонов профилей воды.",
+      "type": "object",
+      "properties": {
+        "balanced_amber": {
+          "$ref": "#/$defs/title"
+        },
+        "balanced_amber_strong": {
+          "$ref": "#/$defs/title"
+        },
+        "pale_malty": {
+          "$ref": "#/$defs/title"
+        },
+        "pale_hoppy": {
+          "$ref": "#/$defs/title"
+        },
+        "burton_historic": {
+          "$ref": "#/$defs/title"
+        },
+        "burton_decarbonated": {
+          "$ref": "#/$defs/title"
+        },
+        "dortmund_historic": {
+          "$ref": "#/$defs/title"
+        },
+        "dortmund_decarbonated": {
+          "$ref": "#/$defs/title"
+        },
+        "dublin": {
+          "$ref": "#/$defs/title"
+        },
+        "edinburgh": {
+          "$ref": "#/$defs/title"
+        },
+        "london": {
+          "$ref": "#/$defs/title"
+        },
+        "munich": {
+          "$ref": "#/$defs/title"
+        },
+        "munich_decarbonated": {
+          "$ref": "#/$defs/title"
+        },
+        "pilsen": {
+          "$ref": "#/$defs/title"
+        },
+        "dusseldorf": {
+          "$ref": "#/$defs/title"
+        },
+        "spirit_of_the_west": {
+          "$ref": "#/$defs/title"
+        },
+        "tropical_vibes": {
+          "$ref": "#/$defs/title"
+        }
+      },
+      "required": [
+        "balanced_amber",
+        "balanced_amber_strong",
+        "pale_malty",
+        "pale_hoppy",
+        "burton_historic",
+        "burton_decarbonated",
+        "dortmund_historic",
+        "dortmund_decarbonated",
+        "dublin",
+        "edinburgh",
+        "london",
+        "munich",
+        "munich_decarbonated",
+        "pilsen",
+        "dusseldorf",
+        "spirit_of_the_west",
+        "tropical_vibes"
+      ],
+      "additionalProperties": false
+    },
+    "bjcp": {
+      "description": "Раздел для языка, отличного от английского. В EN оригиналы BJCP не дублируются. Наличие раздела и полноту в RU проверяет проверка конкретного языка.",
+      "type": "object",
+      "properties": {
+        "styles": {
+          "description": "Переводы названий стилей. Оригинальные английские имена берутся из bjcp-2021.json.",
+          "type": "object",
+          "properties": {
+            "2021": {
+              "description": "Код BJCP в нижнем регистре, затем техническое имя английского оригинала; варианты с одним кодом имеют отдельные записи.",
+              "type": "object",
+              "properties": {
+                "1a": {
+                  "type": "object",
+                  "properties": {
+                    "american_light_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_light_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "1b": {
+                  "type": "object",
+                  "properties": {
+                    "american_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "1c": {
+                  "type": "object",
+                  "properties": {
+                    "cream_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "cream_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "1d": {
+                  "type": "object",
+                  "properties": {
+                    "american_wheat_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_wheat_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "2a": {
+                  "type": "object",
+                  "properties": {
+                    "international_pale_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "international_pale_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "2b": {
+                  "type": "object",
+                  "properties": {
+                    "international_amber_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "international_amber_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "2c": {
+                  "type": "object",
+                  "properties": {
+                    "international_dark_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "international_dark_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "3a": {
+                  "type": "object",
+                  "properties": {
+                    "czech_pale_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "czech_pale_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "3b": {
+                  "type": "object",
+                  "properties": {
+                    "czech_premium_pale_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "czech_premium_pale_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "3c": {
+                  "type": "object",
+                  "properties": {
+                    "czech_amber_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "czech_amber_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "3d": {
+                  "type": "object",
+                  "properties": {
+                    "czech_dark_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "czech_dark_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "4a": {
+                  "type": "object",
+                  "properties": {
+                    "munich_helles": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "munich_helles"
+                  ],
+                  "additionalProperties": false
+                },
+                "4b": {
+                  "type": "object",
+                  "properties": {
+                    "festbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "festbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "4c": {
+                  "type": "object",
+                  "properties": {
+                    "helles_bock": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "helles_bock"
+                  ],
+                  "additionalProperties": false
+                },
+                "5a": {
+                  "type": "object",
+                  "properties": {
+                    "german_leichtbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "german_leichtbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "5b": {
+                  "type": "object",
+                  "properties": {
+                    "kolsch": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "kolsch"
+                  ],
+                  "additionalProperties": false
+                },
+                "5c": {
+                  "type": "object",
+                  "properties": {
+                    "german_helles_exportbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "german_helles_exportbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "5d": {
+                  "type": "object",
+                  "properties": {
+                    "german_pils": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "german_pils"
+                  ],
+                  "additionalProperties": false
+                },
+                "6a": {
+                  "type": "object",
+                  "properties": {
+                    "marzen": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "marzen"
+                  ],
+                  "additionalProperties": false
+                },
+                "6b": {
+                  "type": "object",
+                  "properties": {
+                    "rauchbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "rauchbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "6c": {
+                  "type": "object",
+                  "properties": {
+                    "dunkles_bock": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "dunkles_bock"
+                  ],
+                  "additionalProperties": false
+                },
+                "7a": {
+                  "type": "object",
+                  "properties": {
+                    "vienna_lager": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "vienna_lager"
+                  ],
+                  "additionalProperties": false
+                },
+                "7b": {
+                  "type": "object",
+                  "properties": {
+                    "altbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "altbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "8a": {
+                  "type": "object",
+                  "properties": {
+                    "munich_dunkel": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "munich_dunkel"
+                  ],
+                  "additionalProperties": false
+                },
+                "8b": {
+                  "type": "object",
+                  "properties": {
+                    "schwarzbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "schwarzbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "9a": {
+                  "type": "object",
+                  "properties": {
+                    "doppelbock": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "doppelbock"
+                  ],
+                  "additionalProperties": false
+                },
+                "9b": {
+                  "type": "object",
+                  "properties": {
+                    "eisbock": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "eisbock"
+                  ],
+                  "additionalProperties": false
+                },
+                "9c": {
+                  "type": "object",
+                  "properties": {
+                    "baltic_porter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "baltic_porter"
+                  ],
+                  "additionalProperties": false
+                },
+                "10a": {
+                  "type": "object",
+                  "properties": {
+                    "weissbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "weissbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "10b": {
+                  "type": "object",
+                  "properties": {
+                    "dunkles_weissbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "dunkles_weissbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "10c": {
+                  "type": "object",
+                  "properties": {
+                    "weizenbock": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "weizenbock"
+                  ],
+                  "additionalProperties": false
+                },
+                "11a": {
+                  "type": "object",
+                  "properties": {
+                    "ordinary_bitter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "ordinary_bitter"
+                  ],
+                  "additionalProperties": false
+                },
+                "11b": {
+                  "type": "object",
+                  "properties": {
+                    "best_bitter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "best_bitter"
+                  ],
+                  "additionalProperties": false
+                },
+                "11c": {
+                  "type": "object",
+                  "properties": {
+                    "strong_bitter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "strong_bitter"
+                  ],
+                  "additionalProperties": false
+                },
+                "12a": {
+                  "type": "object",
+                  "properties": {
+                    "british_golden_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "british_golden_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "12b": {
+                  "type": "object",
+                  "properties": {
+                    "australian_sparkling_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "australian_sparkling_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "12c": {
+                  "type": "object",
+                  "properties": {
+                    "english_ipa": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "english_ipa"
+                  ],
+                  "additionalProperties": false
+                },
+                "13a": {
+                  "type": "object",
+                  "properties": {
+                    "dark_mild": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "dark_mild"
+                  ],
+                  "additionalProperties": false
+                },
+                "13b": {
+                  "type": "object",
+                  "properties": {
+                    "british_brown_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "british_brown_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "13c": {
+                  "type": "object",
+                  "properties": {
+                    "english_porter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "english_porter"
+                  ],
+                  "additionalProperties": false
+                },
+                "14a": {
+                  "type": "object",
+                  "properties": {
+                    "scottish_light": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "scottish_light"
+                  ],
+                  "additionalProperties": false
+                },
+                "14b": {
+                  "type": "object",
+                  "properties": {
+                    "scottish_heavy": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "scottish_heavy"
+                  ],
+                  "additionalProperties": false
+                },
+                "14c": {
+                  "type": "object",
+                  "properties": {
+                    "scottish_export": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "scottish_export"
+                  ],
+                  "additionalProperties": false
+                },
+                "15a": {
+                  "type": "object",
+                  "properties": {
+                    "irish_red_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "irish_red_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "15b": {
+                  "type": "object",
+                  "properties": {
+                    "irish_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "irish_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "15c": {
+                  "type": "object",
+                  "properties": {
+                    "irish_extra_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "irish_extra_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "16a": {
+                  "type": "object",
+                  "properties": {
+                    "sweet_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "sweet_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "16b": {
+                  "type": "object",
+                  "properties": {
+                    "oatmeal_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "oatmeal_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "16c": {
+                  "type": "object",
+                  "properties": {
+                    "tropical_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "tropical_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "16d": {
+                  "type": "object",
+                  "properties": {
+                    "foreign_extra_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "foreign_extra_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "17a": {
+                  "type": "object",
+                  "properties": {
+                    "british_strong_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "british_strong_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "17b": {
+                  "type": "object",
+                  "properties": {
+                    "old_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "old_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "17c": {
+                  "type": "object",
+                  "properties": {
+                    "wee_heavy": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "wee_heavy"
+                  ],
+                  "additionalProperties": false
+                },
+                "17d": {
+                  "type": "object",
+                  "properties": {
+                    "english_barley_wine": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "english_barley_wine"
+                  ],
+                  "additionalProperties": false
+                },
+                "18a": {
+                  "type": "object",
+                  "properties": {
+                    "blonde_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "blonde_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "18b": {
+                  "type": "object",
+                  "properties": {
+                    "american_pale_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_pale_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "19a": {
+                  "type": "object",
+                  "properties": {
+                    "american_amber_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_amber_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "19b": {
+                  "type": "object",
+                  "properties": {
+                    "california_common": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "california_common"
+                  ],
+                  "additionalProperties": false
+                },
+                "19c": {
+                  "type": "object",
+                  "properties": {
+                    "american_brown_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_brown_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "20a": {
+                  "type": "object",
+                  "properties": {
+                    "american_porter": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_porter"
+                  ],
+                  "additionalProperties": false
+                },
+                "20b": {
+                  "type": "object",
+                  "properties": {
+                    "american_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "20c": {
+                  "type": "object",
+                  "properties": {
+                    "imperial_stout": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "imperial_stout"
+                  ],
+                  "additionalProperties": false
+                },
+                "21a": {
+                  "type": "object",
+                  "properties": {
+                    "american_ipa": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_ipa"
+                  ],
+                  "additionalProperties": false
+                },
+                "21b": {
+                  "type": "object",
+                  "properties": {
+                    "specialty_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_belgian_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_black_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_brown_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_red_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_rye_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_white_ipa": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "specialty_ipa_brut_ipa": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "specialty_ipa",
+                    "specialty_ipa_belgian_ipa",
+                    "specialty_ipa_black_ipa",
+                    "specialty_ipa_brown_ipa",
+                    "specialty_ipa_red_ipa",
+                    "specialty_ipa_rye_ipa",
+                    "specialty_ipa_white_ipa",
+                    "specialty_ipa_brut_ipa"
+                  ],
+                  "additionalProperties": false
+                },
+                "21c": {
+                  "type": "object",
+                  "properties": {
+                    "hazy_ipa": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "hazy_ipa"
+                  ],
+                  "additionalProperties": false
+                },
+                "22a": {
+                  "type": "object",
+                  "properties": {
+                    "double_ipa": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "double_ipa"
+                  ],
+                  "additionalProperties": false
+                },
+                "22b": {
+                  "type": "object",
+                  "properties": {
+                    "american_strong_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_strong_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "22c": {
+                  "type": "object",
+                  "properties": {
+                    "american_barleywine": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "american_barleywine"
+                  ],
+                  "additionalProperties": false
+                },
+                "22d": {
+                  "type": "object",
+                  "properties": {
+                    "wheatwine": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "wheatwine"
+                  ],
+                  "additionalProperties": false
+                },
+                "23a": {
+                  "type": "object",
+                  "properties": {
+                    "berliner_weisse": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "berliner_weisse"
+                  ],
+                  "additionalProperties": false
+                },
+                "23b": {
+                  "type": "object",
+                  "properties": {
+                    "flanders_red_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "flanders_red_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "23c": {
+                  "type": "object",
+                  "properties": {
+                    "oud_bruin": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "oud_bruin"
+                  ],
+                  "additionalProperties": false
+                },
+                "23d": {
+                  "type": "object",
+                  "properties": {
+                    "lambic": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "lambic"
+                  ],
+                  "additionalProperties": false
+                },
+                "23e": {
+                  "type": "object",
+                  "properties": {
+                    "gueuze": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "gueuze"
+                  ],
+                  "additionalProperties": false
+                },
+                "23f": {
+                  "type": "object",
+                  "properties": {
+                    "fruit_lambic": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "fruit_lambic"
+                  ],
+                  "additionalProperties": false
+                },
+                "23g": {
+                  "type": "object",
+                  "properties": {
+                    "gose": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "gose"
+                  ],
+                  "additionalProperties": false
+                },
+                "24a": {
+                  "type": "object",
+                  "properties": {
+                    "witbier": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "witbier"
+                  ],
+                  "additionalProperties": false
+                },
+                "24b": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_pale_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_pale_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "24c": {
+                  "type": "object",
+                  "properties": {
+                    "biere_de_garde": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "biere_de_garde"
+                  ],
+                  "additionalProperties": false
+                },
+                "25a": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_blond_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_blond_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "25b": {
+                  "type": "object",
+                  "properties": {
+                    "saison": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "saison"
+                  ],
+                  "additionalProperties": false
+                },
+                "25c": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_golden_strong_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_golden_strong_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "26a": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_single": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_single"
+                  ],
+                  "additionalProperties": false
+                },
+                "26b": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_dubbel": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_dubbel"
+                  ],
+                  "additionalProperties": false
+                },
+                "26c": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_tripel": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_tripel"
+                  ],
+                  "additionalProperties": false
+                },
+                "26d": {
+                  "type": "object",
+                  "properties": {
+                    "belgian_dark_strong_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "belgian_dark_strong_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "27a": {
+                  "type": "object",
+                  "properties": {
+                    "historical_beer_kellerbier": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_kentucky_common": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_lichtenhainer": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_london_brown_ale": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_piwo_grodziskie": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_pre_prohibition_lager": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_pre_prohibition_porter": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_roggenbier": {
+                      "$ref": "#/$defs/title"
+                    },
+                    "historical_beer_sahti": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "historical_beer_kellerbier",
+                    "historical_beer_kentucky_common",
+                    "historical_beer_lichtenhainer",
+                    "historical_beer_london_brown_ale",
+                    "historical_beer_piwo_grodziskie",
+                    "historical_beer_pre_prohibition_lager",
+                    "historical_beer_pre_prohibition_porter",
+                    "historical_beer_roggenbier",
+                    "historical_beer_sahti"
+                  ],
+                  "additionalProperties": false
+                },
+                "28a": {
+                  "type": "object",
+                  "properties": {
+                    "brett_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "brett_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "28b": {
+                  "type": "object",
+                  "properties": {
+                    "mixed_fermentation_sour_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "mixed_fermentation_sour_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "28c": {
+                  "type": "object",
+                  "properties": {
+                    "wild_specialty_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "wild_specialty_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "28d": {
+                  "type": "object",
+                  "properties": {
+                    "straight_sour_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "straight_sour_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "29a": {
+                  "type": "object",
+                  "properties": {
+                    "fruit_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "fruit_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "29b": {
+                  "type": "object",
+                  "properties": {
+                    "fruit_and_spice_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "fruit_and_spice_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "29c": {
+                  "type": "object",
+                  "properties": {
+                    "specialty_fruit_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "specialty_fruit_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "29d": {
+                  "type": "object",
+                  "properties": {
+                    "grape_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "grape_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "30a": {
+                  "type": "object",
+                  "properties": {
+                    "spice_herb_or_vegetable_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "spice_herb_or_vegetable_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "30b": {
+                  "type": "object",
+                  "properties": {
+                    "autumn_seasonal_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "autumn_seasonal_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "30c": {
+                  "type": "object",
+                  "properties": {
+                    "winter_seasonal_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "winter_seasonal_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "30d": {
+                  "type": "object",
+                  "properties": {
+                    "specialty_spice_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "specialty_spice_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "31a": {
+                  "type": "object",
+                  "properties": {
+                    "alternative_grain_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "alternative_grain_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "31b": {
+                  "type": "object",
+                  "properties": {
+                    "alternative_sugar_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "alternative_sugar_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "32a": {
+                  "type": "object",
+                  "properties": {
+                    "classic_style_smoked_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "classic_style_smoked_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "32b": {
+                  "type": "object",
+                  "properties": {
+                    "specialty_smoked_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "specialty_smoked_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "33a": {
+                  "type": "object",
+                  "properties": {
+                    "wood_aged_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "wood_aged_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "33b": {
+                  "type": "object",
+                  "properties": {
+                    "specialty_wood_aged_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "specialty_wood_aged_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "34a": {
+                  "type": "object",
+                  "properties": {
+                    "commercial_specialty_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "commercial_specialty_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "34b": {
+                  "type": "object",
+                  "properties": {
+                    "mixed_style_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "mixed_style_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "34c": {
+                  "type": "object",
+                  "properties": {
+                    "experimental_beer": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "experimental_beer"
+                  ],
+                  "additionalProperties": false
+                },
+                "x1": {
+                  "type": "object",
+                  "properties": {
+                    "dorada_pampeana": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "dorada_pampeana"
+                  ],
+                  "additionalProperties": false
+                },
+                "x2": {
+                  "type": "object",
+                  "properties": {
+                    "ipa_argenta": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "ipa_argenta"
+                  ],
+                  "additionalProperties": false
+                },
+                "x3": {
+                  "type": "object",
+                  "properties": {
+                    "italian_grape_ale": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "italian_grape_ale"
+                  ],
+                  "additionalProperties": false
+                },
+                "x4": {
+                  "type": "object",
+                  "properties": {
+                    "catharina_sour": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "catharina_sour"
+                  ],
+                  "additionalProperties": false
+                },
+                "x5": {
+                  "type": "object",
+                  "properties": {
+                    "new_zealand_pilsner": {
+                      "$ref": "#/$defs/title"
+                    }
+                  },
+                  "required": [
+                    "new_zealand_pilsner"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "1a",
+                "1b",
+                "1c",
+                "1d",
+                "2a",
+                "2b",
+                "2c",
+                "3a",
+                "3b",
+                "3c",
+                "3d",
+                "4a",
+                "4b",
+                "4c",
+                "5a",
+                "5b",
+                "5c",
+                "5d",
+                "6a",
+                "6b",
+                "6c",
+                "7a",
+                "7b",
+                "8a",
+                "8b",
+                "9a",
+                "9b",
+                "9c",
+                "10a",
+                "10b",
+                "10c",
+                "11a",
+                "11b",
+                "11c",
+                "12a",
+                "12b",
+                "12c",
+                "13a",
+                "13b",
+                "13c",
+                "14a",
+                "14b",
+                "14c",
+                "15a",
+                "15b",
+                "15c",
+                "16a",
+                "16b",
+                "16c",
+                "16d",
+                "17a",
+                "17b",
+                "17c",
+                "17d",
+                "18a",
+                "18b",
+                "19a",
+                "19b",
+                "19c",
+                "20a",
+                "20b",
+                "20c",
+                "21a",
+                "21b",
+                "21c",
+                "22a",
+                "22b",
+                "22c",
+                "22d",
+                "23a",
+                "23b",
+                "23c",
+                "23d",
+                "23e",
+                "23f",
+                "23g",
+                "24a",
+                "24b",
+                "24c",
+                "25a",
+                "25b",
+                "25c",
+                "26a",
+                "26b",
+                "26c",
+                "26d",
+                "27a",
+                "28a",
+                "28b",
+                "28c",
+                "28d",
+                "29a",
+                "29b",
+                "29c",
+                "29d",
+                "30a",
+                "30b",
+                "30c",
+                "30d",
+                "31a",
+                "31b",
+                "32a",
+                "32b",
+                "33a",
+                "33b",
+                "34a",
+                "34b",
+                "34c",
+                "x1",
+                "x2",
+                "x3",
+                "x4",
+                "x5"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "2021"
+          ],
+          "additionalProperties": false
+        },
+        "categories": {
+          "description": "Необязательные переводы названий категорий.",
+          "type": "object",
+          "properties": {
+            "2021": {
+              "description": "Переводы категорий, охват которых ещё не согласован.",
+              "type": "object",
+              "properties": {
+                "1": {
+                  "$ref": "#/$defs/title"
+                },
+                "2": {
+                  "$ref": "#/$defs/title"
+                },
+                "3": {
+                  "$ref": "#/$defs/title"
+                },
+                "4": {
+                  "$ref": "#/$defs/title"
+                },
+                "5": {
+                  "$ref": "#/$defs/title"
+                },
+                "6": {
+                  "$ref": "#/$defs/title"
+                },
+                "7": {
+                  "$ref": "#/$defs/title"
+                },
+                "8": {
+                  "$ref": "#/$defs/title"
+                },
+                "9": {
+                  "$ref": "#/$defs/title"
+                },
+                "10": {
+                  "$ref": "#/$defs/title"
+                },
+                "11": {
+                  "$ref": "#/$defs/title"
+                },
+                "12": {
+                  "$ref": "#/$defs/title"
+                },
+                "13": {
+                  "$ref": "#/$defs/title"
+                },
+                "14": {
+                  "$ref": "#/$defs/title"
+                },
+                "15": {
+                  "$ref": "#/$defs/title"
+                },
+                "16": {
+                  "$ref": "#/$defs/title"
+                },
+                "17": {
+                  "$ref": "#/$defs/title"
+                },
+                "18": {
+                  "$ref": "#/$defs/title"
+                },
+                "19": {
+                  "$ref": "#/$defs/title"
+                },
+                "20": {
+                  "$ref": "#/$defs/title"
+                },
+                "21": {
+                  "$ref": "#/$defs/title"
+                },
+                "22": {
+                  "$ref": "#/$defs/title"
+                },
+                "23": {
+                  "$ref": "#/$defs/title"
+                },
+                "24": {
+                  "$ref": "#/$defs/title"
+                },
+                "25": {
+                  "$ref": "#/$defs/title"
+                },
+                "26": {
+                  "$ref": "#/$defs/title"
+                },
+                "27": {
+                  "$ref": "#/$defs/title"
+                },
+                "28": {
+                  "$ref": "#/$defs/title"
+                },
+                "29": {
+                  "$ref": "#/$defs/title"
+                },
+                "30": {
+                  "$ref": "#/$defs/title"
+                },
+                "31": {
+                  "$ref": "#/$defs/title"
+                },
+                "32": {
+                  "$ref": "#/$defs/title"
+                },
+                "33": {
+                  "$ref": "#/$defs/title"
+                },
+                "34": {
+                  "$ref": "#/$defs/title"
+                },
+                "x": {
+                  "$ref": "#/$defs/title"
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "minProperties": 1
+            }
+          },
+          "required": [
+            "2021"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "styles"
+      ],
+      "additionalProperties": false
+    },
+    "brew": {
+      "type": "object",
+      "properties": {
+        "states": {
+          "description": "Состояние до запуска EFSM; остальные состояния берутся из process.stages.",
+          "type": "object",
+          "properties": {
+            "planned": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "planned"
+          ],
+          "additionalProperties": false
+        },
+        "measurements": {
+          "description": "Виды замеров из brew.json.",
+          "type": "object",
+          "properties": {
+            "volume": {
+              "$ref": "#/$defs/title"
+            },
+            "density": {
+              "$ref": "#/$defs/title"
+            },
+            "ph": {
+              "$ref": "#/$defs/title"
+            },
+            "temperature": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "volume",
+            "density",
+            "ph",
+            "temperature"
+          ],
+          "additionalProperties": false
+        },
+        "checkpoints": {
+          "description": "Граничные точки замера; отсутствие поля означает промежуточный замер.",
+          "type": "object",
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/title"
+            },
+            "end": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false
+        },
+        "ingredient_kinds": {
+          "description": "Виды ингредиентов из журнала.",
+          "type": "object",
+          "properties": {
+            "hop": {
+              "$ref": "#/$defs/title"
+            },
+            "malt": {
+              "$ref": "#/$defs/title"
+            },
+            "miscellaneous": {
+              "$ref": "#/$defs/title"
+            },
+            "acid": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "hop",
+            "malt",
+            "miscellaneous",
+            "acid"
+          ],
+          "additionalProperties": false
+        },
+        "acids": {
+          "description": "Формы кислоты из brew.json.",
+          "type": "object",
+          "properties": {
+            "citric_acid": {
+              "$ref": "#/$defs/title"
+            },
+            "lactic_acid_80_percent": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "citric_acid",
+            "lactic_acid_80_percent"
+          ],
+          "additionalProperties": false
+        },
+        "journal": {
+          "type": "object",
+          "properties": {
+            "types": {
+              "description": "Подписи типов записей журнала; подписи конкретных операций и переходов переиспользуются из process.",
+              "type": "object",
+              "properties": {
+                "transition": {
+                  "$ref": "#/$defs/title"
+                },
+                "measurement": {
+                  "$ref": "#/$defs/title"
+                },
+                "ingredient_added": {
+                  "$ref": "#/$defs/title"
+                },
+                "sparge_water_added": {
+                  "$ref": "#/$defs/title"
+                },
+                "top_up_water_added": {
+                  "$ref": "#/$defs/title"
+                },
+                "transfer": {
+                  "$ref": "#/$defs/title"
+                },
+                "note": {
+                  "$ref": "#/$defs/title"
+                },
+                "operation_completed": {
+                  "$ref": "#/$defs/title"
+                }
+              },
+              "required": [
+                "transition",
+                "measurement",
+                "ingredient_added",
+                "sparge_water_added",
+                "top_up_water_added",
+                "transfer",
+                "note",
+                "operation_completed"
+              ],
+              "additionalProperties": false
+            },
+            "fields": {
+              "description": "Поля редактирования и просмотра записей журнала.",
+              "type": "object",
+              "properties": {
+                "occurred_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "stage": {
+                  "$ref": "#/$defs/message"
+                },
+                "value": {
+                  "$ref": "#/$defs/message"
+                },
+                "instrument": {
+                  "$ref": "#/$defs/message"
+                },
+                "temperature": {
+                  "$ref": "#/$defs/message"
+                },
+                "checkpoint": {
+                  "$ref": "#/$defs/message"
+                },
+                "ingredient": {
+                  "$ref": "#/$defs/message"
+                },
+                "amount": {
+                  "$ref": "#/$defs/message"
+                },
+                "volume": {
+                  "$ref": "#/$defs/message"
+                },
+                "fermentation_device_id": {
+                  "$ref": "#/$defs/message"
+                },
+                "text": {
+                  "$ref": "#/$defs/message"
+                }
+              },
+              "required": [
+                "occurred_at",
+                "stage",
+                "value",
+                "instrument",
+                "temperature",
+                "checkpoint",
+                "ingredient",
+                "amount",
+                "volume",
+                "fermentation_device_id",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "actions": {
+              "description": "Операции добавления задним числом и исправления.",
+              "type": "object",
+              "properties": {
+                "add_entry": {
+                  "$ref": "#/$defs/message"
+                },
+                "edit_entry": {
+                  "$ref": "#/$defs/message"
+                },
+                "save_entry": {
+                  "$ref": "#/$defs/message"
+                }
+              },
+              "required": [
+                "add_entry",
+                "edit_entry",
+                "save_entry"
+              ],
+              "additionalProperties": false
+            },
+            "title": {
+              "$ref": "#/$defs/message"
+            },
+            "empty": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "types",
+            "fields",
+            "actions",
+            "title",
+            "empty"
+          ],
+          "additionalProperties": false
+        },
+        "fields": {
+          "description": "Пользовательские показатели и поля варочного дня; вычисляемые значения не являются новыми полями хранилища.",
+          "type": "object",
+          "properties": {
+            "planned_at": {
+              "$ref": "#/$defs/message"
+            },
+            "started_at": {
+              "$ref": "#/$defs/message"
+            },
+            "stage": {
+              "$ref": "#/$defs/message"
+            },
+            "stage_started_at": {
+              "$ref": "#/$defs/message"
+            },
+            "planned_duration": {
+              "$ref": "#/$defs/message"
+            },
+            "elapsed_duration": {
+              "$ref": "#/$defs/message"
+            },
+            "planned_time": {
+              "$ref": "#/$defs/message"
+            },
+            "actual_time": {
+              "$ref": "#/$defs/message"
+            },
+            "progress": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_added": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_remaining": {
+              "$ref": "#/$defs/message"
+            },
+            "next_portion": {
+              "$ref": "#/$defs/message"
+            },
+            "boil_start_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "boil_end_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "recommended_top_up_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "transfer_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "total_transfer_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "residual_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "cooling_duration": {
+              "$ref": "#/$defs/message"
+            },
+            "cooling_rate": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "planned_at",
+            "started_at",
+            "stage",
+            "stage_started_at",
+            "planned_duration",
+            "elapsed_duration",
+            "planned_time",
+            "actual_time",
+            "progress",
+            "sparge_water_volume",
+            "sparge_water_added",
+            "sparge_water_remaining",
+            "next_portion",
+            "boil_start_volume",
+            "boil_end_volume",
+            "recommended_top_up_volume",
+            "transfer_volume",
+            "total_transfer_volume",
+            "residual_volume",
+            "cooling_duration",
+            "cooling_rate"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "description": "Запуск до входа в процесс.",
+          "type": "object",
+          "properties": {
+            "start_brew": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "start_brew"
+          ],
+          "additionalProperties": false
+        },
+        "messages": {
+          "description": "Сообщения для описанных сценариев варки; не контракт кодов ошибок WebSocket.",
+          "type": "object",
+          "properties": {
+            "sparge_progress": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры actual, planned — отформатированные объёмы."
+            },
+            "recommended_top_up": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр amount — отформатированный объём долива."
+            },
+            "remaining_ingredients": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр count — число оставшихся ингредиентов; ICU plural."
+            },
+            "stale_measurement": {
+              "$ref": "#/$defs/message"
+            },
+            "incomplete_timing": {
+              "$ref": "#/$defs/message"
+            },
+            "missing_sparge_plan": {
+              "$ref": "#/$defs/message"
+            },
+            "missing_dilution_inputs": {
+              "$ref": "#/$defs/message"
+            },
+            "manual_volume_entry": {
+              "$ref": "#/$defs/message"
+            },
+            "revision_conflict": {
+              "$ref": "#/$defs/message"
+            },
+            "missing_fermentation": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "sparge_progress",
+            "recommended_top_up",
+            "remaining_ingredients",
+            "stale_measurement",
+            "incomplete_timing",
+            "missing_sparge_plan",
+            "missing_dilution_inputs",
+            "manual_volume_entry",
+            "revision_conflict",
+            "missing_fermentation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "states",
+        "measurements",
+        "checkpoints",
+        "ingredient_kinds",
+        "acids",
+        "journal",
+        "fields",
+        "actions",
+        "messages"
+      ],
+      "additionalProperties": false
+    },
+    "recipe": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/message"
+        },
+        "fields": {
+          "description": "Подписи представления рецепта; импортированные значения, имена и описания не переводятся.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/message"
+            },
+            "style": {
+              "$ref": "#/$defs/message"
+            },
+            "type": {
+              "$ref": "#/$defs/message"
+            },
+            "author": {
+              "$ref": "#/$defs/message"
+            },
+            "notes": {
+              "$ref": "#/$defs/message"
+            },
+            "batch_size": {
+              "$ref": "#/$defs/message"
+            },
+            "boil_time": {
+              "$ref": "#/$defs/message"
+            },
+            "efficiency": {
+              "$ref": "#/$defs/message"
+            },
+            "original_gravity": {
+              "$ref": "#/$defs/message"
+            },
+            "final_gravity": {
+              "$ref": "#/$defs/message"
+            },
+            "alcohol_by_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "ibu": {
+              "$ref": "#/$defs/message"
+            },
+            "color": {
+              "$ref": "#/$defs/message"
+            },
+            "carbonation": {
+              "$ref": "#/$defs/message"
+            },
+            "ingredients": {
+              "$ref": "#/$defs/message"
+            },
+            "fermentable_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "hop_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "yeast_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "miscellaneous_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "water_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "mash": {
+              "$ref": "#/$defs/message"
+            },
+            "boil": {
+              "$ref": "#/$defs/message"
+            },
+            "fermentation": {
+              "$ref": "#/$defs/message"
+            },
+            "packaging": {
+              "$ref": "#/$defs/message"
+            },
+            "amount": {
+              "$ref": "#/$defs/message"
+            },
+            "timing": {
+              "$ref": "#/$defs/message"
+            },
+            "duration": {
+              "$ref": "#/$defs/message"
+            },
+            "temperature": {
+              "$ref": "#/$defs/message"
+            },
+            "alpha_acid": {
+              "$ref": "#/$defs/message"
+            },
+            "target_ions": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "name",
+            "style",
+            "type",
+            "author",
+            "notes",
+            "batch_size",
+            "boil_time",
+            "efficiency",
+            "original_gravity",
+            "final_gravity",
+            "alcohol_by_volume",
+            "ibu",
+            "color",
+            "carbonation",
+            "ingredients",
+            "fermentable_additions",
+            "hop_additions",
+            "yeast_additions",
+            "miscellaneous_additions",
+            "water_additions",
+            "mash",
+            "boil",
+            "fermentation",
+            "packaging",
+            "amount",
+            "timing",
+            "duration",
+            "temperature",
+            "alpha_acid",
+            "target_ions"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "description": "Импорт, повторный импорт, создание рецепта из снимка и печать.",
+          "type": "object",
+          "properties": {
+            "import_recipe": {
+              "$ref": "#/$defs/message"
+            },
+            "reimport_recipe": {
+              "$ref": "#/$defs/message"
+            },
+            "select_recipe": {
+              "$ref": "#/$defs/message"
+            },
+            "create_from_brew": {
+              "$ref": "#/$defs/message"
+            },
+            "print_recipe": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "import_recipe",
+            "reimport_recipe",
+            "select_recipe",
+            "create_from_brew",
+            "print_recipe"
+          ],
+          "additionalProperties": false
+        },
+        "messages": {
+          "type": "object",
+          "properties": {
+            "invalid_format": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр path — путь ошибки в BeerJSON; необработанный текст исключения не подставляется."
+            },
+            "incomplete_recipe": {
+              "$ref": "#/$defs/message"
+            },
+            "select_ambiguous_water_agent": {
+              "$ref": "#/$defs/message"
+            },
+            "bjcp_range": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры code, range — код стиля и отформатированный диапазон."
+            },
+            "bjcp_style_with_original": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры code, translation, original — код, перевод и исходное имя."
+            }
+          },
+          "required": [
+            "invalid_format",
+            "incomplete_recipe",
+            "select_ambiguous_water_agent",
+            "bjcp_range",
+            "bjcp_style_with_original"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "title",
+        "fields",
+        "actions",
+        "messages"
+      ],
+      "additionalProperties": false
+    },
+    "batch": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/message"
+        },
+        "fields": {
+          "description": "Планирование партии и уточнения до старта.",
+          "type": "object",
+          "properties": {
+            "planned_at": {
+              "$ref": "#/$defs/message"
+            },
+            "started_at": {
+              "$ref": "#/$defs/message"
+            },
+            "ingredients": {
+              "$ref": "#/$defs/message"
+            },
+            "water_plan": {
+              "$ref": "#/$defs/message"
+            },
+            "clarifications": {
+              "$ref": "#/$defs/message"
+            },
+            "use_prechiller": {
+              "$ref": "#/$defs/message"
+            },
+            "grain_conditioning": {
+              "$ref": "#/$defs/message"
+            },
+            "chiller_type": {
+              "$ref": "#/$defs/message"
+            },
+            "milling_indices": {
+              "$ref": "#/$defs/message"
+            },
+            "mash_water_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_reserve_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "salt_additions": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "planned_at",
+            "started_at",
+            "ingredients",
+            "water_plan",
+            "clarifications",
+            "use_prechiller",
+            "grain_conditioning",
+            "chiller_type",
+            "milling_indices",
+            "mash_water_volume",
+            "sparge_water_volume",
+            "sparge_water_reserve_volume",
+            "salt_additions"
+          ],
+          "additionalProperties": false
+        },
+        "chiller_types": {
+          "description": "Типы чиллера из batch.json.",
+          "type": "object",
+          "properties": {
+            "immersion": {
+              "$ref": "#/$defs/title"
+            },
+            "counterflow": {
+              "$ref": "#/$defs/title"
+            },
+            "plate": {
+              "$ref": "#/$defs/title"
+            },
+            "none": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "immersion",
+            "counterflow",
+            "plate",
+            "none"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "description": "Планирование и подготовка.",
+          "type": "object",
+          "properties": {
+            "plan_brew": {
+              "$ref": "#/$defs/message"
+            },
+            "reschedule_brew": {
+              "$ref": "#/$defs/message"
+            },
+            "select_milling_grain": {
+              "$ref": "#/$defs/message"
+            },
+            "confirm_milling_selection": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "plan_brew",
+            "reschedule_brew",
+            "select_milling_grain",
+            "confirm_milling_selection"
+          ],
+          "additionalProperties": false
+        },
+        "messages": {
+          "description": "Предупреждения перед стартом.",
+          "type": "object",
+          "properties": {
+            "milling_selection_outdated": {
+              "$ref": "#/$defs/message"
+            },
+            "water_plan_outdated": {
+              "$ref": "#/$defs/message"
+            },
+            "water_plan_required": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "milling_selection_outdated",
+            "water_plan_outdated",
+            "water_plan_required"
+          ],
+          "additionalProperties": false
+        },
+        "history": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "$ref": "#/$defs/message"
+            },
+            "sections": {
+              "description": "Разделы истории партии; детали будущих анкет не определяются.",
+              "type": "object",
+              "properties": {
+                "brew": {
+                  "$ref": "#/$defs/title"
+                },
+                "fermentation": {
+                  "$ref": "#/$defs/title"
+                },
+                "packagings": {
+                  "$ref": "#/$defs/title"
+                },
+                "carbonations": {
+                  "$ref": "#/$defs/title"
+                },
+                "conditioning": {
+                  "$ref": "#/$defs/title"
+                },
+                "labelings": {
+                  "$ref": "#/$defs/title"
+                },
+                "tastings": {
+                  "$ref": "#/$defs/title"
+                }
+              },
+              "required": [
+                "brew",
+                "fermentation",
+                "packagings",
+                "carbonations",
+                "conditioning",
+                "labelings",
+                "tastings"
+              ],
+              "additionalProperties": false
+            },
+            "fields": {
+              "description": "Подписи уже определённых полей истории партии.",
+              "type": "object",
+              "properties": {
+                "planned_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "started_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "ended_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "occurred_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "tasted_at": {
+                  "$ref": "#/$defs/message"
+                },
+                "method": {
+                  "$ref": "#/$defs/message"
+                },
+                "photos": {
+                  "$ref": "#/$defs/message"
+                },
+                "notes": {
+                  "$ref": "#/$defs/message"
+                }
+              },
+              "required": [
+                "planned_at",
+                "started_at",
+                "ended_at",
+                "occurred_at",
+                "tasted_at",
+                "method",
+                "photos",
+                "notes"
+              ],
+              "additionalProperties": false
+            },
+            "carbonation_methods": {
+              "description": "Способы карбонизации из batch.json.",
+              "type": "object",
+              "properties": {
+                "priming": {
+                  "$ref": "#/$defs/title"
+                },
+                "forced": {
+                  "$ref": "#/$defs/title"
+                }
+              },
+              "required": [
+                "priming",
+                "forced"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "title",
+            "sections",
+            "fields",
+            "carbonation_methods"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "title",
+        "fields",
+        "chiller_types",
+        "actions",
+        "messages",
+        "history"
+      ],
+      "additionalProperties": false
+    },
+    "water": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/message"
+        },
+        "ions": {
+          "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
+          "type": "object",
+          "properties": {
+            "calcium": {
+              "$ref": "#/$defs/title"
+            },
+            "magnesium": {
+              "$ref": "#/$defs/title"
+            },
+            "sodium": {
+              "$ref": "#/$defs/title"
+            },
+            "chloride": {
+              "$ref": "#/$defs/title"
+            },
+            "sulfate": {
+              "$ref": "#/$defs/title"
+            },
+            "bicarbonate": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "calcium",
+            "magnesium",
+            "sodium",
+            "chloride",
+            "sulfate",
+            "bicarbonate"
+          ],
+          "additionalProperties": false
+        },
+        "vessels": {
+          "description": "Ёмкости из BrewContext и плана воды.",
+          "type": "object",
+          "properties": {
+            "mash": {
+              "$ref": "#/$defs/title"
+            },
+            "sparge": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "mash",
+            "sparge"
+          ],
+          "additionalProperties": false
+        },
+        "modes": {
+          "description": "Прямой и обратный расчёт.",
+          "type": "object",
+          "properties": {
+            "direct": {
+              "$ref": "#/$defs/title"
+            },
+            "inverse": {
+              "$ref": "#/$defs/title"
+            }
+          },
+          "required": [
+            "direct",
+            "inverse"
+          ],
+          "additionalProperties": false
+        },
+        "fields": {
+          "description": "Поля калькулятора водоподготовки.",
+          "type": "object",
+          "properties": {
+            "profile": {
+              "$ref": "#/$defs/message"
+            },
+            "target": {
+              "$ref": "#/$defs/message"
+            },
+            "actual": {
+              "$ref": "#/$defs/message"
+            },
+            "deviation": {
+              "$ref": "#/$defs/message"
+            },
+            "dosage": {
+              "$ref": "#/$defs/message"
+            },
+            "mass": {
+              "$ref": "#/$defs/message"
+            },
+            "volume": {
+              "$ref": "#/$defs/message"
+            },
+            "source_water": {
+              "$ref": "#/$defs/message"
+            },
+            "mash_water_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_volume": {
+              "$ref": "#/$defs/message"
+            },
+            "sparge_water_reserve_volume": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "profile",
+            "target",
+            "actual",
+            "deviation",
+            "dosage",
+            "mass",
+            "volume",
+            "source_water",
+            "mash_water_volume",
+            "sparge_water_volume",
+            "sparge_water_reserve_volume"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "description": "Применение профиля и принятие расчёта.",
+          "type": "object",
+          "properties": {
+            "apply_profile": {
+              "$ref": "#/$defs/message"
+            },
+            "calculate": {
+              "$ref": "#/$defs/message"
+            },
+            "calculate_dosages": {
+              "$ref": "#/$defs/message"
+            },
+            "accept_salt_additions": {
+              "$ref": "#/$defs/message"
+            },
+            "clear_target": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "apply_profile",
+            "calculate",
+            "calculate_dosages",
+            "accept_salt_additions",
+            "clear_target"
+          ],
+          "additionalProperties": false
+        },
+        "messages": {
+          "description": "Состояния расчёта, определённые предметными требованиями.",
+          "type": "object",
+          "properties": {
+            "no_targets": {
+              "$ref": "#/$defs/message"
+            },
+            "unknown_ion_contribution": {
+              "$ref": "#/$defs/message"
+            },
+            "salt_additions_outdated": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "no_targets",
+            "unknown_ion_contribution",
+            "salt_additions_outdated"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "title",
+        "ions",
+        "vessels",
+        "modes",
+        "fields",
+        "actions",
+        "messages"
+      ],
+      "additionalProperties": false
+    },
+    "tasks": {
+      "type": "object",
+      "properties": {
+        "list_title": {
+          "$ref": "#/$defs/message"
+        },
+        "preparation": {
+          "description": "Общие задачи подготовки. Использовать простые именованные поля, совместимые с Python и ICU.",
+          "type": "object",
+          "properties": {
+            "freeze_prechiller_ice": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр recipe_name — оригинальное имя актуального рецепта или снимка."
+            },
+            "collect_ro_water": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр recipe_name — оригинальное имя актуального рецепта или снимка."
+            }
+          },
+          "required": [
+            "freeze_prechiller_ice",
+            "collect_ro_water"
+          ],
+          "additionalProperties": false
+        },
+        "shopping": {
+          "description": "Позиции Shopping list, простые шаблоны для Python и ICU.",
+          "type": "object",
+          "properties": {
+            "malt": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры name, amount — оригинальное имя ингредиента и отформатированное количество."
+            },
+            "hop": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры name, amount — оригинальное имя ингредиента и отформатированное количество."
+            },
+            "yeast": {
+              "$ref": "#/$defs/message",
+              "description": "Параметры name, amount — оригинальное имя ингредиента и отформатированное количество."
+            }
+          },
+          "required": [
+            "malt",
+            "hop",
+            "yeast"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "description": "Отправка выбранных задач.",
+          "type": "object",
+          "properties": {
+            "add_preparation": {
+              "$ref": "#/$defs/message"
+            },
+            "open_preparation_list": {
+              "$ref": "#/$defs/message"
+            },
+            "add_shopping": {
+              "$ref": "#/$defs/message"
+            },
+            "open_shopping_list": {
+              "$ref": "#/$defs/message"
+            },
+            "retry_failed": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "add_preparation",
+            "open_preparation_list",
+            "add_shopping",
+            "open_shopping_list",
+            "retry_failed"
+          ],
+          "additionalProperties": false
+        },
+        "fields": {
+          "description": "Поля подготовки и покупок.",
+          "type": "object",
+          "properties": {
+            "due_date": {
+              "$ref": "#/$defs/message"
+            },
+            "required_amount": {
+              "$ref": "#/$defs/message"
+            },
+            "purchase_amount": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "due_date",
+            "required_amount",
+            "purchase_amount"
+          ],
+          "additionalProperties": false
+        },
+        "results": {
+          "type": "object",
+          "properties": {
+            "added_count": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр count — число добавленных строк; ICU plural, только карточка."
+            },
+            "partial_failure": {
+              "$ref": "#/$defs/message"
+            },
+            "failed": {
+              "$ref": "#/$defs/message"
+            },
+            "added": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "added_count",
+            "partial_failure",
+            "failed",
+            "added"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "list_title",
+        "preparation",
+        "shopping",
+        "actions",
+        "fields",
+        "results"
+      ],
+      "additionalProperties": false
+    },
+    "ui": {
+      "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "Общие элементы форм и диалогов.",
+          "type": "object",
+          "properties": {
+            "save": {
+              "$ref": "#/$defs/message"
+            },
+            "cancel": {
+              "$ref": "#/$defs/message"
+            },
+            "confirm": {
+              "$ref": "#/$defs/message"
+            },
+            "close": {
+              "$ref": "#/$defs/message"
+            },
+            "select": {
+              "$ref": "#/$defs/message"
+            },
+            "retry": {
+              "$ref": "#/$defs/message"
+            },
+            "refresh": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "save",
+            "cancel",
+            "confirm",
+            "close",
+            "select",
+            "retry",
+            "refresh"
+          ],
+          "additionalProperties": false
+        },
+        "states": {
+          "description": "Общие состояния представления.",
+          "type": "object",
+          "properties": {
+            "loading": {
+              "$ref": "#/$defs/message"
+            },
+            "no_data": {
+              "$ref": "#/$defs/message"
+            },
+            "unknown": {
+              "$ref": "#/$defs/message"
+            },
+            "unavailable": {
+              "$ref": "#/$defs/message"
+            },
+            "not_set": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "loading",
+            "no_data",
+            "unknown",
+            "unavailable",
+            "not_set"
+          ],
+          "additionalProperties": false
+        },
+        "fields": {
+          "description": "Общие подписи полей.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/message"
+            },
+            "amount": {
+              "$ref": "#/$defs/message"
+            },
+            "unit": {
+              "$ref": "#/$defs/message"
+            },
+            "date": {
+              "$ref": "#/$defs/message"
+            },
+            "time": {
+              "$ref": "#/$defs/message"
+            },
+            "duration": {
+              "$ref": "#/$defs/message"
+            },
+            "temperature": {
+              "$ref": "#/$defs/message"
+            },
+            "notes": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "required": [
+            "name",
+            "amount",
+            "unit",
+            "date",
+            "time",
+            "duration",
+            "temperature",
+            "notes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "actions",
+        "states",
+        "fields"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "process",
+    "salts",
+    "water_profiles",
+    "brew",
+    "recipe",
+    "batch",
+    "water",
+    "tasks",
+    "ui"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "message": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Непустое локализованное сообщение или шаблон."
+    },
+    "title": {
+      "description": "Локализуемое название.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/message"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "described_title": {
+      "description": "Локализуемое название и описание.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/message"
+        },
+        "description": {
+          "$ref": "#/$defs/message"
+        }
+      },
+      "required": [
+        "title",
+        "description"
+      ],
+      "additionalProperties": false
+    }
+  },
   "propertyNames": {
     "$ref": "name.json"
-  },
-  "additionalProperties": {
-    "$ref": "#/$defs/section"
-  },
-  "$defs": {
-    "section": {
-      "type": "object",
-      "minProperties": 1,
-      "propertyNames": {
-        "$ref": "name.json"
-      },
-      "additionalProperties": {
-        "oneOf": [
-          {
-            "type": "string",
-            "pattern": "\\S"
-          },
-          {
-            "$ref": "#/$defs/section"
-          }
-        ]
-      }
-    }
-  },
-  "examples": [
-    {
-      "process": {
-        "common_commands": {
-          "cancel_brew": {
-            "title": "Отменить варку"
-          }
-        }
-      }
-    }
-  ]
+  }
 }
