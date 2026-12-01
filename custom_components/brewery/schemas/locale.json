@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/locale.json",
+  "description": "Каталог системных сообщений на одном языке. Каждый раздел содержит дерево именованных сообщений.",
+  "type": "object",
+  "minProperties": 1,
+  "propertyNames": {
+    "$ref": "name.json"
+  },
+  "additionalProperties": {
+    "$ref": "#/$defs/section"
+  },
+  "$defs": {
+    "section": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "name.json"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          {
+            "$ref": "#/$defs/section"
+          }
+        ]
+      }
+    }
+  },
+  "examples": [
+    {
+      "process": {
+        "common_commands": {
+          "cancel_brew": {
+            "title": "Отменить варку"
+          }
+        }
+      }
+    }
+  ]
+}
