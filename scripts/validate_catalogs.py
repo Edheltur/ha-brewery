@@ -25,7 +25,7 @@ CATALOG_SCHEMAS = {
     "salts.json": "salts.json",
     "process.json": "process.json",
 }
-LOCALE_LANGUAGES = ("en", "ru")
+REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
 # Enable when the first own language catalogs are introduced.
 LOCALES_REQUIRED = False
 
@@ -391,17 +391,26 @@ def check_bjcp_locale(bjcp, locale, language, location):
             yield f"{location}: English originals must not be duplicated"
         return
     if locale is None:
-        yield f"{location}: missing BJCP translations"
+        if language == "ru":
+            yield f"{location}: missing BJCP translations"
         return
     edition = str(bjcp["edition"])
     actual_styles = locale["styles"]
     yield from check_keys({edition}, actual_styles, f"{location}.styles")
     if edition in actual_styles:
         groups = actual_styles[edition]
-        yield from check_keys(styles, groups, f"{location}.styles.{edition}")
+        yield from check_keys(
+            styles,
+            groups,
+            f"{location}.styles.{edition}",
+            allow_missing=language != "ru",
+        )
         for code in sorted(styles.keys() & groups.keys()):
             yield from check_keys(
-                styles[code], groups[code], f"{location}.styles.{edition}.{code}"
+                styles[code],
+                groups[code],
+                f"{location}.styles.{edition}.{code}",
+                allow_missing=language != "ru",
             )
     if "categories" in locale:
         actual_categories = locale["categories"]
@@ -439,8 +448,10 @@ def check_locales(catalogs, validator):
     directory = DATA / "locales"
     if not LOCALES_REQUIRED and not directory.exists():
         return
-    for language in LOCALE_LANGUAGES:
-        path = directory / f"{language}.json"
+    required = {
+        directory / f"{language}.json" for language in REQUIRED_LOCALE_LANGUAGES
+    }
+    for path in sorted(required.union(directory.glob("*.json"))):
         try:
             locale = read_json(path)
         except ValueError as error:
@@ -451,7 +462,7 @@ def check_locales(catalogs, validator):
             for error in errors:
                 yield f"{path.relative_to(PACKAGE)}: {error.json_path}: {error.message}"
         else:
-            yield from check_locale_links(catalogs, locale, language)
+            yield from check_locale_links(catalogs, locale, path.stem)
 
 
 def main() -> int:

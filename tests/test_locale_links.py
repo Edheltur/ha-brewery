@@ -1,12 +1,18 @@
 """Regression tests for data-indexed localization keys."""
 
+import json
 import unittest
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from scripts.validate_catalogs import (
     DATA,
     bjcp_locale_keys,
     check_locale_links,
+    check_locales,
+    load_validators,
     process_locale_keys,
     read_json,
 )
@@ -140,3 +146,86 @@ class LocaleLinksTest(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "style key collision"):
             bjcp_locale_keys(bjcp)
+
+
+class LocaleCatalogTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        package = Path(temporary.name)
+        self.directory = package / "data" / "locales"
+        self.directory.mkdir(parents=True)
+        self.validator = load_validators()["locale.json"]
+        for name, value in (("PACKAGE", package), ("DATA", package / "data")):
+            self.enterContext(patch(f"scripts.validate_catalogs.{name}", value))
+        self.catalogs = {
+            "process.json": {"stages": [{"name": "prepare"}]},
+            "salts.json": {"salts": [{"name": "test_salt"}]},
+            "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
+            "bjcp-2021.json": {
+                "edition": 2021,
+                "categories": [
+                    {
+                        "code": "1",
+                        "styles": [
+                            {"code": "1A", "name": "Light Lager"},
+                            {"code": "1B", "name": "Lager"},
+                        ],
+                    }
+                ],
+            },
+        }
+        fixture = Path(__file__).parent / "fixtures" / "locale.json"
+        self.en = json.loads(fixture.read_text(encoding="utf-8"))
+        self.ru = deepcopy(self.en)
+        self.ru["bjcp"] = {
+            "styles": {
+                "2021": {
+                    "1a": {"light_lager": {"title": "test"}},
+                    "1b": {"lager": {"title": "test"}},
+                }
+            }
+        }
+        self.write("ru", self.ru)
+        self.write("en", self.en)
+
+    def write(self, language, catalog):
+        (self.directory / f"{language}.json").write_text(
+            json.dumps(catalog), encoding="utf-8"
+        )
+
+    def errors(self):
+        return list(check_locales(self.catalogs, self.validator))
+
+    def test_complete_catalogs(self) -> None:
+        self.assertEqual(self.errors(), [])
+
+    def test_missing_field_in_both_languages(self) -> None:
+        for language, catalog in (("en", self.en), ("ru", self.ru)):
+            del catalog["recipe"]["fields"]["culture_additions"]
+            self.write(language, catalog)
+        errors = self.errors()
+        self.assertEqual(len(errors), 2)
+        for language in ("en", "ru"):
+            self.assertTrue(
+                any(
+                    f"{language}.json" in e and "culture_additions" in e for e in errors
+                )
+            )
+
+    def test_extra_language(self) -> None:
+        self.write("de", self.en)
+        self.assertEqual(self.errors(), [])
+        partial = deepcopy(self.ru)
+        del partial["bjcp"]["styles"]["2021"]["1a"]
+        self.write("de", partial)
+        self.assertEqual(self.errors(), [])
+        partial["bjcp"]["styles"]["2021"]["1b"]["unknown"] = {"title": "test"}
+        self.write("de", partial)
+        self.assertIn("unexpected key 'unknown'", self.errors()[0])
+        (self.directory / "de.json").write_text("{", encoding="utf-8")
+        self.assertIn("de.json", self.errors()[0])
+
+    def test_missing_required_language(self) -> None:
+        (self.directory / "ru.json").unlink()
+        self.assertIn("ru.json", self.errors()[0])

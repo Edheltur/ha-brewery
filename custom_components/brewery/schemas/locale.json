@@ -382,7 +382,7 @@
             "ingredients",
             "fermentable_additions",
             "hop_additions",
-            "yeast_additions",
+            "culture_additions",
             "miscellaneous_additions",
             "water_additions",
             "mash",
