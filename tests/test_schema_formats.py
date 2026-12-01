@@ -153,13 +153,13 @@ class SchemaFormatsTest(unittest.TestCase):
         for field in ("target", "portion"):
             with self.subTest(field=field):
                 process = deepcopy(example)
-                del process["stages"][0]["actions"][0][field]
+                del process["stages"][0]["commands"][0][field]
                 self.assertFalse(validator.is_valid(process))
 
     def test_other_actions_do_not_require_portion_fields(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(validator.schema["examples"][0])
-        action = process["stages"][0]["actions"][0]
+        action = process["stages"][0]["commands"][0]
         action["type"] = "measurement"
         action["parameters"] = {"metric": "ph"}
         self.assertFalse(validator.is_valid(process))

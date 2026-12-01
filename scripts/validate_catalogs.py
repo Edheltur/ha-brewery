@@ -173,14 +173,22 @@ def reachable(initial, edges):
     return visited
 
 
-def check_stage_commands(stage, names):
+def stage_commands(process, stage):
+    """Include process-wide commands on stages with a local transition."""
+    local = stage.get("commands", [])
+    if any("to" in command for command in local):
+        return local + process.get("common_commands", [])
+    return local
+
+
+def check_stage_commands(stage, names, commands):
     """Check command references and prerequisite cycles within one stage."""
     location = f"process.json: {stage['name']}"
-    actions = stage.get("actions", [])
-    transitions = stage.get("transitions", [])
+    actions = [command for command in commands if "type" in command]
+    transitions = [command for command in commands if "to" in command]
     action_names = {action["name"]: action for action in actions}
-    commands = [command["name"] for command in actions + transitions]
-    if len(set(commands)) != len(commands):
+    command_names = [command["name"] for command in commands]
+    if len(set(command_names)) != len(command_names):
         yield f"{location}: duplicate command name"
     if actions and not transitions:
         yield f"{location}: terminal stage has actions"
@@ -220,14 +228,14 @@ def check_process_links(process):
         yield f"process.json: unknown initial stage {initial!r}"
         return
     edges = {
-        stage["name"]: [t["to"] for t in stage.get("transitions", [])]
+        stage["name"]: [c["to"] for c in stage_commands(process, stage) if "to" in c]
         for stage in stages
     }
     terminals = {name for name, targets in edges.items() if not targets}
     if initial in terminals:
         yield "process.json: initial stage is terminal"
     for stage in stages:
-        yield from check_stage_commands(stage, names)
+        yield from check_stage_commands(stage, names, stage_commands(process, stage))
     for name in sorted(names - reachable(initial, edges)):
         yield f"process.json: unreachable stage {name!r}"
     for name in sorted(names):
@@ -271,7 +279,7 @@ def check_hint(hint, context, location):
 def check_process_bindings(process, context):
     """Check applicability and hint bindings using the BrewContext schema."""
     for stage in process["stages"]:
-        for action in stage.get("actions", []):
+        for action in stage_commands(process, stage):
             location = f"process.json: {stage['name']}.{action['name']}"
             if "applicable_when" in action:
                 pointer = action["applicable_when"]

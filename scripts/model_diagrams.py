@@ -154,10 +154,13 @@ def process_diagram(process):
     for stage in stages:
         lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
     for stage in stages:
+        local = stage.get("commands", [])
+        common = process.get("common_commands", [])
+        active = any("to" in command for command in local)
         titles = [
             action["title"]
-            for action in stage.get("actions", [])
-            if action["type"] != "note"
+            for action in local + (common if active else [])
+            if action.get("type") not in (None, "note")
         ]
         if titles:
             name = stage["name"]
@@ -166,7 +169,11 @@ def process_diagram(process):
     lines.append("    planned([Запланирована])")
     lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
     for stage in stages:
-        for transition in stage.get("transitions", []):
+        local = [c for c in stage.get("commands", []) if "to" in c]
+        if not local:
+            continue
+        common = [c for c in process.get("common_commands", []) if "to" in c]
+        for transition in local + common:
             lines.append(
                 f"    s_{stage['name']} -->|{transition['title']}| s_{transition['to']}"
             )

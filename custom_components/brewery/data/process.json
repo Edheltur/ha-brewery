@@ -4,7 +4,7 @@
     {
       "name": "preparation",
       "title": "Подготовка",
-      "actions": [
+      "commands": [
         {
           "name": "mineralize_water",
           "title": "Минерализовать воду",
@@ -100,29 +100,16 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "start_mashing",
           "title": "Начать затирание",
           "to": "mashing"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
     {
       "name": "mashing",
       "title": "Затирание",
-      "actions": [
+      "commands": [
         {
           "name": "add_malt",
           "title": "Внести солод",
@@ -169,29 +156,16 @@
           "on_stage_exit": "allow"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "finish_mashing",
           "title": "Закончить затирание",
           "to": "lautering"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
     {
       "name": "lautering",
       "title": "Фильтрация и промывка",
-      "actions": [
+      "commands": [
         {
           "name": "add_sparge_water",
           "title": "Внести {amount} воды",
@@ -204,46 +178,20 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "finish_lautering",
           "title": "Закончить фильтрацию и промывку",
           "to": "pre_boil"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
     {
       "name": "pre_boil",
       "title": "Подготовка к кипячению",
-      "actions": [
-        {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
+      "commands": [
         {
           "name": "start_boil",
           "title": "Начать кипячение",
           "to": "boil"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
@@ -251,7 +199,7 @@
       "name": "boil",
       "title": "Кипячение",
       "planned_duration": "recipe_boil_time",
-      "actions": [
+      "commands": [
         {
           "name": "measure_start_volume",
           "title": "Записать объём начала кипа",
@@ -331,29 +279,16 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "finish_boil",
           "title": "Закончить кипячение",
           "to": "cooling"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
     {
       "name": "cooling",
       "title": "Охлаждение",
-      "actions": [
+      "commands": [
         {
           "name": "measure_temperature",
           "title": "Измерить температуру сусла",
@@ -384,29 +319,16 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "finish_cooling",
           "title": "Закончить охлаждение",
           "to": "transfer"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
     {
       "name": "transfer",
       "title": "Перелив в ферментеры",
-      "actions": [
+      "commands": [
         {
           "name": "record_transfer",
           "title": "Записать перелив",
@@ -424,22 +346,9 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "add_note",
-          "title": "Добавить заметку",
-          "type": "note",
-          "on_stage_exit": "allow"
-        }
-      ],
-      "transitions": [
-        {
           "name": "finish_brew",
           "title": "Завершить варочный день",
           "to": "completed"
-        },
-        {
-          "name": "cancel_brew",
-          "title": "Отменить варку",
-          "to": "cancelled"
         }
       ]
     },
@@ -450,6 +359,19 @@
     {
       "name": "cancelled",
       "title": "Отменена"
+    }
+  ],
+  "common_commands": [
+    {
+      "name": "add_note",
+      "title": "Добавить заметку",
+      "type": "note",
+      "on_stage_exit": "allow"
+    },
+    {
+      "name": "cancel_brew",
+      "title": "Отменить варку",
+      "to": "cancelled"
     }
   ]
 }

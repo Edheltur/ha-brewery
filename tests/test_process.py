@@ -10,6 +10,7 @@ from scripts.validate_catalogs import (
     check_process_links,
     load_validators,
     read_json,
+    stage_commands,
 )
 
 
@@ -38,7 +39,7 @@ class ProcessTest(unittest.TestCase):
         ):
             with self.subTest(defect=defect):
                 process = deepcopy(self.process)
-                grain_hints = process["stages"][0]["actions"][1]["hints"]
+                grain_hints = process["stages"][0]["commands"][1]["hints"]
                 match defect:
                     case "unknown":
                         grain_hints[1]["args"]["mass"] = "/grain/unknown"
@@ -63,7 +64,7 @@ class ProcessTest(unittest.TestCase):
         ):
             with self.subTest(pointer=pointer):
                 process = deepcopy(self.process)
-                action = process["stages"][0]["actions"][1]
+                action = process["stages"][0]["commands"][1]
                 action["applicable_when"] = pointer
                 errors = list(check_process_bindings(process, context))
                 self.assertEqual(len(errors), 1)
@@ -72,7 +73,7 @@ class ProcessTest(unittest.TestCase):
     def test_applicability_pointer_syntax(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
-        action = process["stages"][0]["actions"][1]
+        action = process["stages"][0]["commands"][1]
         self.assertTrue(validator.is_valid(process))
         action["applicable_when"] = "has_grain"
         self.assertFalse(validator.is_valid(process))
@@ -98,7 +99,7 @@ class ProcessTest(unittest.TestCase):
     def test_hint_structure(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
-        action = process["stages"][0]["actions"][1]
+        action = process["stages"][0]["commands"][1]
         self.assertTrue(validator.is_valid(process))
         action["parameters"] = {"instruction": "grain_bill"}
         self.assertFalse(validator.is_valid(process))
@@ -125,7 +126,7 @@ class ProcessTest(unittest.TestCase):
         self.assertFalse(validator.is_valid(context))
 
     def test_preparation_dependencies(self) -> None:
-        actions = {a["name"]: a for a in self.process["stages"][0]["actions"]}
+        actions = {a["name"]: a for a in self.process["stages"][0]["commands"]}
         self.assertEqual(actions["condition_grain"]["prerequisites"], ["weigh_grain"])
         self.assertEqual(
             actions["mill_grain"]["prerequisites"], ["weigh_grain", "condition_grain"]
@@ -158,8 +159,8 @@ class ProcessTest(unittest.TestCase):
             with self.subTest(stage=stage["name"]):
                 actual = {
                     action["name"]
-                    for action in stage.get("actions", [])
-                    if action["on_stage_exit"] == "warn"
+                    for action in stage.get("commands", [])
+                    if "type" in action and action["on_stage_exit"] == "warn"
                 }
                 self.assertEqual(actual, expected[stage["name"]])
 
@@ -167,7 +168,7 @@ class ProcessTest(unittest.TestCase):
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
         boil = next(stage for stage in process["stages"] if stage["name"] == "boil")
-        actions = {action["name"]: action for action in boil["actions"]}
+        actions = {action["name"]: action for action in boil["commands"]}
         timing = actions["insert_chiller"]["timing"]
         self.assertEqual(
             timing,
@@ -188,7 +189,7 @@ class ProcessTest(unittest.TestCase):
     def test_stage_exit_policy_must_be_explicit(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
-        action = process["stages"][0]["actions"][0]
+        action = process["stages"][0]["commands"][0]
         del action["on_stage_exit"]
         self.assertFalse(validator.is_valid(process))
         action["on_stage_exit"] = "block"
@@ -203,11 +204,25 @@ class ProcessTest(unittest.TestCase):
         ):
             with self.subTest(field=field):
                 process = deepcopy(self.process)
-                process["stages"][0]["actions"][0][field] = value
+                process["stages"][0]["commands"][0][field] = value
                 self.assertFalse(validator.is_valid(process))
         process = deepcopy(self.process)
-        process["stages"][0]["transitions"][0]["warn_if_incomplete"] = ["weigh_grain"]
+        process["stages"][0]["commands"][-1]["warn_if_incomplete"] = ["weigh_grain"]
         self.assertFalse(validator.is_valid(process))
+
+    def test_common_commands(self) -> None:
+        common = self.process["common_commands"]
+        self.assertEqual({cmd["name"] for cmd in common}, {"add_note", "cancel_brew"})
+        for stage in self.process["stages"]:
+            effective = stage_commands(self.process, stage)
+            if stage["name"] in {"completed", "cancelled"}:
+                self.assertEqual(effective, [])
+            else:
+                for command in common:
+                    self.assertEqual(effective.count(command), 1)
+        process = deepcopy(self.process)
+        process["stages"][0]["commands"].append(deepcopy(common[0]))
+        self.assertTrue(list(check_process_links(process)))
 
     def test_invalid_graphs(self) -> None:
         for defect in (
@@ -224,22 +239,22 @@ class ProcessTest(unittest.TestCase):
                 stage = process["stages"][0]
                 match defect:
                     case "duplicate":
-                        stage["actions"].append(deepcopy(stage["actions"][0]))
+                        stage["commands"].append(deepcopy(stage["commands"][0]))
                     case "target":
-                        stage["transitions"][0]["to"] = "unknown"
+                        stage["commands"][-1]["to"] = "unknown"
                     case "dependency":
-                        stage["actions"][1]["prerequisites"] = ["unknown"]
+                        stage["commands"][1]["prerequisites"] = ["unknown"]
                     case "cycle":
-                        stage["actions"][1]["prerequisites"] = ["mill_grain"]
+                        stage["commands"][1]["prerequisites"] = ["mill_grain"]
                     case "timing":
-                        stage["actions"][0]["timing"] = {
+                        stage["commands"][0]["timing"] = {
                             "relative_to": "stage_end",
                             "offset": {"value": -10, "unit": "min"},
                         }
                     case "unreachable":
                         process["stages"].append({"name": "orphan", "title": "Orphan"})
                     case "no_exit":
-                        stage["transitions"] = [
+                        stage["commands"] = [
                             {"name": "loop", "title": "Loop", "to": stage["name"]}
                         ]
                 self.assertTrue(list(check_process_links(process)))

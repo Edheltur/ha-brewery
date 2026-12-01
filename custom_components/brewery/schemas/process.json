@@ -15,301 +15,12 @@
             "type": "string",
             "minLength": 1
           },
-          "actions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "$ref": "name.json"
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "type": {
-                  "$ref": "name.json"
-                },
-                "target": {
-                  "const": "sparge_water_volume",
-                  "description": "Цель порционного внесения из закреплённого плана воды."
-                },
-                "portion": {
-                  "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-                  "properties": {
-                    "value": {
-                      "exclusiveMinimum": 0
-                    }
-                  }
-                },
-                "parameters": {
-                  "type": "object",
-                  "description": "Параметры зарегистрированного обработчика; структура определяется типом действия."
-                },
-                "applicable_when": {
-                  "$ref": "#/$defs/data_ref",
-                  "description": "Ссылка на булево поле вычисляемого BrewContext. Действие применимо только при true; отсутствие ограничения не отменяет правила обработчика."
-                },
-                "prerequisites": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "name.json"
-                  },
-                  "uniqueItems": true,
-                  "minItems": 1,
-                  "description": "Имена однократных подтверждений того же этапа. Неприменимые подтверждения не блокируют действие."
-                },
-                "timing": {
-                  "$ref": "#/$defs/timing",
-                  "description": "Плановый момент технологического действия относительно начала или планового конца этапа. Не ограничивает исполнение."
-                },
-                "hints": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/hint"
-                  },
-                  "minItems": 1,
-                  "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
-                },
-                "on_stage_exit": {
-                  "enum": [
-                    "allow",
-                    "warn"
-                  ],
-                  "description": "Поведение при обычном выходе из этапа, если применимое действие не выполнено."
-                }
-              },
-              "required": [
-                "name",
-                "title",
-                "type",
-                "on_stage_exit"
-              ],
-              "additionalProperties": false,
-              "oneOf": [
-                {
-                  "properties": {
-                    "type": {
-                      "const": "portioned_addition"
-                    }
-                  },
-                  "required": [
-                    "portion",
-                    "target"
-                  ]
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "confirm_operation"
-                    }
-                  },
-                  "not": {
-                    "required": [
-                      "parameters"
-                    ]
-                  }
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "recipe_addition"
-                    },
-                    "parameters": {
-                      "type": "object",
-                      "properties": {
-                        "ingredient_kind": {
-                          "enum": [
-                            "malt",
-                            "hop",
-                            "miscellaneous"
-                          ]
-                        },
-                        "phase": {
-                          "enum": [
-                            "mash",
-                            "boil",
-                            "cooling"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "ingredient_kind",
-                        "phase"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "parameters"
-                  ],
-                  "not": {
-                    "required": [
-                      "timing"
-                    ]
-                  }
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "measurement"
-                    },
-                    "parameters": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "metric": {
-                              "const": "volume"
-                            },
-                            "checkpoint": {
-                              "enum": [
-                                "start",
-                                "end"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "metric"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "metric": {
-                              "enum": [
-                                "density",
-                                "ph",
-                                "temperature"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "metric"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "parameters"
-                  ]
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "acid_addition"
-                    }
-                  },
-                  "not": {
-                    "required": [
-                      "parameters"
-                    ]
-                  }
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "top_up_water"
-                    }
-                  },
-                  "not": {
-                    "required": [
-                      "parameters"
-                    ]
-                  }
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "transfer"
-                    }
-                  },
-                  "not": {
-                    "required": [
-                      "parameters"
-                    ]
-                  }
-                },
-                {
-                  "properties": {
-                    "type": {
-                      "const": "note"
-                    }
-                  },
-                  "not": {
-                    "required": [
-                      "parameters"
-                    ]
-                  }
-                }
-              ],
-              "allOf": [
-                {
-                  "if": {
-                    "properties": {
-                      "type": {
-                        "const": "portioned_addition"
-                      }
-                    }
-                  },
-                  "then": {
-                    "not": {
-                      "required": [
-                        "parameters"
-                      ]
-                    }
-                  },
-                  "else": {
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "target"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "portion"
-                          ]
-                        }
-                      ]
-                    }
-                  }
-                }
-              ]
-            }
-          },
-          "transitions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "$ref": "name.json",
-                  "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "to": {
-                  "$ref": "name.json"
-                }
-              },
-              "required": [
-                "name",
-                "title",
-                "to"
-              ],
-              "additionalProperties": false
-            }
-          },
           "planned_duration": {
             "const": "recipe_boil_time",
             "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
+          },
+          "commands": {
+            "$ref": "#/$defs/commands"
           }
         },
         "required": [
@@ -322,6 +33,9 @@
     },
     "initial_stage": {
       "$ref": "name.json"
+    },
+    "common_commands": {
+      "$ref": "#/$defs/commands"
     }
   },
   "required": [
@@ -335,7 +49,7 @@
         {
           "name": "lautering",
           "title": "Фильтрация и промывка",
-          "actions": [
+          "commands": [
             {
               "name": "add_sparge_water",
               "type": "portioned_addition",
@@ -346,9 +60,7 @@
               },
               "title": "Внести {amount} воды",
               "on_stage_exit": "warn"
-            }
-          ],
-          "transitions": [
+            },
             {
               "name": "finish_lautering",
               "title": "Закончить фильтрацию и промывку",
@@ -455,6 +167,305 @@
         "offset"
       ],
       "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "$ref": "name.json"
+        },
+        "target": {
+          "const": "sparge_water_volume",
+          "description": "Цель порционного внесения из закреплённого плана воды."
+        },
+        "portion": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {
+            "value": {
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Параметры зарегистрированного обработчика; структура определяется типом действия."
+        },
+        "applicable_when": {
+          "$ref": "#/$defs/data_ref",
+          "description": "Ссылка на булево поле вычисляемого BrewContext. Действие применимо только при true; отсутствие ограничения не отменяет правила обработчика."
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "name.json"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "Имена однократных подтверждений того же этапа. Неприменимые подтверждения не блокируют действие."
+        },
+        "timing": {
+          "$ref": "#/$defs/timing",
+          "description": "Плановый момент технологического действия относительно начала или планового конца этапа. Не ограничивает исполнение."
+        },
+        "hints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hint"
+          },
+          "minItems": 1,
+          "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
+        },
+        "on_stage_exit": {
+          "enum": [
+            "allow",
+            "warn"
+          ],
+          "description": "Поведение при обычном выходе из этапа, если применимое действие не выполнено."
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "type",
+        "on_stage_exit"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "portioned_addition"
+            }
+          },
+          "required": [
+            "portion",
+            "target"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "confirm_operation"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "recipe_addition"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "ingredient_kind": {
+                  "enum": [
+                    "malt",
+                    "hop",
+                    "miscellaneous"
+                  ]
+                },
+                "phase": {
+                  "enum": [
+                    "mash",
+                    "boil",
+                    "cooling"
+                  ]
+                }
+              },
+              "required": [
+                "ingredient_kind",
+                "phase"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "parameters"
+          ],
+          "not": {
+            "required": [
+              "timing"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "measurement"
+            },
+            "parameters": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "metric": {
+                      "const": "volume"
+                    },
+                    "checkpoint": {
+                      "enum": [
+                        "start",
+                        "end"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "metric"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "metric": {
+                      "enum": [
+                        "density",
+                        "ph",
+                        "temperature"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "metric"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "parameters"
+          ]
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "acid_addition"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "top_up_water"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "transfer"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "note"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "portioned_addition"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "parameters"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target"
+                  ]
+                },
+                {
+                  "required": [
+                    "portion"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "transition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json",
+          "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "$ref": "name.json"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/action"
+          },
+          {
+            "$ref": "#/$defs/transition"
+          }
+        ]
+      }
     }
   }
 }
