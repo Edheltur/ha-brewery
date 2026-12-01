@@ -21,7 +21,8 @@
                 "amount": "/mass"
               }
             }
-          ]
+          ],
+          "on_stage_exit": "warn"
         },
         {
           "name": "weigh_grain",
@@ -45,7 +46,8 @@
                 "mass": "/grain/total_mass"
               }
             }
-          ]
+          ],
+          "on_stage_exit": "warn"
         },
         {
           "name": "condition_grain",
@@ -65,7 +67,8 @@
           ],
           "prerequisites": [
             "weigh_grain"
-          ]
+          ],
+          "on_stage_exit": "warn"
         },
         {
           "name": "mill_grain",
@@ -93,13 +96,14 @@
           "prerequisites": [
             "weigh_grain",
             "condition_grain"
-          ]
+          ],
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -126,7 +130,8 @@
           "parameters": {
             "ingredient_kind": "malt",
             "phase": "mash"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_hop",
@@ -135,7 +140,8 @@
           "parameters": {
             "ingredient_kind": "hop",
             "phase": "mash"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_spice",
@@ -144,7 +150,8 @@
           "parameters": {
             "ingredient_kind": "miscellaneous",
             "phase": "mash"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "measure_ph",
@@ -153,19 +160,19 @@
           "parameters": {
             "metric": "ph"
           },
-          "optional": true
+          "on_stage_exit": "allow"
         },
         {
           "name": "add_acid",
           "title": "Внести кислоту",
           "type": "acid_addition",
-          "optional": true
+          "on_stage_exit": "allow"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -193,13 +200,14 @@
           "portion": {
             "value": 2,
             "unit": "l"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -223,7 +231,7 @@
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -251,7 +259,8 @@
           "parameters": {
             "metric": "volume",
             "checkpoint": "start"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_hop",
@@ -260,7 +269,8 @@
           "parameters": {
             "ingredient_kind": "hop",
             "phase": "boil"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_spice",
@@ -269,7 +279,8 @@
           "parameters": {
             "ingredient_kind": "miscellaneous",
             "phase": "boil"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "insert_chiller",
@@ -282,7 +293,8 @@
               "value": -10,
               "unit": "min"
             }
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "measure_volume",
@@ -291,7 +303,7 @@
           "parameters": {
             "metric": "volume"
           },
-          "optional": true
+          "on_stage_exit": "allow"
         },
         {
           "name": "measure_density",
@@ -300,13 +312,13 @@
           "parameters": {
             "metric": "density"
           },
-          "optional": true
+          "on_stage_exit": "allow"
         },
         {
           "name": "add_top_up_water",
           "title": "Долить воду",
           "type": "top_up_water",
-          "optional": true
+          "on_stage_exit": "allow"
         },
         {
           "name": "measure_end_volume",
@@ -315,13 +327,14 @@
           "parameters": {
             "metric": "volume",
             "checkpoint": "end"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -347,7 +360,8 @@
           "type": "measurement",
           "parameters": {
             "metric": "temperature"
-          }
+          },
+          "on_stage_exit": "allow"
         },
         {
           "name": "add_hop",
@@ -356,7 +370,8 @@
           "parameters": {
             "ingredient_kind": "hop",
             "phase": "cooling"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_spice",
@@ -365,13 +380,14 @@
           "parameters": {
             "ingredient_kind": "miscellaneous",
             "phase": "cooling"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [
@@ -394,7 +410,8 @@
         {
           "name": "record_transfer",
           "title": "Записать перелив",
-          "type": "transfer"
+          "type": "transfer",
+          "on_stage_exit": "warn"
         },
         {
           "name": "measure_residual",
@@ -403,13 +420,14 @@
           "parameters": {
             "metric": "volume",
             "checkpoint": "end"
-          }
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_note",
           "title": "Добавить заметку",
           "type": "note",
-          "optional": true
+          "on_stage_exit": "allow"
         }
       ],
       "transitions": [

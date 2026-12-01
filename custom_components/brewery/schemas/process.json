@@ -71,16 +71,19 @@
                   "minItems": 1,
                   "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
                 },
-                "optional": {
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Не требуется для ожидаемого завершения этапа. Не влияет на применимость, зависимости и возможность исполнения."
+                "on_stage_exit": {
+                  "enum": [
+                    "allow",
+                    "warn"
+                  ],
+                  "description": "Поведение при обычном выходе из этапа, если применимое действие не выполнено."
                 }
               },
               "required": [
                 "name",
                 "title",
-                "type"
+                "type",
+                "on_stage_exit"
               ],
               "additionalProperties": false,
               "oneOf": [
@@ -341,7 +344,8 @@
                 "value": 2,
                 "unit": "l"
               },
-              "title": "Внести {amount} воды"
+              "title": "Внести {amount} воды",
+              "on_stage_exit": "warn"
             }
           ],
           "transitions": [

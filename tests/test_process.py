@@ -149,7 +149,7 @@ class ProcessTest(unittest.TestCase):
                 "insert_chiller",
                 "measure_end_volume",
             },
-            "cooling": {"measure_temperature", "add_hop", "add_spice"},
+            "cooling": {"add_hop", "add_spice"},
             "transfer": {"record_transfer", "measure_residual"},
             "completed": set(),
             "cancelled": set(),
@@ -159,7 +159,7 @@ class ProcessTest(unittest.TestCase):
                 actual = {
                     action["name"]
                     for action in stage.get("actions", [])
-                    if not action.get("optional", False)
+                    if action["on_stage_exit"] == "warn"
                 }
                 self.assertEqual(actual, expected[stage["name"]])
 
@@ -183,6 +183,15 @@ class ProcessTest(unittest.TestCase):
         self.assertTrue(list(check_process_links(process)))
         timing["relative_to"] = "stage_start"
         actions["add_hop"]["timing"] = deepcopy(timing)
+        self.assertFalse(validator.is_valid(process))
+
+    def test_stage_exit_policy_must_be_explicit(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(self.process)
+        action = process["stages"][0]["actions"][0]
+        del action["on_stage_exit"]
+        self.assertFalse(validator.is_valid(process))
+        action["on_stage_exit"] = "block"
         self.assertFalse(validator.is_valid(process))
 
     def test_legacy_process_fields_rejected(self) -> None:
