@@ -126,10 +126,79 @@ class ProcessTest(unittest.TestCase):
 
     def test_preparation_dependencies(self) -> None:
         actions = {a["name"]: a for a in self.process["stages"][0]["actions"]}
-        self.assertEqual(actions["condition_grain"]["requires"], ["weigh_grain"])
+        self.assertEqual(actions["condition_grain"]["prerequisites"], ["weigh_grain"])
         self.assertEqual(
-            actions["mill_grain"]["requires"], ["weigh_grain", "condition_grain"]
+            actions["mill_grain"]["prerequisites"], ["weigh_grain", "condition_grain"]
         )
+
+    def test_expected_actions(self) -> None:
+        expected = {
+            "preparation": {
+                "mineralize_water",
+                "weigh_grain",
+                "condition_grain",
+                "mill_grain",
+            },
+            "mashing": {"add_malt", "add_hop", "add_spice"},
+            "lautering": {"add_sparge_water"},
+            "pre_boil": set(),
+            "boil": {
+                "measure_start_volume",
+                "add_hop",
+                "add_spice",
+                "insert_chiller",
+                "measure_end_volume",
+            },
+            "cooling": {"measure_temperature", "add_hop", "add_spice"},
+            "transfer": {"record_transfer", "measure_residual"},
+            "completed": set(),
+            "cancelled": set(),
+        }
+        for stage in self.process["stages"]:
+            with self.subTest(stage=stage["name"]):
+                actual = {
+                    action["name"]
+                    for action in stage.get("actions", [])
+                    if not action.get("optional", False)
+                }
+                self.assertEqual(actual, expected[stage["name"]])
+
+    def test_timing_contract(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(self.process)
+        boil = next(stage for stage in process["stages"] if stage["name"] == "boil")
+        actions = {action["name"]: action for action in boil["actions"]}
+        timing = actions["insert_chiller"]["timing"]
+        self.assertEqual(
+            timing,
+            {"relative_to": "stage_end", "offset": {"value": -10, "unit": "min"}},
+        )
+        self.assertTrue(validator.is_valid(process))
+        timing["relative_to"] = "stage_start"
+        timing["offset"]["value"] = 10
+        del boil["planned_duration"]
+        self.assertTrue(validator.is_valid(process))
+        self.assertEqual(list(check_process_links(process)), [])
+        timing["relative_to"] = "stage_end"
+        self.assertTrue(list(check_process_links(process)))
+        timing["relative_to"] = "stage_start"
+        actions["add_hop"]["timing"] = deepcopy(timing)
+        self.assertFalse(validator.is_valid(process))
+
+    def test_legacy_process_fields_rejected(self) -> None:
+        validator = self.validators["process.json"]
+        for field, value in (
+            ("requires", ["weigh_grain"]),
+            ("before_end", {"value": 10, "unit": "min"}),
+            ("optional", "true"),
+        ):
+            with self.subTest(field=field):
+                process = deepcopy(self.process)
+                process["stages"][0]["actions"][0][field] = value
+                self.assertFalse(validator.is_valid(process))
+        process = deepcopy(self.process)
+        process["stages"][0]["transitions"][0]["warn_if_incomplete"] = ["weigh_grain"]
+        self.assertFalse(validator.is_valid(process))
 
     def test_invalid_graphs(self) -> None:
         for defect in (
@@ -137,7 +206,7 @@ class ProcessTest(unittest.TestCase):
             "target",
             "dependency",
             "cycle",
-            "warning",
+            "timing",
             "unreachable",
             "no_exit",
         ):
@@ -150,11 +219,14 @@ class ProcessTest(unittest.TestCase):
                     case "target":
                         stage["transitions"][0]["to"] = "unknown"
                     case "dependency":
-                        stage["actions"][1]["requires"] = ["unknown"]
+                        stage["actions"][1]["prerequisites"] = ["unknown"]
                     case "cycle":
-                        stage["actions"][1]["requires"] = ["mill_grain"]
-                    case "warning":
-                        stage["transitions"][0]["warn_if_incomplete"] = ["unknown"]
+                        stage["actions"][1]["prerequisites"] = ["mill_grain"]
+                    case "timing":
+                        stage["actions"][0]["timing"] = {
+                            "relative_to": "stage_end",
+                            "offset": {"value": -10, "unit": "min"},
+                        }
                     case "unreachable":
                         process["stages"].append({"name": "orphan", "title": "Orphan"})
                     case "no_exit":

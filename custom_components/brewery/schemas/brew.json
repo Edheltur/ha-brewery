@@ -590,9 +590,6 @@
                 "title": "Кондиционировать солод",
                 "type": "confirm_operation",
                 "applicable_when": "/grain/requires_conditioning",
-                "requires": [
-                  "weigh_grain"
-                ],
                 "hints": [
                   {
                     "type": "text",
@@ -603,6 +600,9 @@
                       "water": "/grain/conditioning/water_mass"
                     }
                   }
+                ],
+                "prerequisites": [
+                  "weigh_grain"
                 ]
               },
               {
@@ -610,10 +610,6 @@
                 "title": "Помолоть солод",
                 "type": "confirm_operation",
                 "applicable_when": "/grain/has_grain",
-                "requires": [
-                  "weigh_grain",
-                  "condition_grain"
-                ],
                 "hints": [
                   {
                     "type": "list",
@@ -631,25 +627,24 @@
                       "mass": "/grain/total_mass"
                     }
                   }
+                ],
+                "prerequisites": [
+                  "weigh_grain",
+                  "condition_grain"
                 ]
               },
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "start_mashing",
                 "title": "Начать затирание",
-                "to": "mashing",
-                "warn_if_incomplete": [
-                  "mineralize_water",
-                  "weigh_grain",
-                  "condition_grain",
-                  "mill_grain"
-                ]
+                "to": "mashing"
               },
               {
                 "name": "cancel_brew",
@@ -695,29 +690,27 @@
                 "type": "measurement",
                 "parameters": {
                   "metric": "ph"
-                }
+                },
+                "optional": true
               },
               {
                 "name": "add_acid",
                 "title": "Внести кислоту",
-                "type": "acid_addition"
+                "type": "acid_addition",
+                "optional": true
               },
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "finish_mashing",
                 "title": "Закончить затирание",
-                "to": "lautering",
-                "warn_if_incomplete": [
-                  "add_malt",
-                  "add_hop",
-                  "add_spice"
-                ]
+                "to": "lautering"
               },
               {
                 "name": "cancel_brew",
@@ -743,17 +736,15 @@
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "finish_lautering",
                 "title": "Закончить фильтрацию и промывку",
-                "to": "pre_boil",
-                "warn_if_incomplete": [
-                  "add_sparge_water"
-                ]
+                "to": "pre_boil"
               },
               {
                 "name": "cancel_brew",
@@ -769,7 +760,8 @@
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
@@ -822,9 +814,12 @@
                 "title": "Установить погружной чиллер",
                 "type": "confirm_operation",
                 "applicable_when": "/cooling/uses_immersion_chiller",
-                "before_end": {
-                  "value": 10,
-                  "unit": "min"
+                "timing": {
+                  "relative_to": "stage_end",
+                  "offset": {
+                    "value": -10,
+                    "unit": "min"
+                  }
                 }
               },
               {
@@ -833,7 +828,8 @@
                 "type": "measurement",
                 "parameters": {
                   "metric": "volume"
-                }
+                },
+                "optional": true
               },
               {
                 "name": "measure_density",
@@ -841,12 +837,14 @@
                 "type": "measurement",
                 "parameters": {
                   "metric": "density"
-                }
+                },
+                "optional": true
               },
               {
                 "name": "add_top_up_water",
                 "title": "Долить воду",
-                "type": "top_up_water"
+                "type": "top_up_water",
+                "optional": true
               },
               {
                 "name": "measure_end_volume",
@@ -860,21 +858,15 @@
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "finish_boil",
                 "title": "Закончить кипячение",
-                "to": "cooling",
-                "warn_if_incomplete": [
-                  "measure_start_volume",
-                  "add_hop",
-                  "add_spice",
-                  "insert_chiller",
-                  "measure_end_volume"
-                ]
+                "to": "cooling"
               },
               {
                 "name": "cancel_brew",
@@ -916,19 +908,15 @@
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "finish_cooling",
                 "title": "Закончить охлаждение",
-                "to": "transfer",
-                "warn_if_incomplete": [
-                  "measure_temperature",
-                  "add_hop",
-                  "add_spice"
-                ]
+                "to": "transfer"
               },
               {
                 "name": "cancel_brew",
@@ -958,18 +946,15 @@
               {
                 "name": "add_note",
                 "title": "Добавить заметку",
-                "type": "note"
+                "type": "note",
+                "optional": true
               }
             ],
             "transitions": [
               {
                 "name": "finish_brew",
                 "title": "Завершить варочный день",
-                "to": "completed",
-                "warn_if_incomplete": [
-                  "record_transfer",
-                  "measure_residual"
-                ]
+                "to": "completed"
               },
               {
                 "name": "cancel_brew",

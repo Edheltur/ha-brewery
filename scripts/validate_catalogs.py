@@ -187,23 +187,25 @@ def check_stage_commands(stage, names):
     dependencies = {}
     for action in actions:
         name = action["name"]
-        required = action.get("requires", [])
+        required = action.get("prerequisites", [])
         dependencies[name] = required
         for dependency in required:
             target = action_names.get(dependency)
             if target is None or target["type"] != "confirm_operation":
                 yield f"{location}.{name}: invalid prerequisite {dependency!r}"
-        if "before_end" in action and "planned_duration" not in stage:
-            yield f"{location}.{name}: before_end requires planned_duration"
+        timing = action.get("timing")
+        if (
+            timing
+            and timing["relative_to"] == "stage_end"
+            and "planned_duration" not in stage
+        ):
+            yield f"{location}.{name}: stage_end timing requires planned_duration"
     for name, required in dependencies.items():
         if any(name in reachable(dependency, dependencies) for dependency in required):
             yield f"{location}.{name}: cyclic prerequisites"
     for transition in transitions:
         if transition["to"] not in names:
             yield f"{location}: unknown target {transition['to']!r}"
-        for action_name in transition.get("warn_if_incomplete", []):
-            if action_name not in action_names:
-                yield f"{location}: unknown warning action {action_name!r}"
 
 
 def check_process_links(process):

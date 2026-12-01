@@ -50,7 +50,7 @@
                   "$ref": "#/$defs/data_ref",
                   "description": "Ссылка на булево поле вычисляемого BrewContext. Действие применимо только при true; отсутствие ограничения не отменяет правила обработчика."
                 },
-                "requires": {
+                "prerequisites": {
                   "type": "array",
                   "items": {
                     "$ref": "name.json"
@@ -59,14 +59,9 @@
                   "minItems": 1,
                   "description": "Имена однократных подтверждений того же этапа. Неприменимые подтверждения не блокируют действие."
                 },
-                "before_end": {
-                  "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TimeType",
-                  "properties": {
-                    "value": {
-                      "minimum": 0
-                    }
-                  },
-                  "description": "Плановый момент относительно планового конца этапа; не ограничивает момент подтверждения."
+                "timing": {
+                  "$ref": "#/$defs/timing",
+                  "description": "Плановый момент технологического действия относительно начала или планового конца этапа. Не ограничивает исполнение."
                 },
                 "hints": {
                   "type": "array",
@@ -75,6 +70,11 @@
                   },
                   "minItems": 1,
                   "description": "Подсказки в порядке показа. Ссылки разрешаются относительно вычисляемого BrewContext, для args списка — относительно его строки."
+                },
+                "optional": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Не требуется для ожидаемого завершения этапа. Не влияет на применимость, зависимости и возможность исполнения."
                 }
               },
               "required": [
@@ -139,7 +139,12 @@
                   },
                   "required": [
                     "parameters"
-                  ]
+                  ],
+                  "not": {
+                    "required": [
+                      "timing"
+                    ]
+                  }
                 },
                 {
                   "properties": {
@@ -289,15 +294,6 @@
                 },
                 "to": {
                   "$ref": "name.json"
-                },
-                "warn_if_incomplete": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "name.json"
-                  },
-                  "uniqueItems": true,
-                  "minItems": 1,
-                  "description": "Имена действий текущего этапа, незавершённость которых требует предупреждения и явного подтверждения перехода, но не запрещает его."
                 }
               },
               "required": [
@@ -435,6 +431,26 @@
           "$ref": "#/$defs/list_hint"
         }
       ]
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "relative_to": {
+          "enum": [
+            "stage_start",
+            "stage_end"
+          ]
+        },
+        "offset": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TimeType",
+          "description": "Знаковое смещение от выбранной точки отсчёта; отрицательное — раньше, положительное — позже."
+        }
+      },
+      "required": [
+        "relative_to",
+        "offset"
+      ],
+      "additionalProperties": false
     }
   }
 }
