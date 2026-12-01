@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from scripts.validate_catalogs import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import DATA, load_validators, read_json
 
 
 class SchemaFormatsTest(unittest.TestCase):
