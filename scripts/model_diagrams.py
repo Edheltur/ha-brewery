@@ -151,15 +151,21 @@ def process_diagram(process):
     """Render the process stages, actions and transitions from the bundled config."""
     stages = process["stages"]
     lines = ["flowchart TD"]
+    local_targets = {process["initial_stage"]} | {
+        command["to"]
+        for stage in stages
+        for command in stage.get("commands", [])
+        if "to" in command
+    }
     for stage in stages:
+        if stage["name"] not in local_targets and not stage.get("commands"):
+            continue
         lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
     for stage in stages:
         local = stage.get("commands", [])
-        common = process.get("common_commands", [])
-        active = any("to" in command for command in local)
         titles = [
             action["title"]
-            for action in local + (common if active else [])
+            for action in local
             if action.get("type") not in (None, "note")
         ]
         if titles:
@@ -170,13 +176,19 @@ def process_diagram(process):
     lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
     for stage in stages:
         local = [c for c in stage.get("commands", []) if "to" in c]
-        if not local:
-            continue
-        common = [c for c in process.get("common_commands", []) if "to" in c]
-        for transition in local + common:
+        for transition in local:
             lines.append(
                 f"    s_{stage['name']} -->|{transition['title']}| s_{transition['to']}"
             )
+    common = process.get("common_commands", [])
+    if common:
+        titles = ["На любом рабочем этапе"] + [c["title"] for c in common if "type" in c]
+        lines.append(f'    common["{"<br/>".join(titles)}"]')
+    for command in common:
+        if "to" in command:
+            end = f'common_end_{command["name"]}'
+            lines.append(f'    common -->|{command["title"]}| {end}[" "]')
+            lines.append(f"    style {end} fill:none,stroke:none")
     return "\n".join(lines)
 
 
