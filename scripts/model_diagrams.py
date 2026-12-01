@@ -150,7 +150,14 @@ class Diagram:
 def process_diagram(process):
     """Render the process stages, actions and transitions from the bundled config."""
     stages = process["stages"]
-    lines = ["flowchart TD"]
+    lines = [
+        "---",
+        "config:",
+        "  flowchart:",
+        "    wrappingWidth: 360",
+        "---",
+        "flowchart TD",
+    ]
     local_targets = {process["initial_stage"]} | {
         command["to"]
         for stage in stages

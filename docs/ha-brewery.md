@@ -132,6 +132,11 @@ flowchart TD
 | Любой из семи рабочих этапов | Отменить варку | Отменена |
 
 ```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 360
+---
 flowchart TD
     s_preparation["Подготовка"]
     s_mashing["Затирание"]
