@@ -161,36 +161,26 @@ def process_diagram(process):
         if stage["name"] not in local_targets and not stage.get("commands"):
             continue
         lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
-    for stage in stages:
-        local = stage.get("commands", [])
-        titles = [
-            action["title"]
-            for action in local
-            if action.get("type") not in (None, "note")
-        ]
-        if titles:
-            name = stage["name"]
-            lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
-            lines.append(f"    s_{name} -.- a_{name}")
     lines.append("    planned([Запланирована])")
     lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
     for stage in stages:
-        local = [c for c in stage.get("commands", []) if "to" in c]
-        for transition in local:
-            lines.append(
-                f"    s_{stage['name']} -->|{transition['title']}| s_{transition['to']}"
-            )
-    common = process.get("common_commands", [])
-    if common:
-        titles = ["На любом рабочем этапе"] + [
-            c["title"] for c in common if "type" in c
-        ]
-        lines.append(f'    common["{"<br/>".join(titles)}"]')
-    for command in common:
-        if "to" in command:
-            end = f"common_end_{command['name']}"
-            lines.append(f'    common -->|{command["title"]}| {end}[" "]')
-            lines.append(f"    style {end} fill:none,stroke:none")
+        local = stage.get("commands", [])
+        if not any("to" in command for command in local):
+            continue
+        name = stage["name"]
+        common = process.get("common_commands", [])
+        titles = [c["title"] for c in local + common if "type" in c]
+        if titles:
+            lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
+            lines.append(f"    s_{name} -.- a_{name}")
+        for command in local:
+            if "to" in command:
+                lines.append(f"    s_{name} -->|{command['title']}| s_{command['to']}")
+        for index, command in enumerate(common):
+            if "to" in command:
+                end = f"end_{name}_{index}"
+                lines.append(f'    s_{name} -->|{command["title"]}| {end}[" "]')
+                lines.append(f"    style {end} fill:none,stroke:none")
     return "\n".join(lines)
 
 

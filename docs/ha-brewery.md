@@ -141,30 +141,43 @@ flowchart TD
     s_cooling["Охлаждение"]
     s_transfer["Перелив в ферментеры"]
     s_completed["Завершена"]
-    a_preparation["Минерализовать воду<br/>Отмерить солод<br/>Кондиционировать солод<br/>Помолоть солод"]
-    s_preparation -.- a_preparation
-    a_mashing["Внести солод<br/>Внести хмель<br/>Внести специи<br/>Измерить pH<br/>Внести кислоту"]
-    s_mashing -.- a_mashing
-    a_lautering["Внести {amount} воды"]
-    s_lautering -.- a_lautering
-    a_boil["Записать объём начала кипа<br/>Внести хмель<br/>Внести специи<br/>Установить погружной чиллер<br/>Измерить объём<br/>Измерить плотность<br/>Долить воду<br/>Записать объём конца кипа"]
-    s_boil -.- a_boil
-    a_cooling["Измерить температуру сусла<br/>Внести хмель<br/>Внести специи"]
-    s_cooling -.- a_cooling
-    a_transfer["Записать перелив<br/>Записать остаток в котле"]
-    s_transfer -.- a_transfer
     planned([Запланирована])
     planned -->|Начать варку| s_preparation
+    a_preparation["Минерализовать воду<br/>Отмерить солод<br/>Кондиционировать солод<br/>Помолоть солод<br/>Добавить заметку"]
+    s_preparation -.- a_preparation
     s_preparation -->|Начать затирание| s_mashing
+    s_preparation -->|Отменить варку| end_preparation_1[" "]
+    style end_preparation_1 fill:none,stroke:none
+    a_mashing["Внести солод<br/>Внести хмель<br/>Внести специи<br/>Измерить pH<br/>Внести кислоту<br/>Добавить заметку"]
+    s_mashing -.- a_mashing
     s_mashing -->|Закончить затирание| s_lautering
+    s_mashing -->|Отменить варку| end_mashing_1[" "]
+    style end_mashing_1 fill:none,stroke:none
+    a_lautering["Внести {amount} воды<br/>Добавить заметку"]
+    s_lautering -.- a_lautering
     s_lautering -->|Закончить фильтрацию и промывку| s_pre_boil
+    s_lautering -->|Отменить варку| end_lautering_1[" "]
+    style end_lautering_1 fill:none,stroke:none
+    a_pre_boil["Добавить заметку"]
+    s_pre_boil -.- a_pre_boil
     s_pre_boil -->|Начать кипячение| s_boil
+    s_pre_boil -->|Отменить варку| end_pre_boil_1[" "]
+    style end_pre_boil_1 fill:none,stroke:none
+    a_boil["Записать объём начала кипа<br/>Внести хмель<br/>Внести специи<br/>Установить погружной чиллер<br/>Измерить объём<br/>Измерить плотность<br/>Долить воду<br/>Записать объём конца кипа<br/>Добавить заметку"]
+    s_boil -.- a_boil
     s_boil -->|Закончить кипячение| s_cooling
+    s_boil -->|Отменить варку| end_boil_1[" "]
+    style end_boil_1 fill:none,stroke:none
+    a_cooling["Измерить температуру сусла<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
+    s_cooling -.- a_cooling
     s_cooling -->|Закончить охлаждение| s_transfer
+    s_cooling -->|Отменить варку| end_cooling_1[" "]
+    style end_cooling_1 fill:none,stroke:none
+    a_transfer["Записать перелив<br/>Записать остаток в котле<br/>Добавить заметку"]
+    s_transfer -.- a_transfer
     s_transfer -->|Завершить варочный день| s_completed
-    common["На любом рабочем этапе<br/>Добавить заметку"]
-    common -->|Отменить варку| common_end_cancel_brew[" "]
-    style common_end_cancel_brew fill:none,stroke:none
+    s_transfer -->|Отменить варку| end_transfer_1[" "]
+    style end_transfer_1 fill:none,stroke:none
 ```
 
 В подготовку входят минерализация воды, взвешивание зерна, при необходимости кондиционирование, помол и нагрев заторной воды. После фильтрации пивовар освобождает котёл от дробины, возвращает сусло и нагревает его. Отсчёт кипячения начинается по факту закипания. Вирпул и осаждение относятся к охлаждению. Каждый перелив в ферментер фиксируется отдельно, после последнего пивовар завершает варку явной командой. Оба конечных состояния сохраняют журнал.
