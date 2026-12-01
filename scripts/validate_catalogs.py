@@ -3,7 +3,9 @@
 import json
 import math
 import os
+import re
 import sys
+import unicodedata
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -23,6 +25,9 @@ CATALOG_SCHEMAS = {
     "salts.json": "salts.json",
     "process.json": "process.json",
 }
+LOCALE_LANGUAGES = ("en", "ru")
+# Enable when the first own language catalogs are introduced.
+LOCALES_REQUIRED = False
 
 
 def unique_object(pairs):
@@ -295,6 +300,160 @@ def check_process_bindings(process, context):
                 yield from check_hint(hint, context, f"{location}.hints[{index}]")
 
 
+def check_keys(expected, actual, location, *, allow_missing=False):
+    """Report unknown and missing keys against their authoritative source."""
+    expected = set(expected)
+    actual = set(actual)
+    if not allow_missing:
+        for key in sorted(expected - actual):
+            yield f"{location}: missing key {key!r}"
+    for key in sorted(actual - expected):
+        yield f"{location}: unexpected key {key!r}"
+
+
+def process_locale_keys(processes):
+    """Collect live and supported historical stage, command and hint names."""
+    stages = {}
+    common = set()
+    hints = set()
+    for process in processes:
+        for stage in process["stages"]:
+            commands = stages.setdefault(stage["name"], set())
+            commands.update(command["name"] for command in stage.get("commands", []))
+        common.update(command["name"] for command in process.get("common_commands", []))
+        commands = [
+            command
+            for stage in process["stages"]
+            for command in stage.get("commands", [])
+        ] + process.get("common_commands", [])
+        for command in commands:
+            for hint in command.get("hints", []):
+                hints.add(hint["item_key"] if hint["type"] == "list" else hint["key"])
+    return stages, common, hints
+
+
+def check_process_locale(processes, locale, location):
+    """Check local commands separately from shared commands and hints."""
+    stages, common, hints = process_locale_keys(processes)
+    actual_stages = locale["stages"]
+    yield from check_keys(stages, actual_stages, f"{location}.stages")
+    for stage in sorted(stages.keys() & actual_stages.keys()):
+        yield from check_keys(
+            stages[stage],
+            actual_stages[stage].get("commands", {}),
+            f"{location}.stages.{stage}.commands",
+        )
+    yield from check_keys(
+        common, locale["common_commands"], f"{location}.common_commands"
+    )
+    yield from check_keys(hints, locale["hints"], f"{location}.hints")
+
+
+def bjcp_locale_name(value):
+    """Map original BJCP names and codes to technical key segments."""
+    normalized = unicodedata.normalize("NFKD", value)
+    stripped = "".join(
+        char for char in normalized if not unicodedata.category(char).startswith("M")
+    )
+    return re.sub(r"[^a-z0-9]+", "_", stripped.lower()).strip("_")
+
+
+def bjcp_locale_keys(bjcp):
+    """Index styles by code and original name, rejecting normalization collisions."""
+    styles = {}
+    categories = set()
+    for category in bjcp["categories"]:
+        code = bjcp_locale_name(category["code"])
+        if not code or code in categories:
+            raise ValueError(f"BJCP category key collision: {category['code']!r}")
+        categories.add(code)
+        for style in category["styles"]:
+            code = bjcp_locale_name(style["code"])
+            name = bjcp_locale_name(style["name"])
+            names = styles.setdefault(code, set())
+            if not code or not name or name in names:
+                raise ValueError(
+                    f"BJCP style key collision: {style['code']!r}, {style['name']!r}"
+                )
+            names.add(name)
+    return styles, categories
+
+
+def check_bjcp_locale(bjcp, locale, language, location):
+    """Require RU style names; EN uses the original source catalog."""
+    try:
+        styles, categories = bjcp_locale_keys(bjcp)
+    except ValueError as error:
+        yield f"{location}: {error}"
+        return
+    if language == "en":
+        if locale is not None:
+            yield f"{location}: English originals must not be duplicated"
+        return
+    if locale is None:
+        yield f"{location}: missing BJCP translations"
+        return
+    edition = str(bjcp["edition"])
+    actual_styles = locale["styles"]
+    yield from check_keys({edition}, actual_styles, f"{location}.styles")
+    if edition in actual_styles:
+        groups = actual_styles[edition]
+        yield from check_keys(styles, groups, f"{location}.styles.{edition}")
+        for code in sorted(styles.keys() & groups.keys()):
+            yield from check_keys(
+                styles[code], groups[code], f"{location}.styles.{edition}.{code}"
+            )
+    if "categories" in locale:
+        actual_categories = locale["categories"]
+        yield from check_keys({edition}, actual_categories, f"{location}.categories")
+        if edition in actual_categories:
+            yield from check_keys(
+                categories,
+                actual_categories[edition],
+                f"{location}.categories.{edition}",
+                allow_missing=True,
+            )
+
+
+def check_locale_links(catalogs, locale, language, *, historical_processes=()):
+    """Check data-indexed keys after structural locale validation."""
+    location = f"data/locales/{language}.json"
+    for filename, collection, section in (
+        ("salts.json", "salts", "salts"),
+        ("water_profiles.json", "profiles", "water_profiles"),
+    ):
+        expected = {entry["name"] for entry in catalogs[filename][collection]}
+        yield from check_keys(expected, locale[section], f"{location}.{section}")
+    yield from check_process_locale(
+        (catalogs["process.json"], *historical_processes),
+        locale["process"],
+        f"{location}.process",
+    )
+    yield from check_bjcp_locale(
+        catalogs["bjcp-2021.json"], locale.get("bjcp"), language, f"{location}.bjcp"
+    )
+
+
+def check_locales(catalogs, validator):
+    """Validate own language catalogs independently, before any fallback."""
+    directory = DATA / "locales"
+    if not LOCALES_REQUIRED and not directory.exists():
+        return
+    for language in LOCALE_LANGUAGES:
+        path = directory / f"{language}.json"
+        try:
+            locale = read_json(path)
+        except ValueError as error:
+            yield str(error)
+            continue
+        errors = list(validator.iter_errors(locale))
+        if errors:
+            for error in errors:
+                yield f"{path.relative_to(PACKAGE)}: {error.json_path}: {error.message}"
+        else:
+            yield from check_locale_links(catalogs, locale, language)
+
+
 def main() -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
@@ -319,6 +478,8 @@ def main() -> int:
                 catalogs["process.json"], validators["brew_context.json"].schema
             )
         )
+    if not errors:
+        errors.extend(check_locales(catalogs, validators["locale.json"]))
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
         for filename, validator in validators.items()

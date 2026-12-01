@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/locale.json",
-  "description": "Каталог собственных системных сообщений на одном языке. Фиксированный инвентарь текущих поставляемых данных и описанных сценариев. Имена ключей следуют name.json; языковые исключения, сверка с данными и историей, а также синтаксис и параметры шаблонов требуют отдельных проверок.",
+  "description": "Каталог собственных системных сообщений на одном языке. Фиксированные ключи проверяются схемой; ключи из поставляемых данных и поддерживаемой истории — междокументной проверкой. Синтаксис и параметры шаблонов проверяются отдельно.",
   "$defs": {
     "message": {
       "type": "string",
@@ -41,167 +41,37 @@
       "type": "object",
       "properties": {
         "stages": {
-          "description": "Подписи этапов и локальных команд. Сохранять ключи удалённых или перемещённых операций для поддерживаемых исторических снимков.",
+          "description": "Названия этапов и локальных команд. Точный набор определяется текущим процессом и поддерживаемой историей.",
           "type": "object",
-          "properties": {
-            "preparation": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "$ref": "#/$defs/title_map",
-                  "required": [
-                    "mineralize_water",
-                    "weigh_grain",
-                    "condition_grain",
-                    "mill_grain",
-                    "start_mashing"
-                  ],
-                  "maxProperties": 5
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
+          "minProperties": 1,
+          "propertyNames": { "$ref": "name.json" },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "title": { "$ref": "#/$defs/message" },
+              "commands": {
+                "description": "Локальные команды этапа, если они есть.",
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": { "$ref": "name.json" },
+                "additionalProperties": { "$ref": "#/$defs/title" }
+              }
             },
-            "mashing": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "$ref": "#/$defs/title_map",
-                  "required": ["add_malt", "add_hop", "add_spice", "measure_ph", "add_acid", "finish_mashing"],
-                  "maxProperties": 6
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "lautering": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "type": "object",
-                  "properties": {
-                    "add_sparge_water": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "$ref": "#/$defs/message",
-                        "description": "Параметр amount — отформатированный объём исполняемой порции."
-                      },
-                      "required": ["title"],
-                      "maxProperties": 1
-                    },
-                    "finish_lautering": { "$ref": "#/$defs/title" }
-                  },
-                  "required": ["add_sparge_water", "finish_lautering"],
-                  "additionalProperties": false
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "pre_boil": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": { "$ref": "#/$defs/single_title_map", "required": ["start_boil"] }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "boil": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "$ref": "#/$defs/title_map",
-                  "required": [
-                    "measure_start_volume",
-                    "add_hop",
-                    "add_spice",
-                    "insert_chiller",
-                    "measure_volume",
-                    "measure_density",
-                    "add_top_up_water",
-                    "measure_end_volume",
-                    "finish_boil"
-                  ],
-                  "maxProperties": 9
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "cooling": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "$ref": "#/$defs/title_map",
-                  "required": ["measure_temperature", "add_hop", "add_spice", "finish_cooling"],
-                  "maxProperties": 4
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "transfer": {
-              "type": "object",
-              "properties": {
-                "title": { "$ref": "#/$defs/message" },
-                "commands": {
-                  "$ref": "#/$defs/title_map",
-                  "required": ["record_transfer", "measure_residual", "finish_brew"],
-                  "maxProperties": 3
-                }
-              },
-              "required": ["title", "commands"],
-              "additionalProperties": false
-            },
-            "completed": {
-              "$ref": "#/$defs/message_map",
-              "required": ["title"],
-              "maxProperties": 1
-            },
-            "cancelled": {
-              "$ref": "#/$defs/message_map",
-              "required": ["title"],
-              "maxProperties": 1
-            }
-          },
-          "minProperties": 9,
-          "additionalProperties": false
+            "required": ["title"],
+            "additionalProperties": false
+          }
         },
         "common_commands": {
-          "description": "Общие команды для всех рабочих этапов.",
-          "$ref": "#/$defs/title_map",
-          "required": ["add_note", "cancel_brew"],
-          "maxProperties": 2
+          "description": "Общие команды процесса, без повторения в этапах.",
+          "type": "object",
+          "propertyNames": { "$ref": "name.json" },
+          "additionalProperties": { "$ref": "#/$defs/title" }
         },
         "hints": {
-          "description": "Ключи и параметры подсказок из process.json и BrewContext.",
+          "description": "Ключи подсказок выводятся из key/item_key и args в определении процесса.",
           "type": "object",
-          "properties": {
-            "salt_amount": {
-              "$ref": "#/$defs/message",
-              "description": "Именованные параметры: salt, vessel, amount."
-            },
-            "ingredient_amount": {
-              "$ref": "#/$defs/message",
-              "description": "Именованные параметры: name, amount."
-            },
-            "total_mass": {
-              "$ref": "#/$defs/message",
-              "description": "Именованные параметры: mass."
-            },
-            "conditioning_instruction": {
-              "$ref": "#/$defs/message",
-              "description": "Именованные параметры: grain, percentage, water."
-            }
-          },
-          "required": ["salt_amount", "ingredient_amount", "total_mass", "conditioning_instruction"],
-          "additionalProperties": false
+          "propertyNames": { "$ref": "name.json" },
+          "additionalProperties": { "$ref": "#/$defs/message" }
         },
         "operation_states": {
           "description": "Состояния однократной операции.",
@@ -283,254 +153,55 @@
       "additionalProperties": false
     },
     "salts": {
-      "description": "Подписи поставляемых форм солей. Описание обязательно у формы, для которой оно предусмотрено справочником.",
+      "description": "Названия форм солей. Описание требуется только для явно объявленных исключений.",
       "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "name.json" },
+      "additionalProperties": { "$ref": "#/$defs/title" },
       "properties": {
         "calcium_carbonate": { "$ref": "#/$defs/described_title" }
-      },
-      "required": [
-        "calcium_chloride_anhydrous",
-        "calcium_chloride_dihydrate",
-        "calcium_sulfate_dihydrate",
-        "magnesium_sulfate_heptahydrate",
-        "sodium_bicarbonate",
-        "sodium_chloride",
-        "calcium_carbonate"
-      ],
-      "maxProperties": 7,
-      "additionalProperties": { "$ref": "#/$defs/title" }
+      }
     },
     "water_profiles": {
-      "description": "Подписи поставляемых шаблонов профилей воды.",
-      "$ref": "#/$defs/title_map",
-      "required": [
-        "balanced_amber",
-        "balanced_amber_strong",
-        "pale_malty",
-        "pale_hoppy",
-        "burton_historic",
-        "burton_decarbonated",
-        "dortmund_historic",
-        "dortmund_decarbonated",
-        "dublin",
-        "edinburgh",
-        "london",
-        "munich",
-        "munich_decarbonated",
-        "pilsen",
-        "dusseldorf",
-        "spirit_of_the_west",
-        "tropical_vibes"
-      ],
-      "maxProperties": 17
+      "description": "Названия поставляемых профилей воды.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "name.json" },
+      "additionalProperties": { "$ref": "#/$defs/title" }
     },
     "bjcp": {
-      "description": "Раздел для языка, отличного от английского. В EN оригиналы BJCP не дублируются. Наличие раздела и полноту в RU проверяет проверка конкретного языка.",
+      "description": "В EN раздел отсутствует; в RU обязательны названия всех стилей. Оригинальные английские имена берутся из справочника.",
       "type": "object",
       "properties": {
         "styles": {
-          "description": "Переводы названий стилей. Оригинальные английские имена берутся из bjcp-2021.json.",
+          "description": "Редакции BJCP; полный набор стилей проверяется по исходному справочнику.",
           "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "name.json" },
           "additionalProperties": {
-            "description": "Код BJCP в нижнем регистре, затем техническое имя английского оригинала; варианты с одним кодом имеют отдельные записи.",
+            "description": "Код BJCP в нижнем регистре, затем техническое имя английского оригинала.",
             "type": "object",
-            "properties": {
-              "1a": { "$ref": "#/$defs/single_title_map", "required": ["american_light_lager"] },
-              "1b": { "$ref": "#/$defs/single_title_map", "required": ["american_lager"] },
-              "1c": { "$ref": "#/$defs/single_title_map", "required": ["cream_ale"] },
-              "1d": { "$ref": "#/$defs/single_title_map", "required": ["american_wheat_beer"] },
-              "2a": { "$ref": "#/$defs/single_title_map", "required": ["international_pale_lager"] },
-              "2b": { "$ref": "#/$defs/single_title_map", "required": ["international_amber_lager"] },
-              "2c": { "$ref": "#/$defs/single_title_map", "required": ["international_dark_lager"] },
-              "3a": { "$ref": "#/$defs/single_title_map", "required": ["czech_pale_lager"] },
-              "3b": { "$ref": "#/$defs/single_title_map", "required": ["czech_premium_pale_lager"] },
-              "3c": { "$ref": "#/$defs/single_title_map", "required": ["czech_amber_lager"] },
-              "3d": { "$ref": "#/$defs/single_title_map", "required": ["czech_dark_lager"] },
-              "4a": { "$ref": "#/$defs/single_title_map", "required": ["munich_helles"] },
-              "4b": { "$ref": "#/$defs/single_title_map", "required": ["festbier"] },
-              "4c": { "$ref": "#/$defs/single_title_map", "required": ["helles_bock"] },
-              "5a": { "$ref": "#/$defs/single_title_map", "required": ["german_leichtbier"] },
-              "5b": { "$ref": "#/$defs/single_title_map", "required": ["kolsch"] },
-              "5c": { "$ref": "#/$defs/single_title_map", "required": ["german_helles_exportbier"] },
-              "5d": { "$ref": "#/$defs/single_title_map", "required": ["german_pils"] },
-              "6a": { "$ref": "#/$defs/single_title_map", "required": ["marzen"] },
-              "6b": { "$ref": "#/$defs/single_title_map", "required": ["rauchbier"] },
-              "6c": { "$ref": "#/$defs/single_title_map", "required": ["dunkles_bock"] },
-              "7a": { "$ref": "#/$defs/single_title_map", "required": ["vienna_lager"] },
-              "7b": { "$ref": "#/$defs/single_title_map", "required": ["altbier"] },
-              "8a": { "$ref": "#/$defs/single_title_map", "required": ["munich_dunkel"] },
-              "8b": { "$ref": "#/$defs/single_title_map", "required": ["schwarzbier"] },
-              "9a": { "$ref": "#/$defs/single_title_map", "required": ["doppelbock"] },
-              "9b": { "$ref": "#/$defs/single_title_map", "required": ["eisbock"] },
-              "9c": { "$ref": "#/$defs/single_title_map", "required": ["baltic_porter"] },
-              "10a": { "$ref": "#/$defs/single_title_map", "required": ["weissbier"] },
-              "10b": { "$ref": "#/$defs/single_title_map", "required": ["dunkles_weissbier"] },
-              "10c": { "$ref": "#/$defs/single_title_map", "required": ["weizenbock"] },
-              "11a": { "$ref": "#/$defs/single_title_map", "required": ["ordinary_bitter"] },
-              "11b": { "$ref": "#/$defs/single_title_map", "required": ["best_bitter"] },
-              "11c": { "$ref": "#/$defs/single_title_map", "required": ["strong_bitter"] },
-              "12a": { "$ref": "#/$defs/single_title_map", "required": ["british_golden_ale"] },
-              "12b": { "$ref": "#/$defs/single_title_map", "required": ["australian_sparkling_ale"] },
-              "12c": { "$ref": "#/$defs/single_title_map", "required": ["english_ipa"] },
-              "13a": { "$ref": "#/$defs/single_title_map", "required": ["dark_mild"] },
-              "13b": { "$ref": "#/$defs/single_title_map", "required": ["british_brown_ale"] },
-              "13c": { "$ref": "#/$defs/single_title_map", "required": ["english_porter"] },
-              "14a": { "$ref": "#/$defs/single_title_map", "required": ["scottish_light"] },
-              "14b": { "$ref": "#/$defs/single_title_map", "required": ["scottish_heavy"] },
-              "14c": { "$ref": "#/$defs/single_title_map", "required": ["scottish_export"] },
-              "15a": { "$ref": "#/$defs/single_title_map", "required": ["irish_red_ale"] },
-              "15b": { "$ref": "#/$defs/single_title_map", "required": ["irish_stout"] },
-              "15c": { "$ref": "#/$defs/single_title_map", "required": ["irish_extra_stout"] },
-              "16a": { "$ref": "#/$defs/single_title_map", "required": ["sweet_stout"] },
-              "16b": { "$ref": "#/$defs/single_title_map", "required": ["oatmeal_stout"] },
-              "16c": { "$ref": "#/$defs/single_title_map", "required": ["tropical_stout"] },
-              "16d": { "$ref": "#/$defs/single_title_map", "required": ["foreign_extra_stout"] },
-              "17a": { "$ref": "#/$defs/single_title_map", "required": ["british_strong_ale"] },
-              "17b": { "$ref": "#/$defs/single_title_map", "required": ["old_ale"] },
-              "17c": { "$ref": "#/$defs/single_title_map", "required": ["wee_heavy"] },
-              "17d": { "$ref": "#/$defs/single_title_map", "required": ["english_barley_wine"] },
-              "18a": { "$ref": "#/$defs/single_title_map", "required": ["blonde_ale"] },
-              "18b": { "$ref": "#/$defs/single_title_map", "required": ["american_pale_ale"] },
-              "19a": { "$ref": "#/$defs/single_title_map", "required": ["american_amber_ale"] },
-              "19b": { "$ref": "#/$defs/single_title_map", "required": ["california_common"] },
-              "19c": { "$ref": "#/$defs/single_title_map", "required": ["american_brown_ale"] },
-              "20a": { "$ref": "#/$defs/single_title_map", "required": ["american_porter"] },
-              "20b": { "$ref": "#/$defs/single_title_map", "required": ["american_stout"] },
-              "20c": { "$ref": "#/$defs/single_title_map", "required": ["imperial_stout"] },
-              "21a": { "$ref": "#/$defs/single_title_map", "required": ["american_ipa"] },
-              "21b": {
-                "$ref": "#/$defs/title_map",
-                "required": [
-                  "specialty_ipa",
-                  "specialty_ipa_belgian_ipa",
-                  "specialty_ipa_black_ipa",
-                  "specialty_ipa_brown_ipa",
-                  "specialty_ipa_red_ipa",
-                  "specialty_ipa_rye_ipa",
-                  "specialty_ipa_white_ipa",
-                  "specialty_ipa_brut_ipa"
-                ],
-                "maxProperties": 8
-              },
-              "21c": { "$ref": "#/$defs/single_title_map", "required": ["hazy_ipa"] },
-              "22a": { "$ref": "#/$defs/single_title_map", "required": ["double_ipa"] },
-              "22b": { "$ref": "#/$defs/single_title_map", "required": ["american_strong_ale"] },
-              "22c": { "$ref": "#/$defs/single_title_map", "required": ["american_barleywine"] },
-              "22d": { "$ref": "#/$defs/single_title_map", "required": ["wheatwine"] },
-              "23a": { "$ref": "#/$defs/single_title_map", "required": ["berliner_weisse"] },
-              "23b": { "$ref": "#/$defs/single_title_map", "required": ["flanders_red_ale"] },
-              "23c": { "$ref": "#/$defs/single_title_map", "required": ["oud_bruin"] },
-              "23d": { "$ref": "#/$defs/single_title_map", "required": ["lambic"] },
-              "23e": { "$ref": "#/$defs/single_title_map", "required": ["gueuze"] },
-              "23f": { "$ref": "#/$defs/single_title_map", "required": ["fruit_lambic"] },
-              "23g": { "$ref": "#/$defs/single_title_map", "required": ["gose"] },
-              "24a": { "$ref": "#/$defs/single_title_map", "required": ["witbier"] },
-              "24b": { "$ref": "#/$defs/single_title_map", "required": ["belgian_pale_ale"] },
-              "24c": { "$ref": "#/$defs/single_title_map", "required": ["biere_de_garde"] },
-              "25a": { "$ref": "#/$defs/single_title_map", "required": ["belgian_blond_ale"] },
-              "25b": { "$ref": "#/$defs/single_title_map", "required": ["saison"] },
-              "25c": { "$ref": "#/$defs/single_title_map", "required": ["belgian_golden_strong_ale"] },
-              "26a": { "$ref": "#/$defs/single_title_map", "required": ["belgian_single"] },
-              "26b": { "$ref": "#/$defs/single_title_map", "required": ["belgian_dubbel"] },
-              "26c": { "$ref": "#/$defs/single_title_map", "required": ["belgian_tripel"] },
-              "26d": { "$ref": "#/$defs/single_title_map", "required": ["belgian_dark_strong_ale"] },
-              "27a": {
-                "$ref": "#/$defs/title_map",
-                "required": [
-                  "historical_beer_kellerbier",
-                  "historical_beer_kentucky_common",
-                  "historical_beer_lichtenhainer",
-                  "historical_beer_london_brown_ale",
-                  "historical_beer_piwo_grodziskie",
-                  "historical_beer_pre_prohibition_lager",
-                  "historical_beer_pre_prohibition_porter",
-                  "historical_beer_roggenbier",
-                  "historical_beer_sahti"
-                ],
-                "maxProperties": 9
-              },
-              "28a": { "$ref": "#/$defs/single_title_map", "required": ["brett_beer"] },
-              "28b": { "$ref": "#/$defs/single_title_map", "required": ["mixed_fermentation_sour_beer"] },
-              "28c": { "$ref": "#/$defs/single_title_map", "required": ["wild_specialty_beer"] },
-              "28d": { "$ref": "#/$defs/single_title_map", "required": ["straight_sour_beer"] },
-              "29a": { "$ref": "#/$defs/single_title_map", "required": ["fruit_beer"] },
-              "29b": { "$ref": "#/$defs/single_title_map", "required": ["fruit_and_spice_beer"] },
-              "29c": { "$ref": "#/$defs/single_title_map", "required": ["specialty_fruit_beer"] },
-              "29d": { "$ref": "#/$defs/single_title_map", "required": ["grape_ale"] },
-              "30a": { "$ref": "#/$defs/single_title_map", "required": ["spice_herb_or_vegetable_beer"] },
-              "30b": { "$ref": "#/$defs/single_title_map", "required": ["autumn_seasonal_beer"] },
-              "30c": { "$ref": "#/$defs/single_title_map", "required": ["winter_seasonal_beer"] },
-              "30d": { "$ref": "#/$defs/single_title_map", "required": ["specialty_spice_beer"] },
-              "31a": { "$ref": "#/$defs/single_title_map", "required": ["alternative_grain_beer"] },
-              "31b": { "$ref": "#/$defs/single_title_map", "required": ["alternative_sugar_beer"] },
-              "32a": { "$ref": "#/$defs/single_title_map", "required": ["classic_style_smoked_beer"] },
-              "32b": { "$ref": "#/$defs/single_title_map", "required": ["specialty_smoked_beer"] },
-              "33a": { "$ref": "#/$defs/single_title_map", "required": ["wood_aged_beer"] },
-              "33b": { "$ref": "#/$defs/single_title_map", "required": ["specialty_wood_aged_beer"] },
-              "34a": { "$ref": "#/$defs/single_title_map", "required": ["commercial_specialty_beer"] },
-              "34b": { "$ref": "#/$defs/single_title_map", "required": ["mixed_style_beer"] },
-              "34c": { "$ref": "#/$defs/single_title_map", "required": ["experimental_beer"] },
-              "x1": { "$ref": "#/$defs/single_title_map", "required": ["dorada_pampeana"] },
-              "x2": { "$ref": "#/$defs/single_title_map", "required": ["ipa_argenta"] },
-              "x3": { "$ref": "#/$defs/single_title_map", "required": ["italian_grape_ale"] },
-              "x4": { "$ref": "#/$defs/single_title_map", "required": ["catharina_sour"] },
-              "x5": { "$ref": "#/$defs/single_title_map", "required": ["new_zealand_pilsner"] }
-            },
-            "minProperties": 113,
-            "additionalProperties": false
-          },
-          "required": ["2021"],
-          "maxProperties": 1
+            "minProperties": 1,
+            "propertyNames": { "$ref": "name.json" },
+            "additionalProperties": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "$ref": "name.json" },
+              "additionalProperties": { "$ref": "#/$defs/title" }
+            }
+          }
         },
         "categories": {
-          "description": "Необязательные переводы названий категорий.",
+          "description": "Необязательный набор переводов категорий по редакции; неизвестные категории запрещены.",
           "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "name.json" },
           "additionalProperties": {
-            "description": "Переводы категорий, охват которых ещё не согласован.",
+            "type": "object",
             "minProperties": 1,
-            "$ref": "#/$defs/title_map",
-            "propertyNames": {
-              "enum": [
-                "1",
-                "2",
-                "3",
-                "4",
-                "5",
-                "6",
-                "7",
-                "8",
-                "9",
-                "10",
-                "11",
-                "12",
-                "13",
-                "14",
-                "15",
-                "16",
-                "17",
-                "18",
-                "19",
-                "20",
-                "21",
-                "22",
-                "23",
-                "24",
-                "25",
-                "26",
-                "27",
-                "28",
-                "29",
-                "30",
-                "31",
-                "32",
-                "33",
-                "34",
-                "x"
-              ]
-            }
-          },
-          "required": ["2021"],
-          "maxProperties": 1
+            "propertyNames": { "$ref": "name.json" },
+            "additionalProperties": { "$ref": "#/$defs/title" }
+          }
         }
       },
       "required": ["styles"],
