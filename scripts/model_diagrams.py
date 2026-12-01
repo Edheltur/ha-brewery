@@ -182,11 +182,13 @@ def process_diagram(process):
             )
     common = process.get("common_commands", [])
     if common:
-        titles = ["На любом рабочем этапе"] + [c["title"] for c in common if "type" in c]
+        titles = ["На любом рабочем этапе"] + [
+            c["title"] for c in common if "type" in c
+        ]
         lines.append(f'    common["{"<br/>".join(titles)}"]')
     for command in common:
         if "to" in command:
-            end = f'common_end_{command["name"]}'
+            end = f"common_end_{command['name']}"
             lines.append(f'    common -->|{command["title"]}| {end}[" "]')
             lines.append(f"    style {end} fill:none,stroke:none")
     return "\n".join(lines)
