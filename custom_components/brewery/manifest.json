@@ -1,6 +1,7 @@
 {
   "domain": "brewery",
   "name": "Brewery",
+  "after_dependencies": ["lovelace"],
   "codeowners": [
     "@Edheltur"
   ],
