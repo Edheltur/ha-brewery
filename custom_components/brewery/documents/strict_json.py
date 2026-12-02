@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Callable
 from typing import cast
 
 type JsonValue = (
@@ -25,17 +26,21 @@ def _parse_finite_float(token: str) -> float:
     return value
 
 
-def loads(document: str) -> JsonValue:
-    """Parse JSON with exact integer literals and finite floats."""
+def _loads(document: str, parse_float: Callable[[str], float | int]) -> JsonValue:
     return cast(
         "JsonValue",
         json.loads(
             document,
             object_pairs_hook=_unique_object,
-            parse_float=_parse_finite_float,
+            parse_float=parse_float,
             parse_constant=_parse_finite_float,
         ),
     )
+
+
+def loads(document: str) -> JsonValue:
+    """Parse JSON with exact integer literals and finite floats."""
+    return _loads(document, _parse_finite_float)
 
 
 def _require_string_keys(value: object) -> None:
