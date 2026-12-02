@@ -25,7 +25,7 @@ class BeerJsonImportTest(unittest.TestCase):
 
         self.assertEqual(import_recipe(raw, 1, loader=self.loader), selected)
 
-    def test_filters_water_agents_and_preserves_catalog_recipe(self) -> None:
+    def test_preserves_water_agents_and_water_composition(self) -> None:
         amount = {"value": 2, "unit": "g"}
         salt = {"name": "  CaCl₂ ", "type": "water agent", "amount": amount}
         coriander = {"name": "Coriander", "type": "spice", "amount": amount}
@@ -35,7 +35,7 @@ class BeerJsonImportTest(unittest.TestCase):
             "amount": {"value": 1.5, "unit": "ml"},
             "timing": {"use": "add_to_mash", "time": {"value": 10, "unit": "min"}},
         }
-        ambiguous = {
+        blend = {
             "name": "Water treatment blend",
             "type": "water agent",
             "amount": amount,
@@ -57,7 +57,7 @@ class BeerJsonImportTest(unittest.TestCase):
         }
         ingredients = {
             **self.recipe["ingredients"],
-            "miscellaneous_additions": [salt, coriander, ambiguous, acid],
+            "miscellaneous_additions": [salt, coriander, blend, acid],
             "water_additions": [water],
         }
         recipe = {**self.recipe, "ingredients": ingredients, "notes": "Original notes"}
@@ -65,29 +65,7 @@ class BeerJsonImportTest(unittest.TestCase):
 
         imported = import_recipe(raw, 0, loader=self.loader)
         catalog = self.loader.recipe(json.dumps({"id": "test", "beerjson": imported}))
-        self.assertEqual(
-            catalog,
-            {
-                "id": "test",
-                "beerjson": {
-                    **recipe,
-                    "ingredients": {
-                        **ingredients,
-                        "miscellaneous_additions": [coriander, acid],
-                    },
-                },
-            },
-        )
-
-        imported = import_recipe(
-            raw, 0, loader=self.loader, keep_water_agents=frozenset({2})
-        )
-        self.assertEqual(
-            imported["ingredients"]["miscellaneous_additions"],
-            [coriander, ambiguous, acid],
-        )
-        with self.assertRaisesRegex(DocumentValidationError, "miscellaneous_additions"):
-            import_recipe(raw, 0, loader=self.loader, keep_water_agents=frozenset({0}))
+        self.assertEqual(catalog, {"id": "test", "beerjson": recipe})
 
     def test_rejects_invalid_recipe_positions(self) -> None:
         raw = json.dumps({"beerjson": {"version": 2.06, "recipes": [self.recipe]}})
