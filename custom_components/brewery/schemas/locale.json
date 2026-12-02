@@ -412,7 +412,6 @@
               "description": "Параметр path — путь ошибки в BeerJSON; необработанный текст исключения не подставляется."
             },
             "incomplete_recipe": { "$ref": "#/$defs/message" },
-            "select_ambiguous_water_agent": { "$ref": "#/$defs/message" },
             "bjcp_range": {
               "$ref": "#/$defs/message",
               "description": "Параметры code, range — код стиля и отформатированный диапазон."
@@ -425,7 +424,6 @@
           "required": [
             "invalid_format",
             "incomplete_recipe",
-            "select_ambiguous_water_agent",
             "bjcp_range",
             "bjcp_style_with_original"
           ],
