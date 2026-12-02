@@ -1,12 +1,16 @@
 """Test the brewery document store with temporary SQLite databases."""
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest import TestCase
 
 from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
+    RevisionConflictError,
     StorageFormatError,
     StoredDocument,
     open_document_store,
@@ -34,6 +38,112 @@ class TestDocumentStore(TestCase):
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+
+    def test_only_one_command_can_update_the_same_revision(self) -> None:
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", {"name": "Original"})
+
+        start = Barrier(2, timeout=5)
+
+        def update(name: str) -> tuple[bool, StoredDocument | None]:
+            with open_document_store(self.path) as store:
+                start.wait()
+                try:
+                    with store.transaction():
+                        updated = store.update(
+                            "recipe", "id", {"name": name}, expected_revision=1
+                        )
+                except RevisionConflictError as err:
+                    return False, err.current
+                return True, updated
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first, second = executor.map(update, ("First", "Second"))
+
+        self.assertNotEqual(first[0], second[0])
+        winner = first[1] if first[0] else second[1]
+        name = "First" if first[0] else "Second"
+        self.assertEqual(winner, StoredDocument({"name": name}, 2))
+        self.assertEqual(first[1], second[1])
+        with open_document_store(self.path) as store:
+            self.assertEqual(store.read("recipe", "id"), winner)
+
+    def test_update_returns_snapshot_of_persisted_payload(self) -> None:
+        ingredients = ["Malt"]
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", {})
+            with store.transaction():
+                updated = store.update(
+                    "recipe", "id", {"ingredients": ingredients}, expected_revision=1
+                )
+            ingredients.append("Hops")
+
+            self.assertEqual(updated, StoredDocument({"ingredients": ["Malt"]}, 2))
+            self.assertEqual(updated, store.read("recipe", "id"))
+
+    def test_command_error_rolls_back_payload_and_revision(self) -> None:
+        original = StoredDocument({"name": "Original"}, 1)
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", original.payload)
+            with (
+                self.assertRaisesRegex(ValueError, "command failed"),
+                store.transaction(),
+            ):
+                store.update("recipe", "id", {"name": "Changed"}, expected_revision=1)
+                raise ValueError("command failed")
+
+            self.assertEqual(store.read("recipe", "id"), original)
+            with store.transaction():
+                saved = store.update(
+                    "recipe", "id", {"name": "Retried"}, expected_revision=1
+                )
+            self.assertEqual(saved, StoredDocument({"name": "Retried"}, 2))
+
+    def test_commit_error_rolls_back_and_releases_writer(self) -> None:
+        original = StoredDocument({"name": "Original"}, 1)
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", original.payload)
+
+        with (
+            closing(sqlite3.connect(self.path, autocommit=True, timeout=0)) as writer,
+            closing(sqlite3.connect(self.path, autocommit=True)) as reader,
+        ):
+            store = DocumentStore(writer)
+            reader.execute("BEGIN")
+            reader.execute("SELECT payload FROM documents").fetchone()
+
+            with (
+                self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"),
+                store.transaction(),
+            ):
+                staged = store.update(
+                    "recipe", "id", {"name": "Changed"}, expected_revision=1
+                )
+                self.assertEqual(store.read("recipe", "id"), staged)
+            self.assertEqual(staged, StoredDocument({"name": "Changed"}, 2))
+            self.assertFalse(writer.in_transaction)
+            reader.execute("ROLLBACK")
+
+            self.assertEqual(store.read("recipe", "id"), original)
+            with store.transaction():
+                saved = store.update(
+                    "recipe", "id", {"name": "Retried"}, expected_revision=1
+                )
+            self.assertEqual(saved, StoredDocument({"name": "Retried"}, 2))
+
+    def test_update_requires_command_transaction(self) -> None:
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", {})
+            with self.assertRaisesRegex(RuntimeError, "requires a write transaction"):
+                store.update("recipe", "id", {"name": "Changed"}, expected_revision=1)
+            self.assertEqual(store.read("recipe", "id"), StoredDocument({}, 1))
+
+    def test_update_reports_missing_document_as_conflict(self) -> None:
+        with open_document_store(self.path) as store:
+            with self.assertRaises(RevisionConflictError) as error, store.transaction():
+                store.update("recipe", "missing", {}, expected_revision=1)
+            self.assertIsNone(error.exception.current)
+            self.assertIsNone(store.read("recipe", "missing"))
 
     def test_insert_cannot_replace_existing_document(self) -> None:
         with open_document_store(self.path) as store:

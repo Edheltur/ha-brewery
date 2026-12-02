@@ -23,11 +23,60 @@ class StoredDocument:
     revision: int
 
 
+class RevisionConflictError(ValueError):
+    """The document no longer matches the revision expected by the command."""
+
+    def __init__(self, expected_revision: int, current: StoredDocument | None) -> None:
+        self.current = current
+        actual = current.revision if current is not None else "missing"
+        super().__init__(
+            f"Expected document revision {expected_revision}, got {actual}"
+        )
+
+
 class DocumentStore:
     """Access documents on the connection owned by open_document_store."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Run one command, including its reads, within a write transaction."""
+        with _write_transaction(self._connection):
+            yield
+
+    def update(
+        self,
+        document_type: str,
+        document_id: str,
+        payload: Mapping[str, object],
+        *,
+        expected_revision: int,
+    ) -> StoredDocument:
+        """Stage a replacement and revision increment in the command transaction."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("Updating a document requires a write transaction")
+
+        current = self.read(document_type, document_id)
+        if current is None or current.revision != expected_revision:
+            raise RevisionConflictError(expected_revision, current)
+
+        encoded = strict_json.dumps(dict(payload))
+        document = _decode_document(encoded, current.revision + 1)
+        self._connection.execute(
+            """
+            UPDATE documents SET payload = ?, revision = ?
+            WHERE document_type = ? AND document_id = ?
+            """,
+            (
+                encoded,
+                document.revision,
+                document_type,
+                document_id,
+            ),
+        )
+        return document
 
     def insert(
         self, document_type: str, document_id: str, payload: Mapping[str, object]
@@ -53,13 +102,17 @@ class DocumentStore:
         if row is None:
             return None
 
-        try:
-            payload = strict_json.loads(row[0])
-        except ValueError as err:
-            raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
-        if not isinstance(payload, dict):
-            raise StorageFormatError("Stored document payload is not a JSON object")
-        return StoredDocument(dict(payload), row[1])
+        return _decode_document(row[0], row[1])
+
+
+def _decode_document(encoded: str, revision: int) -> StoredDocument:
+    try:
+        payload = strict_json.loads(encoded)
+    except ValueError as err:
+        raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
+    if not isinstance(payload, dict):
+        raise StorageFormatError("Stored document payload is not a JSON object")
+    return StoredDocument(dict(payload), revision)
 
 
 @contextmanager
@@ -68,17 +121,28 @@ def open_document_store(path: Path) -> Iterator[DocumentStore]:
     with closing(sqlite3.connect(path, autocommit=True)) as connection:
         version = _read_version(connection)
         if version == 0:
-            connection.execute("BEGIN IMMEDIATE")
-            # Another connection may have initialized the database while we waited.
-            version = _read_version(connection)
-            if version == 0:
-                _initialize(connection)
-                version = _FORMAT_VERSION
-            connection.execute("COMMIT")
+            with _write_transaction(connection):
+                # Another connection may have initialized the database while we waited.
+                version = _read_version(connection)
+                if version == 0:
+                    _initialize(connection)
+                    version = _FORMAT_VERSION
 
         if version != _FORMAT_VERSION:
             raise StorageFormatError(f"Unsupported storage format version {version}")
         yield DocumentStore(connection)
+
+
+@contextmanager
+def _write_transaction(connection: sqlite3.Connection) -> Iterator[None]:
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
 
 
 def _read_version(connection: sqlite3.Connection) -> int:
