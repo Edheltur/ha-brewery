@@ -118,3 +118,4 @@ distribute-allof-over-unions = true
 distribute-allof-over-object-branches = true
 use-object-type = true
 use-title-as-name = true
+model-name-map = { "vendor/beerjson/beer.json#" = "BeerJsonDocument" }
