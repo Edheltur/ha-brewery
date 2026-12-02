@@ -24,6 +24,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --only-group build --only-group quality
       - run: npm ci --ignore-scripts
+      - name: Check integration layout
+        run: uv run --no-sync python scripts/check_integration_layout.py
       - name: Generate document models
         run: uv run --no-sync python scripts/generate_models.py
       - name: Ruff lint
