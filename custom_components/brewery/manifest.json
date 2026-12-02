@@ -7,7 +7,6 @@
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/Edheltur/ha-brewery/issues",
-  "requirements": ["typing-extensions>=4.13.0"],
   "single_config_entry": true,
   "version": "0.1.0"
 }
