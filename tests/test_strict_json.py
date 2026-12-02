@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from custom_components.brewery.documents.strict_json import dumps, loads
+from custom_components.brewery.serialization.strict_json import dumps, loads
 
 
 class StrictJsonTests(unittest.TestCase):

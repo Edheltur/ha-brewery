@@ -19,28 +19,29 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _parse_finite_float(token: str) -> float:
+def parse_finite_float(token: str) -> float:
+    """Parse a JSON number that fits in a finite float."""
     value = float(token)
     if not math.isfinite(value):
         raise ValueError(f"non-finite number {token}")
     return value
 
 
-def _loads(document: str, parse_float: Callable[[str], float | int]) -> JsonValue:
+def loads(
+    document: str,
+    *,
+    parse_float: Callable[[str], float | int] = parse_finite_float,
+) -> JsonValue:
+    """Parse JSON with exact integers and a finite-float parser by default."""
     return cast(
         "JsonValue",
         json.loads(
             document,
             object_pairs_hook=_unique_object,
             parse_float=parse_float,
-            parse_constant=_parse_finite_float,
+            parse_constant=parse_finite_float,
         ),
     )
-
-
-def loads(document: str) -> JsonValue:
-    """Parse JSON with exact integer literals and finite floats."""
-    return _loads(document, _parse_finite_float)
 
 
 def _require_string_keys(value: object) -> None:
