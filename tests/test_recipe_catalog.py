@@ -1,0 +1,95 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
+from custom_components.brewery.domain.storage.sqlite import (
+    RevisionConflictError,
+    open_document_store,
+)
+from scripts.catalog_validation.schemas import SCHEMAS
+
+
+class RecipeCatalogTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.loader = DocumentLoader(SCHEMAS)
+        cls.example = json.loads((SCHEMAS / "recipe.json").read_text())["examples"][0]
+
+    def setUp(self) -> None:
+        directory = self.enterContext(TemporaryDirectory())
+        self.path = Path(directory) / "brewery.db"
+
+    def test_import_and_list_after_reopening(self) -> None:
+        first = self.example["beerjson"]
+        selected = {**first, "batch_size": {"value": 4.5, "unit": "gal"}}
+        with open_document_store(self.path) as store:
+            catalog = RecipeCatalog(store, self.loader)
+            self.assertEqual(catalog.list(), [])
+            created = catalog.import_new(_beerjson(first, selected), 1)
+            other = catalog.import_new(_beerjson(first), 0)
+            store.insert("batch", "other", {})
+
+        with open_document_store(self.path) as store:
+            catalog = RecipeCatalog(store, self.loader)
+            self.assertNotEqual(created.payload["id"], other.payload["id"])
+            self.assertEqual(created.revision, 1)
+            self.assertEqual(created.payload["beerjson"], selected)
+            self.assertNotIn("target_ions", created.payload)
+            self.assertEqual(catalog.read(str(created.payload["id"])), created)
+            self.assertEqual(catalog.read("missing"), None)
+            expected = sorted(
+                [created, other], key=lambda item: str(item.payload["id"])
+            )
+            self.assertEqual(catalog.list(), expected)
+
+    def test_reimport_keeps_local_ions_and_rejects_stale_revision(self) -> None:
+        original = self.example["beerjson"]
+        updated = {**original, "name": "Revised"}
+        recipe_id = self.example["id"]
+        with open_document_store(self.path) as store:
+            store.insert("recipe", recipe_id, self.example)
+            catalog = RecipeCatalog(store, self.loader)
+            result = catalog.reimport(
+                recipe_id, _beerjson(updated), 0, expected_revision=1
+            )
+
+            with self.assertRaises(RevisionConflictError) as conflict:
+                catalog.reimport(recipe_id, _beerjson(original), 0, expected_revision=1)
+
+            self.assertEqual(conflict.exception.current, result)
+
+        with open_document_store(self.path) as store:
+            catalog = RecipeCatalog(store, self.loader)
+            self.assertEqual(result.revision, 2)
+            self.assertEqual(result.payload, {**self.example, "beerjson": updated})
+            self.assertEqual(catalog.read(recipe_id), result)
+            self.assertEqual(catalog.list(), [result])
+
+    def test_invalid_import_and_missing_reimport_leave_catalog_unchanged(self) -> None:
+        raw = _beerjson(self.example["beerjson"])
+        with open_document_store(self.path) as store:
+            catalog = RecipeCatalog(store, self.loader)
+            with self.assertRaises(DocumentValidationError):
+                catalog.import_new(raw, 1)
+
+            with self.assertRaises(RevisionConflictError):
+                catalog.reimport("missing", raw, 0, expected_revision=1)
+
+            self.assertEqual(catalog.list(), [])
+            created = catalog.import_new(raw, 0)
+            recipe_id = str(created.payload["id"])
+
+            with self.assertRaises(DocumentValidationError):
+                catalog.reimport(recipe_id, raw, 1, expected_revision=1)
+
+            self.assertEqual(catalog.read(recipe_id), created)
+
+
+def _beerjson(*recipes: dict[str, object]) -> str:
+    return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})
