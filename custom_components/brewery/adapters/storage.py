@@ -3,7 +3,7 @@
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from .domain.storage.sqlite import DocumentStore, open_document_store
+from ..domain.storage.sqlite import DocumentStore, open_document_store  # noqa: TID252
 
 if TYPE_CHECKING:
     from collections.abc import Callable

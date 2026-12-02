@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .storage import BreweryStorage
+from .adapters.storage import BreweryStorage
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
