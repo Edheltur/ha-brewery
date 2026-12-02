@@ -241,7 +241,7 @@
         "recipe_addition_index": {
           "type": "integer",
           "minimum": 0,
-          "description": "Индекс с нуля в массиве ингредиентов сохранённого снимка рецепта после фильтрации при импорте. Хмель использует hop_additions, солод — fermentable_additions, прочие добавки и плановая кислота — miscellaneous_additions. Тип прочей добавки читается из позиции рецепта."
+          "description": "Индекс с нуля в полном массиве ингредиентов сохранённого снимка рецепта. Хмель использует hop_additions, солод — fermentable_additions, специи — miscellaneous_additions. Запись фактического внесения кислоты может ссылаться на исходную позицию в miscellaneous_additions."
         }
       },
       "required": [
