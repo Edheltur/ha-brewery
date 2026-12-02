@@ -5,5 +5,19 @@
         "description": "Add Brewery to Home Assistant?"
       }
     }
+  },
+  "exceptions": {
+    "invalid_document": {
+      "message": "Invalid BeerJSON at {path}"
+    },
+    "catalog_unavailable": {
+      "message": "Recipe catalog is unavailable"
+    },
+    "revision_conflict": {
+      "message": "Recipe revision has changed"
+    },
+    "recipe_not_found": {
+      "message": "Recipe was not found"
+    }
   }
 }
