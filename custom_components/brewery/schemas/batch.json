@@ -168,6 +168,7 @@
     "tastings": {
       "type": "array",
       "items": {
+        "title": "Tasting",
         "type": "object",
         "properties": {
           "id": {
@@ -225,23 +226,8 @@
             "answers"
           ]
         },
-        "anyOf": [
-          {
-            "required": [
-              "notes"
-            ]
-          },
-          {
-            "required": [
-              "answers"
-            ]
-          },
-          {
-            "required": [
-              "photos"
-            ]
-          }
-        ]
+        "minProperties": 3,
+        "$comment": "Помимо id и tasted_at нужны заметка, ответы или фотографии. Неизвестные поля запрещены, а questionnaire допустимо только вместе с answers."
       },
       "description": "Отзывы пивовара о партии. Каждая дегустация сохраняется отдельной записью."
     },
