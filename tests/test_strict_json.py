@@ -28,6 +28,14 @@ class StrictJsonTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 dumps({"values": [value]})
 
+    def test_non_string_keys_are_rejected_on_write(self) -> None:
+        for document in ({1: "a", "1": "b"}, {"nested": [{1: "a"}]}):
+            with (
+                self.subTest(document=document),
+                self.assertRaisesRegex(TypeError, "JSON object keys must be strings"),
+            ):
+                dumps(document)
+
     def test_round_trip_preserves_integer_and_other_json_types(self) -> None:
         document = loads('[9007199254740993, "9007199254740993", true, null, 0]')
 

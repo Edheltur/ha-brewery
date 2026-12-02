@@ -38,6 +38,20 @@ def loads(document: str) -> JsonValue:
     )
 
 
+def _require_string_keys(value: object) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("JSON object keys must be strings")
+            _require_string_keys(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _require_string_keys(item)
+
+
 def dumps(document: object) -> str:
     """Serialize a normalized JSON value, rejecting non-finite numbers."""
-    return json.dumps(document, allow_nan=False)
+    # Let the encoder detect circular references before walking the document.
+    encoded = json.dumps(document, allow_nan=False)
+    _require_string_keys(document)
+    return encoded
