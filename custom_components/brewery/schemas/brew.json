@@ -2,96 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/brew.json",
   "title": "Brew",
-  "type": "object",
-  "properties": {
-    "recipe_id": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Ссылка на актуальный рецепт каталога до старта. При старте заменяется независимым снимком recipe."
-    },
-    "recipe": {
-      "$ref": "recipe.json",
-      "description": "Неизменяемый снимок полной рецептуры при старте, включая исходный id, BeerJSON и дополнительные требования."
-    },
-    "process": {
-      "$ref": "process.json",
-      "description": "Неизменяемый снимок актуального процесса, сохранённый при старте варки."
-    },
-    "journal": {
-      "type": "array",
-      "items": {
-        "oneOf": [
-          {
-            "$ref": "#/$defs/transition"
-          },
-          {
-            "$ref": "#/$defs/measurement"
-          },
-          {
-            "$ref": "#/$defs/ingredient_added"
-          },
-          {
-            "$ref": "#/$defs/water_addition"
-          },
-          {
-            "$ref": "#/$defs/transfer"
-          },
-          {
-            "$ref": "#/$defs/note"
-          },
-          {
-            "$ref": "#/$defs/operation_completed"
-          }
-        ]
-      },
-      "description": "Записи в порядке принятия. Последовательность переходов определяет текущее состояние. Таймлайн сортируется по фактическому времени."
-    },
-    "planned_at": {
-      "type": "string",
-      "format": "date-time",
-      "description": "Запланированное пивоваром время начала варочного дня."
-    },
-    "started_at": {
-      "type": "string",
-      "format": "date-time",
-      "description": "Фактический вход в начальный этап по команде пивовара."
-    }
-  },
-  "required": [
-    "journal",
-    "planned_at"
-  ],
   "oneOf": [
     {
       "title": "PlannedBrew",
       "description": "Запланированная варка.",
       "required": [
-        "recipe_id"
+        "recipe_id",
+        "journal",
+        "planned_at"
       ],
-      "not": {
-        "anyOf": [
-          {
-            "required": [
-              "started_at"
-            ]
-          },
-          {
-            "required": [
-              "recipe"
-            ]
-          },
-          {
-            "required": [
-              "process"
-            ]
-          }
-        ]
-      },
+      "type": "object",
       "properties": {
+        "recipe_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ссылка на актуальный рецепт каталога до старта. При старте заменяется независимым снимком recipe."
+        },
         "journal": {
+          "$ref": "#/$defs/journal",
           "maxItems": 0
+        },
+        "planned_at": {
+          "$ref": "#/$defs/planned_at"
         }
-      }
+      },
+      "additionalProperties": false
     },
     {
       "title": "StartedBrew",
@@ -99,16 +34,35 @@
       "required": [
         "started_at",
         "recipe",
-        "process"
+        "process",
+        "journal",
+        "planned_at"
       ],
-      "not": {
-        "required": [
-          "recipe_id"
-        ]
-      }
+      "type": "object",
+      "properties": {
+        "recipe": {
+          "$ref": "recipe.json",
+          "description": "Неизменяемый снимок полной рецептуры при старте, включая исходный id, BeerJSON и дополнительные требования."
+        },
+        "process": {
+          "$ref": "process.json",
+          "description": "Неизменяемый снимок актуального процесса, сохранённый при старте варки."
+        },
+        "journal": {
+          "$ref": "#/$defs/journal"
+        },
+        "planned_at": {
+          "$ref": "#/$defs/planned_at"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Фактический вход в начальный этап по команде пивовара."
+        }
+      },
+      "additionalProperties": false
     }
   ],
-  "additionalProperties": false,
   "$defs": {
     "journal_entry": {
       "type": "object",
@@ -481,6 +435,40 @@
         }
       ],
       "unevaluatedProperties": false
+    },
+    "journal": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/transition"
+          },
+          {
+            "$ref": "#/$defs/measurement"
+          },
+          {
+            "$ref": "#/$defs/ingredient_added"
+          },
+          {
+            "$ref": "#/$defs/water_addition"
+          },
+          {
+            "$ref": "#/$defs/transfer"
+          },
+          {
+            "$ref": "#/$defs/note"
+          },
+          {
+            "$ref": "#/$defs/operation_completed"
+          }
+        ]
+      },
+      "description": "Записи в порядке принятия. Последовательность переходов определяет текущее состояние. Таймлайн сортируется по фактическому времени."
+    },
+    "planned_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Запланированное пивоваром время начала варочного дня."
     }
   },
   "description": "Фактические данные одной варки, ссылка на актуальный рецепт до старта либо снимки рецепта и процесса после старта.",

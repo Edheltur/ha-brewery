@@ -226,8 +226,17 @@
             "answers"
           ]
         },
-        "minProperties": 3,
-        "$comment": "Помимо id и tasted_at нужны заметка, ответы или фотографии. Неизвестные поля запрещены, а questionnaire допустимо только вместе с answers."
+        "if": {
+          "not": {
+            "anyOf": [
+              { "required": ["notes"] },
+              { "required": ["photos"] }
+            ]
+          }
+        },
+        "then": {
+          "required": ["answers"]
+        }
       },
       "description": "Отзывы пивовара о партии. Каждая дегустация сохраняется отдельной записью."
     },

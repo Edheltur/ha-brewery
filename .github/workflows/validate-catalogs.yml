@@ -29,6 +29,15 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: uv run --no-sync npm run build
       - run: uv run --no-sync python -m zipfile -e dist/brewery.zip dist/brewery
+      - name: Import document models from the release archive
+        env:
+          PYTHONPATH: dist
+        run: |
+          uv run --no-sync python - <<'PYTHON'
+          from brewery.domain.models.generated.brew import Brew
+          from brewery.domain.models.generated.recipe import Recipe
+          from brewery.domain.models.generated.vendor.beerjson.beer import BeerJsonDocument
+          PYTHON
       - run: uv run --no-sync python scripts/validate_catalogs.py
       - run: uv run --no-sync python -m unittest discover -s tests
       - uses: actions/upload-artifact@v6
