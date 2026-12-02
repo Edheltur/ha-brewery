@@ -104,6 +104,17 @@ class DocumentStore:
 
         return _decode_document(row[0], row[1])
 
+    def list_documents(self, document_type: str) -> list[StoredDocument]:
+        """Read the documents of one type ordered by document ID."""
+        rows = self._connection.execute(
+            """
+            SELECT payload, revision FROM documents
+            WHERE document_type = ? ORDER BY document_id
+            """,
+            (document_type,),
+        )
+        return [_decode_document(payload, revision) for payload, revision in rows]
+
 
 def _decode_document(encoded: str, revision: int) -> StoredDocument:
     try:
