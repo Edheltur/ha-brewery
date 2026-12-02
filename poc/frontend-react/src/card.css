@@ -1,0 +1,12 @@
+section {
+  padding: 16px;
+  color: var(--primary-text-color, inherit);
+}
+
+ha-select {
+  display: block;
+}
+
+p {
+  margin: 12px 0 0;
+}
