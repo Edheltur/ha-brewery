@@ -5,5 +5,16 @@
         "description": "Добавить пивоварню в Home Assistant?"
       }
     }
+  },
+  "exceptions": {
+    "invalid_document": {
+      "message": "Ошибка BeerJSON по пути {path}"
+    },
+    "catalog_unavailable": {
+      "message": "Каталог рецептов недоступен"
+    },
+    "recipe_not_found": {
+      "message": "Рецепт не найден"
+    }
   }
 }

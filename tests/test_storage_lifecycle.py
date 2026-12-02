@@ -17,6 +17,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         self.root = Path(directory.name)
         loop = asyncio.get_running_loop()
         self.hass = SimpleNamespace(
+            data={},
             config=SimpleNamespace(path=self.root.joinpath),
             async_add_executor_job=lambda job, *args: loop.run_in_executor(
                 None, job, *args

@@ -11,6 +11,16 @@ if TYPE_CHECKING:
     from .schema_loader import DocumentLoader
 
 
+def load_recipes(document: str, *, loader: DocumentLoader) -> list[RecipeType]:
+    """Validate the interchange file and return recipes in source order."""
+    try:
+        return loader.beerjson(document)["beerjson"].get("recipes", [])
+    except DocumentValidationError:
+        raise
+    except (ValueError, RecursionError) as error:
+        raise DocumentValidationError("$", str(error)) from error
+
+
 def import_recipe(
     document: str,
     position: int,
@@ -18,10 +28,10 @@ def import_recipe(
     loader: DocumentLoader,
 ) -> RecipeType:
     """Return the complete recipe at a zero-based BeerJSON position."""
-    recipes = loader.beerjson(document)["beerjson"].get("recipes", [])
+    recipes = load_recipes(document, loader=loader)
     if type(position) is not int or not 0 <= position < len(recipes):
         raise DocumentValidationError(
-            f"$.beerjson.recipes: position {position!r} is outside the recipe list"
+            "$.beerjson.recipes", f"position {position!r} is outside the recipe list"
         )
 
     return recipes[position]

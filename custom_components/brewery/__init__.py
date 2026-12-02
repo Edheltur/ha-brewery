@@ -4,14 +4,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .adapters.storage import BreweryStorage
+from .adapters.websocket import STORAGE, async_register_commands
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.typing import ConfigType
 
 DOMAIN = "brewery"
 
 type BreweryConfigEntry = ConfigEntry[BreweryStorage]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the recipe catalog commands once per HA instance."""
+    async_register_commands(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> bool:
@@ -21,10 +29,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> b
     )
     await storage.async_initialize()
     entry.runtime_data = storage
+    hass.data[STORAGE] = storage
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> bool:
     """Wait for storage operations before unloading Brewery."""
+    hass.data.pop(STORAGE)
     await entry.runtime_data.async_close()
     return True

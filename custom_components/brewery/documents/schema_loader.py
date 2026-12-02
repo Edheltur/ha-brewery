@@ -35,7 +35,11 @@ _REF = Draft202012Validator.VALIDATORS["$ref"]
 
 
 class DocumentValidationError(ValueError):
-    """Report a schema failure with the path to the affected input."""
+    """Report a validation failure with the path to the affected input."""
+
+    def __init__(self, path: str, message: str) -> None:
+        self.path = path
+        super().__init__(f"{path}: {message}")
 
 
 def _validate(
@@ -60,7 +64,7 @@ def _validate(
     except Unresolvable as error:
         if not unresolved:
             raise DocumentValidationError(
-                f"$: unresolved schema reference {error.ref!r}"
+                "$", f"unresolved schema reference {error.ref!r}"
             ) from error
         errors = []
     if unresolved:
@@ -80,7 +84,7 @@ def _validate(
             if failure.message == f"{key!r} is a required property"
         )
         path += f".{missing}"
-    raise DocumentValidationError(f"{path}: {failure.message}")
+    raise DocumentValidationError(path, failure.message)
 
 
 def _error_rank(error: ValidationError) -> tuple[int, bool]:
