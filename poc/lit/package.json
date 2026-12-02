@@ -1,0 +1,20 @@
+{
+  "name": "ha-brewery-lit-poc",
+  "scripts": {
+    "build": "esbuild src/card.ts --bundle --minify --format=esm --outfile=dist/card.js && cp node_modules/lit/LICENSE dist/LIT-LICENSE && cp node_modules/lit-html/LICENSE dist/LIT-HTML-LICENSE",
+    "check": "tsc && lit-analyzer --strict --rules.no-missing-import off \"src/**/*.ts\" checks/profile-option.ts",
+    "probe:ts": "tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler src/elements.d.ts checks/diagnostics.ts",
+    "probe:lit": "lit-analyzer --strict --rules.no-missing-import off checks/diagnostics.ts",
+    "build:fixture": "esbuild checks/profile-option.ts --bundle --format=esm --outfile=dist/fixture.js && cp checks/browser.js dist/browser.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "lit-analyzer": "2.0.3",
+    "typescript": "5.9.3"
+  },
+  "private": true
+}
