@@ -50,6 +50,36 @@ class TestDocumentStore(TestCase):
                 store.insert("recipe", "id", {"value": float("inf")})
             self.assertIsNone(store.read("recipe", "id"))
 
+    def test_insert_rejects_nonstring_nested_keys(self) -> None:
+        with open_document_store(self.path) as store:
+            with self.assertRaisesRegex(TypeError, "keys must be strings"):
+                store.insert("recipe", "id", {"fields": {1: "A", "1": "B"}})
+            self.assertIsNone(store.read("recipe", "id"))
+
+    def test_read_rejects_invalid_stored_json(self) -> None:
+        with open_document_store(self.path):
+            pass
+
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.executemany(
+                "INSERT INTO documents VALUES ('recipe', ?, ?, 1)",
+                [
+                    ("overflow", '{"volume":1e400}'),
+                    ("duplicate", '{"volume":1,"volume":2}'),
+                ],
+            )
+
+        with open_document_store(self.path) as store:
+            for document_id, error in (
+                ("overflow", "non-finite number"),
+                ("duplicate", "duplicate JSON key"),
+            ):
+                with (
+                    self.subTest(document_id=document_id),
+                    self.assertRaisesRegex(StorageFormatError, error),
+                ):
+                    store.read("recipe", document_id)
+
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             connection.execute("PRAGMA user_version = 2")

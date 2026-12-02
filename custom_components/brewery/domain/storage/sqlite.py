@@ -1,11 +1,12 @@
 """Store brewery documents in SQLite."""
 
-import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+from ...serialization import strict_json  # noqa: TID252
 
 _FORMAT_VERSION = 1
 
@@ -37,7 +38,7 @@ class DocumentStore:
             INSERT INTO documents (document_type, document_id, payload, revision)
             VALUES (?, ?, ?, 1)
             """,
-            (document_type, document_id, json.dumps(dict(payload), allow_nan=False)),
+            (document_type, document_id, strict_json.dumps(dict(payload))),
         )
 
     def read(self, document_type: str, document_id: str) -> StoredDocument | None:
@@ -52,10 +53,13 @@ class DocumentStore:
         if row is None:
             return None
 
-        payload: object = json.loads(row[0])
+        try:
+            payload = strict_json.loads(row[0])
+        except ValueError as err:
+            raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
         if not isinstance(payload, dict):
             raise StorageFormatError("Stored document payload is not a JSON object")
-        return StoredDocument(payload, row[1])
+        return StoredDocument(dict(payload), row[1])
 
 
 @contextmanager

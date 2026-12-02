@@ -12,9 +12,9 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from . import strict_json
+from ..serialization import strict_json
+from ..serialization.strict_json import JsonValue
 from .numbers import IntegralToken, parse_number
-from .strict_json import JsonValue
 
 if TYPE_CHECKING:
     from referencing._core import Resolver
@@ -243,7 +243,7 @@ class DocumentLoader:
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
         schema_id, schema = self._schemas[schema_name]
-        instance = strict_json._loads(document, parse_number)
+        instance = strict_json.loads(document, parse_float=parse_number)
         validator = _validate(instance, schema, self._registry)
         integers = set(
             _integer_paths(

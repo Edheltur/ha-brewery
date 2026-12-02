@@ -1,6 +1,6 @@
 """Preserve the integer semantics of decimal JSON tokens during validation."""
 
-from .strict_json import _parse_finite_float
+from ..serialization.strict_json import parse_finite_float  # noqa: TID252
 
 
 class IntegralToken(int):
@@ -39,7 +39,7 @@ def _integer_value(token: str) -> int | None:
 
 def parse_number(token: str) -> int | float:
     """Parse a finite number while retaining its pre-rounding integrality."""
-    rounded = _parse_finite_float(token)
+    rounded = parse_finite_float(token)
     integer = _integer_value(token)
     if integer is None:
         return _FractionalToken(rounded)

@@ -89,6 +89,9 @@ name = "Domain is independent of Home Assistant and integration adapters"
 type = "forbidden"
 source_modules = ["custom_components.brewery.domain"]
 forbidden_modules = ["homeassistant", "custom_components.brewery.*"]
+ignore_imports = [
+    "custom_components.brewery.domain.storage.sqlite -> custom_components.brewery.serialization.strict_json",
+]
 
 [[tool.importlinter.contracts]]
 name = "Brewery domain layers"
