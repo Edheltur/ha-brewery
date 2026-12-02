@@ -43,7 +43,10 @@ class RecipeCatalogTest(unittest.TestCase):
             self.assertNotIn("target_ions", created.payload)
             self.assertEqual(catalog.read(str(created.payload["id"])), created)
             self.assertEqual(catalog.read("missing"), None)
-            self.assertCountEqual(catalog.list(), [created, other])
+            expected = sorted(
+                [created, other], key=lambda item: str(item.payload["id"])
+            )
+            self.assertEqual(catalog.list(), expected)
 
     def test_reimport_keeps_local_ions_and_rejects_stale_revision(self) -> None:
         original = self.example["beerjson"]

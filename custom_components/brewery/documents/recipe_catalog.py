@@ -43,7 +43,7 @@ class RecipeCatalog:
         beerjson = import_recipe(document, position, loader=self._loader)
         with self._store.transaction():
             current = self.read(recipe_id)
-            if current is None or current.revision != expected_revision:
+            if current is None:
                 raise RevisionConflictError(expected_revision, current)
 
             updated = self._store.update(
