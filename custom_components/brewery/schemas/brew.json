@@ -63,7 +63,8 @@
   ],
   "oneOf": [
     {
-      "title": "Запланированная варка",
+      "title": "PlannedBrew",
+      "description": "Запланированная варка.",
       "required": [
         "recipe_id"
       ],
@@ -93,7 +94,8 @@
       }
     },
     {
-      "title": "Начатая варка",
+      "title": "StartedBrew",
+      "description": "Начатая варка.",
       "required": [
         "started_at",
         "recipe",
