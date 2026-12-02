@@ -68,6 +68,19 @@ class TestDocumentStore(TestCase):
         with open_document_store(self.path) as store:
             self.assertEqual(store.read("recipe", "id"), winner)
 
+    def test_update_returns_snapshot_of_persisted_payload(self) -> None:
+        ingredients = ["Malt"]
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", {})
+            with store.transaction():
+                updated = store.update(
+                    "recipe", "id", {"ingredients": ingredients}, expected_revision=1
+                )
+            ingredients.append("Hops")
+
+            self.assertEqual(updated, StoredDocument({"ingredients": ["Malt"]}, 2))
+            self.assertEqual(updated, store.read("recipe", "id"))
+
     def test_command_error_rolls_back_payload_and_revision(self) -> None:
         original = StoredDocument({"name": "Original"}, 1)
         with open_document_store(self.path) as store:

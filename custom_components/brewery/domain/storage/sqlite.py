@@ -62,14 +62,15 @@ class DocumentStore:
         if current is None or current.revision != expected_revision:
             raise RevisionConflictError(expected_revision, current)
 
-        document = StoredDocument(dict(payload), current.revision + 1)
+        encoded = strict_json.dumps(dict(payload))
+        document = _decode_document(encoded, current.revision + 1)
         self._connection.execute(
             """
             UPDATE documents SET payload = ?, revision = ?
             WHERE document_type = ? AND document_id = ?
             """,
             (
-                strict_json.dumps(document.payload),
+                encoded,
                 document.revision,
                 document_type,
                 document_id,
@@ -101,13 +102,17 @@ class DocumentStore:
         if row is None:
             return None
 
-        try:
-            payload = strict_json.loads(row[0])
-        except ValueError as err:
-            raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
-        if not isinstance(payload, dict):
-            raise StorageFormatError("Stored document payload is not a JSON object")
-        return StoredDocument(dict(payload), row[1])
+        return _decode_document(row[0], row[1])
+
+
+def _decode_document(encoded: str, revision: int) -> StoredDocument:
+    try:
+        payload = strict_json.loads(encoded)
+    except ValueError as err:
+        raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
+    if not isinstance(payload, dict):
+        raise StorageFormatError("Stored document payload is not a JSON object")
+    return StoredDocument(dict(payload), revision)
 
 
 @contextmanager
