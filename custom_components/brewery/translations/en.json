@@ -13,6 +13,9 @@
     "catalog_unavailable": {
       "message": "Recipe catalog is unavailable"
     },
+    "revision_conflict": {
+      "message": "Recipe revision has changed"
+    },
     "recipe_not_found": {
       "message": "Recipe was not found"
     }

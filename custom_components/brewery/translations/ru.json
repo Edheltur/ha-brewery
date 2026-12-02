@@ -13,6 +13,9 @@
     "catalog_unavailable": {
       "message": "Каталог рецептов недоступен"
     },
+    "revision_conflict": {
+      "message": "Ревизия рецепта изменилась"
+    },
     "recipe_not_found": {
       "message": "Рецепт не найден"
     }

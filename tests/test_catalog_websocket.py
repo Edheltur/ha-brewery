@@ -126,3 +126,54 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(response["error"]["code"], "unauthorized")
         self.assertEqual((await self._command("list"))["result"], [])
+
+    async def test_invalid_unicode_does_not_change_catalog(self) -> None:
+        original = self._document(self.original)
+        imported = (await self._command("import", document=original, position=0))[
+            "result"
+        ]
+        invalid = self._document({**self.original, "author": chr(0xD800)})
+        for command, fields in (
+            ("preview", {}),
+            ("import", {"position": 0}),
+            (
+                "reimport",
+                {
+                    "position": 0,
+                    "recipe_id": imported["recipe"]["id"],
+                    "expected_revision": 1,
+                },
+            ),
+        ):
+            reply = await self._command(command, document=invalid, **fields)
+            self.assertEqual(reply["error"]["code"], "invalid_document")
+            self.assertEqual(
+                reply["error"]["translation_placeholders"],
+                {"path": "$.beerjson.recipes[0].author"},
+            )
+        self.assertEqual((await self._command("list"))["result"], [imported])
+
+    async def test_reimport_checks_revision_and_admin(self) -> None:
+        original = self._document(self.original)
+        imported = (await self._command("import", document=original, position=0))[
+            "result"
+        ]
+        updated = {**self.original, "name": "Updated recipe"}
+        fields = {
+            "document": self._document(updated),
+            "recipe_id": imported["recipe"]["id"],
+            "position": 0,
+            "expected_revision": 1,
+        }
+        self.client = self._connect(admin=False)
+        denied = await self._command("reimport", **fields)
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+        self.client = self._connect(admin=True)
+        result = (await self._command("reimport", **fields))["result"]
+        self.assertEqual(
+            result,
+            {"recipe": {"id": fields["recipe_id"], "beerjson": updated}, "revision": 2},
+        )
+        stale = await self._command("reimport", **fields)
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        self.assertEqual((await self._command("list"))["result"], [result])

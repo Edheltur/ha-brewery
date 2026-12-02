@@ -13,6 +13,7 @@ from homeassistant.util.hass_dict import HassKey
 from ..documents.beerjson_import import load_recipes
 from ..documents.recipe_catalog import RecipeCatalog
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
@@ -121,6 +122,42 @@ async def _async_import(
     connection.send_result(msg["id"], _recipe_result(document))
 
 
+@websocket_api.websocket_command(
+    {
+        "type": "brewery/recipes/reimport",
+        _DOCUMENT: str,
+        probatio.Required("position"): int,
+        probatio.Required("recipe_id"): str,
+        probatio.Required("expected_revision"): int,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _async_reimport(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    try:
+        document = await storage.async_run(
+            lambda store: _catalog(store).reimport(
+                msg["recipe_id"],
+                msg["document"],
+                msg["position"],
+                expected_revision=msg["expected_revision"],
+            )
+        )
+    except DocumentValidationError as error:
+        _invalid_document(connection, msg["id"], error)
+        return
+    except RevisionConflictError:
+        _send_error(
+            connection, msg["id"], "revision_conflict", "Recipe revision has changed"
+        )
+        return
+    connection.send_result(msg["id"], _recipe_result(document))
+
+
 @websocket_api.websocket_command({"type": "brewery/recipes/list"})
 @websocket_api.async_response
 async def _async_list(
@@ -153,5 +190,11 @@ async def _async_get(
 @callback
 def async_register_commands(hass: HomeAssistant) -> None:
     """Register the supported catalog commands."""
-    for command in (_async_preview, _async_import, _async_list, _async_get):
+    for command in (
+        _async_preview,
+        _async_import,
+        _async_reimport,
+        _async_list,
+        _async_get,
+    ):
         websocket_api.async_register_command(hass, command)
