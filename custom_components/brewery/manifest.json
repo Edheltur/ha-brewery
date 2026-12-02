@@ -1,13 +1,19 @@
 {
   "domain": "brewery",
   "name": "Brewery",
-  "codeowners": ["@Edheltur"],
+  "codeowners": [
+    "@Edheltur"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/Edheltur/ha-brewery",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/Edheltur/ha-brewery/issues",
+  "requirements": [
+    "jsonschema==4.26.0",
+    "rfc3339-validator==0.1.4",
+    "rfc3986-validator==0.1.1"
+  ],
   "single_config_entry": true,
-  "requirements": ["jsonschema==4.26.0", "rfc3339-validator==0.1.4", "rfc3986-validator==0.1.1"],
   "version": "0.1.0"
 }
