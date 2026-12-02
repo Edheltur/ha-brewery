@@ -1,0 +1,152 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
+from scripts.catalog_validation.schemas import DATA, SCHEMAS
+
+
+class DocumentLoaderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.loader = DocumentLoader(SCHEMAS)
+        cls.brew_example = json.loads((SCHEMAS / "brew.json").read_text())["examples"][
+            0
+        ]
+
+    def test_reads_bundled_documents(self) -> None:
+        brew = self.loader.brew(json.dumps(self.brew_example))
+        recipe = self.loader.recipe(json.dumps(self.brew_example["recipe"]))
+        beerjson = self.loader.beerjson(
+            json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe["beerjson"]]}})
+        )
+        self.assertEqual(brew["recipe"], recipe)
+        self.assertEqual(beerjson["beerjson"]["recipes"], [recipe["beerjson"]])
+        self.assertEqual(
+            self.loader.process(json.dumps(brew["process"])), brew["process"]
+        )
+        batch = json.loads((SCHEMAS / "batch.json").read_text())["examples"][0]
+        self.assertEqual(self.loader.batch(json.dumps(batch)), batch)
+
+    def test_normalizes_integer_from_beerjson_reference(self) -> None:
+        result = self.loader.beerjson(
+            """
+            {"beerjson":{"version":2.06,"mashes":[{
+                "name":"Single infusion",
+                "grain_temperature":{"unit":"C","value":20.0},
+                "mash_steps":[{
+                    "name":"Mash",
+                    "type":"temperature",
+                    "step_temperature":{"unit":"C","value":65.0},
+                    "step_time":{"unit":"min","value":6e1}
+                }]
+            }]}}
+            """
+        )
+        mash = result["beerjson"]["mashes"][0]
+        self.assertIs(type(mash["grain_temperature"]["value"]), float)
+        duration = mash["mash_steps"][0]["step_time"]["value"]
+        self.assertIs(type(duration), int)
+        self.assertEqual(duration, 60)
+
+    def test_exact_integer_in_nested_journal(self) -> None:
+        brew = self.brew_example
+        index = next(
+            i
+            for i, entry in enumerate(brew["journal"])
+            if "recipe_addition_index" in entry
+        )
+        journal = [dict(entry) for entry in brew["journal"]]
+        journal[index]["recipe_addition_index"] = "NUMBER"
+        text = json.dumps({**brew, "journal": journal})
+
+        for token in ("9007199254740993.0", "90071992547409930e-1"):
+            with self.subTest(token=token):
+                result = self.loader.brew(text.replace('"NUMBER"', token))
+                value = result["journal"][index]["recipe_addition_index"]
+                self.assertIs(type(value), int)
+                self.assertEqual(value, 9007199254740993)
+
+        for token in ("1.0000000000000001", "1e-9999", '"1"', "true"):
+            with (
+                self.subTest(token=token),
+                self.assertRaisesRegex(
+                    DocumentValidationError,
+                    rf"\$\.journal\[{index}\]\.recipe_addition_index",
+                ),
+            ):
+                self.loader.brew(text.replace('"NUMBER"', token))
+
+    def test_keeps_decimal_tokens_as_float_for_number_fields(self) -> None:
+        recipe = self.brew_example["recipe"]
+        beerjson = {**recipe["beerjson"], "batch_size": {"unit": "l", "value": 20.0}}
+        result = self.loader.recipe(json.dumps({**recipe, "beerjson": beerjson}))
+        self.assertIs(type(result["beerjson"]["batch_size"]["value"]), float)
+
+    def test_reports_matching_nested_journal_branch(self) -> None:
+        density = {
+            "id": "sample",
+            "stage": "mash",
+            "occurred_at": "2026-12-02T10:00:00+05:00",
+            "type": "measurement",
+            "metric": "density",
+            "value": {"unit": "sg", "value": 1.05},
+            "instrument": "hydrometer",
+            "temperature": {"unit": "C", "value": 20},
+        }
+        brew = {**self.brew_example, "journal": [density]}
+        self.loader.brew(json.dumps(brew))
+        del density["temperature"]
+        with self.assertRaisesRegex(
+            DocumentValidationError, r"\$\.journal\[0\]\.temperature"
+        ):
+            self.loader.brew(json.dumps(brew))
+
+        density["metric"] = "densitty"
+        with self.assertRaisesRegex(
+            DocumentValidationError, r"\$\.journal\[0\]\.metric"
+        ):
+            self.loader.brew(json.dumps(brew))
+
+    def test_reports_missing_started_at_for_started_brew(self) -> None:
+        brew = {**self.brew_example, "journal": []}
+        del brew["started_at"]
+        with self.assertRaisesRegex(DocumentValidationError, r"\$\.started_at"):
+            self.loader.brew(json.dumps(brew))
+
+    def test_checks_uri_and_datetime_formats(self) -> None:
+        catalog = json.loads((DATA / "water_profiles.json").read_text())
+        self.loader.water_profiles(json.dumps(catalog))
+        catalog["profiles"][0]["source_url"] = "not a URL"
+        with self.assertRaisesRegex(
+            DocumentValidationError, r"\$\.profiles\[0\]\.source_url"
+        ):
+            self.loader.water_profiles(json.dumps(catalog))
+        with self.assertRaisesRegex(DocumentValidationError, r"\$\.planned_at"):
+            self.loader.brew(
+                '{"recipe_id":"test","journal":[],"planned_at":"2026-12-02T10:00:00"}'
+            )
+
+    def test_unresolved_reference_reports_input_path(self) -> None:
+        with TemporaryDirectory() as directory:
+            schemas = Path(directory)
+            (schemas / "recipe.json").write_text(
+                json.dumps(
+                    {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
+                        "$id": "https://example.invalid/recipe.json",
+                        "properties": {"beerjson": {"$ref": "missing.json"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            loader = DocumentLoader(schemas)
+            with self.assertRaisesRegex(
+                DocumentValidationError,
+                r"\$\.beerjson: unresolved schema reference 'missing\.json'",
+            ):
+                loader.recipe('{"beerjson":{}}')
