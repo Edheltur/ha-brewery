@@ -4,29 +4,32 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-COMPONENT = ROOT / "custom_components" / "brewery"
-BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
+from generate_models import BEERJSON, COMPONENT, GENERATED, ROOT, generate_models
+
 DIST = ROOT / "dist"
 
 
 def main() -> None:
     """Build the release archive."""
     upstream_schemas = BEERJSON / "json"
-    if not (upstream_schemas / "beer.json").is_file():
-        raise SystemExit("Install build dependencies with npm ci before building.")
 
     DIST.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DIST) as temporary:
-        archive = Path(temporary) / "brewery.zip"
+        workspace = Path(temporary)
+        models = generate_models(workspace)
+        models_path = GENERATED.relative_to(COMPONENT)
+        archive = workspace / "brewery.zip"
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
             for path in sorted(COMPONENT.rglob("*")):
                 if (
                     path.is_file()
+                    and not path.is_relative_to(GENERATED)
                     and "__pycache__" not in path.parts
                     and path.suffix != ".pyc"
                 ):
                     bundle.write(path, path.relative_to(COMPONENT))
+            for path in sorted(models.rglob("*.py")):
+                bundle.write(path, models_path / path.relative_to(models))
             for path in [
                 *sorted(upstream_schemas.glob("*.json")),
                 BEERJSON / "LICENSE",

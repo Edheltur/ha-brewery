@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/recipe.json",
+  "title": "Recipe",
   "description": "Рецептура пива: канонические данные BeerJSON и дополнительные технологические требования пивоварни.",
   "type": "object",
   "properties": {

@@ -213,7 +213,9 @@ def main() -> None:
         ("brew", "recipe", "recipe", '*-- "0..1"'),
         ("brew", "process", "process", '*-- "0..1"'),
     ]:
-        if field in schemas[f"{owner}.json"]["properties"]:
+        schema = schemas[f"{owner}.json"]
+        variants = [schema, *schema.get("oneOf", [])]
+        if any(field in variant.get("properties", {}) for variant in variants):
             overview.append(
                 f"    {class_name(owner)} {relation} {class_name(target)} : {field}"
             )

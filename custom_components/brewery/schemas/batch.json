@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/batch.json",
+  "title": "Batch",
   "description": "История партии от планирования варочного дня до отзывов о готовом пиве.",
   "type": "object",
   "properties": {
@@ -167,6 +168,7 @@
     "tastings": {
       "type": "array",
       "items": {
+        "title": "Tasting",
         "type": "object",
         "properties": {
           "id": {
@@ -224,23 +226,17 @@
             "answers"
           ]
         },
-        "anyOf": [
-          {
-            "required": [
-              "notes"
-            ]
-          },
-          {
-            "required": [
-              "answers"
-            ]
-          },
-          {
-            "required": [
-              "photos"
+        "if": {
+          "not": {
+            "anyOf": [
+              { "required": ["notes"] },
+              { "required": ["photos"] }
             ]
           }
-        ]
+        },
+        "then": {
+          "required": ["answers"]
+        }
       },
       "description": "Отзывы пивовара о партии. Каждая дегустация сохраняется отдельной записью."
     },

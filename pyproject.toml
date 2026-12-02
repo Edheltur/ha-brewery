@@ -5,14 +5,17 @@ requires-python = ">=3.14.2,<3.15"
 dependencies = []
 
 [dependency-groups]
+format = ["ruff==0.17.6"]
 build = [
+    { include-group = "format" },
+    "datamodel-code-generator[http]==0.104.0",
     "jsonschema==4.26.0",
     "rfc3339-validator==0.1.4",
     "rfc3986-validator==0.1.1",
 ]
 quality = [
+    { include-group = "format" },
     "homeassistant==2026.11.0",
-    "ruff==0.17.6",
     "import-linter==2.17",
     "mypy==2.4.1",
 ]
@@ -53,6 +56,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "D100", "D101", "D102", "D103", "PT009", "PT027"]
 "scripts/**" = ["T20"]
+"custom_components/brewery/domain/models/generated/**" = ["D100", "D101"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -90,10 +94,28 @@ forbidden_modules = ["homeassistant", "custom_components.brewery.*"]
 name = "Brewery domain layers"
 type = "layers"
 containers = ["custom_components.brewery.domain"]
-layers = ["calculations | storage"]
+layers = ["calculations | storage", "models"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "No cyclic dependencies between sibling modules and packages"
 type = "acyclic_siblings"
 ancestors = ["custom_components.brewery"]
+
+[tool.datamodel-codegen]
+input-file-type = "jsonschema"
+output-model-type = "typing.TypedDict"
+target-python-version = "3.14"
+allow-remote-refs = false
+strict-refs = true
+enum-field-as-literal = "all"
+strict-nullable = true
+read-format-as-annotation = true
+use-type-alias = true
+disable-timestamp = true
+formatters = ["builtin"]
+distribute-allof-over-unions = true
+distribute-allof-over-object-branches = true
+use-object-type = true
+use-title-as-name = true
+model-name-map = { "vendor/beerjson/beer.json#" = "BeerJsonDocument" }

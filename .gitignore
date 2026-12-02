@@ -5,3 +5,4 @@ __pycache__/
 .mypy_cache/
 .import_linter_cache/
 .venv/
+/custom_components/brewery/domain/models/generated/

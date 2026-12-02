@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/process.json",
+  "title": "Process",
   "type": "object",
   "properties": {
     "stages": {
@@ -239,6 +240,7 @@
       "additionalProperties": false,
       "oneOf": [
         {
+          "title": "ActionPortionedAddition",
           "properties": {
             "type": {
               "const": "portioned_addition"
@@ -250,6 +252,7 @@
           ]
         },
         {
+          "title": "ActionConfirmOperation",
           "properties": {
             "type": {
               "const": "confirm_operation"
@@ -262,6 +265,7 @@
           }
         },
         {
+          "title": "ActionRecipeAddition",
           "properties": {
             "type": {
               "const": "recipe_addition"
@@ -301,6 +305,7 @@
           }
         },
         {
+          "title": "ActionMeasurement",
           "properties": {
             "type": {
               "const": "measurement"
@@ -349,6 +354,7 @@
           ]
         },
         {
+          "title": "ActionAcidAddition",
           "properties": {
             "type": {
               "const": "acid_addition"
@@ -361,6 +367,7 @@
           }
         },
         {
+          "title": "ActionTopUpWater",
           "properties": {
             "type": {
               "const": "top_up_water"
@@ -373,6 +380,7 @@
           }
         },
         {
+          "title": "ActionTransfer",
           "properties": {
             "type": {
               "const": "transfer"
@@ -385,6 +393,7 @@
           }
         },
         {
+          "title": "ActionNote",
           "properties": {
             "type": {
               "const": "note"
