@@ -42,7 +42,7 @@ uv run --locked mypy
 
 Зависимости разработки описаны в `pyproject.toml`. При их изменении обновите `uv.lock` командой `uv lock` и закоммитьте оба файла. Runtime-зависимостями интеграции по-прежнему управляет Home Assistant через `manifest.json`.
 
-В корне `custom_components/brewery/` оставляйте Python-модули, которые Home Assistant загружает по имени. Сейчас проверка разрешает `__init__.py`, `config_flow.py`, `sensor.py` и `backup.py`. Адаптеры к API Home Assistant размещайте в `adapters/`, остальные модули — в пакетах по назначению. При добавлении другой точки входа Home Assistant внесите её имя в список в `scripts/check_integration_layout.py`.
+В корне `custom_components/brewery/` оставляйте Python-модули, которые Home Assistant загружает по имени. [Список для Home Assistant 2026.11.0](scripts/check_integration_layout.py) включает платформы сущностей и точки входа интеграции, например `sensor.py`, `config_flow.py` и `backup.py`. Адаптеры к API Home Assistant размещайте в `adapters/`, остальные модули — в пакетах по назначению. Сверяйте список с Home Assistant при повышении минимальной поддерживаемой версии.
 
 ## Выпуск
 
