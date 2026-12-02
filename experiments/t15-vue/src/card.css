@@ -1,0 +1,10 @@
+:host {
+  display: block;
+  background: var(--ha-card-background, var(--card-background-color, white));
+  color: var(--primary-text-color, #222);
+  border-radius: var(--ha-card-border-radius, 12px);
+  padding: 16px;
+}
+
+ha-select { display: block; }
+.selection { margin: 12px 0 0; color: var(--secondary-text-color, inherit); }
