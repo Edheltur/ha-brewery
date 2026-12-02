@@ -96,21 +96,33 @@ def _specific_error(error: ValidationError) -> ValidationError:
     branches: dict[int, list[ValidationError]] = {}
     for child in error.context:
         branches.setdefault(child.schema_path[0], []).append(child)
-    matching = [
-        branch
-        for branch in branches.values()
-        if not any(
-            child.validator in {"const", "enum"}
-            and list(child.path) in (["type"], ["metric"], ["ingredient_kind"])
+    candidates = list(branches.values())
+    for discriminator in ("type", "metric", "ingredient_kind", "ingredient"):
+        mismatches = {
+            index: child
+            for index, branch in enumerate(candidates)
+            for child in branch
+            if child.validator in {"const", "enum"}
+            and list(child.path) == [discriminator]
+        }
+        if len(mismatches) == len(candidates):
+            return mismatches[0] if len(candidates) == 1 else error
+        candidates = [
+            branch for index, branch in enumerate(candidates) if index not in mismatches
+        ]
+
+    def rank_branch(branch: list[ValidationError]) -> tuple[bool, tuple[int, bool]]:
+        has_unexpected_properties = any(
+            child.validator == "additionalProperties" and not child.path
             for child in branch
         )
-    ]
-    if not matching:
-        return error
-    return max(
-        (_specific_error(child) for branch in matching for child in branch),
-        key=_error_rank,
-    )
+        return (
+            not has_unexpected_properties,
+            max(_error_rank(child) for child in branch),
+        )
+
+    branch = max(candidates, key=rank_branch)
+    return max(map(_specific_error, branch), key=_error_rank)
 
 
 def _integer_paths(

@@ -106,6 +106,18 @@ class DocumentLoaderTest(unittest.TestCase):
         ):
             self.loader.brew(json.dumps(brew))
 
+        density["metric"] = "densitty"
+        with self.assertRaisesRegex(
+            DocumentValidationError, r"\$\.journal\[0\]\.metric"
+        ):
+            self.loader.brew(json.dumps(brew))
+
+    def test_reports_missing_started_at_for_started_brew(self) -> None:
+        brew = {**self.brew_example, "journal": []}
+        del brew["started_at"]
+        with self.assertRaisesRegex(DocumentValidationError, r"\$\.started_at"):
+            self.loader.brew(json.dumps(brew))
+
     def test_checks_uri_and_datetime_formats(self) -> None:
         catalog = json.loads((DATA / "water_profiles.json").read_text())
         self.loader.water_profiles(json.dumps(catalog))
