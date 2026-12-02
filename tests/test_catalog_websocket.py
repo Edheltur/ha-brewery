@@ -1,4 +1,5 @@
 import asyncio
+import importlib
 import json
 import logging
 from tempfile import TemporaryDirectory
@@ -10,12 +11,12 @@ from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
 
-from dist.brewery import async_setup, async_setup_entry, async_unload_entry
 from scripts.catalog_validation.schemas import SCHEMAS
 
 
 class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        self.integration = importlib.import_module("dist.brewery")
         self.directory = self.enterContext(TemporaryDirectory())
         self.original = json.loads((SCHEMAS / "recipe.json").read_text())["examples"][
             0
@@ -26,8 +27,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(self.directory)
         self.addAsyncCleanup(self.hass.async_stop, force=True)
         self.entry = SimpleNamespace()
-        self.assertTrue(await async_setup(self.hass, {}))
-        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        self.assertTrue(await self.integration.async_setup(self.hass, {}))
+        self.assertTrue(await self.integration.async_setup_entry(self.hass, self.entry))
         self.client = self._connect(admin=True)
 
     def _connect(self, *, admin: bool) -> ActiveConnection:
@@ -75,7 +76,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(imported["recipe"]["beerjson"], selected)
         self.assertEqual(imported["revision"], 1)
 
-        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        self.assertTrue(
+            await self.integration.async_unload_entry(self.hass, self.entry)
+        )
         self.assertEqual(
             (await self._command("list"))["error"]["code"], "catalog_unavailable"
         )
