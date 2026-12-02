@@ -1,0 +1,19 @@
+import { fileURLToPath } from "node:url";
+import vue from "@vitejs/plugin-vue";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [vue()],
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  build: {
+    lib: {
+      entry: fileURLToPath(new URL("./src/card.ts", import.meta.url)),
+      formats: ["es"],
+      fileName: () => "brewery-card.js",
+    },
+    outDir: "dist/card",
+    emptyOutDir: true,
+    license: { fileName: "THIRD-PARTY-LICENSES.md" },
+    minify: "esbuild",
+  },
+});

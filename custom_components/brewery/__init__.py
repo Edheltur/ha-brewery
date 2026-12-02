@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .adapters.frontend import async_register_card
 from .adapters.storage import BreweryStorage
 from .adapters.websocket import STORAGE, async_register_commands
 
@@ -17,7 +18,8 @@ type BreweryConfigEntry = ConfigEntry[BreweryStorage]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the recipe catalog commands once per HA instance."""
+    """Register the card assets and recipe catalog commands."""
+    await async_register_card(hass)
     async_register_commands(hass)
     return True
 

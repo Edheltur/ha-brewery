@@ -5,6 +5,7 @@
     "@Edheltur"
   ],
   "config_flow": true,
+  "dependencies": ["http", "websocket_api"],
   "documentation": "https://github.com/Edheltur/ha-brewery",
   "integration_type": "service",
   "iot_class": "calculated",

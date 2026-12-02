@@ -1,0 +1,7 @@
+{
+  "title": "Brewery",
+  "refresh": "Refresh recipes",
+  "loading": "Loading recipes…",
+  "unavailable": "Could not load the recipe catalog.",
+  "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
+}

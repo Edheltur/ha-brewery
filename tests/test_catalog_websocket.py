@@ -5,6 +5,7 @@ import logging
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
 
 from homeassistant.auth.models import User
 from homeassistant.components.websocket_api import ActiveConnection
@@ -26,8 +27,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     async def _start(self) -> None:
         self.hass = HomeAssistant(self.directory)
         self.addAsyncCleanup(self.hass.async_stop, force=True)
+        self.hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
         self.entry = SimpleNamespace()
         self.assertTrue(await self.integration.async_setup(self.hass, {}))
+        self.hass.http.async_register_static_paths.assert_awaited_once()
         self.assertTrue(await self.integration.async_setup_entry(self.hass, self.entry))
         self.client = self._connect(admin=True)
 
