@@ -4,17 +4,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-COMPONENT = ROOT / "custom_components" / "brewery"
-BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
+from generate_models import BEERJSON, COMPONENT, ROOT, sync_models
+
 DIST = ROOT / "dist"
 
 
 def main() -> None:
     """Build the release archive."""
+    sync_models(check=True)
     upstream_schemas = BEERJSON / "json"
-    if not (upstream_schemas / "beer.json").is_file():
-        raise SystemExit("Install build dependencies with npm ci before building.")
 
     DIST.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DIST) as temporary:

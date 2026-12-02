@@ -19,6 +19,8 @@ uv run --locked python scripts/validate_catalogs.py
 uv run --locked python -m unittest discover -s tests
 ```
 
+Сборка сверяет сгенерированные TypedDict со схемами и включает их в `brewery.zip`. При изменении схемы, влияющем на Python-типы, выполните `uv run --locked python scripts/generate_models.py` после `npm ci --ignore-scripts` и закоммитьте обновлённые файлы.
+
 Проверка валидирует встроенные примеры, использует локальный реестр схем и сверяет редакцию BJCP, коды стилей, идентификаторы записей и порядок границ диапазонов.
 
 ### Качество Python-кода

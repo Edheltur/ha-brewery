@@ -1,0 +1,1 @@
+"""Brewery document models."""
