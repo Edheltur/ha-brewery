@@ -14,6 +14,7 @@ export default defineConfig({
     },
     outDir: "dist/card",
     emptyOutDir: true,
+    manifest: true,
     license: { fileName: "THIRD-PARTY-LICENSES.md" },
     minify: "esbuild",
   },

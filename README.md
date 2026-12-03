@@ -8,25 +8,38 @@
 
 ## Разработка и проверка
 
-Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Интеграция поддерживает Home Assistant 2026.11.0 и новее. Для разработки нужны Node.js 26, npm 11 и [uv](https://docs.astral.sh/uv/) версии от 0.13.6 до 0.14 (исключая 0.14). uv управляет Python 3.14 (не ниже 3.14.2), виртуальным окружением и зависимостями проекта. Из корня репозитория:
+Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Интеграция поддерживает Home Assistant 2026.11.0 и новее. Для разработки нужны Node.js 26, npm 11 и [uv](https://docs.astral.sh/uv/) версии от 0.13.6 до 0.14 (исключая 0.14). uv управляет Python 3.14 (не ниже 3.14.2), виртуальным окружением и зависимостями проекта.
+
+### Проверка схем и исходников
+
+Из корня репозитория с Python и uv:
 
 ```sh
 uv sync --locked
-npm ci --ignore-scripts
-uv run --locked npm run build
-uv run --locked python -m zipfile -e dist/brewery.zip dist/brewery
-uv run --locked python scripts/validate_catalogs.py
 uv run --locked python scripts/generate_models.py
+uv run --locked python scripts/validate_catalogs.py
 uv run --locked python -m unittest discover -s tests
 ```
 
-Сборка генерирует TypedDict из схем проекта и закреплённого BeerJSON. Готовые модели и модули карточки входят в `brewery.zip`.
+Проверка контрактов читает схемы и справочники из исходников, сверяет локализацию EN/RU, примеры, ссылки между схемами и согласованность каталогов.
 
-Перед созданием итогового ZIP сборка проверяет комплектность EN/RU. Проверка также валидирует встроенные примеры, использует локальный реестр схем и сверяет редакцию BJCP, коды стилей, идентификаторы записей и порядок границ диапазонов.
+### Сборка HACS
+
+После `uv sync --locked` выполните из корня репозитория:
+
+```sh
+npm ci --ignore-scripts
+uv run --locked python scripts/generate_models.py
+npm run build:card
+uv run --locked python scripts/build.py
+uv run --locked python scripts/check_package.py
+```
+
+Генератор заново создаёт модели из схем проекта и закреплённого BeerJSON. Vite очищает каталог вывода карточки перед сборкой. Упаковщик берёт подготовленные файлы и создаёт `dist/brewery.zip`. Проверка ZIP сверяет состав с исходниками и манифестом в `dist/card/.vite/`, затем проверяет импорт моделей и загрузку рецепта в отдельном процессе. Манифест используется при сборке и проверке.
 
 ### Карточка Lovelace
 
-Исходники карточки на Vue 3 находятся в [frontend/](frontend/). После установки зависимостей `npm run build:card` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. Команда `npm run check:card` проверяет типы SFC, линтинг, форматирование и тесты. Полная команда сборки выше помещает файлы карточки в архив HACS.
+Исходники карточки на Vue 3 находятся в [frontend/](frontend/). После установки зависимостей `npm run build:card` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. Команда `npm run check:card` проверяет типы SFC, линтинг, форматирование и тесты. Упаковка HACS включает эти файлы в ZIP.
 
 Добавьте Brewery через «Устройства и службы». В режиме `storage` интеграция автоматически регистрирует ресурс Lovelace. Добавьте карточку на дашборд:
 

@@ -1,8 +1,7 @@
-"""Load and validate schemas from the brewery package."""
+"""Load and validate schemas from the brewery source tree."""
 
 import json
 import math
-import os
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -11,9 +10,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = Path(
-    os.environ.get("BREWERY_PACKAGE_DIR", ROOT / "dist" / "brewery")
-).resolve()
+PACKAGE = ROOT / "custom_components" / "brewery"
 SCHEMAS = PACKAGE / "schemas"
 DATA = PACKAGE / "data"
 CATALOG_SCHEMAS = {
