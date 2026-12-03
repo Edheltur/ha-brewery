@@ -437,6 +437,10 @@
       "create_from_brew": "Create recipe from brew",
       "print_recipe": "Print recipe"
     },
+    "author_water_treatment": {
+      "title": "Author’s water treatment",
+      "reference_only": "For reference"
+    },
     "messages": {
       "invalid_format": "Invalid BeerJSON at {path}.",
       "incomplete_recipe": "The recipe is incomplete.",
@@ -592,11 +596,12 @@
     "messages": {
       "no_targets": "No target concentrations are set.",
       "unknown_ion_contribution": "The ion contribution of a salt is unknown.",
-      "salt_additions_outdated": "Salt dosages are out of date."
+      "salt_additions_outdated": "Salt dosages are out of date.",
+      "profile_matches_style": "Matches style"
     }
   },
   "tasks": {
-    "list_title": "Brewery preparation",
+    "list_title": "Brewery",
     "preparation": {
       "freeze_prechiller_ice": "Freeze ice for the pre-chiller · {recipe_name}",
       "collect_ro_water": "Collect reverse-osmosis water · {recipe_name}"

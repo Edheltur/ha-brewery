@@ -404,6 +404,12 @@
           "required": ["import_recipe", "reimport_recipe", "select_recipe", "create_from_brew", "print_recipe"],
           "maxProperties": 5
         },
+        "author_water_treatment": {
+          "description": "Справочный раздел с добавками для воды из исходного рецепта.",
+          "$ref": "#/$defs/message_map",
+          "required": ["title", "reference_only"],
+          "maxProperties": 2
+        },
         "messages": {
           "type": "object",
           "properties": {
@@ -430,7 +436,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["title", "fields", "actions", "messages"],
+      "required": ["title", "fields", "actions", "author_water_treatment", "messages"],
       "additionalProperties": false
     },
     "batch": {
@@ -577,8 +583,8 @@
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
           "$ref": "#/$defs/message_map",
-          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated"],
-          "maxProperties": 3
+          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style"],
+          "maxProperties": 4
         }
       },
       "required": ["title", "ions", "vessels", "modes", "fields", "actions", "messages"],
