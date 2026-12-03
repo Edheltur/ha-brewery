@@ -1,11 +1,14 @@
 """Package prepared Python models and card assets into the HACS release ZIP."""
 
-import re
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from generate_models import BEERJSON_SCHEMAS, COMPONENT, GENERATED, ROOT, SCHEMAS
+if __package__:
+    from .generate_models import BEERJSON_SCHEMAS, COMPONENT, GENERATED, ROOT, SCHEMAS
+else:
+    from generate_models import BEERJSON_SCHEMAS, COMPONENT, GENERATED, ROOT, SCHEMAS
 
 DIST = ROOT / "dist"
 CARD = DIST / "card"
@@ -41,26 +44,44 @@ def model_files() -> set[Path]:
 
 
 def card_files(directory: Path) -> set[Path]:
-    """List required Vite outputs, resolving locale chunks from the entry module."""
+    """List the card entry and all assets reachable in the Vite manifest."""
     files = {
         Path("brewery-card.js"),
         Path("brewery-card.css"),
         Path("THIRD-PARTY-LICENSES.md"),
     }
-    entry = directory / "brewery-card.js"
-    if not entry.is_file():
-        return files
-    source = entry.read_text(encoding="utf-8")
-    for locale in sorted((COMPONENT / "data" / "locales").glob("*.json")):
-        pattern = (
-            rf"""import\(\s*["']\./({re.escape(locale.stem)}-[\w-]+\.js)["']\s*\)"""
-        )
-        match = re.search(pattern, source)
-        if match is None:
-            raise SystemExit(
-                f"Card entry does not reference a locale chunk for {locale.stem}."
-            )
-        files.add(Path(match[1]))
+    manifest_path = directory / ".vite" / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_bytes())
+        entry = "frontend/brewery-card.ts"
+        if manifest[entry]["file"] != "brewery-card.js":
+            raise ValueError("unexpected filename for the card entry")
+        pending = [entry]
+        visited = set()
+        while pending:
+            key = pending.pop()
+            if key in visited:
+                continue
+            visited.add(key)
+            chunk = manifest[key]
+            files.add(Path(chunk["file"]))
+            for field in ("assets", "css"):
+                files.update(Path(name) for name in chunk.get(field, []))
+            for field in ("imports", "dynamicImports"):
+                pending.extend(chunk.get(field, []))
+        locales = (COMPONENT / "data" / "locales").glob("*.json")
+        if missing := sorted(
+            path.name
+            for path in locales
+            if path.relative_to(ROOT).as_posix() not in visited
+        ):
+            raise ValueError(f"unreachable locale chunks: {', '.join(missing)}")
+        if any(path.is_absolute() or ".." in path.parts for path in files):
+            raise ValueError("invalid output path")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise SystemExit(
+            f"Invalid Vite manifest {manifest_path}: {error}. Run npm run build:card."
+        ) from error
     return files
 
 
