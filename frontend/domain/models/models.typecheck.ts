@@ -58,6 +58,8 @@ export function checkJournal(entry: Entry) {
   };
   // @ts-expect-error A recipe addition requires the index of the ingredient.
   const noIndex: Entry = { ...context, type: "ingredient_added", ingredient_kind: "hop" };
+  // @ts-expect-error A volume measurement must include its reading.
+  const noReading: Entry = { ...context, type: "measurement", metric: "volume" };
   // @ts-expect-error A dry acid dose cannot use a volume unit.
   const wrongDose: Entry = { ...acid, amount: { value: 100, unit: "ml" } };
   if (entry.type === "ingredient_added" && entry.ingredient_kind === "acid") {
@@ -68,7 +70,7 @@ export function checkJournal(entry: Entry) {
     const value: number = entry.value.value;
     return value;
   }
-  return [wrongUnit, noInstrument, noIndex, wrongDose];
+  return [wrongUnit, noInstrument, noIndex, noReading, wrongDose];
 }
 
 export type DocumentModels = [Batch, Localization];

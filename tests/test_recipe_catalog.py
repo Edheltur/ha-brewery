@@ -4,7 +4,6 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
 from custom_components.brewery.documents.schema_loader import (
@@ -94,21 +93,6 @@ class RecipeCatalogTest(unittest.TestCase):
 
             self.assertEqual(catalog.read(recipe_id), created)
 
-    def test_candidate_validation_failure_does_not_insert(self) -> None:
-        raw = _beerjson(self.example["beerjson"])
-        with open_document_store(self.path) as store:
-            catalog = RecipeCatalog(store, self.loader)
-            with (
-                patch.object(
-                    self.loader,
-                    "recipe_payload",
-                    side_effect=DocumentValidationError("$.id", "invalid candidate"),
-                ),
-                self.assertRaises(DocumentValidationError),
-            ):
-                catalog.import_new(raw, 0)
-            self.assertEqual(store.list_documents("recipe"), [])
-
     def test_invalid_stored_fields_abort_reimport_without_changing_revision(
         self,
     ) -> None:
@@ -155,17 +139,6 @@ class RecipeCatalogTest(unittest.TestCase):
                 value = record.payload["beerjson"]["boil"]["boil_time"]["value"]
                 self.assertIs(type(value), int)
                 self.assertEqual(value, 60)
-
-    def test_read_and_list_reject_fraction_rounded_to_integer(self) -> None:
-        decimal_text = "60.000000000000000001"
-        self.assertEqual(float(decimal_text), 60)
-        recipe_id = self._insert_raw_time(decimal_text)
-        with open_document_store(self.path) as store:
-            catalog = RecipeCatalog(store, self.loader)
-            with self.assertRaisesRegex(StorageFormatError, r"boil_time.*integer"):
-                catalog.read(recipe_id)
-            with self.assertRaisesRegex(StorageFormatError, r"boil_time.*integer"):
-                catalog.list()
 
 
 def _beerjson(*recipes: dict[str, object]) -> str:

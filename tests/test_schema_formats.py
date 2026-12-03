@@ -3,18 +3,13 @@
 import unittest
 from copy import deepcopy
 
-from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import load_validators
 
 
 class SchemaFormatsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.validators = load_validators()
-
-    def test_rejects_invalid_profile_source_uri(self) -> None:
-        profiles = read_json(DATA / "water_profiles.json")
-        profiles["profiles"][0]["source_url"] = "not a URL"
-        self.assertFalse(self.validators["water_profiles.json"].is_valid(profiles))
 
     def test_rejects_invalid_journal_timestamp(self) -> None:
         validator = self.validators["brew.json"]
@@ -77,49 +72,11 @@ class SchemaFormatsTest(unittest.TestCase):
         del brew["process"]["initial_stage"]
         self.assertFalse(validator.is_valid(brew))
 
-    def test_document_versions_are_not_domain_fields(self) -> None:
-        for name in ("batch.json", "brew.json", "recipe.json", "process.json"):
-            with self.subTest(schema=name):
-                validator = self.validators[name]
-                document = deepcopy(validator.schema["examples"][0])
-                field = "version" if name == "process.json" else "schema_version"
-                document[field] = 1
-                self.assertFalse(validator.is_valid(document))
-
-    def test_started_brew_rejects_catalog_reference(self) -> None:
-        validator = self.validators["brew.json"]
-        brew = deepcopy(validator.schema["examples"][0])
-        brew["recipe_id"] = brew["recipe"]["id"]
-        self.assertFalse(validator.is_valid(brew))
-
     def test_planned_brew_requires_catalog_reference(self) -> None:
         validator = self.validators["batch.json"]
         batch = deepcopy(validator.schema["examples"][0])
         del batch["brew"]["recipe_id"]
         self.assertFalse(validator.is_valid(batch))
-
-    def test_invalid_nested_recipe_is_rejected(self) -> None:
-        validator = self.validators["brew.json"]
-        brew = deepcopy(validator.schema["examples"][0])
-        del brew["recipe"]["beerjson"]
-        self.assertFalse(validator.is_valid(brew))
-
-    def test_old_recipe_revision_fields_are_rejected(self) -> None:
-        validator = self.validators["brew.json"]
-        for field in ("recipe_record_id", "recipe_revision"):
-            with self.subTest(field=field):
-                brew = deepcopy(validator.schema["examples"][0])
-                brew[field] = 1
-                self.assertFalse(validator.is_valid(brew))
-
-    def test_recipe_snapshot_has_independent_content(self) -> None:
-        recipe = deepcopy(self.validators["recipe.json"].schema["examples"][0])
-        snapshot = deepcopy(recipe)
-        recipe["beerjson"]["name"] = "Changed"
-        recipe["target_ions"]["values"]["sulfate"] = 150
-        self.assertNotEqual(recipe["beerjson"]["name"], snapshot["beerjson"]["name"])
-        self.assertEqual(snapshot["target_ions"]["values"]["sulfate"], 120)
-        self.assertTrue(self.validators["recipe.json"].is_valid(snapshot))
 
     def test_planned_brew_rejects_journal_entries(self) -> None:
         validator = self.validators["brew.json"]

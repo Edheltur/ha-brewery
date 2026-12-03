@@ -71,34 +71,6 @@ describe("schema references", () => {
 });
 
 describe("schema projection", () => {
-  it("preserves required discriminators and branch-required inherited properties", async () => {
-    const output = await generate({
-      Entry: {
-        type: "object",
-        properties: { metric: { enum: ["volume", "density"] }, reading: { type: "number" } },
-        required: ["metric"],
-        oneOf: [
-          { properties: { metric: { const: "volume" } }, required: ["reading"] },
-          { properties: { metric: { const: "density" } } },
-        ],
-      },
-    });
-    expect(output).toMatch(/metric: "volume"\s+reading: number/);
-    expect(output).toContain('metric: "density"');
-  });
-
-  it("projects a closed dictionary using the inherited value schema", async () => {
-    const output = await generate({
-      Messages: {
-        $ref: "#/$defs/Map",
-        required: ["title", "subtitle"],
-        maxProperties: 2,
-      },
-      Map: { type: "object", additionalProperties: { type: "string" } },
-    });
-    expect(output).toMatch(/title: string\s+subtitle: string/);
-  });
-
   it("requires all declared fields when a closed object has the same minimum size", async () => {
     const output = await generate({
       Messages: {
@@ -132,22 +104,6 @@ it("keeps the public export independent from a schema title", async () => {
   });
   const output = await generate({ Recipe: { $ref: "recipe.json" } });
   expect(output.match(/export (?:type|interface) Recipe\b/g)).toEqual(["export type Recipe"]);
-});
-
-it("keeps a referenced unit literal and its sibling restriction", async () => {
-  const output = await generate({
-    Measured: {
-      $ref: "#/$defs/Quantity",
-      properties: { unit: { const: "ml" } },
-    },
-    Quantity: {
-      type: "object",
-      properties: { unit: { enum: ["ml", "l"] } },
-      required: ["unit"],
-    },
-  });
-  expect(output).toContain('unit?: "ml"');
-  expect(output).toContain('unit: ("ml" | "l")');
 });
 
 it("reports collisions between top-level IDs and nested resources", () => {

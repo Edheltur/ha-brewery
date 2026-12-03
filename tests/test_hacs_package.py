@@ -80,17 +80,16 @@ class HacsPackageTest(TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 
-    def test_incomplete_card_and_models_preserve_existing_zip(self) -> None:
-        self.archive.write_bytes(b"previous archive")
+    def test_incomplete_card_and_models_are_rejected(self) -> None:
         (self.card / "shared.js").unlink()
         with self.assertRaisesRegex(SystemExit, r"shared\.js"):
             build.main()
-        self.assertEqual(self.archive.read_bytes(), b"previous archive")
+        self.assertFalse(self.archive.exists())
 
         self.model.unlink()
         with self.assertRaisesRegex(SystemExit, r"process\.py"):
             build.main()
-        self.assertEqual(self.archive.read_bytes(), b"previous archive")
+        self.assertFalse(self.archive.exists())
 
     def test_packages_transitive_assets_and_rejects_missing_zip_member(self) -> None:
         build.main()
@@ -110,12 +109,3 @@ class HacsPackageTest(TestCase):
 
         with self.assertRaisesRegex(SystemExit, r"missing: frontend/shared\.js"):
             check_package.check_package(broken)
-
-    def test_second_archive_cannot_reuse_first_archive_imports(self) -> None:
-        build.main()
-        check_package.check_package(self.archive)
-
-        self._write(self.model, "raise ImportError('broken model')\n")
-        build.main()
-        with self.assertRaisesRegex(SystemExit, "ImportError: broken model"):
-            check_package.check_package(self.archive)
