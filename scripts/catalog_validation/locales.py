@@ -132,27 +132,52 @@ def check_bjcp_locale(bjcp, locale, language, location):
             )
 
 
-def check_locale_links(catalogs, locale, language, *, historical_processes=()):
+def check_locale_links(
+    catalogs, locale, language, *, historical_processes=(), allow_partial=False
+):
     """Check data-indexed keys after structural locale validation."""
     location = f"data/locales/{language}.json"
     for filename, collection, section in (
         ("salts.json", "salts", "salts"),
         ("water_profiles.json", "profiles", "water_profiles"),
     ):
+        if allow_partial and section not in locale:
+            continue
         expected = {entry["name"] for entry in catalogs[filename][collection]}
         yield from check_keys(expected, locale[section], f"{location}.{section}")
-    yield from check_process_locale(
-        (catalogs["process.json"], *historical_processes),
-        locale["process"],
-        f"{location}.process",
-    )
-    yield from check_bjcp_locale(
-        catalogs["bjcp-2021.json"], locale.get("bjcp"), language, f"{location}.bjcp"
-    )
+    if not allow_partial or "process" in locale:
+        yield from check_process_locale(
+            (catalogs["process.json"], *historical_processes),
+            locale["process"],
+            f"{location}.process",
+        )
+    if not allow_partial or "bjcp" in locale:
+        yield from check_bjcp_locale(
+            catalogs["bjcp-2021.json"], locale.get("bjcp"), language, f"{location}.bjcp"
+        )
+
+
+def initial_locale_schema(schema):
+    """Apply the initial catalog requirements declared in the locale schema."""
+    result = dict(schema)
+    if "x-initial-required" in schema:
+        required = schema["required"]
+        result["required"] = schema["x-initial-required"]
+        if schema.get("maxProperties") == len(required):
+            # Preserve the closed key set when only a subset is required.
+            result["propertyNames"] = {"enum": required}
+    if "properties" in schema:
+        result["properties"] = {
+            key: initial_locale_schema(child)
+            for key, child in schema["properties"].items()
+        }
+    return result
 
 
 def check_locales(catalogs, validator, package, *, allow_partial=False):
     """Validate own language catalogs independently, before any fallback."""
+    if allow_partial:
+        validator = validator.evolve(schema=initial_locale_schema(validator.schema))
     directory = package / "data" / "locales"
     required = {
         directory / f"{language}.json" for language in REQUIRED_LOCALE_LANGUAGES
@@ -163,13 +188,11 @@ def check_locales(catalogs, validator, package, *, allow_partial=False):
         except ValueError as error:
             yield str(error)
             continue
-        errors = [
-            error
-            for error in validator.iter_errors(locale)
-            if not allow_partial or error.validator != "required"
-        ]
+        errors = list(validator.iter_errors(locale))
         if errors:
             for error in errors:
                 yield f"{path.relative_to(package)}: {error.json_path}: {error.message}"
-        elif not allow_partial:
-            yield from check_locale_links(catalogs, locale, path.stem)
+        else:
+            yield from check_locale_links(
+                catalogs, locale, path.stem, allow_partial=allow_partial
+            )

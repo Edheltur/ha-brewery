@@ -56,3 +56,17 @@ describe("card localization", () => {
     expect(t("card.title")).toBe("Brewery");
   });
 });
+
+it.each([
+  [0, "Нет рецептов"],
+  [1, "1 рецепт"],
+  [2, "2 рецепта"],
+  [5, "5 рецептов"],
+  [11, "11 рецептов"],
+  [21, "21 рецепт"],
+  [22, "22 рецепта"],
+  [25, "25 рецептов"],
+])("formats %i recipes using the shipped Russian catalog", async (count, expected) => {
+  const { t } = useI18n(() => "ru");
+  await vi.waitFor(() => expect(t("ui.card.recipe_count", { count })).toBe(expected));
+});

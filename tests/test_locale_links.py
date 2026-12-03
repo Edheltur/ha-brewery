@@ -189,8 +189,56 @@ class LocaleCatalogTest(unittest.TestCase):
             json.dumps(catalog), encoding="utf-8"
         )
 
-    def errors(self):
-        return list(check_locales(self.catalogs, self.validator, self.package))
+    def errors(self, *, allow_partial=False):
+        return list(
+            check_locales(
+                self.catalogs, self.validator, self.package, allow_partial=allow_partial
+            )
+        )
+
+    def initial_locale(self):
+        return {
+            "ui": {
+                "actions": {"refresh": "Refresh"},
+                "states": {"loading": "Loading…", "unavailable": "Unavailable"},
+                "card": {"title": "Brewery", "recipe_count": "No recipes"},
+            }
+        }
+
+    def test_initial_catalogs_may_omit_future_sections(self) -> None:
+        for language in ("en", "ru"):
+            self.write(language, self.initial_locale())
+        self.assertEqual(self.errors(allow_partial=True), [])
+        self.assertTrue(self.errors())
+
+    def test_initial_catalog_rejects_empty_document(self) -> None:
+        self.write("en", {})
+        self.assertIn("'ui' is a required property", self.errors(allow_partial=True)[0])
+
+    def test_initial_catalog_rejects_unknown_message(self) -> None:
+        locale = self.initial_locale()
+        locale["ui"]["actions"]["refersh"] = "Refresh"
+        self.write("en", locale)
+        self.assertIn("'refersh'", self.errors(allow_partial=True)[0])
+
+    def test_initial_catalog_requires_used_message(self) -> None:
+        locale = self.initial_locale()
+        del locale["ui"]["states"]["loading"]
+        self.write("en", locale)
+        self.assertIn(
+            "'loading' is a required property", self.errors(allow_partial=True)[0]
+        )
+
+    def test_initial_catalog_checks_present_data_sections(self) -> None:
+        locale = self.initial_locale()
+        locale["salts"] = {"unknown": {"title": "Unknown"}}
+        self.write("en", locale)
+        self.assertTrue(
+            any(
+                "unexpected key 'unknown'" in error
+                for error in self.errors(allow_partial=True)
+            )
+        )
 
     def test_complete_catalogs(self) -> None:
         self.assertEqual(self.errors(), [])

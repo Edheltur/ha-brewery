@@ -1,11 +1,11 @@
 {
   "ui": {
     "actions": {
-      "refresh": "Refresh recipes"
+      "refresh": "Refresh"
     },
     "states": {
-      "loading": "Loading recipes…",
-      "unavailable": "Could not load the recipe catalog."
+      "loading": "Loading…",
+      "unavailable": "Unavailable"
     },
     "card": {
       "title": "Brewery",
