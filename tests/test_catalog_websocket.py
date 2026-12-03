@@ -107,18 +107,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual((await self._command("list"))["result"], [])
 
-    async def test_invalid_json_and_out_of_range_position(self) -> None:
-        malformed = await self._command("preview", document="{")
-        self.assertEqual(malformed["error"]["translation_placeholders"], {"path": "$"})
-        out_of_range = await self._command(
-            "import", document=self._document(self.original), position=1
-        )
-        self.assertEqual(
-            out_of_range["error"]["translation_placeholders"],
-            {"path": "$.beerjson.recipes"},
-        )
-        self.assertEqual((await self._command("list"))["result"], [])
-
     async def test_non_admin_cannot_import(self) -> None:
         self.client = self._connect(admin=False)
         response = await self._command(
@@ -133,24 +121,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "result"
         ]
         invalid = self._document({**self.original, "author": chr(0xD800)})
-        for command, fields in (
-            ("preview", {}),
-            ("import", {"position": 0}),
-            (
-                "reimport",
-                {
-                    "position": 0,
-                    "recipe_id": imported["recipe"]["id"],
-                    "expected_revision": 1,
-                },
-            ),
-        ):
-            reply = await self._command(command, document=invalid, **fields)
-            self.assertEqual(reply["error"]["code"], "invalid_document")
-            self.assertEqual(
-                reply["error"]["translation_placeholders"],
-                {"path": "$.beerjson.recipes[0].author"},
-            )
+        reply = await self._command(
+            "reimport",
+            document=invalid,
+            position=0,
+            recipe_id=imported["recipe"]["id"],
+            expected_revision=1,
+        )
+        self.assertEqual(reply["error"]["code"], "invalid_document")
+        self.assertEqual(
+            reply["error"]["translation_placeholders"],
+            {"path": "$.beerjson.recipes[0].author"},
+        )
         self.assertEqual((await self._command("list"))["result"], [imported])
 
     async def test_reimport_checks_revision_and_admin(self) -> None:

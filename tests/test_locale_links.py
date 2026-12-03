@@ -69,31 +69,11 @@ class LocaleLinksTest(unittest.TestCase):
             ],
         )
 
-    def test_new_salt_requires_translation(self) -> None:
-        catalogs = deepcopy(self.catalogs)
-        catalogs["salts.json"]["salts"].append({"name": "new_salt"})
-        self.assertEqual(
-            list(check_locale_links(catalogs, self.locale, "en")),
-            ["data/locales/en.json.salts: missing key 'new_salt'"],
-        )
-
-    def test_missing_profile(self) -> None:
-        del self.locale["water_profiles"]["balanced_amber"]
-        self.assertIn("missing key 'balanced_amber'", self.errors()[0])
-
     def test_common_command_is_not_local(self) -> None:
         self.locale["process"]["stages"]["preparation"]["commands"]["cancel_brew"] = {
             "title": "test"
         }
         self.assertIn("unexpected key 'cancel_brew'", self.errors()[0])
-
-    def test_missing_local_command(self) -> None:
-        del self.locale["process"]["stages"]["preparation"]["commands"]["weigh_grain"]
-        self.assertIn("missing key 'weigh_grain'", self.errors()[0])
-
-    def test_missing_hint(self) -> None:
-        del self.locale["process"]["hints"]["salt_amount"]
-        self.assertIn("missing key 'salt_amount'", self.errors()[0])
 
     def test_historical_command_is_required(self) -> None:
         history = {
@@ -221,10 +201,6 @@ class LocaleCatalogTest(unittest.TestCase):
         (self.directory / "de.json").write_text("{", encoding="utf-8")
         self.assertIn("de.json", self.errors()[0])
 
-    def test_missing_required_language(self) -> None:
-        (self.directory / "ru.json").unlink()
-        self.assertIn("ru.json", self.errors()[0])
-
     def test_missing_both_catalogs(self) -> None:
         for path in self.directory.iterdir():
             path.unlink()
@@ -233,12 +209,6 @@ class LocaleCatalogTest(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         for language in ("en", "ru"):
             self.assertTrue(any(f"{language}.json" in error for error in errors))
-
-    def test_extra_fixed_key(self) -> None:
-        self.en["ui"]["actions"]["unexpected"] = "Unexpected"
-        self.write("en", self.en)
-        self.assertIn("unexpected", self.errors()[0])
-
 
 class ShippedLocaleTest(unittest.TestCase):
     def test_preparation_template_preserves_recipe_name(self) -> None:

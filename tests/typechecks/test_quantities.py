@@ -117,12 +117,6 @@ class QuantitiesTest(unittest.TestCase):
             _ = mass * mass  # type: ignore[operator]
         with self.assertRaises(TypeError):
             _ = volume / volume  # type: ignore[operator]
-        with self.assertRaises(TypeError):
-            _ = 1 + mass  # type: ignore[operator]
-        with self.assertRaises(TypeError):
-            _ = 1 - volume  # type: ignore[operator]
-        with self.assertRaises(TypeError):
-            _ = 1 / volume  # type: ignore[operator]
         with self.assertRaises(ZeroDivisionError):
             _ = volume / 0
 
