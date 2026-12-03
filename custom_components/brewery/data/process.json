@@ -3,11 +3,9 @@
   "stages": [
     {
       "name": "preparation",
-      "title": "Подготовка",
       "commands": [
         {
           "name": "mineralize_water",
-          "title": "Минерализовать воду",
           "type": "confirm_operation",
           "applicable_when": "/water/has_salt_additions",
           "hints": [
@@ -26,7 +24,6 @@
         },
         {
           "name": "weigh_grain",
-          "title": "Отмерить солод",
           "type": "confirm_operation",
           "applicable_when": "/grain/has_grain",
           "hints": [
@@ -51,7 +48,6 @@
         },
         {
           "name": "condition_grain",
-          "title": "Кондиционировать солод",
           "type": "confirm_operation",
           "applicable_when": "/grain/requires_conditioning",
           "hints": [
@@ -72,7 +68,6 @@
         },
         {
           "name": "mill_grain",
-          "title": "Помолоть солод",
           "type": "confirm_operation",
           "applicable_when": "/grain/requires_milling",
           "hints": [
@@ -101,18 +96,15 @@
         },
         {
           "name": "start_mashing",
-          "title": "Начать затирание",
           "to": "mashing"
         }
       ]
     },
     {
       "name": "mashing",
-      "title": "Затирание",
       "commands": [
         {
           "name": "add_malt",
-          "title": "Внести солод",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "malt",
@@ -122,7 +114,6 @@
         },
         {
           "name": "add_hop",
-          "title": "Внести хмель",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "hop",
@@ -132,7 +123,6 @@
         },
         {
           "name": "add_spice",
-          "title": "Внести специи",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "miscellaneous",
@@ -142,7 +132,6 @@
         },
         {
           "name": "measure_ph",
-          "title": "Измерить pH",
           "type": "measurement",
           "parameters": {
             "metric": "ph"
@@ -151,24 +140,20 @@
         },
         {
           "name": "add_acid",
-          "title": "Внести кислоту",
           "type": "acid_addition",
           "on_stage_exit": "allow"
         },
         {
           "name": "finish_mashing",
-          "title": "Закончить затирание",
           "to": "lautering"
         }
       ]
     },
     {
       "name": "lautering",
-      "title": "Фильтрация и промывка",
       "commands": [
         {
           "name": "add_sparge_water",
-          "title": "Внести {amount} воды",
           "type": "portioned_addition",
           "target": "sparge_water_volume",
           "portion": {
@@ -179,30 +164,25 @@
         },
         {
           "name": "finish_lautering",
-          "title": "Закончить фильтрацию и промывку",
           "to": "pre_boil"
         }
       ]
     },
     {
       "name": "pre_boil",
-      "title": "Подготовка к кипячению",
       "commands": [
         {
           "name": "start_boil",
-          "title": "Начать кипячение",
           "to": "boil"
         }
       ]
     },
     {
       "name": "boil",
-      "title": "Кипячение",
       "planned_duration": "recipe_boil_time",
       "commands": [
         {
           "name": "measure_start_volume",
-          "title": "Записать объём начала кипа",
           "type": "measurement",
           "parameters": {
             "metric": "volume",
@@ -212,7 +192,6 @@
         },
         {
           "name": "add_hop",
-          "title": "Внести хмель",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "hop",
@@ -222,7 +201,6 @@
         },
         {
           "name": "add_spice",
-          "title": "Внести специи",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "miscellaneous",
@@ -232,7 +210,6 @@
         },
         {
           "name": "insert_chiller",
-          "title": "Установить погружной чиллер",
           "type": "confirm_operation",
           "applicable_when": "/cooling/uses_immersion_chiller",
           "timing": {
@@ -246,7 +223,6 @@
         },
         {
           "name": "measure_volume",
-          "title": "Измерить объём",
           "type": "measurement",
           "parameters": {
             "metric": "volume"
@@ -255,7 +231,6 @@
         },
         {
           "name": "measure_density",
-          "title": "Измерить плотность",
           "type": "measurement",
           "parameters": {
             "metric": "density"
@@ -264,13 +239,11 @@
         },
         {
           "name": "add_top_up_water",
-          "title": "Долить воду",
           "type": "top_up_water",
           "on_stage_exit": "allow"
         },
         {
           "name": "measure_end_volume",
-          "title": "Записать объём конца кипа",
           "type": "measurement",
           "parameters": {
             "metric": "volume",
@@ -280,18 +253,15 @@
         },
         {
           "name": "finish_boil",
-          "title": "Закончить кипячение",
           "to": "cooling"
         }
       ]
     },
     {
       "name": "cooling",
-      "title": "Охлаждение",
       "commands": [
         {
           "name": "measure_temperature",
-          "title": "Измерить температуру сусла",
           "type": "measurement",
           "parameters": {
             "metric": "temperature"
@@ -300,7 +270,6 @@
         },
         {
           "name": "add_hop",
-          "title": "Внести хмель",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "hop",
@@ -310,7 +279,6 @@
         },
         {
           "name": "add_spice",
-          "title": "Внести специи",
           "type": "recipe_addition",
           "parameters": {
             "ingredient_kind": "miscellaneous",
@@ -320,24 +288,20 @@
         },
         {
           "name": "finish_cooling",
-          "title": "Закончить охлаждение",
           "to": "transfer"
         }
       ]
     },
     {
       "name": "transfer",
-      "title": "Перелив в ферментеры",
       "commands": [
         {
           "name": "record_transfer",
-          "title": "Записать перелив",
           "type": "transfer",
           "on_stage_exit": "warn"
         },
         {
           "name": "measure_residual",
-          "title": "Записать остаток в котле",
           "type": "measurement",
           "parameters": {
             "metric": "volume",
@@ -347,30 +311,25 @@
         },
         {
           "name": "finish_brew",
-          "title": "Завершить варочный день",
           "to": "completed"
         }
       ]
     },
     {
-      "name": "completed",
-      "title": "Завершена"
+      "name": "completed"
     },
     {
-      "name": "cancelled",
-      "title": "Отменена"
+      "name": "cancelled"
     }
   ],
   "common_commands": [
     {
       "name": "add_note",
-      "title": "Добавить заметку",
       "type": "note",
       "on_stage_exit": "allow"
     },
     {
       "name": "cancel_brew",
-      "title": "Отменить варку",
       "to": "cancelled"
     }
   ]

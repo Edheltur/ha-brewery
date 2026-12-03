@@ -404,6 +404,12 @@
           "required": ["import_recipe", "reimport_recipe", "select_recipe", "create_from_brew", "print_recipe"],
           "maxProperties": 5
         },
+        "author_water_treatment": {
+          "description": "Справочный раздел с добавками для воды из исходного рецепта.",
+          "$ref": "#/$defs/message_map",
+          "required": ["title", "reference_only"],
+          "maxProperties": 2
+        },
         "messages": {
           "type": "object",
           "properties": {
@@ -430,7 +436,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["title", "fields", "actions", "messages"],
+      "required": ["title", "fields", "actions", "author_water_treatment", "messages"],
       "additionalProperties": false
     },
     "batch": {
@@ -577,8 +583,8 @@
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
           "$ref": "#/$defs/message_map",
-          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated"],
-          "maxProperties": 3
+          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style"],
+          "maxProperties": 4
         }
       },
       "required": ["title", "ions", "vessels", "modes", "fields", "actions", "messages"],
@@ -662,14 +668,12 @@
           "description": "Общие элементы форм и диалогов.",
           "$ref": "#/$defs/message_map",
           "required": ["save", "cancel", "confirm", "close", "select", "retry", "refresh"],
-          "x-initial-required": ["refresh"],
           "maxProperties": 7
         },
         "states": {
           "description": "Общие состояния представления.",
           "$ref": "#/$defs/message_map",
           "required": ["loading", "no_data", "unknown", "unavailable", "not_set"],
-          "x-initial-required": ["loading", "unavailable"],
           "maxProperties": 5
         },
         "fields": {
@@ -680,12 +684,10 @@
         }
       },
       "required": ["actions", "states", "fields", "card"],
-      "x-initial-required": ["actions", "states", "card"],
       "additionalProperties": false
     }
   },
   "required": ["process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui"],
-  "x-initial-required": ["ui"],
   "additionalProperties": false,
   "$comment": "Для закрытого однородного словаря required и maxProperties (равное числу обязательных ключей) задают точный набор ключей; additionalProperties задаёт общую схему значений. Для закрытого разнородного объекта с большим числом полей minProperties может задавать обязательность всех объявленных properties."
 }

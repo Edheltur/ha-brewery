@@ -189,56 +189,8 @@ class LocaleCatalogTest(unittest.TestCase):
             json.dumps(catalog), encoding="utf-8"
         )
 
-    def errors(self, *, allow_partial=False):
-        return list(
-            check_locales(
-                self.catalogs, self.validator, self.package, allow_partial=allow_partial
-            )
-        )
-
-    def initial_locale(self):
-        return {
-            "ui": {
-                "actions": {"refresh": "Refresh"},
-                "states": {"loading": "Loading…", "unavailable": "Unavailable"},
-                "card": {"title": "Brewery", "recipe_count": "No recipes"},
-            }
-        }
-
-    def test_initial_catalogs_may_omit_future_sections(self) -> None:
-        for language in ("en", "ru"):
-            self.write(language, self.initial_locale())
-        self.assertEqual(self.errors(allow_partial=True), [])
-        self.assertTrue(self.errors())
-
-    def test_initial_catalog_rejects_empty_document(self) -> None:
-        self.write("en", {})
-        self.assertIn("'ui' is a required property", self.errors(allow_partial=True)[0])
-
-    def test_initial_catalog_rejects_unknown_message(self) -> None:
-        locale = self.initial_locale()
-        locale["ui"]["actions"]["refersh"] = "Refresh"
-        self.write("en", locale)
-        self.assertIn("'refersh'", self.errors(allow_partial=True)[0])
-
-    def test_initial_catalog_requires_used_message(self) -> None:
-        locale = self.initial_locale()
-        del locale["ui"]["states"]["loading"]
-        self.write("en", locale)
-        self.assertIn(
-            "'loading' is a required property", self.errors(allow_partial=True)[0]
-        )
-
-    def test_initial_catalog_checks_present_data_sections(self) -> None:
-        locale = self.initial_locale()
-        locale["salts"] = {"unknown": {"title": "Unknown"}}
-        self.write("en", locale)
-        self.assertTrue(
-            any(
-                "unexpected key 'unknown'" in error
-                for error in self.errors(allow_partial=True)
-            )
-        )
+    def errors(self):
+        return list(check_locales(self.catalogs, self.validator, self.package))
 
     def test_complete_catalogs(self) -> None:
         self.assertEqual(self.errors(), [])
@@ -272,3 +224,32 @@ class LocaleCatalogTest(unittest.TestCase):
     def test_missing_required_language(self) -> None:
         (self.directory / "ru.json").unlink()
         self.assertIn("ru.json", self.errors()[0])
+
+    def test_missing_both_catalogs(self) -> None:
+        for path in self.directory.iterdir():
+            path.unlink()
+        self.directory.rmdir()
+        errors = self.errors()
+        self.assertEqual(len(errors), 2)
+        for language in ("en", "ru"):
+            self.assertTrue(any(f"{language}.json" in error for error in errors))
+
+    def test_extra_fixed_key(self) -> None:
+        self.en["ui"]["actions"]["unexpected"] = "Unexpected"
+        self.write("en", self.en)
+        self.assertIn("unexpected", self.errors()[0])
+
+
+class ShippedLocaleTest(unittest.TestCase):
+    def test_preparation_template_preserves_recipe_name(self) -> None:
+        name = "Porter {A} ' # <b>"
+        for language, prefix in (
+            ("en", "Freeze ice for the pre-chiller"),
+            ("ru", "Заморозить лёд для предохладителя"),
+        ):
+            with self.subTest(language=language):
+                locale = read_json(DATA / "locales" / f"{language}.json")
+                template = locale["tasks"]["preparation"]["freeze_prechiller_ice"]
+                self.assertEqual(
+                    template.format_map({"recipe_name": name}), f"{prefix} · {name}"
+                )

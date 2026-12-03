@@ -12,10 +12,6 @@
           "name": {
             "$ref": "name.json"
           },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
           "planned_duration": {
             "const": "recipe_boil_time",
             "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
@@ -25,8 +21,7 @@
           }
         },
         "required": [
-          "name",
-          "title"
+          "name"
         ],
         "additionalProperties": false
       },
@@ -49,7 +44,6 @@
       "stages": [
         {
           "name": "lautering",
-          "title": "Фильтрация и промывка",
           "commands": [
             {
               "name": "add_sparge_water",
@@ -59,19 +53,16 @@
                 "value": 2,
                 "unit": "l"
               },
-              "title": "Внести {amount} воды",
               "on_stage_exit": "warn"
             },
             {
               "name": "finish_lautering",
-              "title": "Закончить фильтрацию и промывку",
               "to": "pre_boil"
             }
           ]
         },
         {
-          "name": "pre_boil",
-          "title": "Подготовка к кипячению"
+          "name": "pre_boil"
         }
       ],
       "initial_stage": "lautering"
@@ -175,10 +166,6 @@
         "name": {
           "$ref": "name.json"
         },
-        "title": {
-          "type": "string",
-          "minLength": 1
-        },
         "type": {
           "$ref": "name.json"
         },
@@ -233,7 +220,6 @@
       },
       "required": [
         "name",
-        "title",
         "type",
         "on_stage_exit"
       ],
@@ -448,17 +434,12 @@
           "$ref": "name.json",
           "description": "Имя команды перехода. Уникально среди всех команд этого этапа."
         },
-        "title": {
-          "type": "string",
-          "minLength": 1
-        },
         "to": {
           "$ref": "name.json"
         }
       },
       "required": [
         "name",
-        "title",
         "to"
       ],
       "additionalProperties": false

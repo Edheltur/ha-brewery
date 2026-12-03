@@ -4,6 +4,7 @@ from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from catalog_validation import main as validate_catalogs
 from generate_models import BEERJSON, COMPONENT, GENERATED, ROOT, generate_models
 
 DIST = ROOT / "dist"
@@ -48,6 +49,11 @@ def main() -> None:
             for path in sorted(CARD.rglob("*")):
                 if path.is_file():
                     _add_file(bundle, path, Path("frontend") / path.relative_to(CARD))
+        package = workspace / "package"
+        with ZipFile(archive) as bundle:
+            bundle.extractall(package)
+        if status := validate_catalogs(package):
+            raise SystemExit(status)
         archive.replace(DIST / archive.name)
 
 

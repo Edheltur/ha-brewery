@@ -1,15 +1,665 @@
 {
-  "ui": {
+  "process": {
+    "stages": {
+      "preparation": {
+        "title": "Preparation",
+        "commands": {
+          "mineralize_water": {
+            "title": "Add water salts"
+          },
+          "weigh_grain": {
+            "title": "Weigh grain"
+          },
+          "condition_grain": {
+            "title": "Condition grain"
+          },
+          "mill_grain": {
+            "title": "Mill grain"
+          },
+          "start_mashing": {
+            "title": "Start mash"
+          }
+        }
+      },
+      "mashing": {
+        "title": "Mashing",
+        "commands": {
+          "add_malt": {
+            "title": "Add malt"
+          },
+          "add_hop": {
+            "title": "Add hops"
+          },
+          "add_spice": {
+            "title": "Add spices"
+          },
+          "measure_ph": {
+            "title": "Measure pH"
+          },
+          "add_acid": {
+            "title": "Add acid"
+          },
+          "finish_mashing": {
+            "title": "Finish mash"
+          }
+        }
+      },
+      "lautering": {
+        "title": "Lautering and sparging",
+        "commands": {
+          "add_sparge_water": {
+            "title": "Add {amount} of water"
+          },
+          "finish_lautering": {
+            "title": "Finish lautering and sparging"
+          }
+        }
+      },
+      "pre_boil": {
+        "title": "Pre-boil",
+        "commands": {
+          "start_boil": {
+            "title": "Start boil"
+          }
+        }
+      },
+      "boil": {
+        "title": "Boiling",
+        "commands": {
+          "measure_start_volume": {
+            "title": "Record pre-boil volume"
+          },
+          "add_hop": {
+            "title": "Add hops"
+          },
+          "add_spice": {
+            "title": "Add spices"
+          },
+          "insert_chiller": {
+            "title": "Install immersion chiller"
+          },
+          "measure_volume": {
+            "title": "Measure volume"
+          },
+          "measure_density": {
+            "title": "Measure gravity"
+          },
+          "add_top_up_water": {
+            "title": "Top up with water"
+          },
+          "measure_end_volume": {
+            "title": "Record post-boil volume"
+          },
+          "finish_boil": {
+            "title": "Finish boil"
+          }
+        }
+      },
+      "cooling": {
+        "title": "Cooling",
+        "commands": {
+          "measure_temperature": {
+            "title": "Measure wort temperature"
+          },
+          "add_hop": {
+            "title": "Add hops"
+          },
+          "add_spice": {
+            "title": "Add spices"
+          },
+          "finish_cooling": {
+            "title": "Finish cooling"
+          }
+        }
+      },
+      "transfer": {
+        "title": "Transfer to fermenters",
+        "commands": {
+          "record_transfer": {
+            "title": "Record transfer"
+          },
+          "measure_residual": {
+            "title": "Record kettle residual volume"
+          },
+          "finish_brew": {
+            "title": "Finish brew day"
+          }
+        }
+      },
+      "completed": {
+        "title": "Completed"
+      },
+      "cancelled": {
+        "title": "Cancelled"
+      }
+    },
+    "common_commands": {
+      "add_note": {
+        "title": "Add note"
+      },
+      "cancel_brew": {
+        "title": "Cancel brew"
+      }
+    },
+    "hints": {
+      "salt_amount": "{salt} ({vessel}) · {amount}",
+      "ingredient_amount": "{name} · {amount}",
+      "total_mass": "Total grain mass: {mass}",
+      "conditioning_instruction": "For {grain} of grain at {percentage}, use {water} of water."
+    },
+    "operation_states": {
+      "not_applicable": {
+        "title": "Not applicable"
+      },
+      "blocked": {
+        "title": "Blocked"
+      },
+      "available": {
+        "title": "Available"
+      },
+      "completed": {
+        "title": "Completed"
+      }
+    },
+    "timing": {
+      "at_stage_start": "At stage start",
+      "at_stage_end": "At stage end",
+      "before_stage_start": "{duration} before stage start",
+      "after_stage_start": "{duration} after stage start",
+      "before_stage_end": "{duration} before stage end",
+      "after_stage_end": "{duration} after stage end",
+      "after_mash_step_start": "{duration} after mash step {step} starts",
+      "unscheduled": "Unscheduled",
+      "incomplete": "Timing incomplete"
+    },
+    "stage_exit": {
+      "title": "Finish this stage?",
+      "warning": "Some applicable operations are incomplete.",
+      "confirm": "Finish stage"
+    },
+    "recipe_addition": {
+      "numbered": "{command} #{number} · {name}, {amount}",
+      "unnumbered": "{command} · {name}, {amount}"
+    }
+  },
+  "salts": {
+    "calcium_chloride_anhydrous": {
+      "title": "Calcium chloride, anhydrous"
+    },
+    "calcium_chloride_dihydrate": {
+      "title": "Calcium chloride dihydrate"
+    },
+    "calcium_sulfate_dihydrate": {
+      "title": "Calcium sulfate dihydrate (gypsum)"
+    },
+    "magnesium_sulfate_heptahydrate": {
+      "title": "Magnesium sulfate heptahydrate"
+    },
+    "sodium_bicarbonate": {
+      "title": "Sodium bicarbonate (baking soda)"
+    },
+    "sodium_chloride": {
+      "title": "Sodium chloride (table salt)"
+    },
+    "calcium_carbonate": {
+      "title": "Calcium carbonate (chalk)",
+      "description": "In untreated water, the ion contribution of chalk depends on dissolution and is treated as unknown."
+    }
+  },
+  "water_profiles": {
+    "balanced_amber": {
+      "title": "Balanced amber"
+    },
+    "balanced_amber_strong": {
+      "title": "Balanced amber, higher mineral content"
+    },
+    "pale_malty": {
+      "title": "Pale and malty"
+    },
+    "pale_hoppy": {
+      "title": "Pale and hoppy"
+    },
+    "burton_historic": {
+      "title": "Burton upon Trent, historic"
+    },
+    "burton_decarbonated": {
+      "title": "Burton upon Trent, decarbonated"
+    },
+    "dortmund_historic": {
+      "title": "Dortmund, historic"
+    },
+    "dortmund_decarbonated": {
+      "title": "Dortmund, decarbonated"
+    },
+    "dublin": {
+      "title": "Dublin, dry stout"
+    },
+    "edinburgh": {
+      "title": "Edinburgh, Scottish ale"
+    },
+    "london": {
+      "title": "London, porter"
+    },
+    "munich": {
+      "title": "Munich, dark lager"
+    },
+    "munich_decarbonated": {
+      "title": "Munich, decarbonated"
+    },
+    "pilsen": {
+      "title": "Pilsen, pale lager"
+    },
+    "dusseldorf": {
+      "title": "Düsseldorf, Altbier"
+    },
+    "spirit_of_the_west": {
+      "title": "Westbound & Down — Spirit of the West"
+    },
+    "tropical_vibes": {
+      "title": "Swamp Head — Tropical Vibes"
+    }
+  },
+  "brew": {
+    "states": {
+      "planned": {
+        "title": "Planned"
+      }
+    },
+    "measurements": {
+      "volume": {
+        "title": "Volume"
+      },
+      "density": {
+        "title": "Gravity"
+      },
+      "ph": {
+        "title": "pH"
+      },
+      "temperature": {
+        "title": "Temperature"
+      }
+    },
+    "checkpoints": {
+      "start": {
+        "title": "Start"
+      },
+      "end": {
+        "title": "End"
+      }
+    },
+    "ingredient_kinds": {
+      "hop": {
+        "title": "Hops"
+      },
+      "malt": {
+        "title": "Malt"
+      },
+      "miscellaneous": {
+        "title": "Miscellaneous"
+      },
+      "acid": {
+        "title": "Acid"
+      }
+    },
+    "acids": {
+      "citric_acid": {
+        "title": "Citric acid"
+      },
+      "lactic_acid_80_percent": {
+        "title": "Lactic acid (80%)"
+      }
+    },
+    "journal": {
+      "types": {
+        "transition": {
+          "title": "Stage transition"
+        },
+        "measurement": {
+          "title": "Measurement"
+        },
+        "ingredient_added": {
+          "title": "Ingredient addition"
+        },
+        "sparge_water_added": {
+          "title": "Sparge water addition"
+        },
+        "top_up_water_added": {
+          "title": "Water top-up"
+        },
+        "transfer": {
+          "title": "Transfer"
+        },
+        "note": {
+          "title": "Note"
+        },
+        "operation_completed": {
+          "title": "Operation completed"
+        }
+      },
+      "fields": {
+        "occurred_at": "Time of event",
+        "stage": "Stage",
+        "value": "Value",
+        "instrument": "Instrument",
+        "temperature": "Temperature",
+        "checkpoint": "Checkpoint",
+        "ingredient": "Ingredient",
+        "amount": "Amount",
+        "volume": "Volume",
+        "fermentation_device_id": "Fermentation device",
+        "text": "Text"
+      },
+      "actions": {
+        "add_entry": "Add entry",
+        "edit_entry": "Edit entry",
+        "save_entry": "Save entry"
+      },
+      "title": "Brew log",
+      "empty": "No entries yet."
+    },
+    "fields": {
+      "planned_at": "Planned start",
+      "started_at": "Actual start",
+      "stage": "Stage",
+      "stage_started_at": "Stage started at",
+      "planned_duration": "Planned duration",
+      "elapsed_duration": "Elapsed time",
+      "planned_time": "Planned time",
+      "actual_time": "Actual time",
+      "progress": "Progress",
+      "sparge_water_volume": "Sparge water volume",
+      "sparge_water_added": "Sparge water added",
+      "sparge_water_remaining": "Sparge water remaining",
+      "next_portion": "Next portion",
+      "boil_start_volume": "Pre-boil volume",
+      "boil_end_volume": "Post-boil volume",
+      "recommended_top_up_volume": "Recommended water top-up",
+      "transfer_volume": "Transfer volume",
+      "total_transfer_volume": "Total transferred volume",
+      "residual_volume": "Kettle residual volume",
+      "cooling_duration": "Cooling duration",
+      "cooling_rate": "Cooling rate"
+    },
     "actions": {
+      "start_brew": "Start brew"
+    },
+    "messages": {
+      "sparge_progress": "Sparge water added: {actual} of {planned}",
+      "recommended_top_up": "Recommended top-up: {amount}",
+      "remaining_ingredients": "{count, plural, one {# ingredient remaining} other {# ingredients remaining}}",
+      "stale_measurement": "The measurement may be out of date.",
+      "incomplete_timing": "Timing data is incomplete.",
+      "missing_sparge_plan": "No sparge water plan.",
+      "missing_dilution_inputs": "More measurements are needed to calculate dilution.",
+      "manual_volume_entry": "Enter the volume manually.",
+      "revision_conflict": "The brew changed since you opened it. Reload and try again.",
+      "missing_fermentation": "No fermentation device is linked."
+    }
+  },
+  "recipe": {
+    "title": "Recipe",
+    "fields": {
+      "name": "Name",
+      "style": "Style",
+      "type": "Type",
+      "author": "Author",
+      "notes": "Notes",
+      "batch_size": "Batch size",
+      "boil_time": "Boil duration",
+      "efficiency": "Efficiency",
+      "original_gravity": "Original gravity",
+      "final_gravity": "Final gravity",
+      "alcohol_by_volume": "Alcohol by volume",
+      "ibu": "Bitterness (IBU)",
+      "color": "Color",
+      "carbonation": "Carbonation",
+      "ingredients": "Ingredients",
+      "fermentable_additions": "Fermentables",
+      "hop_additions": "Hops",
+      "culture_additions": "Cultures",
+      "miscellaneous_additions": "Miscellaneous additions",
+      "water_additions": "Water additions",
+      "mash": "Mash",
+      "boil": "Boil",
+      "fermentation": "Fermentation",
+      "packaging": "Packaging",
+      "amount": "Amount",
+      "timing": "Timing",
+      "duration": "Duration",
+      "temperature": "Temperature",
+      "alpha_acid": "Alpha acids",
+      "target_ions": "Target ion concentrations"
+    },
+    "actions": {
+      "import_recipe": "Import recipe",
+      "reimport_recipe": "Reimport recipe",
+      "select_recipe": "Select recipe",
+      "create_from_brew": "Create recipe from brew",
+      "print_recipe": "Print recipe"
+    },
+    "author_water_treatment": {
+      "title": "Author’s water treatment",
+      "reference_only": "For reference"
+    },
+    "messages": {
+      "invalid_format": "Invalid BeerJSON at {path}.",
+      "incomplete_recipe": "The recipe is incomplete.",
+      "bjcp_range": "BJCP {code}: {range}",
+      "bjcp_style_with_original": "{code} · {translation} ({original})"
+    }
+  },
+  "batch": {
+    "title": "Batch",
+    "fields": {
+      "planned_at": "Planned start",
+      "started_at": "Actual start",
+      "ingredients": "Ingredients",
+      "water_plan": "Water plan",
+      "clarifications": "Recipe clarifications",
+      "use_prechiller": "Use a pre-chiller",
+      "grain_conditioning": "Condition the grain",
+      "chiller_type": "Chiller type",
+      "milling_indices": "Grain selected for milling",
+      "mash_water_volume": "Mash water volume",
+      "sparge_water_volume": "Sparge water volume",
+      "sparge_water_reserve_volume": "Sparge water reserve",
+      "salt_additions": "Salt additions"
+    },
+    "chiller_types": {
+      "immersion": {
+        "title": "Immersion"
+      },
+      "counterflow": {
+        "title": "Counterflow"
+      },
+      "plate": {
+        "title": "Plate"
+      },
+      "none": {
+        "title": "None"
+      }
+    },
+    "actions": {
+      "plan_brew": "Plan brew",
+      "reschedule_brew": "Reschedule brew",
+      "select_milling_grain": "Select grain for milling",
+      "confirm_milling_selection": "Confirm milling selection"
+    },
+    "messages": {
+      "milling_selection_outdated": "The grain selection is out of date.",
+      "water_plan_outdated": "The water plan is out of date.",
+      "water_plan_required": "A water plan is required."
+    },
+    "history": {
+      "title": "Batch history",
+      "sections": {
+        "brew": {
+          "title": "Brew"
+        },
+        "fermentation": {
+          "title": "Fermentation"
+        },
+        "packagings": {
+          "title": "Packaging"
+        },
+        "carbonations": {
+          "title": "Carbonation"
+        },
+        "conditioning": {
+          "title": "Conditioning"
+        },
+        "labelings": {
+          "title": "Labels"
+        },
+        "tastings": {
+          "title": "Tastings"
+        }
+      },
+      "fields": {
+        "planned_at": "Planned start",
+        "started_at": "Actual start",
+        "ended_at": "End time",
+        "occurred_at": "Time of event",
+        "tasted_at": "Tasting date",
+        "method": "Method",
+        "photos": "Photos",
+        "notes": "Notes"
+      },
+      "carbonation_methods": {
+        "priming": {
+          "title": "Priming"
+        },
+        "forced": {
+          "title": "Forced carbonation"
+        }
+      }
+    }
+  },
+  "water": {
+    "title": "Water treatment",
+    "ions": {
+      "calcium": {
+        "title": "Calcium"
+      },
+      "magnesium": {
+        "title": "Magnesium"
+      },
+      "sodium": {
+        "title": "Sodium"
+      },
+      "chloride": {
+        "title": "Chloride"
+      },
+      "sulfate": {
+        "title": "Sulfate"
+      },
+      "bicarbonate": {
+        "title": "Bicarbonate"
+      }
+    },
+    "vessels": {
+      "mash": {
+        "title": "Mash water"
+      },
+      "sparge": {
+        "title": "Sparge water"
+      }
+    },
+    "modes": {
+      "direct": {
+        "title": "Calculate ion concentrations"
+      },
+      "inverse": {
+        "title": "Calculate salt dosages"
+      }
+    },
+    "fields": {
+      "profile": "Water profile",
+      "target": "Target",
+      "actual": "Actual",
+      "deviation": "Deviation",
+      "dosage": "Dosage",
+      "mass": "Mass",
+      "volume": "Volume",
+      "source_water": "Source water",
+      "mash_water_volume": "Mash water volume",
+      "sparge_water_volume": "Sparge water volume",
+      "sparge_water_reserve_volume": "Sparge water reserve"
+    },
+    "actions": {
+      "apply_profile": "Apply profile",
+      "calculate": "Calculate",
+      "calculate_dosages": "Calculate dosages",
+      "accept_salt_additions": "Accept salt dosages",
+      "clear_target": "Clear target"
+    },
+    "messages": {
+      "no_targets": "No target concentrations are set.",
+      "unknown_ion_contribution": "The ion contribution of a salt is unknown.",
+      "salt_additions_outdated": "Salt dosages are out of date.",
+      "profile_matches_style": "Matches style"
+    }
+  },
+  "tasks": {
+    "list_title": "Brewery",
+    "preparation": {
+      "freeze_prechiller_ice": "Freeze ice for the pre-chiller · {recipe_name}",
+      "collect_ro_water": "Collect reverse-osmosis water · {recipe_name}"
+    },
+    "shopping": {
+      "malt": "Malt · {name}, {amount}",
+      "hop": "Hops · {name}, {amount}",
+      "yeast": "Yeast · {name}, {amount}"
+    },
+    "actions": {
+      "add_preparation": "Add preparation tasks",
+      "open_preparation_list": "Open preparation list",
+      "add_shopping": "Add items to shopping list",
+      "open_shopping_list": "Open shopping list",
+      "retry_failed": "Retry failed items"
+    },
+    "fields": {
+      "due_date": "Due date",
+      "required_amount": "Required quantity",
+      "purchase_amount": "Quantity to buy"
+    },
+    "results": {
+      "added_count": "{count, plural, one {# item added} other {# items added}}",
+      "partial_failure": "Some items could not be added.",
+      "failed": "Could not add the items.",
+      "added": "Added"
+    }
+  },
+  "ui": {
+    "card": {
+      "title": "Brewery",
+      "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
+    },
+    "actions": {
+      "save": "Save",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "close": "Close",
+      "select": "Select",
+      "retry": "Retry",
       "refresh": "Refresh"
     },
     "states": {
       "loading": "Loading…",
-      "unavailable": "Unavailable"
+      "no_data": "No data",
+      "unknown": "Unknown",
+      "unavailable": "Unavailable",
+      "not_set": "Not set"
     },
-    "card": {
-      "title": "Brewery",
-      "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
+    "fields": {
+      "name": "Name",
+      "amount": "Amount",
+      "unit": "Unit",
+      "date": "Date",
+      "time": "Time",
+      "duration": "Duration",
+      "temperature": "Temperature",
+      "notes": "Notes"
     }
   }
 }

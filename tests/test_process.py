@@ -24,7 +24,8 @@ class ProcessTest(unittest.TestCase):
         context = self.validators["brew_context.json"].schema
         self.assertEqual(list(check_process_bindings(self.process, context)), [])
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
-        self.assertIn(process_diagram(self.process), doc)
+        locale = read_json(DATA / "locales" / "ru.json")
+        self.assertIn(process_diagram(self.process, locale), doc)
 
     def test_invalid_hint_references(self) -> None:
         context = self.validators["brew_context.json"].schema
@@ -228,9 +229,7 @@ class ProcessTest(unittest.TestCase):
     def test_cancellation_is_not_successful_completion(self) -> None:
         process = deepcopy(self.process)
         preparation, mash = process["stages"][:2]
-        preparation["commands"].append(
-            {"name": "skip_mash", "title": "Пропустить", "to": "lautering"}
-        )
+        preparation["commands"].append({"name": "skip_mash", "to": "lautering"})
         next(c for c in mash["commands"] if "to" in c)["to"] = "mashing"
         self.assertIn(
             "process.json: no path to completed from 'mashing'",
@@ -265,11 +264,9 @@ class ProcessTest(unittest.TestCase):
                             "offset": {"value": -10, "unit": "min"},
                         }
                     case "unreachable":
-                        process["stages"].append({"name": "orphan", "title": "Orphan"})
+                        process["stages"].append({"name": "orphan"})
                     case "no_exit":
-                        stage["commands"] = [
-                            {"name": "loop", "title": "Loop", "to": stage["name"]}
-                        ]
+                        stage["commands"] = [{"name": "loop", "to": stage["name"]}]
                 self.assertTrue(list(check_process_links(process)))
 
     def test_conditioning_values(self) -> None:

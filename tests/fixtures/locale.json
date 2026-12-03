@@ -230,6 +230,10 @@
       "create_from_brew": "test",
       "print_recipe": "test"
     },
+    "author_water_treatment": {
+      "title": "test",
+      "reference_only": "test"
+    },
     "messages": {
       "invalid_format": "test",
       "incomplete_recipe": "test",
@@ -385,7 +389,8 @@
     "messages": {
       "no_targets": "test",
       "unknown_ion_contribution": "test",
-      "salt_additions_outdated": "test"
+      "salt_additions_outdated": "test",
+      "profile_matches_style": "test"
     }
   },
   "tasks": {

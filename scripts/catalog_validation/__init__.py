@@ -1,10 +1,11 @@
 """Validate brewery schemas, examples, and bundled catalogs."""
 
 import sys
+from pathlib import Path
 
 from .locales import check_locales
 from .process import check_process_bindings, check_process_links
-from .schemas import CATALOG_SCHEMAS, DATA, PACKAGE, load_validators, read_json
+from .schemas import CATALOG_SCHEMAS, PACKAGE, load_validators, read_json
 
 
 def check_catalog_links(catalogs):
@@ -56,12 +57,13 @@ def check_catalog_links(catalogs):
             names.add(name)
 
 
-def main() -> int:
+def main(package: Path = PACKAGE) -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
-        validators = load_validators()
+        validators = load_validators(package)
         catalogs = {
-            filename: read_json(DATA / filename) for filename in CATALOG_SCHEMAS
+            filename: read_json(package / "data" / filename, package=package)
+            for filename in CATALOG_SCHEMAS
         }
     except ValueError as error:
         print(error, file=sys.stderr)
@@ -81,12 +83,7 @@ def main() -> int:
             )
         )
     if not errors:
-        # BREW-0037 completes the initial catalogs and enables completeness checks.
-        errors.extend(
-            check_locales(
-                catalogs, validators["locale.json"], PACKAGE, allow_partial=True
-            )
-        )
+        errors.extend(check_locales(catalogs, validators["locale.json"], package))
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
         for filename, validator in validators.items()

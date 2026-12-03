@@ -1,15 +1,1281 @@
 {
-  "ui": {
+  "process": {
+    "stages": {
+      "preparation": {
+        "title": "Подготовка",
+        "commands": {
+          "mineralize_water": {
+            "title": "Минерализовать воду"
+          },
+          "weigh_grain": {
+            "title": "Отмерить солод"
+          },
+          "condition_grain": {
+            "title": "Кондиционировать солод"
+          },
+          "mill_grain": {
+            "title": "Помолоть солод"
+          },
+          "start_mashing": {
+            "title": "Начать затирание"
+          }
+        }
+      },
+      "mashing": {
+        "title": "Затирание",
+        "commands": {
+          "add_malt": {
+            "title": "Внести солод"
+          },
+          "add_hop": {
+            "title": "Внести хмель"
+          },
+          "add_spice": {
+            "title": "Внести специи"
+          },
+          "measure_ph": {
+            "title": "Измерить pH"
+          },
+          "add_acid": {
+            "title": "Внести кислоту"
+          },
+          "finish_mashing": {
+            "title": "Закончить затирание"
+          }
+        }
+      },
+      "lautering": {
+        "title": "Фильтрация и промывка",
+        "commands": {
+          "add_sparge_water": {
+            "title": "Внести {amount} воды"
+          },
+          "finish_lautering": {
+            "title": "Закончить фильтрацию и промывку"
+          }
+        }
+      },
+      "pre_boil": {
+        "title": "Подготовка к кипячению",
+        "commands": {
+          "start_boil": {
+            "title": "Начать кипячение"
+          }
+        }
+      },
+      "boil": {
+        "title": "Кипячение",
+        "commands": {
+          "measure_start_volume": {
+            "title": "Записать объём начала кипа"
+          },
+          "add_hop": {
+            "title": "Внести хмель"
+          },
+          "add_spice": {
+            "title": "Внести специи"
+          },
+          "insert_chiller": {
+            "title": "Установить погружной чиллер"
+          },
+          "measure_volume": {
+            "title": "Измерить объём"
+          },
+          "measure_density": {
+            "title": "Измерить плотность"
+          },
+          "add_top_up_water": {
+            "title": "Долить воду"
+          },
+          "measure_end_volume": {
+            "title": "Записать объём конца кипа"
+          },
+          "finish_boil": {
+            "title": "Закончить кипячение"
+          }
+        }
+      },
+      "cooling": {
+        "title": "Охлаждение",
+        "commands": {
+          "measure_temperature": {
+            "title": "Измерить температуру сусла"
+          },
+          "add_hop": {
+            "title": "Внести хмель"
+          },
+          "add_spice": {
+            "title": "Внести специи"
+          },
+          "finish_cooling": {
+            "title": "Закончить охлаждение"
+          }
+        }
+      },
+      "transfer": {
+        "title": "Перелив в ферментеры",
+        "commands": {
+          "record_transfer": {
+            "title": "Записать перелив"
+          },
+          "measure_residual": {
+            "title": "Записать остаток в котле"
+          },
+          "finish_brew": {
+            "title": "Завершить варочный день"
+          }
+        }
+      },
+      "completed": {
+        "title": "Завершена"
+      },
+      "cancelled": {
+        "title": "Отменена"
+      }
+    },
+    "common_commands": {
+      "add_note": {
+        "title": "Добавить заметку"
+      },
+      "cancel_brew": {
+        "title": "Отменить варку"
+      }
+    },
+    "hints": {
+      "salt_amount": "{salt} ({vessel}) · {amount}",
+      "ingredient_amount": "{name} · {amount}",
+      "total_mass": "Общая масса зерна: {mass}",
+      "conditioning_instruction": "На {grain} зерна при норме {percentage} добавьте {water} воды."
+    },
+    "operation_states": {
+      "not_applicable": {
+        "title": "Не применяется"
+      },
+      "blocked": {
+        "title": "Заблокировано"
+      },
+      "available": {
+        "title": "Доступно"
+      },
+      "completed": {
+        "title": "Выполнено"
+      }
+    },
+    "timing": {
+      "at_stage_start": "В начале этапа",
+      "at_stage_end": "В конце этапа",
+      "before_stage_start": "За {duration} до начала этапа",
+      "after_stage_start": "Через {duration} после начала этапа",
+      "before_stage_end": "За {duration} до конца этапа",
+      "after_stage_end": "Через {duration} после конца этапа",
+      "after_mash_step_start": "Через {duration} после начала паузы № {step}",
+      "unscheduled": "Без расписания",
+      "incomplete": "Время задано не полностью"
+    },
+    "stage_exit": {
+      "title": "Завершить этап?",
+      "warning": "Некоторые применимые операции ещё не выполнены.",
+      "confirm": "Завершить этап"
+    },
+    "recipe_addition": {
+      "numbered": "{command} № {number} · {name}, {amount}",
+      "unnumbered": "{command} · {name}, {amount}"
+    }
+  },
+  "salts": {
+    "calcium_chloride_anhydrous": {
+      "title": "Хлорид кальция, безводный"
+    },
+    "calcium_chloride_dihydrate": {
+      "title": "Хлорид кальция, двуводный"
+    },
+    "calcium_sulfate_dihydrate": {
+      "title": "Сульфат кальция, двуводный (гипс)"
+    },
+    "magnesium_sulfate_heptahydrate": {
+      "title": "Сульфат магния, семиводный"
+    },
+    "sodium_bicarbonate": {
+      "title": "Гидрокарбонат натрия (пищевая сода)"
+    },
+    "sodium_chloride": {
+      "title": "Хлорид натрия (поваренная соль)"
+    },
+    "calcium_carbonate": {
+      "title": "Карбонат кальция (мел)",
+      "description": "Для мела в обычной воде ионный вклад зависит от растворения и считается неопределённым."
+    }
+  },
+  "water_profiles": {
+    "balanced_amber": {
+      "title": "Янтарное сбалансированное"
+    },
+    "balanced_amber_strong": {
+      "title": "Янтарное сбалансированное, повышенная минерализация"
+    },
+    "pale_malty": {
+      "title": "Светлое солодовое"
+    },
+    "pale_hoppy": {
+      "title": "Светлое охмелённое"
+    },
+    "burton_historic": {
+      "title": "Бертон-апон-Трент, исторический"
+    },
+    "burton_decarbonated": {
+      "title": "Бертон-апон-Трент, декарбонизированный"
+    },
+    "dortmund_historic": {
+      "title": "Дортмунд, исторический"
+    },
+    "dortmund_decarbonated": {
+      "title": "Дортмунд, декарбонизированный"
+    },
+    "dublin": {
+      "title": "Дублин, сухой стаут"
+    },
+    "edinburgh": {
+      "title": "Эдинбург, шотландский эль"
+    },
+    "london": {
+      "title": "Лондон, портер"
+    },
+    "munich": {
+      "title": "Мюнхен, тёмный лагер"
+    },
+    "munich_decarbonated": {
+      "title": "Мюнхен, декарбонизированный"
+    },
+    "pilsen": {
+      "title": "Пльзень, светлый лагер"
+    },
+    "dusseldorf": {
+      "title": "Дюссельдорф, альтбир"
+    },
+    "spirit_of_the_west": {
+      "title": "Вестбаунд энд Даун — Дух Запада"
+    },
+    "tropical_vibes": {
+      "title": "Свамп Хед — Тропическое настроение"
+    }
+  },
+  "brew": {
+    "states": {
+      "planned": {
+        "title": "Запланирована"
+      }
+    },
+    "measurements": {
+      "volume": {
+        "title": "Объём"
+      },
+      "density": {
+        "title": "Плотность"
+      },
+      "ph": {
+        "title": "pH"
+      },
+      "temperature": {
+        "title": "Температура"
+      }
+    },
+    "checkpoints": {
+      "start": {
+        "title": "Начало"
+      },
+      "end": {
+        "title": "Конец"
+      }
+    },
+    "ingredient_kinds": {
+      "hop": {
+        "title": "Хмель"
+      },
+      "malt": {
+        "title": "Солод"
+      },
+      "miscellaneous": {
+        "title": "Прочие добавки"
+      },
+      "acid": {
+        "title": "Кислота"
+      }
+    },
+    "acids": {
+      "citric_acid": {
+        "title": "Лимонная кислота"
+      },
+      "lactic_acid_80_percent": {
+        "title": "Молочная кислота (80%)"
+      }
+    },
+    "journal": {
+      "types": {
+        "transition": {
+          "title": "Смена этапа"
+        },
+        "measurement": {
+          "title": "Замер"
+        },
+        "ingredient_added": {
+          "title": "Внесение ингредиента"
+        },
+        "sparge_water_added": {
+          "title": "Внесение промывочной воды"
+        },
+        "top_up_water_added": {
+          "title": "Долив воды"
+        },
+        "transfer": {
+          "title": "Перелив"
+        },
+        "note": {
+          "title": "Заметка"
+        },
+        "operation_completed": {
+          "title": "Операция выполнена"
+        }
+      },
+      "fields": {
+        "occurred_at": "Время события",
+        "stage": "Этап",
+        "value": "Значение",
+        "instrument": "Прибор",
+        "temperature": "Температура",
+        "checkpoint": "Точка замера",
+        "ingredient": "Ингредиент",
+        "amount": "Количество",
+        "volume": "Объём",
+        "fermentation_device_id": "Устройство брожения",
+        "text": "Текст"
+      },
+      "actions": {
+        "add_entry": "Добавить запись",
+        "edit_entry": "Редактировать запись",
+        "save_entry": "Сохранить запись"
+      },
+      "title": "Журнал варки",
+      "empty": "Записей пока нет."
+    },
+    "fields": {
+      "planned_at": "Плановое начало",
+      "started_at": "Фактическое начало",
+      "stage": "Этап",
+      "stage_started_at": "Начало этапа",
+      "planned_duration": "Плановая длительность",
+      "elapsed_duration": "Прошло времени",
+      "planned_time": "Плановое время",
+      "actual_time": "Фактическое время",
+      "progress": "Прогресс",
+      "sparge_water_volume": "Объём промывочной воды",
+      "sparge_water_added": "Внесено промывочной воды",
+      "sparge_water_remaining": "Осталось промывочной воды",
+      "next_portion": "Следующая порция",
+      "boil_start_volume": "Объём до кипа",
+      "boil_end_volume": "Объём после кипа",
+      "recommended_top_up_volume": "Рекомендуемый объём долива",
+      "transfer_volume": "Объём перелива",
+      "total_transfer_volume": "Всего перелито",
+      "residual_volume": "Остаток в котле",
+      "cooling_duration": "Длительность охлаждения",
+      "cooling_rate": "Скорость охлаждения"
+    },
     "actions": {
+      "start_brew": "Начать варку"
+    },
+    "messages": {
+      "sparge_progress": "Внесено промывочной воды: {actual} из {planned}",
+      "recommended_top_up": "Рекомендуемый долив: {amount}",
+      "remaining_ingredients": "{count, plural, one {Остался # ингредиент} few {Осталось # ингредиента} many {Осталось # ингредиентов} other {Осталось # ингредиента}}",
+      "stale_measurement": "Замер мог устареть.",
+      "incomplete_timing": "Не хватает данных для расчёта времени.",
+      "missing_sparge_plan": "План промывочной воды отсутствует.",
+      "missing_dilution_inputs": "Для расчёта долива нужны дополнительные замеры.",
+      "manual_volume_entry": "Введите объём вручную.",
+      "revision_conflict": "Варка изменилась после открытия. Обновите данные и повторите попытку.",
+      "missing_fermentation": "Устройство брожения не привязано."
+    }
+  },
+  "recipe": {
+    "title": "Рецепт",
+    "fields": {
+      "name": "Название",
+      "style": "Стиль",
+      "type": "Тип",
+      "author": "Автор",
+      "notes": "Заметки",
+      "batch_size": "Объём партии",
+      "boil_time": "Длительность кипячения",
+      "efficiency": "Эффективность",
+      "original_gravity": "Начальная плотность",
+      "final_gravity": "Конечная плотность",
+      "alcohol_by_volume": "Объёмная доля алкоголя",
+      "ibu": "Горечь (IBU)",
+      "color": "Цвет",
+      "carbonation": "Карбонизация",
+      "ingredients": "Ингредиенты",
+      "fermentable_additions": "Сбраживаемые ингредиенты",
+      "hop_additions": "Хмель",
+      "culture_additions": "Культуры",
+      "miscellaneous_additions": "Прочие добавки",
+      "water_additions": "Добавки для воды",
+      "mash": "Затирание",
+      "boil": "Кипячение",
+      "fermentation": "Брожение",
+      "packaging": "Розлив",
+      "amount": "Количество",
+      "timing": "Время внесения",
+      "duration": "Длительность",
+      "temperature": "Температура",
+      "alpha_acid": "Альфа-кислоты",
+      "target_ions": "Целевые концентрации ионов"
+    },
+    "actions": {
+      "import_recipe": "Импортировать рецепт",
+      "reimport_recipe": "Импортировать рецепт повторно",
+      "select_recipe": "Выбрать рецепт",
+      "create_from_brew": "Создать рецепт из варки",
+      "print_recipe": "Распечатать рецепт"
+    },
+    "author_water_treatment": {
+      "title": "Водоподготовка автора",
+      "reference_only": "Справочно"
+    },
+    "messages": {
+      "invalid_format": "Ошибка формата BeerJSON по пути {path}.",
+      "incomplete_recipe": "Рецепт заполнен не полностью.",
+      "bjcp_range": "BJCP {code}: {range}",
+      "bjcp_style_with_original": "{code} · {translation} ({original})"
+    }
+  },
+  "batch": {
+    "title": "Партия",
+    "fields": {
+      "planned_at": "Плановое начало",
+      "started_at": "Фактическое начало",
+      "ingredients": "Ингредиенты",
+      "water_plan": "План воды",
+      "clarifications": "Уточнения к рецепту",
+      "use_prechiller": "Использовать предохладитель",
+      "grain_conditioning": "Кондиционировать зерно",
+      "chiller_type": "Тип чиллера",
+      "milling_indices": "Зерно для помола",
+      "mash_water_volume": "Объём воды для затора",
+      "sparge_water_volume": "Объём воды для промывки",
+      "sparge_water_reserve_volume": "Резерв промывочной воды",
+      "salt_additions": "Навески солей"
+    },
+    "chiller_types": {
+      "immersion": {
+        "title": "Погружной"
+      },
+      "counterflow": {
+        "title": "Противоточный"
+      },
+      "plate": {
+        "title": "Пластинчатый"
+      },
+      "none": {
+        "title": "Без чиллера"
+      }
+    },
+    "actions": {
+      "plan_brew": "Запланировать варку",
+      "reschedule_brew": "Перенести варку",
+      "select_milling_grain": "Выбрать зерно для помола",
+      "confirm_milling_selection": "Подтвердить выбор зерна"
+    },
+    "messages": {
+      "milling_selection_outdated": "Выбор зерна для помола устарел.",
+      "water_plan_outdated": "План воды устарел.",
+      "water_plan_required": "Нужен план воды."
+    },
+    "history": {
+      "title": "История партии",
+      "sections": {
+        "brew": {
+          "title": "Варка"
+        },
+        "fermentation": {
+          "title": "Брожение"
+        },
+        "packagings": {
+          "title": "Розлив"
+        },
+        "carbonations": {
+          "title": "Карбонизация"
+        },
+        "conditioning": {
+          "title": "Выдержка"
+        },
+        "labelings": {
+          "title": "Этикетки"
+        },
+        "tastings": {
+          "title": "Дегустации"
+        }
+      },
+      "fields": {
+        "planned_at": "Плановое начало",
+        "started_at": "Фактическое начало",
+        "ended_at": "Время окончания",
+        "occurred_at": "Время события",
+        "tasted_at": "Дата дегустации",
+        "method": "Способ",
+        "photos": "Фотографии",
+        "notes": "Заметки"
+      },
+      "carbonation_methods": {
+        "priming": {
+          "title": "Прайминг"
+        },
+        "forced": {
+          "title": "Принудительная карбонизация"
+        }
+      }
+    }
+  },
+  "water": {
+    "title": "Водоподготовка",
+    "ions": {
+      "calcium": {
+        "title": "Кальций"
+      },
+      "magnesium": {
+        "title": "Магний"
+      },
+      "sodium": {
+        "title": "Натрий"
+      },
+      "chloride": {
+        "title": "Хлорид"
+      },
+      "sulfate": {
+        "title": "Сульфат"
+      },
+      "bicarbonate": {
+        "title": "Гидрокарбонат"
+      }
+    },
+    "vessels": {
+      "mash": {
+        "title": "Заторная вода"
+      },
+      "sparge": {
+        "title": "Промывочная вода"
+      }
+    },
+    "modes": {
+      "direct": {
+        "title": "Рассчитать концентрации ионов"
+      },
+      "inverse": {
+        "title": "Рассчитать навески солей"
+      }
+    },
+    "fields": {
+      "profile": "Профиль воды",
+      "target": "Цель",
+      "actual": "Факт",
+      "deviation": "Отклонение",
+      "dosage": "Дозировка",
+      "mass": "Масса",
+      "volume": "Объём",
+      "source_water": "Исходная вода",
+      "mash_water_volume": "Объём воды для затора",
+      "sparge_water_volume": "Объём воды для промывки",
+      "sparge_water_reserve_volume": "Резерв промывочной воды"
+    },
+    "actions": {
+      "apply_profile": "Применить профиль",
+      "calculate": "Рассчитать",
+      "calculate_dosages": "Рассчитать навески",
+      "accept_salt_additions": "Принять навески солей",
+      "clear_target": "Сбросить цель"
+    },
+    "messages": {
+      "no_targets": "Целевые концентрации не заданы.",
+      "unknown_ion_contribution": "Вклад соли в концентрации ионов неизвестен.",
+      "salt_additions_outdated": "Навески солей устарели.",
+      "profile_matches_style": "Подходит стилю"
+    }
+  },
+  "tasks": {
+    "list_title": "Пивоварение",
+    "preparation": {
+      "freeze_prechiller_ice": "Заморозить лёд для предохладителя · {recipe_name}",
+      "collect_ro_water": "Набрать осмотическую воду · {recipe_name}"
+    },
+    "shopping": {
+      "malt": "Солод · {name}, {amount}",
+      "hop": "Хмель · {name}, {amount}",
+      "yeast": "Дрожжи · {name}, {amount}"
+    },
+    "actions": {
+      "add_preparation": "Добавить задачи подготовки",
+      "open_preparation_list": "Открыть список подготовки",
+      "add_shopping": "Добавить в список покупок",
+      "open_shopping_list": "Открыть список покупок",
+      "retry_failed": "Повторить для неудавшихся позиций"
+    },
+    "fields": {
+      "due_date": "Срок",
+      "required_amount": "Нужно по рецепту",
+      "purchase_amount": "Купить"
+    },
+    "results": {
+      "added_count": "{count, plural, one {Добавлена # позиция} few {Добавлено # позиции} many {Добавлено # позиций} other {Добавлено # позиции}}",
+      "partial_failure": "Часть позиций добавить не удалось.",
+      "failed": "Не удалось добавить позиции.",
+      "added": "Добавлено"
+    }
+  },
+  "ui": {
+    "card": {
+      "title": "Пивоварение",
+      "recipe_count": "{count, plural, =0 {Нет рецептов} one {# рецепт} few {# рецепта} many {# рецептов} other {# рецепта}}"
+    },
+    "actions": {
+      "save": "Сохранить",
+      "cancel": "Отмена",
+      "confirm": "Подтвердить",
+      "close": "Закрыть",
+      "select": "Выбрать",
+      "retry": "Повторить",
       "refresh": "Обновить"
     },
     "states": {
       "loading": "Загрузка…",
-      "unavailable": "Недоступно"
+      "no_data": "Нет данных",
+      "unknown": "Неизвестно",
+      "unavailable": "Недоступно",
+      "not_set": "Не задано"
     },
-    "card": {
-      "title": "Пивоварение",
-      "recipe_count": "{count, plural, =0 {Нет рецептов} one {# рецепт} few {# рецепта} many {# рецептов} other {# рецепта}}"
+    "fields": {
+      "name": "Название",
+      "amount": "Количество",
+      "unit": "Единица",
+      "date": "Дата",
+      "time": "Время",
+      "duration": "Длительность",
+      "temperature": "Температура",
+      "notes": "Заметки"
+    }
+  },
+  "bjcp": {
+    "styles": {
+      "2021": {
+        "1a": {
+          "american_light_lager": {
+            "title": "Американский лёгкий лагер"
+          }
+        },
+        "1b": {
+          "american_lager": {
+            "title": "Американский лагер"
+          }
+        },
+        "1c": {
+          "cream_ale": {
+            "title": "Крем-эль"
+          }
+        },
+        "1d": {
+          "american_wheat_beer": {
+            "title": "Американское пшеничное пиво"
+          }
+        },
+        "2a": {
+          "international_pale_lager": {
+            "title": "Международный светлый лагер"
+          }
+        },
+        "2b": {
+          "international_amber_lager": {
+            "title": "Международный янтарный лагер"
+          }
+        },
+        "2c": {
+          "international_dark_lager": {
+            "title": "Международный тёмный лагер"
+          }
+        },
+        "3a": {
+          "czech_pale_lager": {
+            "title": "Чешский светлый лагер"
+          }
+        },
+        "3b": {
+          "czech_premium_pale_lager": {
+            "title": "Чешский премиальный светлый лагер"
+          }
+        },
+        "3c": {
+          "czech_amber_lager": {
+            "title": "Чешский янтарный лагер"
+          }
+        },
+        "3d": {
+          "czech_dark_lager": {
+            "title": "Чешский тёмный лагер"
+          }
+        },
+        "4a": {
+          "munich_helles": {
+            "title": "Мюнхенский хеллес"
+          }
+        },
+        "4b": {
+          "festbier": {
+            "title": "Фестбир"
+          }
+        },
+        "4c": {
+          "helles_bock": {
+            "title": "Хеллесбок"
+          }
+        },
+        "5a": {
+          "german_leichtbier": {
+            "title": "Немецкий ляйхтбир"
+          }
+        },
+        "5b": {
+          "kolsch": {
+            "title": "Кёльш"
+          }
+        },
+        "5c": {
+          "german_helles_exportbier": {
+            "title": "Немецкий хеллес-экспортбир"
+          }
+        },
+        "5d": {
+          "german_pils": {
+            "title": "Немецкий пильс"
+          }
+        },
+        "6a": {
+          "marzen": {
+            "title": "Мерцен"
+          }
+        },
+        "6b": {
+          "rauchbier": {
+            "title": "Раухбир"
+          }
+        },
+        "6c": {
+          "dunkles_bock": {
+            "title": "Дункельбок"
+          }
+        },
+        "7a": {
+          "vienna_lager": {
+            "title": "Венский лагер"
+          }
+        },
+        "7b": {
+          "altbier": {
+            "title": "Альтбир"
+          }
+        },
+        "8a": {
+          "munich_dunkel": {
+            "title": "Мюнхенский дункель"
+          }
+        },
+        "8b": {
+          "schwarzbier": {
+            "title": "Шварцбир"
+          }
+        },
+        "9a": {
+          "doppelbock": {
+            "title": "Доппельбок"
+          }
+        },
+        "9b": {
+          "eisbock": {
+            "title": "Айсбок"
+          }
+        },
+        "9c": {
+          "baltic_porter": {
+            "title": "Балтийский портер"
+          }
+        },
+        "10a": {
+          "weissbier": {
+            "title": "Вайсбир"
+          }
+        },
+        "10b": {
+          "dunkles_weissbier": {
+            "title": "Тёмный вайсбир"
+          }
+        },
+        "10c": {
+          "weizenbock": {
+            "title": "Вайценбок"
+          }
+        },
+        "11a": {
+          "ordinary_bitter": {
+            "title": "Обычный биттер"
+          }
+        },
+        "11b": {
+          "best_bitter": {
+            "title": "Бест-биттер"
+          }
+        },
+        "11c": {
+          "strong_bitter": {
+            "title": "Крепкий биттер"
+          }
+        },
+        "12a": {
+          "british_golden_ale": {
+            "title": "Британский золотой эль"
+          }
+        },
+        "12b": {
+          "australian_sparkling_ale": {
+            "title": "Австралийский игристый эль"
+          }
+        },
+        "12c": {
+          "english_ipa": {
+            "title": "Английский IPA"
+          }
+        },
+        "13a": {
+          "dark_mild": {
+            "title": "Тёмный майлд"
+          }
+        },
+        "13b": {
+          "british_brown_ale": {
+            "title": "Британский браун-эль"
+          }
+        },
+        "13c": {
+          "english_porter": {
+            "title": "Английский портер"
+          }
+        },
+        "14a": {
+          "scottish_light": {
+            "title": "Шотландский лёгкий эль"
+          }
+        },
+        "14b": {
+          "scottish_heavy": {
+            "title": "Шотландский тяжёлый эль"
+          }
+        },
+        "14c": {
+          "scottish_export": {
+            "title": "Шотландский экспортный эль"
+          }
+        },
+        "15a": {
+          "irish_red_ale": {
+            "title": "Ирландский красный эль"
+          }
+        },
+        "15b": {
+          "irish_stout": {
+            "title": "Ирландский стаут"
+          }
+        },
+        "15c": {
+          "irish_extra_stout": {
+            "title": "Ирландский экстра-стаут"
+          }
+        },
+        "16a": {
+          "sweet_stout": {
+            "title": "Сладкий стаут"
+          }
+        },
+        "16b": {
+          "oatmeal_stout": {
+            "title": "Овсяный стаут"
+          }
+        },
+        "16c": {
+          "tropical_stout": {
+            "title": "Тропический стаут"
+          }
+        },
+        "16d": {
+          "foreign_extra_stout": {
+            "title": "Экспортный стаут"
+          }
+        },
+        "17a": {
+          "british_strong_ale": {
+            "title": "Британский крепкий эль"
+          }
+        },
+        "17b": {
+          "old_ale": {
+            "title": "Старый эль"
+          }
+        },
+        "17c": {
+          "wee_heavy": {
+            "title": "Ви-хэви"
+          }
+        },
+        "17d": {
+          "english_barley_wine": {
+            "title": "Английский барливайн"
+          }
+        },
+        "18a": {
+          "blonde_ale": {
+            "title": "Блонд-эль"
+          }
+        },
+        "18b": {
+          "american_pale_ale": {
+            "title": "Американский пейл-эль"
+          }
+        },
+        "19a": {
+          "american_amber_ale": {
+            "title": "Американский янтарный эль"
+          }
+        },
+        "19b": {
+          "california_common": {
+            "title": "Калифорнийский коммон"
+          }
+        },
+        "19c": {
+          "american_brown_ale": {
+            "title": "Американский браун-эль"
+          }
+        },
+        "20a": {
+          "american_porter": {
+            "title": "Американский портер"
+          }
+        },
+        "20b": {
+          "american_stout": {
+            "title": "Американский стаут"
+          }
+        },
+        "20c": {
+          "imperial_stout": {
+            "title": "Имперский стаут"
+          }
+        },
+        "21a": {
+          "american_ipa": {
+            "title": "Американский IPA"
+          }
+        },
+        "21b": {
+          "specialty_ipa": {
+            "title": "Особый IPA"
+          },
+          "specialty_ipa_belgian_ipa": {
+            "title": "Бельгийский IPA"
+          },
+          "specialty_ipa_black_ipa": {
+            "title": "Чёрный IPA"
+          },
+          "specialty_ipa_brown_ipa": {
+            "title": "Коричневый IPA"
+          },
+          "specialty_ipa_red_ipa": {
+            "title": "Красный IPA"
+          },
+          "specialty_ipa_rye_ipa": {
+            "title": "Ржаной IPA"
+          },
+          "specialty_ipa_white_ipa": {
+            "title": "Белый IPA"
+          },
+          "specialty_ipa_brut_ipa": {
+            "title": "Брют IPA"
+          }
+        },
+        "21c": {
+          "hazy_ipa": {
+            "title": "Мутный IPA"
+          }
+        },
+        "22a": {
+          "double_ipa": {
+            "title": "Двойной IPA"
+          }
+        },
+        "22b": {
+          "american_strong_ale": {
+            "title": "Американский крепкий эль"
+          }
+        },
+        "22c": {
+          "american_barleywine": {
+            "title": "Американский барливайн"
+          }
+        },
+        "22d": {
+          "wheatwine": {
+            "title": "Витвайн"
+          }
+        },
+        "23a": {
+          "berliner_weisse": {
+            "title": "Берлинер-вайссе"
+          }
+        },
+        "23b": {
+          "flanders_red_ale": {
+            "title": "Фламандский красный эль"
+          }
+        },
+        "23c": {
+          "oud_bruin": {
+            "title": "Ауд брюн"
+          }
+        },
+        "23d": {
+          "lambic": {
+            "title": "Ламбик"
+          }
+        },
+        "23e": {
+          "gueuze": {
+            "title": "Гёз"
+          }
+        },
+        "23f": {
+          "fruit_lambic": {
+            "title": "Фруктовый ламбик"
+          }
+        },
+        "23g": {
+          "gose": {
+            "title": "Гозе"
+          }
+        },
+        "24a": {
+          "witbier": {
+            "title": "Витбир"
+          }
+        },
+        "24b": {
+          "belgian_pale_ale": {
+            "title": "Бельгийский пейл-эль"
+          }
+        },
+        "24c": {
+          "biere_de_garde": {
+            "title": "Бьер-де-гард"
+          }
+        },
+        "25a": {
+          "belgian_blond_ale": {
+            "title": "Бельгийский блонд-эль"
+          }
+        },
+        "25b": {
+          "saison": {
+            "title": "Сезон"
+          }
+        },
+        "25c": {
+          "belgian_golden_strong_ale": {
+            "title": "Бельгийский золотой крепкий эль"
+          }
+        },
+        "26a": {
+          "belgian_single": {
+            "title": "Бельгийский сингл"
+          }
+        },
+        "26b": {
+          "belgian_dubbel": {
+            "title": "Бельгийский дуббель"
+          }
+        },
+        "26c": {
+          "belgian_tripel": {
+            "title": "Бельгийский трипель"
+          }
+        },
+        "26d": {
+          "belgian_dark_strong_ale": {
+            "title": "Бельгийский тёмный крепкий эль"
+          }
+        },
+        "27a": {
+          "historical_beer_kellerbier": {
+            "title": "Келлербир"
+          },
+          "historical_beer_kentucky_common": {
+            "title": "Кентукки коммон"
+          },
+          "historical_beer_lichtenhainer": {
+            "title": "Лихтенхайнер"
+          },
+          "historical_beer_london_brown_ale": {
+            "title": "Лондонский браун-эль"
+          },
+          "historical_beer_piwo_grodziskie": {
+            "title": "Гродзиское пиво"
+          },
+          "historical_beer_pre_prohibition_lager": {
+            "title": "Лагер до сухого закона"
+          },
+          "historical_beer_pre_prohibition_porter": {
+            "title": "Портер до сухого закона"
+          },
+          "historical_beer_roggenbier": {
+            "title": "Роггенбир"
+          },
+          "historical_beer_sahti": {
+            "title": "Сахти"
+          }
+        },
+        "28a": {
+          "brett_beer": {
+            "title": "Бретт-пиво"
+          }
+        },
+        "28b": {
+          "mixed_fermentation_sour_beer": {
+            "title": "Кислое пиво смешанного брожения"
+          }
+        },
+        "28c": {
+          "wild_specialty_beer": {
+            "title": "Особое дикое пиво"
+          }
+        },
+        "28d": {
+          "straight_sour_beer": {
+            "title": "Чистое кислое пиво"
+          }
+        },
+        "29a": {
+          "fruit_beer": {
+            "title": "Фруктовое пиво"
+          }
+        },
+        "29b": {
+          "fruit_and_spice_beer": {
+            "title": "Пиво с фруктами и пряностями"
+          }
+        },
+        "29c": {
+          "specialty_fruit_beer": {
+            "title": "Особое фруктовое пиво"
+          }
+        },
+        "29d": {
+          "grape_ale": {
+            "title": "Виноградный эль"
+          }
+        },
+        "30a": {
+          "spice_herb_or_vegetable_beer": {
+            "title": "Пиво с пряностями, травами или овощами"
+          }
+        },
+        "30b": {
+          "autumn_seasonal_beer": {
+            "title": "Осеннее сезонное пиво"
+          }
+        },
+        "30c": {
+          "winter_seasonal_beer": {
+            "title": "Зимнее сезонное пиво"
+          }
+        },
+        "30d": {
+          "specialty_spice_beer": {
+            "title": "Особое пиво с пряностями"
+          }
+        },
+        "31a": {
+          "alternative_grain_beer": {
+            "title": "Пиво с альтернативным зерном"
+          }
+        },
+        "31b": {
+          "alternative_sugar_beer": {
+            "title": "Пиво с альтернативным сахаром"
+          }
+        },
+        "32a": {
+          "classic_style_smoked_beer": {
+            "title": "Копчёное пиво классического стиля"
+          }
+        },
+        "32b": {
+          "specialty_smoked_beer": {
+            "title": "Особое копчёное пиво"
+          }
+        },
+        "33a": {
+          "wood_aged_beer": {
+            "title": "Пиво с выдержкой на древесине"
+          }
+        },
+        "33b": {
+          "specialty_wood_aged_beer": {
+            "title": "Особое пиво с выдержкой на древесине"
+          }
+        },
+        "34a": {
+          "commercial_specialty_beer": {
+            "title": "Интерпретация коммерческого сорта"
+          }
+        },
+        "34b": {
+          "mixed_style_beer": {
+            "title": "Пиво смешанного стиля"
+          }
+        },
+        "34c": {
+          "experimental_beer": {
+            "title": "Экспериментальное пиво"
+          }
+        },
+        "x1": {
+          "dorada_pampeana": {
+            "title": "Пампасный золотой эль"
+          }
+        },
+        "x2": {
+          "ipa_argenta": {
+            "title": "Аргентинский IPA"
+          }
+        },
+        "x3": {
+          "italian_grape_ale": {
+            "title": "Итальянский виноградный эль"
+          }
+        },
+        "x4": {
+          "catharina_sour": {
+            "title": "Катарина-саур"
+          }
+        },
+        "x5": {
+          "new_zealand_pilsner": {
+            "title": "Новозеландский пильзнер"
+          }
+        }
+      }
     }
   }
 }
