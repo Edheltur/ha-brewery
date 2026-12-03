@@ -27,7 +27,8 @@
 | Статическая типизация | mypy strict для кода интеграции | Внедрено |
 | Архитектурные границы | Import Linter, исчерпывающий перечень слоёв домена и запрет циклических зависимостей | Внедрено |
 | Тесты | unittest; существующие проверки схем, примеров и справочников | Внедрено |
-| CI | GitHub Actions: Build brewery, Python quality, Hassfest | Внедрено |
+| Оркестрация | Just, [T16](T16-build-orchestration.md) | Внедрено |
+| CI | GitHub Actions: Build brewery, Hassfest и Release brewery | Внедрено |
 | Оркестрация | Just, единый корневой `justfile`, чистая сборка без межзапусковой инкрементальности ([T16](T16-build-orchestration.md)) | Принято |
 | Сборка | HACS ZIP; npm и lock-файл npm для получения закреплённой ревизии схем BeerJSON | Внедрено |
 | Контракты данных | JSON Schema Draft 2020-12; локальное разрешение `$ref` | Внедрено для схем и CI; принято для runtime |

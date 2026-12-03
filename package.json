@@ -5,11 +5,6 @@
     "node": "26.x",
     "npm": "11.x"
   },
-  "scripts": {
-    "build:card": "vite build --config frontend/vite.config.ts",
-    "check:card": "tsc --runExternalCode --noEmit -p frontend/tsconfig.json && tsc --noEmit -p frontend/libs/document-mapper/tsconfig.json && oxlint --vue-plugin --deny-warnings frontend && oxfmt --check frontend && vitest run --config frontend/vite.config.ts --dir frontend",
-    "format:card": "oxfmt frontend"
-  },
   "devDependencies": {
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.4",

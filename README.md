@@ -2,7 +2,7 @@
 
 Интеграция Home Assistant для планирования партий и ведения журнала варки. [Дизайн и модели предметной области](docs/ha-brewery.md) · [Реестр технологических решений](docs/adr/technology.md#4-реестр-технологических-решений).
 
-Диаграммы схем данных доступны на вкладке **Summary** каждого запуска [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
+Диаграммы схем данных доступны на вкладке **Summary** запусков [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
 
 [Задачи разработки](docs/tasks/README.md)
 
@@ -10,36 +10,35 @@
 
 Встроенные справочники хранятся в [data/](custom_components/brewery/data/). Коэффициенты солей рассчитаны для чистых веществ указанной формы. Интеграция поддерживает Home Assistant 2026.11.0 и новее. Для разработки нужны Node.js 26, npm 11 и [uv](https://docs.astral.sh/uv/) версии от 0.13.6 до 0.14 (исключая 0.14). uv управляет Python 3.14 (не ниже 3.14.2), виртуальным окружением и зависимостями проекта.
 
-### Проверка схем и исходников
+### Команды разработки
 
-Из корня репозитория с Python и uv:
-
-```sh
-uv sync --locked
-uv run --locked python scripts/generate_models.py
-uv run --locked python scripts/validate_catalogs.py
-uv run --locked python -m unittest discover -s tests
-```
-
-Проверка контрактов читает схемы и справочники из исходников, сверяет локализацию EN/RU, примеры, ссылки между схемами и согласованность каталогов.
-
-### Сборка HACS
-
-После `uv sync --locked` выполните из корня репозитория:
+Установите **Just 1.59.0** отдельно от uv и npm. Скачайте архив для своей платформы из [релиза Just](https://github.com/casey/just/releases/tag/1.59.0), поместите бинарник в `PATH` и проверьте версию командой `just --version`. CI использует ту же версию.
 
 ```sh
-npm ci --ignore-scripts
-uv run --locked python scripts/generate_models.py
-npm run build:card
-uv run --locked python scripts/build.py
-uv run --locked python scripts/check_package.py
+just setup
+just check
+just build check-package
 ```
 
-Генератор заново создаёт модели из схем проекта и закреплённого BeerJSON. Vite очищает каталог вывода карточки перед сборкой. Упаковщик берёт подготовленные файлы и создаёт `dist/brewery.zip`. Проверка ZIP сверяет состав с исходниками и манифестом в `dist/card/.vite/`, затем проверяет импорт моделей и загрузку рецепта в отдельном процессе. Манифест используется при сборке и проверке.
+Запускайте команды из корня репозитория. `just --list` показывает назначение рецептов, `just --dry-run check build check-package` выводит команды общего графа.
+
+| Рецепт | Назначение |
+| --- | --- |
+| `setup-backend`, `check-backend` | Подготовка и проверки Python без Node.js. |
+| `setup-frontend`, `check-frontend`, `build-frontend` | Подготовка, проверки и сборка карточки без Python. |
+| `generate` | Генерация Python-моделей из схем проекта и закреплённого BeerJSON. Модели TypeScript генерируются виртуально. |
+| `format` | Применение форматирования Python и frontend. |
+| `lint`, `typecheck`, `test` | Отдельный запуск линтинга, проверок типов или тестов. |
+| `contracts` | Проверка схем, ссылок, примеров, справочников и локализации EN/RU. Входит в `check` и `test`. |
+| `build` | Сборка `dist/brewery.zip` со свежими Python-моделями и карточкой. |
+| `check-package` | Проверка состава существующего ZIP и импортов из него в отдельном процессе. |
+| `diagrams` | Вывод диаграмм схем в Markdown. |
+
+`just check` не меняет исходники. При запуске `just check build check-package` генерация Python-моделей выполняется один раз для всего графа. Каждый новый вызов `just build` заново генерирует модели и собирает карточку, очищая её каталог вывода.
 
 ### Карточка Lovelace
 
-Исходники карточки на Vue 3 находятся в [frontend/](frontend/). После установки зависимостей `npm run build:card` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. Команда `npm run check:card` проверяет типы SFC, линтинг, форматирование и тесты. Упаковка HACS включает эти файлы в ZIP.
+Исходники карточки на Vue 3 находятся в [frontend/](frontend/). `just build-frontend` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. HACS ZIP включает эти файлы.
 
 Добавьте Brewery через «Устройства и службы». В режиме `storage` интеграция автоматически регистрирует ресурс Lovelace. Добавьте карточку на дашборд:
 
@@ -51,18 +50,7 @@ type: custom:brewery-card
 
 ### Качество Python-кода
 
-Локально группа `dev` включает зависимости сборки и проверок качества. CI использует тот же `uv.lock`. Сгенерируйте модели перед запуском проверок. Генерации и проверкам Python достаточно Python и uv. Для `npm run check:card` и `npm run build:card` достаточно Node.js и npm. Повторите генерацию после изменений схем. Локальный каталог моделей игнорируется Git.
-
-```sh
-uv run --locked python scripts/generate_models.py
-uv run --locked python scripts/check_integration_layout.py
-uv run --locked ruff check .
-uv run --locked ruff format --check .
-uv run --locked lint-imports
-uv run --locked mypy
-```
-
-Те же команды запускаются в CI **Python quality**. Ruff проверяет код проекта, включая скрипты и тесты, а генератор проверяет и форматирует свой вывод. Существующие тесты используют unittest. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0 и тесты типовых контрактов из `tests/typechecks`; утилиты сборки и проверки JSON пока не входят в область проверки типов.
+Группа `dev` включает зависимости сборки и проверок качества и устанавливается через `just setup-backend` по `uv.lock`. `just check-backend` готовит модели, проверяет структуру интеграции, линтинг, форматирование, архитектурные границы и типы, затем запускает тесты unittest. Ruff проверяет код проекта, включая скрипты и тесты. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0 и тесты типовых контрактов из `tests/typechecks`.
 
 Предметный код размещайте в `custom_components/brewery/domain/`. Чистые функции пивоваренных расчётов размещайте в `domain/calculations/`. Import Linter запрещает домену импортировать Home Assistant и соседние модули интеграции. При добавлении модуля или пакета непосредственно в `domain/` укажите его место в списке `layers` в `pyproject.toml`. Модули внутри существующих слоёв и точки входа Home Assistant в корне интеграции, например `sensor.py`, добавляются без правки списка.
 
@@ -76,4 +64,4 @@ uv run --locked mypy
 
 ## Выпуск
 
-Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Он публикует проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`. В архив входят схемы и лицензия BeerJSON.
+Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Workflow запускает проверки исходников, проверку ZIP и Hassfest на SHA запуска. После их успеха он публикует тот же проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`, привязанным к этому SHA. В архив входят схемы и лицензия BeerJSON.

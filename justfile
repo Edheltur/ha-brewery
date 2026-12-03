@@ -1,0 +1,96 @@
+# Show the available development recipes.
+default:
+    @just --list
+
+# Install locked Python and Node.js dependencies.
+setup: setup-backend setup-frontend
+
+# Install locked Python development dependencies.
+setup-backend:
+    uv sync --locked
+
+# Install locked frontend dependencies.
+setup-frontend:
+    npm ci --ignore-scripts
+
+# Regenerate Python document models from the schemas.
+generate:
+    uv run --no-sync python scripts/generate_models.py
+
+# Apply source formatting.
+format: format-backend format-frontend
+
+# Apply Python formatting.
+format-backend:
+    uv run --no-sync ruff format .
+
+# Apply frontend formatting.
+format-frontend:
+    npm exec --no -- oxfmt frontend
+
+# Check lint, formatting and Python architecture.
+lint: lint-backend lint-frontend
+
+# Check Python lint, formatting and architecture.
+lint-backend: generate
+    uv run --no-sync python scripts/check_integration_layout.py
+    uv run --no-sync ruff check .
+    uv run --no-sync ruff format --check .
+    uv run --no-sync lint-imports
+
+# Check frontend lint and formatting.
+lint-frontend:
+    npm exec --no -- oxlint --vue-plugin --deny-warnings frontend
+    npm exec --no -- oxfmt --check frontend
+
+# Check Python and TypeScript types.
+typecheck: typecheck-backend typecheck-frontend
+
+# Check Python types.
+typecheck-backend: generate
+    uv run --no-sync mypy
+
+# Check the card and the document mapper types.
+typecheck-frontend:
+    npm exec --no -- tsc --runExternalCode --noEmit -p frontend/tsconfig.json
+    npm exec --no -- tsc --noEmit -p frontend/libs/document-mapper/tsconfig.json
+
+# Run source tests and validate the document contracts.
+test: contracts test-backend test-frontend
+
+# Validate schemas, catalogs, examples and translations.
+contracts:
+    uv run --no-sync python scripts/validate_catalogs.py
+
+# Run Python source tests.
+test-backend: generate
+    uv run --no-sync python -m unittest discover -s tests
+
+# Run frontend source tests.
+test-frontend:
+    npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend
+
+# Run all source checks.
+check: check-backend check-frontend contracts
+
+# Run Python lint, type checks and source tests.
+check-backend: lint-backend typecheck-backend test-backend
+
+# Run frontend lint, type checks and source tests.
+check-frontend: lint-frontend typecheck-frontend test-frontend
+
+# Build dist/brewery.zip from freshly generated inputs.
+build: generate build-frontend
+    uv run --no-sync python scripts/build.py
+
+# Build the Lovelace card in dist/card.
+build-frontend:
+    npm exec --no -- vite build --config frontend/vite.config.ts
+
+# Smoke-test the existing HACS ZIP and its packaged imports.
+check-package:
+    uv run --no-sync python scripts/check_package.py
+
+# Print Markdown with the model diagrams.
+diagrams:
+    @uv run --no-sync python scripts/model_diagrams.py
