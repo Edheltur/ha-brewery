@@ -8,7 +8,7 @@
   "scripts": {
     "build": "npm run build:card && python3 scripts/build.py",
     "build:card": "vite build --config frontend/vite.config.ts",
-    "check:card": "tsc --runExternalCode --noEmit -p frontend/tsconfig.json && oxlint --vue-plugin --deny-warnings frontend && oxfmt --check frontend && vitest run --config frontend/vite.config.ts --dir frontend",
+    "check:card": "tsc --runExternalCode --noEmit -p frontend/tsconfig.json && tsc --noEmit -p frontend/libs/document-mapper/tsconfig.json && oxlint --vue-plugin --deny-warnings frontend && oxfmt --check frontend && vitest run --config frontend/vite.config.ts --dir frontend",
     "format:card": "oxfmt frontend"
   },
   "devDependencies": {
@@ -20,10 +20,13 @@
     "intl-messageformat": "12.2.1",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
-    "typescript": "7.1.0-beta",
+    "typescript": "7.1.0-dev.20261202.1",
     "vite": "7.3.1",
     "vitest": "4.1.12",
     "vue": "3.5.46"
   },
-  "type": "module"
+  "type": "module",
+  "workspaces": [
+    "frontend/libs/*"
+  ]
 }

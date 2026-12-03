@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Recipe": { "$ref": "../../../custom_components/brewery/schemas/recipe.json" },
+    "Brew": { "$ref": "../../../custom_components/brewery/schemas/brew.json" },
+    "Batch": { "$ref": "../../../custom_components/brewery/schemas/batch.json" },
+    "Localization": { "$ref": "../../../custom_components/brewery/schemas/locale.json" }
+  }
+}

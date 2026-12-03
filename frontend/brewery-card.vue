@@ -2,6 +2,7 @@
 import { computed, shallowRef } from "vue";
 import type { HomeAssistant } from "./brewery-card";
 import { useI18n } from "./localization";
+import type { RecipeResult } from "./websocket/models.jsonschema";
 
 const props = defineProps<{ hass?: HomeAssistant }>();
 
@@ -17,7 +18,7 @@ async function refreshRecipes() {
 
   status.value = "loading";
   try {
-    const recipes = await props.hass.callWS<unknown[]>({ type: "brewery/recipes/list" });
+    const recipes = await props.hass.callWS<RecipeResult[]>({ type: "brewery/recipes/list" });
     count.value = recipes.length;
     status.value = "loaded";
   } catch {

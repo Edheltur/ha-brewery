@@ -35,9 +35,10 @@ jobs:
           PYTHONPATH: dist
         run: |
           uv run --no-sync python - <<'PYTHON'
-          from brewery.domain.models.generated.brew import Brew
-          from brewery.domain.models.generated.recipe import Recipe
-          from brewery.domain.models.generated.vendor.beerjson.beer import BeerJsonDocument
+          from brewery.models.generated.websocket import RecipeResult
+          from brewery.models.generated.brew import Brew
+          from brewery.models.generated.recipe import Recipe
+          from brewery.models.generated.vendor.beerjson.beer import BeerJsonDocument
           PYTHON
       - run: uv run --no-sync python -m unittest discover -s tests
       - uses: actions/upload-artifact@v6

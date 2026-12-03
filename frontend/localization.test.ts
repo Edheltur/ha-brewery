@@ -11,7 +11,7 @@ const path = (locale: string) => `../custom_components/brewery/data/locales/${lo
 function setup(language: string, loadRussian = async () => ru) {
   const activeLanguage = ref(language);
   const loadEnglish = vi.fn(async () => en);
-  const { t } = useI18n(() => activeLanguage.value, {
+  const { translateDynamic: t } = useI18n(() => activeLanguage.value, {
     [path("en")]: loadEnglish,
     [path("ru")]: loadRussian,
   });
@@ -81,9 +81,13 @@ it.each(["en", "ru"])("preserves user names in the shipped %s templates", async 
 });
 
 it("resolves distinct Russian BJCP variants sharing a style code", async () => {
-  const { t } = useI18n(() => "ru");
+  const { translateDynamic } = useI18n(() => "ru");
   await vi.waitFor(() => {
-    expect(t("bjcp.styles.2021.21b.specialty_ipa_belgian_ipa.title")).toBe("Бельгийский IPA");
-    expect(t("bjcp.styles.2021.21b.specialty_ipa_black_ipa.title")).toBe("Чёрный IPA");
+    expect(translateDynamic("bjcp.styles.2021.21b.specialty_ipa_belgian_ipa.title")).toBe(
+      "Бельгийский IPA",
+    );
+    expect(translateDynamic("bjcp.styles.2021.21b.specialty_ipa_black_ipa.title")).toBe(
+      "Чёрный IPA",
+    );
   });
 });

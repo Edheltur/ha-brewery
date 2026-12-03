@@ -1,5 +1,17 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { computed, shallowReactive } from "vue";
+import type { Localization } from "./domain/models/models.jsonschema";
+
+type FixedMessageKeys<Catalog> = string extends keyof Catalog
+  ? never
+  : {
+      [Key in keyof Catalog & string]-?: NonNullable<Catalog[Key]> extends string
+        ? Key
+        : `${Key}.${FixedMessageKeys<NonNullable<Catalog[Key]>>}`;
+    }[keyof Catalog & string];
+
+type MessageKey = FixedMessageKeys<Localization>;
+type MessageValues = Record<string, number | string>;
 
 type Catalog = Record<string, unknown>;
 type CatalogLoaders = Record<string, () => Promise<Catalog>>;
@@ -34,7 +46,7 @@ export function useI18n(language: () => string | undefined, loaders: CatalogLoad
     }
   });
 
-  function t(key: string, values?: Record<string, number | string>): string | undefined {
+  function translate(key: string, values?: MessageValues): string | undefined {
     if (!languages.value.length) return;
     for (const locale of languages.value) {
       const load = loaders[`../custom_components/brewery/data/locales/${locale}.json`];
@@ -75,5 +87,6 @@ export function useI18n(language: () => string | undefined, loaders: CatalogLoad
     return key;
   }
 
-  return { t };
+  const t: (key: MessageKey, values?: MessageValues) => string | undefined = translate;
+  return { t, translateDynamic: translate };
 }

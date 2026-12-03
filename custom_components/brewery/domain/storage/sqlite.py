@@ -1,7 +1,7 @@
 """Store brewery documents in SQLite."""
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,17 +16,19 @@ class StorageFormatError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class StoredDocument:
+class StoredDocument[Payload]:
     """JSON payload and its storage revision."""
 
-    payload: dict[str, object]
+    payload: Payload
     revision: int
 
 
 class RevisionConflictError(ValueError):
     """The document no longer matches the revision expected by the command."""
 
-    def __init__(self, expected_revision: int, current: StoredDocument | None) -> None:
+    def __init__(
+        self, expected_revision: int, current: StoredDocument[dict[str, object]] | None
+    ) -> None:
         self.current = current
         actual = current.revision if current is not None else "missing"
         super().__init__(
@@ -53,7 +55,7 @@ class DocumentStore:
         payload: Mapping[str, object],
         *,
         expected_revision: int,
-    ) -> StoredDocument:
+    ) -> StoredDocument[dict[str, object]]:
         """Stage a replacement and revision increment in the command transaction."""
         if not self._connection.in_transaction:
             raise RuntimeError("Updating a document requires a write transaction")
@@ -90,7 +92,13 @@ class DocumentStore:
             (document_type, document_id, strict_json.dumps(dict(payload))),
         )
 
-    def read(self, document_type: str, document_id: str) -> StoredDocument | None:
+    def read(
+        self,
+        document_type: str,
+        document_id: str,
+        *,
+        parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
+    ) -> StoredDocument[dict[str, object]] | None:
         """Read a document by type and ID, returning None when absent."""
         row = self._connection.execute(
             """
@@ -102,9 +110,14 @@ class DocumentStore:
         if row is None:
             return None
 
-        return _decode_document(row[0], row[1])
+        return _decode_document(row[0], row[1], parse_float=parse_float)
 
-    def list_documents(self, document_type: str) -> list[StoredDocument]:
+    def list_documents(
+        self,
+        document_type: str,
+        *,
+        parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
+    ) -> list[StoredDocument[dict[str, object]]]:
         """Read the documents of one type ordered by document ID."""
         rows = self._connection.execute(
             """
@@ -113,12 +126,20 @@ class DocumentStore:
             """,
             (document_type,),
         )
-        return [_decode_document(payload, revision) for payload, revision in rows]
+        return [
+            _decode_document(payload, revision, parse_float=parse_float)
+            for payload, revision in rows
+        ]
 
 
-def _decode_document(encoded: str, revision: int) -> StoredDocument:
+def _decode_document(
+    encoded: str,
+    revision: int,
+    *,
+    parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
+) -> StoredDocument[dict[str, object]]:
     try:
-        payload = strict_json.loads(encoded)
+        payload = strict_json.loads(encoded, parse_float=parse_float)
     except ValueError as err:
         raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
     if not isinstance(payload, dict):

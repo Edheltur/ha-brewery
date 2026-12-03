@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from .schema_loader import DocumentValidationError
 
 if TYPE_CHECKING:
-    from ..domain.models.generated.vendor.beerjson.recipe import RecipeType
+    from ..models.generated.vendor.beerjson.recipe import RecipeType
     from .schema_loader import DocumentLoader
 
 

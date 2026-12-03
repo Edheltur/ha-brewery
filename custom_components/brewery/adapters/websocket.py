@@ -17,6 +17,8 @@ from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
+    from ..models.generated.recipe import Recipe
+    from ..models.generated.websocket import RecipeResult
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -32,8 +34,13 @@ def _catalog(store: DocumentStore) -> RecipeCatalog:
     return RecipeCatalog(store, _loader())
 
 
-def _recipe_result(document: StoredDocument) -> dict[str, object]:
+def _recipe_result(document: StoredDocument[Recipe]) -> RecipeResult:
     return {"recipe": document.payload, "revision": document.revision}
+
+
+def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | None:
+    document = _catalog(store).read(recipe_id)
+    return _recipe_result(document) if document is not None else None
 
 
 def _send_error(
@@ -113,13 +120,15 @@ async def _async_import(
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
     try:
-        document = await storage.async_run(
-            lambda store: _catalog(store).import_new(msg["document"], msg["position"])
+        result = await storage.async_run(
+            lambda store: _recipe_result(
+                _catalog(store).import_new(msg["document"], msg["position"])
+            )
         )
     except DocumentValidationError as error:
         _invalid_document(connection, msg["id"], error)
         return
-    connection.send_result(msg["id"], _recipe_result(document))
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
@@ -139,12 +148,14 @@ async def _async_reimport(
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
     try:
-        document = await storage.async_run(
-            lambda store: _catalog(store).reimport(
-                msg["recipe_id"],
-                msg["document"],
-                msg["position"],
-                expected_revision=msg["expected_revision"],
+        result = await storage.async_run(
+            lambda store: _recipe_result(
+                _catalog(store).reimport(
+                    msg["recipe_id"],
+                    msg["document"],
+                    msg["position"],
+                    expected_revision=msg["expected_revision"],
+                )
             )
         )
     except DocumentValidationError as error:
@@ -155,7 +166,7 @@ async def _async_reimport(
             connection, msg["id"], "revision_conflict", "Recipe revision has changed"
         )
         return
-    connection.send_result(msg["id"], _recipe_result(document))
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command({"type": "brewery/recipes/list"})
@@ -165,8 +176,10 @@ async def _async_list(
 ) -> None:
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
-    documents = await storage.async_run(lambda store: _catalog(store).list())
-    connection.send_result(msg["id"], [_recipe_result(doc) for doc in documents])
+    results = await storage.async_run(
+        lambda store: [_recipe_result(document) for document in _catalog(store).list()]
+    )
+    connection.send_result(msg["id"], results)
 
 
 @websocket_api.websocket_command(
@@ -178,13 +191,13 @@ async def _async_get(
 ) -> None:
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
-    document = await storage.async_run(
-        lambda store: _catalog(store).read(msg["recipe_id"])
+    result = await storage.async_run(
+        lambda store: _read_recipe_result(store, msg["recipe_id"])
     )
-    if document is None:
+    if result is None:
         _send_error(connection, msg["id"], "recipe_not_found", "Recipe was not found")
         return
-    connection.send_result(msg["id"], _recipe_result(document))
+    connection.send_result(msg["id"], result)
 
 
 @callback

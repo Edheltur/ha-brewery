@@ -56,7 +56,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "D100", "D101", "D102", "D103", "PT009", "PT027"]
 "scripts/**" = ["T20"]
-"custom_components/brewery/domain/models/generated/**" = ["D100", "D101"]
+"custom_components/brewery/models/generated/**" = ["D100", "D101"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -91,13 +91,22 @@ source_modules = ["custom_components.brewery.domain"]
 forbidden_modules = ["homeassistant", "custom_components.brewery.*"]
 ignore_imports = [
     "custom_components.brewery.domain.storage.sqlite -> custom_components.brewery.serialization.strict_json",
+    "custom_components.brewery.domain.** -> custom_components.brewery.models.generated.**",
 ]
+
+unmatched_ignore_imports_alerting = "warn"
+
+[[tool.importlinter.contracts]]
+name = "Domain is independent of transport models"
+type = "forbidden"
+source_modules = ["custom_components.brewery.domain"]
+forbidden_modules = ["custom_components.brewery.models.generated.websocket"]
 
 [[tool.importlinter.contracts]]
 name = "Brewery domain layers"
 type = "layers"
 containers = ["custom_components.brewery.domain"]
-layers = ["calculations | storage", "models"]
+layers = ["calculations | storage"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

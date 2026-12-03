@@ -7,7 +7,7 @@
     "types": ["node", "vite/client"],
     "lib": ["ES2024", "DOM"]
   },
-  "include": ["**/*.ts", "**/*.vue"],
+  "include": ["**/*.ts", "**/*.vue", "**/models.jsonschema"],
   "contentMappers": [
     {
       "package": "@vue/content-mapper",
@@ -15,6 +15,17 @@
       "options": {
         "target": 3.5
       }
+    },
+    {
+      "package": "@ha-brewery/document-mapper",
+      "extensions": [".jsonschema"],
+      "options": {
+        "schemaDirectories": [
+          "../custom_components/brewery/schemas",
+          "../node_modules/@beerjson/beerjson/json"
+        ]
+      }
     }
-  ]
+  ],
+  "exclude": ["libs"]
 }

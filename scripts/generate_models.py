@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "brewery"
 BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
-GENERATED = COMPONENT / "domain" / "models" / "generated"
+GENERATED = COMPONENT / "models" / "generated"
 
 
 def generate_models(workspace: Path) -> Path:
@@ -52,7 +52,10 @@ def generate_models(workspace: Path) -> Path:
         cwd=ROOT,
         check=True,
     )
-    for arguments in (("check", "--fix", "--extend-ignore", "D100,D101"), ("format",)):
+    for arguments in (
+        ("check", "--fix", "--extend-ignore", "D100,D101"),
+        ("format",),
+    ):
         subprocess.run(  # noqa: S603
             [
                 sys.executable,

@@ -136,7 +136,7 @@ Stencil — первый резервный кандидат. Angular остаё
 | --- | --- |
 | Пакеты | npm, один `package-lock.json`, установка через `npm ci`. |
 | Сборка | Vite и `@vitejs/plugin-vue`, локальный ES-модуль с CSS карточки в Shadow DOM. |
-| Типы | TypeScript `7.1.0-beta` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
+| Типы | TypeScript `7.1.0-dev.20261202.1` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
 | Тесты | Vitest с Happy DOM для тестов адаптера Lovelace и с окружением Node.js для тестов без DOM. При необходимости изолированных тестов Vue-компонентов подключаем `@vue/test-utils`. Браузерную интеграцию с Lovelace проверяем в HA. |
 | Линтинг | Oxlint с плагином Vue проверяет TypeScript и скрипты SFC. Типы в шаблонах проверяет `tsc` с Vue content mapper. Отдельный [линтинг шаблонов Vue](https://oxc.rs/compatibility) в текущем наборе инструментов отсутствует. |
 | Форматирование | [Oxfmt](https://oxc.rs/docs/guide/usage/formatter/language-support) со стандартными настройками в каталоге фронтенда. Поддерживает SFC, TS и CSS. |
@@ -144,6 +144,10 @@ Stencil — первый резервный кандидат. Angular остаё
 Проверка типов переходит на [content mappers TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/) и [Vue Language Tools v4](https://github.com/vuejs/language-tools/pull/6170). Флаг `--runExternalCode` разрешает запуск закреплённого mapper из `frontend/tsconfig.json`. Прежняя настройка `strictTemplates` больше не нужна: mapper проверяет шаблоны SFC с `lang="ts"` по правилам TypeScript. Повторный прогон Vue PoC прошёл на корректных файлах и выявил все девять заложенных ошибок с позициями в `.vue`.
 
 Версии компилятора и mapper предварительные и закреплены в общем lockfile. `npm run check:card` запускает проверку типов, линтинг, проверку форматирования и тесты.
+
+[BREW-0048](../tasks/BREW-0048.md) добавляет Content Mapper в npm workspace `frontend/libs/document-mapper`. Точки входа документных и транспортных моделей лежат в `frontend/domain/models/` и `frontend/websocket/`. Каталоги схем задаёт конфигурация mapper. Он разрешает ссылки по локальным схемам и идентификаторам закреплённого BeerJSON, затем передаёт граф в `json-schema-to-typescript`. Транспорт `vscode-jsonrpc` связывает mapper с компилятором по stdin/stdout. Потребители импортируют публичные типы через `import type`. Варианты журнала и закрытые словари локализации проверяет TypeScript. Ограничения значений, такие как шаблоны строк и границы чисел, проверяет существующий валидатор JSON Schema. `RecipeResult` генерируется для карточки и Python-адаптера из `schemas/websocket.json`. Каталог валидирует рецепт при чтении и до записи в рабочем потоке хранилища. Адаптер конструирует ответ из типизированного рецепта и ревизии.
+
+Сборка TypeScript от 2 декабря включает [исправление инвалидирования Content Mapper при сохранении открытой зависимости](https://github.com/microsoft/TypeScript/issues/65084). В `7.1.0-beta` языковой сервер в этом сценарии сохранял устаревшие типы. `tsc --watch` и языковой сервер получают список наблюдаемых схем от mapper. Виртуальный модуль использует расширение `.ts`, поскольку закреплённый компилятор отклоняет `.d.ts` в ответе mapper с TS18069.
 
 ## 7. Поставка карточки
 

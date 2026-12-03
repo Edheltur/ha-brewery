@@ -19,12 +19,12 @@ from .numbers import IntegralToken, parse_number
 if TYPE_CHECKING:
     from referencing._core import Resolver
 
-    from ..domain.models.generated.batch import Batch
-    from ..domain.models.generated.brew import Brew
-    from ..domain.models.generated.process import Process
-    from ..domain.models.generated.recipe import Recipe
-    from ..domain.models.generated.vendor.beerjson.beer import BeerJsonDocument
-    from ..domain.models.generated.water_profiles import WaterProfileCatalog
+    from ..models.generated.batch import Batch
+    from ..models.generated.brew import Brew
+    from ..models.generated.process import Process
+    from ..models.generated.recipe import Recipe
+    from ..models.generated.vendor.beerjson.beer import BeerJsonDocument
+    from ..models.generated.water_profiles import WaterProfileCatalog
 
 type _Schema = dict[str, JsonValue]
 type _Path = tuple[str | int, ...]
@@ -43,7 +43,7 @@ class DocumentValidationError(ValueError):
 
 
 def _validate(
-    document: JsonValue, schema: _Schema, registry: Registry[JsonValue]
+    document: object, schema: _Schema, registry: Registry[JsonValue]
 ) -> Draft202012Validator:
     unresolved: list[ValidationError] = []
 
@@ -149,7 +149,10 @@ def _integer_paths(
             instance, resolved.contents, resolved.resolver, validator, path
         )
 
-    if isinstance(instance, IntegralToken) and schema.get("type") == "integer":
+    if schema.get("type") == "integer" and (
+        isinstance(instance, IntegralToken)
+        or (isinstance(instance, float) and instance.is_integer())
+    ):
         yield path
 
     for keyword in ("allOf", "oneOf", "anyOf"):
@@ -206,7 +209,7 @@ def _normalize(
     if isinstance(instance, IntegralToken):
         return int(instance) if path in integers else instance.rounded
     if isinstance(instance, float):
-        return float(instance)
+        return int(instance) if path in integers else float(instance)
     if isinstance(instance, list):
         return [
             _normalize(item, integers, (*path, i)) for i, item in enumerate(instance)
@@ -245,10 +248,19 @@ class DocumentLoader:
             )
         self._registry = Registry[JsonValue]().with_resources(resources.items()).crawl()
 
+    def recipe_payload(self, document: object) -> Recipe:
+        """Validate an already decoded recipe payload."""
+        return cast("Recipe", self._validate_and_normalize(document, "recipe.json"))
+
     def _load(self, document: str, schema_name: str) -> JsonValue:
+        return self._validate_and_normalize(
+            strict_json.loads(document, parse_float=parse_number), schema_name
+        )
+
+    def _validate_and_normalize(self, document: object, schema_name: str) -> JsonValue:
         schema_id, schema = self._schemas[schema_name]
-        instance = strict_json.loads(document, parse_float=parse_number)
-        validator = _validate(instance, schema, self._registry)
+        validator = _validate(document, schema, self._registry)
+        instance = cast("JsonValue", document)
         integers = set(
             _integer_paths(
                 instance, schema, self._registry.resolver(schema_id), validator
