@@ -6,6 +6,10 @@ on:
     branches: [master]
   workflow_dispatch:
   workflow_call:
+    outputs:
+      artifact_id:
+        description: ID of the smoke-tested HACS ZIP
+        value: ${{ jobs.build.outputs.artifact_id }}
 
 permissions:
   contents: read
@@ -13,6 +17,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,7 +42,8 @@ jobs:
         continue-on-error: true
         run: just diagrams >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
+        id: upload
         with:
-          name: brewery-${{ github.sha }}
+          name: brewery-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/brewery.zip
           if-no-files-found: error
