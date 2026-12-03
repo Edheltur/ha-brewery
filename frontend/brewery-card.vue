@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import type { HomeAssistant } from "./card";
+import type { HomeAssistant } from "./brewery-card";
 import { useI18n } from "./localization";
 
 const props = defineProps<{ hass?: HomeAssistant }>();

@@ -7,7 +7,7 @@ export default defineConfig({
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
     lib: {
-      entry: fileURLToPath(new URL("./card.ts", import.meta.url)),
+      entry: fileURLToPath(new URL("./brewery-card.ts", import.meta.url)),
       cssFileName: "brewery-card",
       formats: ["es"],
       fileName: () => "brewery-card.js",

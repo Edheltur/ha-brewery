@@ -1,5 +1,5 @@
 import { createApp, h, shallowRef, type App } from "vue";
-import Card from "./BreweryCard.vue";
+import Card from "./brewery-card.vue";
 
 export interface HomeAssistant {
   language: string;

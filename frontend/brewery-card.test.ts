@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
-import "./card";
-import type { HomeAssistant } from "./card";
+import "./brewery-card";
+import type { HomeAssistant } from "./brewery-card";
 
 type CardElement = HTMLElement & { hass: HomeAssistant };
 
