@@ -14,11 +14,11 @@ from ..documents.beerjson_import import load_recipes
 from ..documents.recipe_catalog import RecipeCatalog
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.storage.sqlite import RevisionConflictError
-from ..models.generated.websocket import RecipeResult
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.recipe import Recipe
+    from ..models.generated.websocket import RecipeResult
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -35,7 +35,7 @@ def _catalog(store: DocumentStore) -> RecipeCatalog:
 
 
 def _recipe_result(document: StoredDocument[Recipe]) -> RecipeResult:
-    return RecipeResult(recipe=document.payload, revision=document.revision)
+    return {"recipe": document.payload, "revision": document.revision}
 
 
 def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | None:
