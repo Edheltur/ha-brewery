@@ -16,6 +16,7 @@ npm ci --ignore-scripts
 uv run --locked npm run build
 uv run --locked python -m zipfile -e dist/brewery.zip dist/brewery
 uv run --locked python scripts/validate_catalogs.py
+uv run --locked python scripts/generate_models.py
 uv run --locked python -m unittest discover -s tests
 ```
 

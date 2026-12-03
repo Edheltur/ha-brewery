@@ -40,6 +40,8 @@ jobs:
           from brewery.models.generated.recipe import Recipe
           from brewery.models.generated.vendor.beerjson.beer import BeerJsonDocument
           PYTHON
+      - name: Generate document models for source tests
+        run: uv run --no-sync python scripts/generate_models.py
       - run: uv run --no-sync python -m unittest discover -s tests
       - uses: actions/upload-artifact@v6
         with:
