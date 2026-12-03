@@ -252,6 +252,10 @@ class DocumentLoader:
         """Validate an already decoded recipe payload."""
         return cast("Recipe", self._validate_and_normalize(document, "recipe.json"))
 
+    def batch_payload(self, document: object) -> Batch:
+        """Validate an already decoded batch payload."""
+        return cast("Batch", self._validate_and_normalize(document, "batch.json"))
+
     def _load(self, document: str, schema_name: str) -> JsonValue:
         return self._validate_and_normalize(
             strict_json.loads(document, parse_float=parse_number), schema_name

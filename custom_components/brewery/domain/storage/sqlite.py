@@ -80,6 +80,20 @@ class DocumentStore:
         )
         return document
 
+    def delete(
+        self, document_type: str, document_id: str, *, expected_revision: int
+    ) -> None:
+        """Delete a document at the expected revision in the command transaction."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("Deleting a document requires a write transaction")
+        current = self.read(document_type, document_id)
+        if current is None or current.revision != expected_revision:
+            raise RevisionConflictError(expected_revision, current)
+        self._connection.execute(
+            "DELETE FROM documents WHERE document_type = ? AND document_id = ?",
+            (document_type, document_id),
+        )
+
     def insert(
         self, document_type: str, document_id: str, payload: Mapping[str, object]
     ) -> None:

@@ -20,6 +20,14 @@ if TYPE_CHECKING:
 _RECIPE = "recipe"
 
 
+class RecipeNotFoundError(ValueError):
+    """The linked catalog recipe does not exist."""
+
+
+class RecipeInUseError(ValueError):
+    """A planned brew still links to the recipe."""
+
+
 class RecipeCatalog:
     """Run catalog operations on a worker-local document store."""
 
@@ -59,6 +67,15 @@ class RecipeCatalog:
                 expected_revision=expected_revision,
             )
         return StoredDocument(recipe, updated.revision)
+
+    def delete(self, recipe_id: str, *, expected_revision: int) -> None:
+        """Delete a recipe only when no planned brew links to it."""
+        with self._store.transaction():
+            for document in self._store.list_documents("batch"):
+                brew = self._loader.batch_payload(document.payload)["brew"]
+                if "recipe_id" in brew and brew["recipe_id"] == recipe_id:
+                    raise RecipeInUseError(recipe_id)
+            self._store.delete(_RECIPE, recipe_id, expected_revision=expected_revision)
 
     def read(self, recipe_id: str) -> StoredDocument[Recipe] | None:
         """Read a recipe and its revision by catalog ID."""
