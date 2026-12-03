@@ -15,16 +15,82 @@ from scripts.model_diagrams import ROOT, process_diagram
 class ProcessTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.process = read_json(DATA / "process.json")
         cls.validators = load_validators()
+
+    def setUp(self) -> None:
+        self.process = {
+            "initial_stage": "preparation",
+            "stages": [
+                {
+                    "name": "preparation",
+                    "commands": [
+                        {
+                            "name": "weigh_grain",
+                            "type": "confirm_operation",
+                            "applicable_when": "/grain/has_grain",
+                            "hints": [
+                                {
+                                    "type": "list",
+                                    "source": "/grain/items",
+                                    "item_key": "ingredient_amount",
+                                    "args": {"name": "/name", "amount": "/mass"},
+                                },
+                                {
+                                    "type": "text",
+                                    "key": "total_mass",
+                                    "args": {"mass": "/grain/total_mass"},
+                                },
+                            ],
+                            "on_stage_exit": "warn",
+                        },
+                        {
+                            "name": "mill_grain",
+                            "type": "confirm_operation",
+                            "prerequisites": ["weigh_grain"],
+                            "on_stage_exit": "warn",
+                        },
+                        {"name": "start_boil", "to": "boil"},
+                    ],
+                },
+                {
+                    "name": "boil",
+                    "planned_duration": "recipe_boil_time",
+                    "commands": [
+                        {
+                            "name": "insert_chiller",
+                            "type": "confirm_operation",
+                            "timing": {
+                                "relative_to": "stage_end",
+                                "offset": {"value": -10, "unit": "min"},
+                            },
+                            "on_stage_exit": "warn",
+                        },
+                        {
+                            "name": "add_hop",
+                            "type": "recipe_addition",
+                            "parameters": {"ingredient_kind": "hop", "phase": "boil"},
+                            "on_stage_exit": "warn",
+                        },
+                        {"name": "finish_boil", "to": "completed"},
+                    ],
+                },
+                {"name": "completed"},
+                {"name": "cancelled"},
+            ],
+            "common_commands": [
+                {"name": "add_note", "type": "note", "on_stage_exit": "allow"},
+                {"name": "cancel", "to": "cancelled"},
+            ],
+        }
 
     def test_documented_process_diagram(self) -> None:
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         locale = read_json(DATA / "locales" / "ru.json")
-        self.assertIn(process_diagram(self.process, locale), doc)
+        self.assertIn(process_diagram(read_json(DATA / "process.json"), locale), doc)
 
     def test_invalid_hint_references(self) -> None:
         context = self.validators["brew_context.json"].schema
+        self.assertEqual(list(check_process_bindings(self.process, context)), [])
         for defect in (
             "unknown",
             "not_list",
@@ -34,7 +100,7 @@ class ProcessTest(unittest.TestCase):
         ):
             with self.subTest(defect=defect):
                 process = deepcopy(self.process)
-                grain_hints = process["stages"][0]["commands"][1]["hints"]
+                grain_hints = process["stages"][0]["commands"][0]["hints"]
                 match defect:
                     case "unknown":
                         grain_hints[1]["args"]["mass"] = "/grain/unknown"
@@ -59,7 +125,7 @@ class ProcessTest(unittest.TestCase):
         ):
             with self.subTest(pointer=pointer):
                 process = deepcopy(self.process)
-                action = process["stages"][0]["commands"][1]
+                action = process["stages"][0]["commands"][0]
                 action["applicable_when"] = pointer
                 errors = list(check_process_bindings(process, context))
                 self.assertEqual(len(errors), 1)
@@ -68,7 +134,7 @@ class ProcessTest(unittest.TestCase):
     def test_applicability_pointer_syntax(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
-        action = process["stages"][0]["commands"][1]
+        action = process["stages"][0]["commands"][0]
         self.assertTrue(validator.is_valid(process))
         action["applicable_when"] = "has_grain"
         self.assertFalse(validator.is_valid(process))
@@ -94,7 +160,7 @@ class ProcessTest(unittest.TestCase):
     def test_hint_structure(self) -> None:
         validator = self.validators["process.json"]
         process = deepcopy(self.process)
-        action = process["stages"][0]["commands"][1]
+        action = process["stages"][0]["commands"][0]
         self.assertTrue(validator.is_valid(process))
         action["parameters"] = {"instruction": "grain_bill"}
         self.assertFalse(validator.is_valid(process))
@@ -129,10 +195,6 @@ class ProcessTest(unittest.TestCase):
         boil = next(stage for stage in process["stages"] if stage["name"] == "boil")
         actions = {action["name"]: action for action in boil["commands"]}
         timing = actions["insert_chiller"]["timing"]
-        actions["insert_chiller"]["timing"] = timing = {
-            "relative_to": "stage_end",
-            "offset": {"value": -10, "unit": "min"},
-        }
         self.assertTrue(validator.is_valid(process))
         timing["relative_to"] = "stage_start"
         timing["offset"]["value"] = 10
@@ -155,6 +217,7 @@ class ProcessTest(unittest.TestCase):
         self.assertFalse(validator.is_valid(process))
 
     def test_common_commands(self) -> None:
+        self.assertEqual(list(check_process_links(self.process)), [])
         common = self.process["common_commands"]
         for stage in self.process["stages"]:
             effective = stage_commands(self.process, stage)
@@ -169,11 +232,11 @@ class ProcessTest(unittest.TestCase):
 
     def test_cancellation_is_not_successful_completion(self) -> None:
         process = deepcopy(self.process)
-        preparation, mash = process["stages"][:2]
-        preparation["commands"].append({"name": "skip_mash", "to": "lautering"})
-        next(c for c in mash["commands"] if "to" in c)["to"] = "mashing"
+        preparation, boil = process["stages"][:2]
+        preparation["commands"].append({"name": "skip_boil", "to": "completed"})
+        next(c for c in boil["commands"] if "to" in c)["to"] = "boil"
         self.assertIn(
-            "process.json: no path to completed from 'mashing'",
+            "process.json: no path to completed from 'boil'",
             list(check_process_links(process)),
         )
 
@@ -198,7 +261,7 @@ class ProcessTest(unittest.TestCase):
                     case "dependency":
                         stage["commands"][1]["prerequisites"] = ["unknown"]
                     case "cycle":
-                        stage["commands"][1]["prerequisites"] = ["mill_grain"]
+                        stage["commands"][0]["prerequisites"] = ["mill_grain"]
                     case "timing":
                         stage["commands"][0]["timing"] = {
                             "relative_to": "stage_end",

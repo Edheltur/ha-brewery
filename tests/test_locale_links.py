@@ -10,45 +10,54 @@ from scripts.catalog_validation.locales import (
     bjcp_locale_keys,
     check_locale_links,
     check_locales,
-    process_locale_keys,
 )
 from scripts.catalog_validation.schemas import DATA, load_validators, read_json
 
 
 class LocaleLinksTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.catalogs = {
-            filename: read_json(DATA / filename)
-            for filename in (
-                "salts.json",
-                "water_profiles.json",
-                "process.json",
-                "bjcp-2021.json",
-            )
-        }
-
     def setUp(self) -> None:
-        stages, common, hints = process_locale_keys((self.catalogs["process.json"],))
+        self.catalogs = {
+            "salts.json": {"salts": [{"name": "test_salt"}]},
+            "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
+            "process.json": {
+                "stages": [
+                    {
+                        "name": "prepare",
+                        "commands": [
+                            {
+                                "name": "weigh",
+                                "hints": [{"type": "text", "key": "amount"}],
+                            },
+                        ],
+                    },
+                ],
+                "common_commands": [{"name": "cancel"}],
+            },
+            "bjcp-2021.json": {
+                "edition": 2021,
+                "categories": [
+                    {
+                        "code": "1",
+                        "styles": [
+                            {"code": "1A", "name": "Light Lager"},
+                            {"code": "1A", "name": "Dark Lager"},
+                        ],
+                    },
+                ],
+            },
+        }
         self.locale = {
-            "salts": {
-                entry["name"]: {"title": "test"}
-                for entry in self.catalogs["salts.json"]["salts"]
-            },
-            "water_profiles": {
-                entry["name"]: {"title": "test"}
-                for entry in self.catalogs["water_profiles.json"]["profiles"]
-            },
+            "salts": {"test_salt": {"title": "test"}},
+            "water_profiles": {"test_profile": {"title": "test"}},
             "process": {
                 "stages": {
-                    stage: {
+                    "prepare": {
                         "title": "test",
-                        "commands": {name: {"title": "test"} for name in commands},
-                    }
-                    for stage, commands in stages.items()
+                        "commands": {"weigh": {"title": "test"}},
+                    },
                 },
-                "common_commands": {name: {"title": "test"} for name in common},
-                "hints": dict.fromkeys(hints, "test"),
+                "common_commands": {"cancel": {"title": "test"}},
+                "hints": {"amount": "test"},
             },
         }
 
@@ -59,33 +68,33 @@ class LocaleLinksTest(unittest.TestCase):
         self.assertEqual(self.errors(), [])
 
     def test_missing_and_unknown_salt(self) -> None:
-        del self.locale["salts"]["calcium_carbonate"]
+        del self.locale["salts"]["test_salt"]
         self.locale["salts"]["unknown"] = {"title": "test"}
         self.assertEqual(
             self.errors(),
             [
-                "data/locales/en.json.salts: missing key 'calcium_carbonate'",
+                "data/locales/en.json.salts: missing key 'test_salt'",
                 "data/locales/en.json.salts: unexpected key 'unknown'",
             ],
         )
 
     def test_common_command_is_not_local(self) -> None:
-        self.locale["process"]["stages"]["preparation"]["commands"]["cancel_brew"] = {
+        self.locale["process"]["stages"]["prepare"]["commands"]["cancel"] = {
             "title": "test"
         }
-        self.assertIn("unexpected key 'cancel_brew'", self.errors()[0])
+        self.assertIn("unexpected key 'cancel'", self.errors()[0])
 
     def test_historical_command_is_required(self) -> None:
         history = {
             "stages": [
-                {"name": "preparation", "commands": [{"name": "historical_command"}]}
+                {"name": "prepare", "commands": [{"name": "historical_command"}]}
             ]
         }
         self.assertIn(
             "missing key 'historical_command'",
             self.errors(historical_processes=(history,))[0],
         )
-        self.locale["process"]["stages"]["preparation"]["commands"][
+        self.locale["process"]["stages"]["prepare"]["commands"][
             "historical_command"
         ] = {"title": "test"}
         self.assertEqual(self.errors(historical_processes=(history,)), [])
@@ -93,18 +102,19 @@ class LocaleLinksTest(unittest.TestCase):
 
     def test_bjcp_language_exception(self) -> None:
         self.assertIn("missing BJCP translations", self.errors("ru")[0])
-        styles, _ = bjcp_locale_keys(self.catalogs["bjcp-2021.json"])
         self.locale["bjcp"] = {
             "styles": {
                 "2021": {
-                    code: {name: {"title": "test"} for name in names}
-                    for code, names in styles.items()
-                }
-            }
+                    "1a": {
+                        "light_lager": {"title": "test"},
+                        "dark_lager": {"title": "test"},
+                    },
+                },
+            },
         }
         self.assertEqual(self.errors("ru"), [])
         self.assertIn("English originals must not be duplicated", self.errors()[0])
-        variants = self.locale["bjcp"]["styles"]["2021"]["21b"]
+        variants = self.locale["bjcp"]["styles"]["2021"]["1a"]
         name = next(iter(variants))
         del variants[name]
         self.assertIn(f"missing key {name!r}", self.errors("ru")[0])
@@ -134,33 +144,16 @@ class LocaleCatalogTest(unittest.TestCase):
         self.directory.mkdir(parents=True)
         self.validator = load_validators()["locale.json"]
         self.catalogs = {
-            "process.json": {"stages": [{"name": "prepare"}]},
-            "salts.json": {"salts": [{"name": "test_salt"}]},
-            "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
-            "bjcp-2021.json": {
-                "edition": 2021,
-                "categories": [
-                    {
-                        "code": "1",
-                        "styles": [
-                            {"code": "1A", "name": "Light Lager"},
-                            {"code": "1B", "name": "Lager"},
-                        ],
-                    }
-                ],
-            },
+            filename: read_json(DATA / filename)
+            for filename in (
+                "salts.json",
+                "water_profiles.json",
+                "process.json",
+                "bjcp-2021.json",
+            )
         }
-        fixture = Path(__file__).parent / "fixtures" / "locale.json"
-        self.en = json.loads(fixture.read_text(encoding="utf-8"))
-        self.ru = deepcopy(self.en)
-        self.ru["bjcp"] = {
-            "styles": {
-                "2021": {
-                    "1a": {"light_lager": {"title": "test"}},
-                    "1b": {"lager": {"title": "test"}},
-                }
-            }
-        }
+        self.en = read_json(DATA / "locales" / "en.json")
+        self.ru = read_json(DATA / "locales" / "ru.json")
         self.write("ru", self.ru)
         self.write("en", self.en)
 
@@ -192,10 +185,11 @@ class LocaleCatalogTest(unittest.TestCase):
         self.write("de", self.en)
         self.assertEqual(self.errors(), [])
         partial = deepcopy(self.ru)
-        del partial["bjcp"]["styles"]["2021"]["1a"]
+        groups = partial["bjcp"]["styles"]["2021"]
+        del groups[next(iter(groups))]
         self.write("de", partial)
         self.assertEqual(self.errors(), [])
-        partial["bjcp"]["styles"]["2021"]["1b"]["unknown"] = {"title": "test"}
+        groups[next(iter(groups))]["unknown"] = {"title": "test"}
         self.write("de", partial)
         self.assertIn("unexpected key 'unknown'", self.errors()[0])
         (self.directory / "de.json").write_text("{", encoding="utf-8")
@@ -209,6 +203,7 @@ class LocaleCatalogTest(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         for language in ("en", "ru"):
             self.assertTrue(any(f"{language}.json" in error for error in errors))
+
 
 class ShippedLocaleTest(unittest.TestCase):
     def test_preparation_template_preserves_recipe_name(self) -> None:
