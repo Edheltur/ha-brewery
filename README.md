@@ -38,7 +38,7 @@ type: custom:brewery-card
 
 ### Качество Python-кода
 
-Локально группа `dev` включает зависимости сборки и проверок качества. CI использует тот же `uv.lock`. После `npm ci --ignore-scripts` сгенерируйте модели перед запуском проверок. Повторите генерацию после изменений схем. Локальный каталог моделей игнорируется Git.
+Локально группа `dev` включает зависимости сборки и проверок качества. CI использует тот же `uv.lock`. Сгенерируйте модели перед запуском проверок. Генерации и проверкам Python достаточно Python и uv. Для `npm run check:card` и `npm run build:card` достаточно Node.js и npm. Повторите генерацию после изменений схем. Локальный каталог моделей игнорируется Git.
 
 ```sh
 uv run --locked python scripts/generate_models.py
@@ -56,6 +56,10 @@ uv run --locked mypy
 Зависимости разработки описаны в `pyproject.toml`. При их изменении обновите `uv.lock` командой `uv lock` и закоммитьте оба файла. Runtime-зависимостями интеграции по-прежнему управляет Home Assistant через `manifest.json`.
 
 В корне `custom_components/brewery/` оставляйте Python-модули, которые Home Assistant загружает по имени. [Список для Home Assistant 2026.11.0](scripts/check_integration_layout.py) включает платформы сущностей и точки входа интеграции, например `sensor.py`, `config_flow.py` и `backup.py`. Адаптеры к API Home Assistant размещайте в `adapters/`, остальные модули — в пакетах по назначению. Сверяйте список с Home Assistant при повышении минимальной поддерживаемой версии.
+
+## Обновление BeerJSON
+
+Обе цепочки сборки читают схемы из [закреплённого снимка BeerJSON](custom_components/brewery/schemas/vendor/beerjson/UPSTREAM.md). Для обновления откройте отдельный PR. Замените каталог `json/` и файл `LICENSE` их оригиналами из выбранного upstream-коммита. Обновите версию и SHA в `UPSTREAM.md`. Проверьте diff контрактов, генерацию Python-моделей, типы карточки, тесты и содержимое HACS ZIP.
 
 ## Выпуск
 

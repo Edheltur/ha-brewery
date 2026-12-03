@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from catalog_validation import main as validate_catalogs
-from generate_models import BEERJSON, COMPONENT, GENERATED, ROOT, generate_models
+from generate_models import COMPONENT, GENERATED, ROOT, generate_models
 
 DIST = ROOT / "dist"
 CARD = DIST / "card"
@@ -19,8 +19,6 @@ def _add_file(bundle: ZipFile, path: Path, member: Path | str) -> None:
 
 def main() -> None:
     """Build the release archive."""
-    upstream_schemas = BEERJSON / "json"
-
     if not (CARD / "brewery-card.js").is_file():
         raise SystemExit("Build the card with npm run build:card before packaging.")
 
@@ -44,11 +42,6 @@ def main() -> None:
                     path,
                     GENERATED.relative_to(COMPONENT) / path.relative_to(models),
                 )
-            for path in [
-                *sorted(upstream_schemas.glob("*.json")),
-                BEERJSON / "LICENSE",
-            ]:
-                _add_file(bundle, path, f"schemas/vendor/beerjson/{path.name}")
             for path in sorted(CARD.rglob("*")):
                 if path.is_file():
                     _add_file(bundle, path, Path("frontend") / path.relative_to(CARD))

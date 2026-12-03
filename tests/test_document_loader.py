@@ -18,6 +18,11 @@ class DocumentLoaderTest(unittest.TestCase):
             0
         ]
 
+    def test_reads_beerjson_from_source_checkout(self) -> None:
+        recipe = self.brew_example["recipe"]["beerjson"]
+        document = {"beerjson": {"version": 2.06, "recipes": [recipe]}}
+        self.assertEqual(DocumentLoader().beerjson(json.dumps(document)), document)
+
     def test_reads_bundled_documents(self) -> None:
         brew = self.loader.brew(json.dumps(self.brew_example))
         recipe = self.loader.recipe(json.dumps(self.brew_example["recipe"]))

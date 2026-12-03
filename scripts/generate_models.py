@@ -10,26 +10,28 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "brewery"
-BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
+SCHEMAS = COMPONENT / "schemas"
+BEERJSON_SCHEMAS = SCHEMAS / "vendor" / "beerjson" / "json"
 GENERATED = COMPONENT / "models" / "generated"
 
 
 def generate_models(workspace: Path) -> Path:
     """Stage schemas, generate TypedDicts, and normalize them with Ruff."""
-    upstream_schemas = BEERJSON / "json"
-    if not (upstream_schemas / "beer.json").is_file():
-        raise SystemExit("Install build dependencies with npm ci before generating.")
+    if not (BEERJSON_SCHEMAS / "beer.json").is_file():
+        raise SystemExit(
+            f"BeerJSON schema snapshot is missing from {BEERJSON_SCHEMAS}."
+        )
 
     schemas = workspace / "schemas"
     vendor = schemas / "vendor" / "beerjson"
     vendor.mkdir(parents=True)
-    for source in sorted((COMPONENT / "schemas").glob("*.json")):
+    for source in sorted(SCHEMAS.glob("*.json")):
         # Locale maps require PEP 728 extra_items, which mypy does not support.
         if source.name != "locale.json":
             shutil.copyfile(source, schemas / source.name)
 
     refs = workspace / "refs"
-    for source in sorted(upstream_schemas.glob("*.json")):
+    for source in sorted(BEERJSON_SCHEMAS.glob("*.json")):
         shutil.copyfile(source, vendor / source.name)
         schema_id = urlsplit(json.loads(source.read_text(encoding="utf-8"))["$id"])
         mirror = refs / schema_id.netloc / schema_id.path.lstrip("/")
