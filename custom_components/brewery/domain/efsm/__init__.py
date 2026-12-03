@@ -31,11 +31,23 @@ class StageState:
 
 
 @dataclass(frozen=True, slots=True)
-class AvailableCommand:
-    """A command and the arguments offered under the current context."""
+class AvailableAction:
+    """An internal action and its offered parameters."""
 
     name: str
+    action_type: str
     parameters: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class AvailableTransition:
+    """A transition and its destination stage."""
+
+    name: str
+    to: str
+
+
+type AvailableCommand = AvailableAction | AvailableTransition
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,14 +104,19 @@ class ProcessExecutor[Context, Payload, Result]:
             raise InvalidProcess(f"Unknown initial stage {self._initial_stage!r}")
 
         self._commands: dict[str, dict[str, Action | Transition]] = {}
-        common = snapshot.get("common_commands", [])
+        common = self._index_commands(
+            "common_commands", snapshot.get("common_commands", []), stage_names
+        )
         for stage in snapshot["stages"]:
             name = stage["name"]
             local = stage.get("commands", [])
             if any(_is_transition(command) for command in local):
-                self._commands[name] = self._index_commands(
-                    name, [*local, *common], stage_names
-                )
+                indexed = self._index_commands(f"stage {name!r}", local, stage_names)
+                if duplicates := sorted(indexed.keys() & common.keys()):
+                    raise InvalidProcess(
+                        f"Duplicate command {duplicates[0]!r} in stage {name!r}"
+                    )
+                self._commands[name] = indexed | common
             elif local:
                 raise InvalidProcess(f"Terminal stage {name!r} has commands")
             else:
@@ -107,7 +124,7 @@ class ProcessExecutor[Context, Payload, Result]:
 
     def _index_commands(
         self,
-        stage: str,
+        location: str,
         commands: list[Action | Transition],
         stage_names: set[str],
     ) -> dict[str, Action | Transition]:
@@ -115,7 +132,7 @@ class ProcessExecutor[Context, Payload, Result]:
         for command in commands:
             name = command["name"]
             if name in indexed:
-                raise InvalidProcess(f"Duplicate command {name!r} in stage {stage!r}")
+                raise InvalidProcess(f"Duplicate command {name!r} in {location}")
             if _is_transition(command):
                 if command["to"] not in stage_names:
                     raise InvalidProcess(
@@ -131,7 +148,7 @@ class ProcessExecutor[Context, Payload, Result]:
                     handler.validate(command)
                 except ValueError as err:
                     raise InvalidProcess(
-                        f"Invalid parameters for {name!r} in stage {stage!r}"
+                        f"Invalid parameters for {name!r} in {location}"
                     ) from err
             indexed[name] = command
         return indexed
@@ -156,10 +173,14 @@ class ProcessExecutor[Context, Payload, Result]:
         self, state: StageState, context: Context
     ) -> tuple[AvailableCommand, ...]:
         """List currently offered commands in process order."""
-        available = []
+        available: list[AvailableCommand] = []
         for name, command in self._stage_commands(state).items():
-            if (parameters := self._offer(command, state, context)) is not None:
-                available.append(AvailableCommand(name, parameters))
+            if _is_transition(command):
+                available.append(AvailableTransition(name, command["to"]))
+            elif (parameters := self._offer(command, state, context)) is not None:
+                available.append(
+                    AvailableAction(name, command["type"], deepcopy(dict(parameters)))
+                )
         return tuple(available)
 
     def execute(
