@@ -138,12 +138,12 @@ Stencil — первый резервный кандидат. Angular остаё
 | Сборка | Vite и `@vitejs/plugin-vue`, локальный ES-модуль с CSS карточки в Shadow DOM. |
 | Типы | TypeScript `7.1.0-beta` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
 | Тесты | Vitest. При появлении тестов монтирования компонентов подключаем `@vue/test-utils`. Интеграцию с Lovelace проверяем в HA. |
-| Линтинг | ESLint, `eslint-plugin-vue` с `flat/essential` и рекомендованный пресет `@vue/eslint-config-typescript`. Шаблонные правила Vue входят в один прогон. Линтинг шаблонов [пока отсутствует в Oxlint](https://oxc.rs/compatibility). |
+| Линтинг | Oxlint с плагином Vue проверяет TypeScript и скрипты SFC. Типы в шаблонах проверяет `tsc` с Vue content mapper. Отдельный [линтинг шаблонов Vue](https://oxc.rs/compatibility) в текущем наборе инструментов отсутствует. |
 | Форматирование | [Oxfmt](https://oxc.rs/docs/guide/usage/formatter/language-support) со стандартными настройками в каталоге фронтенда. Поддерживает SFC, TS и CSS. |
 
 Проверка типов переходит на [content mappers TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/) и [Vue Language Tools v4](https://github.com/vuejs/language-tools/pull/6170). Флаг `--runExternalCode` разрешает запуск закреплённого mapper из `frontend/tsconfig.json`. Прежняя настройка `strictTemplates` больше не нужна: mapper проверяет шаблоны SFC с `lang="ts"` по правилам TypeScript. Повторный прогон Vue PoC прошёл на корректных файлах и выявил все девять заложенных ошибок с позициями в `.vue`.
 
-Версии компилятора и mapper предварительные и закреплены в общем lockfile. npm workspace `frontend/` использует TypeScript 7.1 для проверки типов, а корневой TypeScript 5.9 нужен ESLint: текущий `typescript-eslint` поддерживает версии ниже 6.1. Оба шага входят в `npm run check:card`.
+Версии компилятора и mapper предварительные и закреплены в общем lockfile. `npm run check:card` запускает проверку типов, линтинг, проверку форматирования и тесты.
 
 ## 7. Поставка карточки
 
