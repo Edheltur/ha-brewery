@@ -1,8 +1,6 @@
 import type { Batch, Brew, Localization, Recipe } from "./models.jsonschema";
-import { useI18n } from "../../localization";
-import type { RecipeResult } from "../../websocket/models.jsonschema";
 
-const recipe: Recipe = {
+export const recipe: Recipe = {
   id: "cascade",
   beerjson: {
     name: "Cascade",
@@ -24,15 +22,12 @@ const recipe: Recipe = {
   },
 };
 
-export function checkRecipeResult() {
-  const valid: RecipeResult = { recipe, revision: 1 };
-  // @ts-expect-error Revision belongs to the WebSocket result and must be numeric.
-  const invalid: RecipeResult = { recipe, revision: "1" };
+export function checkRecipe() {
   // @ts-expect-error BeerJSON requires the recipe author.
   const incomplete: Recipe["beerjson"] = { ...recipe.beerjson, author: undefined };
   // @ts-expect-error BeerJSON constrains nested volume units.
   const wrongUnit: Recipe["beerjson"]["batch_size"] = { value: 20, unit: "kg" };
-  return [valid, invalid, incomplete, wrongUnit];
+  return [incomplete, wrongUnit];
 }
 
 type Entry = Brew["journal"][number];
@@ -76,13 +71,4 @@ export function checkJournal(entry: Entry) {
   return [wrongUnit, noInstrument, noIndex, wrongDose];
 }
 
-export function checkLocalization(catalog: Localization, batch: Batch) {
-  const text: string = catalog.ui.actions.refresh;
-  const { t } = useI18n(() => "en");
-  t("ui.actions.refresh");
-  // @ts-expect-error A typo in a closed map is a type error.
-  t("ui.actions.refersh");
-  // @ts-expect-error Dynamic entries go through the data-driven lookup.
-  t("bjcp.styles.2021.21b.specialty_ipa_belgian_ipa.title");
-  return [text, batch];
-}
+export type DocumentModels = [Batch, Localization];

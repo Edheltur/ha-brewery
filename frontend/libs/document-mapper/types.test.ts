@@ -149,3 +149,32 @@ it("keeps a referenced unit literal and its sibling restriction", async () => {
   expect(output).toContain('unit?: "ml"');
   expect(output).toContain('unit: ("ml" | "l")');
 });
+
+it("reports collisions between top-level IDs and nested resources", () => {
+  const id = "https://schemas.example/duplicate.json";
+  writeSchema("first.json", { $id: id, type: "number" });
+  writeSchema("second.json", { $defs: { nested: { $id: id, type: "string" } } });
+  expect(() => readSchemas([directory])).toThrow(
+    /Duplicate schema URI https:\/\/schemas.example\/duplicate\.json: .*first\.json and .*second\.json\/\$defs\/nested/,
+  );
+});
+
+it("reports collisions between a file alias and a schema ID", () => {
+  writeSchema("first.json", { type: "number" });
+  writeSchema("second.json", { $id: "first.json", type: "string" });
+  expect(() => readSchemas([directory])).toThrow(
+    /Duplicate schema URI file:.*first\.json.*second\.json/,
+  );
+});
+
+it("exports multiple selected contracts from a definition-only schema", async () => {
+  writeSchema("websocket.json", {
+    $defs: { RecipeResult: { type: "string" }, BatchResult: { type: "number" } },
+  });
+  const output = await generate({
+    RecipeResult: { $ref: "websocket.json#/$defs/RecipeResult" },
+    BatchResult: { $ref: "websocket.json#/$defs/BatchResult" },
+  });
+  expect(output).toContain('export type RecipeResult = Models["RecipeResult"]');
+  expect(output).toContain('export type BatchResult = Models["BatchResult"]');
+});

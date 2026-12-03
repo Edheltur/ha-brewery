@@ -11,9 +11,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "brewery"
 BEERJSON = ROOT / "node_modules" / "@beerjson" / "beerjson"
-DOMAIN_MODELS = Path("domain/models/generated")
-TRANSPORT_MODELS = Path("adapters/generated")
-GENERATED_PATHS = (DOMAIN_MODELS, TRANSPORT_MODELS)
+GENERATED = COMPONENT / "models" / "generated"
 
 
 def generate_models(workspace: Path) -> Path:
@@ -23,21 +21,12 @@ def generate_models(workspace: Path) -> Path:
         raise SystemExit("Install build dependencies with npm ci before generating.")
 
     schemas = workspace / "schemas"
-    domain = schemas / DOMAIN_MODELS
-    transport = schemas / TRANSPORT_MODELS
-    transport.mkdir(parents=True)
-    vendor = domain / "vendor" / "beerjson"
+    vendor = schemas / "vendor" / "beerjson"
     vendor.mkdir(parents=True)
     for source in sorted((COMPONENT / "schemas").glob("*.json")):
         # Locale maps require PEP 728 extra_items, which mypy does not support.
-        if source.name == "websocket.json":
-            schema = json.loads(source.read_text(encoding="utf-8"))
-            schema["$defs"]["RecipeResult"]["properties"]["recipe"]["$ref"] = (
-                f"../../{DOMAIN_MODELS.as_posix()}/recipe.json"
-            )
-            (transport / source.name).write_text(json.dumps(schema), encoding="utf-8")
-        elif source.name != "locale.json":
-            shutil.copyfile(source, domain / source.name)
+        if source.name != "locale.json":
+            shutil.copyfile(source, schemas / source.name)
 
     refs = workspace / "refs"
     for source in sorted(upstream_schemas.glob("*.json")):
@@ -64,7 +53,7 @@ def generate_models(workspace: Path) -> Path:
         check=True,
     )
     for arguments in (
-        ("check", "--fix", "--extend-ignore", "D100,D101,TID252"),
+        ("check", "--fix", "--extend-ignore", "D100,D101"),
         ("format",),
     ):
         subprocess.run(  # noqa: S603
@@ -87,11 +76,9 @@ def main() -> None:
     """Generate models in the source tree for development and static checks."""
     with TemporaryDirectory() as temporary:
         output = generate_models(Path(temporary))
-        for path in GENERATED_PATHS:
-            destination = COMPONENT / path
-            if destination.exists():
-                shutil.rmtree(destination)
-            shutil.copytree(output / path, destination)
+        if GENERATED.exists():
+            shutil.rmtree(GENERATED)
+        shutil.copytree(output, GENERATED)
 
 
 if __name__ == "__main__":

@@ -6,12 +6,19 @@
       "title": "RecipeResult",
       "type": "object",
       "properties": {
-        "recipe": { "$ref": "recipe.json" },
-        "revision": { "type": "integer", "minimum": 1 }
+        "recipe": {
+          "$ref": "recipe.json"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
       },
-      "required": ["recipe", "revision"],
+      "required": [
+        "recipe",
+        "revision"
+      ],
       "additionalProperties": false
     }
-  },
-  "$ref": "#/$defs/RecipeResult"
+  }
 }

@@ -3,7 +3,7 @@
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
 from functools import cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import probatio
 from homeassistant.components import websocket_api
@@ -14,10 +14,11 @@ from ..documents.beerjson_import import load_recipes
 from ..documents.recipe_catalog import RecipeCatalog
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.storage.sqlite import RevisionConflictError
+from ..models.generated.websocket import RecipeResult
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from .generated.websocket import RecipeResult
+    from ..models.generated.recipe import Recipe
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -33,10 +34,8 @@ def _catalog(store: DocumentStore) -> RecipeCatalog:
     return RecipeCatalog(store, _loader())
 
 
-def _recipe_result(document: StoredDocument) -> RecipeResult:
-    result = {"recipe": document.payload, "revision": document.revision}
-    _loader().validate(result, "websocket.json")
-    return cast("RecipeResult", result)
+def _recipe_result(document: StoredDocument[Recipe]) -> RecipeResult:
+    return RecipeResult(recipe=document.payload, revision=document.revision)
 
 
 def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | None:

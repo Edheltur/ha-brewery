@@ -45,7 +45,7 @@ class TestDocumentStore(TestCase):
 
         start = Barrier(2, timeout=5)
 
-        def update(name: str) -> tuple[bool, StoredDocument | None]:
+        def update(name: str) -> tuple[bool, StoredDocument[dict[str, object]] | None]:
             with open_document_store(self.path) as store:
                 start.wait()
                 try:

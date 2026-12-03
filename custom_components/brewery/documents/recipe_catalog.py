@@ -3,12 +3,17 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from ..domain.storage.sqlite import RevisionConflictError, StoredDocument  # noqa: TID252
+from ..domain.storage.sqlite import (  # noqa: TID252
+    RevisionConflictError,
+    StorageFormatError,
+    StoredDocument,
+)
 from .beerjson_import import import_recipe
+from .schema_loader import DocumentValidationError
 
 if TYPE_CHECKING:
-    from ..domain.models.generated.recipe import Recipe  # noqa: TID252
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
+    from ..models.generated.recipe import Recipe  # noqa: TID252
     from .schema_loader import DocumentLoader
 
 _RECIPE = "recipe"
@@ -21,15 +26,14 @@ class RecipeCatalog:
         self._store = store
         self._loader = loader
 
-    def import_new(self, document: str, position: int) -> StoredDocument:
+    def import_new(self, document: str, position: int) -> StoredDocument[Recipe]:
         """Save the selected recipe under a new catalog ID."""
         beerjson = import_recipe(document, position, loader=self._loader)
         recipe_id = str(uuid4())
-        recipe: Recipe = {"id": recipe_id, "beerjson": beerjson}
-        payload = dict(recipe)
+        recipe = self._loader.recipe_payload({"id": recipe_id, "beerjson": beerjson})
         with self._store.transaction():
-            self._store.insert(_RECIPE, recipe_id, payload)
-        return StoredDocument(payload, revision=1)
+            self._store.insert(_RECIPE, recipe_id, recipe)
+        return StoredDocument(recipe, revision=1)
 
     def reimport(
         self,
@@ -38,26 +42,41 @@ class RecipeCatalog:
         position: int,
         *,
         expected_revision: int,
-    ) -> StoredDocument:
+    ) -> StoredDocument[Recipe]:
         """Replace only the BeerJSON of an existing recipe at the given revision."""
         beerjson = import_recipe(document, position, loader=self._loader)
         with self._store.transaction():
-            current = self.read(recipe_id)
-            if current is None:
+            current = self._store.read(_RECIPE, recipe_id)
+            if current is None or current.revision != expected_revision:
                 raise RevisionConflictError(expected_revision, current)
 
+            recipe = self._stored_recipe({**current.payload, "beerjson": beerjson})
             updated = self._store.update(
                 _RECIPE,
                 recipe_id,
-                {**current.payload, "beerjson": beerjson},
+                recipe,
                 expected_revision=expected_revision,
             )
-        return updated
+        return StoredDocument(recipe, updated.revision)
 
-    def read(self, recipe_id: str) -> StoredDocument | None:
+    def read(self, recipe_id: str) -> StoredDocument[Recipe] | None:
         """Read a recipe and its revision by catalog ID."""
-        return self._store.read(_RECIPE, recipe_id)
+        document = self._store.read(_RECIPE, recipe_id)
+        return self._decode(document) if document is not None else None
 
-    def list(self) -> list[StoredDocument]:
+    def list(self) -> list[StoredDocument[Recipe]]:
         """List recipes and their revisions in catalog ID order."""
-        return self._store.list_documents(_RECIPE)
+        return [
+            self._decode(document) for document in self._store.list_documents(_RECIPE)
+        ]
+
+    def _decode(
+        self, document: StoredDocument[dict[str, object]]
+    ) -> StoredDocument[Recipe]:
+        return StoredDocument(self._stored_recipe(document.payload), document.revision)
+
+    def _stored_recipe(self, payload: dict[str, object]) -> Recipe:
+        try:
+            return self._loader.recipe_payload(payload)
+        except DocumentValidationError as error:
+            raise StorageFormatError(f"Invalid stored recipe: {error}") from error

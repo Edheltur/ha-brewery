@@ -50,13 +50,23 @@ interface SchemaObject {
   [annotation: string]: unknown;
 }
 
-function children(schema: SchemaObject): Schema[] {
+function children(schema: SchemaObject): [string, Schema][] {
   return [
-    ...schemaMaps.flatMap((keyword) => Object.values(schema[keyword] ?? {})),
-    ...schemaArrays.flatMap((keyword) => schema[keyword] ?? []),
-    ...schemaValues.flatMap((keyword) => {
+    ...schemaMaps.flatMap((keyword) =>
+      Object.entries(schema[keyword] ?? {}).map(([name, child]): [string, Schema] => [
+        `/${keyword}/${name.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+        child,
+      ]),
+    ),
+    ...schemaArrays.flatMap((keyword) =>
+      (schema[keyword] ?? []).map((child, index): [string, Schema] => [
+        `/${keyword}/${index}`,
+        child,
+      ]),
+    ),
+    ...schemaValues.flatMap((keyword): [string, Schema][] => {
       const child = schema[keyword];
-      return child === undefined ? [] : [child];
+      return child === undefined ? [] : [[`/${keyword}`, child]];
     }),
   ];
 }
@@ -66,14 +76,24 @@ export function readSchemas(directories: readonly string[]) {
   const scopes = new WeakMap<SchemaObject, URL>();
   const watchedFiles: string[] = [];
 
-  function index(schema: Schema, base: URL) {
+  const locations = new Map<string, string>();
+  function register(uri: string, schema: Schema, location: string) {
+    const previous = locations.get(uri);
+    if (previous !== undefined && sources.get(uri) !== schema) {
+      throw new Error(`Duplicate schema URI ${uri}: ${previous} and ${location}`);
+    }
+    sources.set(uri, schema);
+    locations.set(uri, location);
+  }
+
+  function index(schema: Schema, base: URL, location: string) {
     if (typeof schema === "boolean") return;
     if (schema.$id !== undefined) {
       base = new URL(schema.$id, base);
-      sources.set(base.href, schema);
+      register(base.href, schema, location);
     }
     scopes.set(schema, base);
-    for (const child of children(schema)) index(child, base);
+    for (const [pointer, child] of children(schema)) index(child, base, location + pointer);
   }
   const hash = createHash("sha256");
   for (const directory of directories) {
@@ -83,8 +103,8 @@ export function readSchemas(directories: readonly string[]) {
       const text = readFileSync(path, "utf8");
       const schema = JSON.parse(text) as Schema;
       const url = pathToFileURL(path);
-      sources.set(url.href, schema);
-      index(schema, url);
+      register(url.href, schema, path);
+      index(schema, url, path);
       watchedFiles.push(path);
       hash.update(path).update("\0").update(text).update("\0");
     }
@@ -136,7 +156,7 @@ export async function generateModels(
       const ref = resolveReference(schema.$ref, base, sources);
       checkReferences(ref.schema, ref.target);
     }
-    for (const child of children(schema)) checkReferences(child, base);
+    for (const [, child] of children(schema)) checkReferences(child, base);
   }
   checkReferences(entry, entryUrl);
 

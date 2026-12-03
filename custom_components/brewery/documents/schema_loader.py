@@ -19,12 +19,12 @@ from .numbers import IntegralToken, parse_number
 if TYPE_CHECKING:
     from referencing._core import Resolver
 
-    from ..domain.models.generated.batch import Batch
-    from ..domain.models.generated.brew import Brew
-    from ..domain.models.generated.process import Process
-    from ..domain.models.generated.recipe import Recipe
-    from ..domain.models.generated.vendor.beerjson.beer import BeerJsonDocument
-    from ..domain.models.generated.water_profiles import WaterProfileCatalog
+    from ..models.generated.batch import Batch
+    from ..models.generated.brew import Brew
+    from ..models.generated.process import Process
+    from ..models.generated.recipe import Recipe
+    from ..models.generated.vendor.beerjson.beer import BeerJsonDocument
+    from ..models.generated.water_profiles import WaterProfileCatalog
 
 type _Schema = dict[str, JsonValue]
 type _Path = tuple[str | int, ...]
@@ -245,10 +245,11 @@ class DocumentLoader:
             )
         self._registry = Registry[JsonValue]().with_resources(resources.items()).crawl()
 
-    def validate(self, document: object, schema_name: str) -> None:
-        """Validate an already decoded value against a local schema."""
-        _, schema = self._schemas[schema_name]
+    def recipe_payload(self, document: object) -> Recipe:
+        """Validate an already decoded recipe payload."""
+        _, schema = self._schemas["recipe.json"]
         _validate(document, schema, self._registry)
+        return cast("Recipe", document)
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
         schema_id, schema = self._schemas[schema_name]

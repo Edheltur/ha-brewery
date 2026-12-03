@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from catalog_validation import main as validate_catalogs
-from generate_models import BEERJSON, COMPONENT, GENERATED_PATHS, ROOT, generate_models
+from generate_models import BEERJSON, COMPONENT, GENERATED, ROOT, generate_models
 
 DIST = ROOT / "dist"
 CARD = DIST / "card"
@@ -33,17 +33,17 @@ def main() -> None:
             for path in sorted(COMPONENT.rglob("*")):
                 if (
                     path.is_file()
-                    and not any(
-                        path.is_relative_to(COMPONENT / generated)
-                        for generated in GENERATED_PATHS
-                    )
+                    and not path.is_relative_to(GENERATED)
                     and "__pycache__" not in path.parts
                     and path.suffix != ".pyc"
                 ):
                     _add_file(bundle, path, path.relative_to(COMPONENT))
-            for generated in GENERATED_PATHS:
-                for path in sorted((models / generated).rglob("*.py")):
-                    _add_file(bundle, path, path.relative_to(models))
+            for path in sorted(models.rglob("*.py")):
+                _add_file(
+                    bundle,
+                    path,
+                    GENERATED.relative_to(COMPONENT) / path.relative_to(models),
+                )
             for path in [
                 *sorted(upstream_schemas.glob("*.json")),
                 BEERJSON / "LICENSE",

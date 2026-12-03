@@ -2,6 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
 from custom_components.brewery.documents.schema_loader import (
@@ -10,6 +11,7 @@ from custom_components.brewery.documents.schema_loader import (
 )
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
+    StorageFormatError,
     open_document_store,
 )
 from scripts.catalog_validation.schemas import SCHEMAS
@@ -89,6 +91,38 @@ class RecipeCatalogTest(unittest.TestCase):
                 catalog.reimport(recipe_id, raw, 1, expected_revision=1)
 
             self.assertEqual(catalog.read(recipe_id), created)
+
+    def test_candidate_validation_failure_does_not_insert(self) -> None:
+        raw = _beerjson(self.example["beerjson"])
+        with open_document_store(self.path) as store:
+            catalog = RecipeCatalog(store, self.loader)
+            with (
+                patch.object(
+                    self.loader,
+                    "recipe_payload",
+                    side_effect=DocumentValidationError("$.id", "invalid candidate"),
+                ),
+                self.assertRaises(DocumentValidationError),
+            ):
+                catalog.import_new(raw, 0)
+            self.assertEqual(store.list_documents("recipe"), [])
+
+    def test_invalid_stored_fields_abort_reimport_without_changing_revision(
+        self,
+    ) -> None:
+        raw = _beerjson(self.example["beerjson"])
+        recipe_id = self.example["id"]
+        with open_document_store(self.path) as store:
+            store.insert("recipe", recipe_id, {**self.example, "target_ions": {}})
+            original = store.read("recipe", recipe_id)
+            catalog = RecipeCatalog(store, self.loader)
+            with self.assertRaises(StorageFormatError):
+                catalog.read(recipe_id)
+            with self.assertRaises(StorageFormatError):
+                catalog.list()
+            with self.assertRaises(StorageFormatError):
+                catalog.reimport(recipe_id, raw, 0, expected_revision=1)
+            self.assertEqual(store.read("recipe", recipe_id), original)
 
 
 def _beerjson(*recipes: dict[str, object]) -> str:
