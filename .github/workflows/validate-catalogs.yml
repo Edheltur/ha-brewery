@@ -15,34 +15,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '26'
-          cache: npm
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: '0.13.6'
           enable-cache: true
       - run: uv sync --locked --no-default-groups --group build --group quality
-      - run: npm ci --ignore-scripts
-      - run: npm run check:card
-      - run: uv run --no-sync npm run build
+      - name: Generate document models
+        run: uv run --no-sync python scripts/generate_models.py
+      - run: uv run --no-sync python scripts/validate_catalogs.py
+      - run: uv run --no-sync python -m unittest discover -s tests
       - name: Generate model diagrams
         run: uv run --no-sync python scripts/model_diagrams.py >> "$GITHUB_STEP_SUMMARY"
-      - run: uv run --no-sync python -m zipfile -e dist/brewery.zip dist/brewery
-      - name: Import document models from the release archive
-        env:
-          PYTHONPATH: dist
-        run: |
-          uv run --no-sync python - <<'PYTHON'
-          from brewery.models.generated.websocket import RecipeResult
-          from brewery.models.generated.brew import Brew
-          from brewery.models.generated.recipe import Recipe
-          from brewery.models.generated.vendor.beerjson.beer import BeerJsonDocument
-          PYTHON
-      - name: Generate document models for source tests
-        run: uv run --no-sync python scripts/generate_models.py
-      - run: uv run --no-sync python -m unittest discover -s tests
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check:card
+      - run: npm run build:card
+      - run: uv run --no-sync python scripts/build.py
+      - run: uv run --no-sync python scripts/check_package.py
       - uses: actions/upload-artifact@v6
         with:
           name: brewery

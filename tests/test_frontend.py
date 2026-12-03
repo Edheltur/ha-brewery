@@ -1,4 +1,3 @@
-import importlib
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -12,6 +11,8 @@ from homeassistant.components.lovelace.resources import (
 )
 from homeassistant.core import HomeAssistant
 
+from custom_components.brewery.adapters.frontend import async_register_card
+
 
 class FrontendRegistrationTest(IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -19,16 +20,13 @@ class FrontendRegistrationTest(IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(directory)
         self.addAsyncCleanup(self.hass.async_stop, force=True)
         self.hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
-        self.register = importlib.import_module(
-            "dist.brewery.adapters.frontend"
-        ).async_register_card
         self.resources = ResourceStorageCollection(
             self.hass, LovelaceStorage(self.hass, None)
         )
         self.hass.data[LOVELACE_DATA] = SimpleNamespace(resources=self.resources)
 
     async def test_registers_module_in_storage(self) -> None:
-        await self.register(self.hass)
+        await async_register_card(self.hass)
 
         (item,) = self.resources.async_items()
         self.assertEqual(item["url"], "/brewery/frontend/brewery-card.js")
@@ -38,7 +36,7 @@ class FrontendRegistrationTest(IsolatedAsyncioTestCase):
         url = "/brewery/frontend/brewery-card.js?v=1"
         await self.resources.async_create_item({"url": url, "res_type": "module"})
 
-        await self.register(self.hass)
+        await async_register_card(self.hass)
 
         (item,) = self.resources.async_items()
         self.assertEqual(item["url"], url)
@@ -52,7 +50,7 @@ class FrontendRegistrationTest(IsolatedAsyncioTestCase):
     async def test_without_lovelace_still_serves_assets(self) -> None:
         self.hass.data.pop(LOVELACE_DATA)
 
-        await self.register(self.hass)
+        await async_register_card(self.hass)
 
         self.assert_static_route_registered()
 
@@ -61,7 +59,7 @@ class FrontendRegistrationTest(IsolatedAsyncioTestCase):
         yaml_resources = await create_yaml_resource_col(self.hass, items)
         self.hass.data[LOVELACE_DATA].resources = yaml_resources
 
-        await self.register(self.hass)
+        await async_register_card(self.hass)
 
         self.assert_static_route_registered()
         self.assertEqual(yaml_resources.async_items(), items)
