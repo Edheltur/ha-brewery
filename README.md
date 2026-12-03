@@ -16,6 +16,7 @@ npm ci --ignore-scripts
 uv run --locked npm run build
 uv run --locked python -m zipfile -e dist/brewery.zip dist/brewery
 uv run --locked python scripts/validate_catalogs.py
+uv run --locked python scripts/generate_models.py
 uv run --locked python -m unittest discover -s tests
 ```
 
@@ -48,7 +49,7 @@ uv run --locked lint-imports
 uv run --locked mypy
 ```
 
-Те же команды запускаются в CI **Python quality**. Ruff проверяет код проекта, включая скрипты и тесты, а генератор проверяет и форматирует свой вывод. Существующие тесты используют unittest. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0; утилиты сборки и проверки JSON пока не входят в область проверки типов.
+Те же команды запускаются в CI **Python quality**. Ruff проверяет код проекта, включая скрипты и тесты, а генератор проверяет и форматирует свой вывод. Существующие тесты используют unittest. Mypy в строгом режиме проверяет код интеграции с установленным Home Assistant 2026.11.0 и тесты типовых контрактов из `tests/typechecks`; утилиты сборки и проверки JSON пока не входят в область проверки типов.
 
 Предметный код размещайте в `custom_components/brewery/domain/`. Чистые функции пивоваренных расчётов размещайте в `domain/calculations/`. Import Linter запрещает домену импортировать Home Assistant и соседние модули интеграции. При добавлении модуля или пакета непосредственно в `domain/` укажите его место в списке `layers` в `pyproject.toml`. Модули внутри существующих слоёв и точки входа Home Assistant в корне интеграции, например `sensor.py`, добавляются без правки списка.
 

@@ -91,3 +91,15 @@ it("resolves distinct Russian BJCP variants sharing a style code", async () => {
     );
   });
 });
+
+it.each([
+  ["en", "kg", "US beer bbl", "imp bbl"],
+  ["ru", "кг", "пивной баррель (США)", "баррель (имп.)"],
+])("localizes mass and distinct barrel units in %s", async (language, mass, us, imperial) => {
+  const { t } = useI18n(() => language);
+  await vi.waitFor(() => {
+    expect(t("units.mass.kg")).toBe(mass);
+    expect(t("units.volume.bbl")).toBe(us);
+    expect(t("units.volume.ibbl")).toBe(imperial);
+  });
+});

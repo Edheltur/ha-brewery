@@ -36,6 +36,48 @@
   "propertyNames": { "$ref": "name.json" },
   "type": "object",
   "properties": {
+    "units": {
+      "description": "Подписи канонических единиц BeerJSON для отображения.",
+      "type": "object",
+      "properties": {
+        "mass": {
+          "type": "object",
+          "properties": {
+            "mg": { "$ref": "#/$defs/message" },
+            "g": { "$ref": "#/$defs/message" },
+            "kg": { "$ref": "#/$defs/message" },
+            "lb": { "$ref": "#/$defs/message" },
+            "oz": { "$ref": "#/$defs/message" }
+          },
+          "required": ["mg", "g", "kg", "lb", "oz"],
+          "additionalProperties": false
+        },
+        "volume": {
+          "type": "object",
+          "properties": {
+            "ml": { "$ref": "#/$defs/message" },
+            "l": { "$ref": "#/$defs/message" },
+            "tsp": { "$ref": "#/$defs/message" },
+            "tbsp": { "$ref": "#/$defs/message" },
+            "floz": { "$ref": "#/$defs/message" },
+            "cup": { "$ref": "#/$defs/message" },
+            "pt": { "$ref": "#/$defs/message" },
+            "qt": { "$ref": "#/$defs/message" },
+            "gal": { "$ref": "#/$defs/message" },
+            "bbl": { "$ref": "#/$defs/message" },
+            "ifloz": { "$ref": "#/$defs/message" },
+            "ipt": { "$ref": "#/$defs/message" },
+            "iqt": { "$ref": "#/$defs/message" },
+            "igal": { "$ref": "#/$defs/message" },
+            "ibbl": { "$ref": "#/$defs/message" }
+          },
+          "required": ["ml", "l", "tsp", "tbsp", "floz", "cup", "pt", "qt", "gal", "bbl", "ifloz", "ipt", "iqt", "igal", "ibbl"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["mass", "volume"],
+      "additionalProperties": false
+    },
     "process": {
       "description": "Представление EFSM и его вычисляемого плана.",
       "type": "object",
@@ -687,7 +729,7 @@
       "additionalProperties": false
     }
   },
-  "required": ["process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui"],
+  "required": ["process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui", "units"],
   "additionalProperties": false,
   "$comment": "Для закрытого однородного словаря required и maxProperties (равное числу обязательных ключей) задают точный набор ключей; additionalProperties задаёт общую схему значений. Для закрытого разнородного объекта с большим числом полей minProperties может задавать обязательность всех объявленных properties."
 }
