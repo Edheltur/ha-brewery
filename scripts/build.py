@@ -1,17 +1,27 @@
-"""Build the HACS release ZIP with local copies of the npm package's schemas."""
+"""Build the HACS release ZIP with the card, models, and BeerJSON schemas."""
 
-from pathlib import Path
+from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from generate_models import BEERJSON, COMPONENT, GENERATED, ROOT, generate_models
 
 DIST = ROOT / "dist"
+CARD = DIST / "card"
+
+
+def _add_file(bundle: ZipFile, path: Path, member: Path | str) -> None:
+    # Checkout and build timestamps differ even when the file contents are identical.
+    info = ZipInfo(PurePath(member).as_posix())
+    bundle.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 def main() -> None:
     """Build the release archive."""
     upstream_schemas = BEERJSON / "json"
+
+    if not (CARD / "brewery-card.js").is_file():
+        raise SystemExit("Build the card with npm run build:card before packaging.")
 
     DIST.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=DIST) as temporary:
@@ -27,14 +37,17 @@ def main() -> None:
                     and "__pycache__" not in path.parts
                     and path.suffix != ".pyc"
                 ):
-                    bundle.write(path, path.relative_to(COMPONENT))
+                    _add_file(bundle, path, path.relative_to(COMPONENT))
             for path in sorted(models.rglob("*.py")):
-                bundle.write(path, models_path / path.relative_to(models))
+                _add_file(bundle, path, models_path / path.relative_to(models))
             for path in [
                 *sorted(upstream_schemas.glob("*.json")),
                 BEERJSON / "LICENSE",
             ]:
-                bundle.write(path, f"schemas/vendor/beerjson/{path.name}")
+                _add_file(bundle, path, f"schemas/vendor/beerjson/{path.name}")
+            for path in sorted(CARD.rglob("*")):
+                if path.is_file():
+                    _add_file(bundle, path, Path("frontend") / path.relative_to(CARD))
         archive.replace(DIST / archive.name)
 
 

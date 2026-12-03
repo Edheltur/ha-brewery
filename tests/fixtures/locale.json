@@ -419,6 +419,7 @@
     }
   },
   "ui": {
+    "card": {"title": "test", "recipe_count": "test"},
     "actions": {
       "save": "test",
       "cancel": "test",

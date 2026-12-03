@@ -1,0 +1,15 @@
+{
+  "ui": {
+    "actions": {
+      "refresh": "Refresh"
+    },
+    "states": {
+      "loading": "Loading…",
+      "unavailable": "Unavailable"
+    },
+    "card": {
+      "title": "Brewery",
+      "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
+    }
+  }
+}

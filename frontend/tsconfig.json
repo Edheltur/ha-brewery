@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "types": ["node", "vite/client"],
+    "lib": ["ES2024", "DOM"]
+  },
+  "include": ["**/*.ts", "**/*.vue"],
+  "contentMappers": [
+    {
+      "package": "@vue/content-mapper",
+      "extensions": [".vue"],
+      "options": {
+        "target": 3.5
+      }
+    }
+  ]
+}

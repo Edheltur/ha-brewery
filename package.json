@@ -6,9 +6,24 @@
     "npm": "11.x"
   },
   "scripts": {
-    "build": "python3 scripts/build.py"
+    "build": "npm run build:card && python3 scripts/build.py",
+    "build:card": "vite build --config frontend/vite.config.ts",
+    "check:card": "tsc --runExternalCode --noEmit -p frontend/tsconfig.json && oxlint --vue-plugin --deny-warnings frontend && oxfmt --check frontend && vitest run --config frontend/vite.config.ts --dir frontend",
+    "format:card": "oxfmt frontend"
   },
   "devDependencies": {
-    "@beerjson/beerjson": "git+https://github.com/beerjson/beerjson.git#main"
-  }
+    "@beerjson/beerjson": "git+https://github.com/beerjson/beerjson.git#main",
+    "@types/node": "26.6.11",
+    "@vitejs/plugin-vue": "6.0.4",
+    "@vue/content-mapper": "4.0.0-alpha.7",
+    "happy-dom": "21.0.4",
+    "intl-messageformat": "12.2.1",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "7.1.0-beta",
+    "vite": "7.3.1",
+    "vitest": "4.1.12",
+    "vue": "3.5.46"
+  },
+  "type": "module"
 }

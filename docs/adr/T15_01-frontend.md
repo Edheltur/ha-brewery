@@ -136,9 +136,24 @@ Stencil — первый резервный кандидат. Angular остаё
 | --- | --- |
 | Пакеты | npm, один `package-lock.json`, установка через `npm ci`. |
 | Сборка | Vite и `@vitejs/plugin-vue`, локальный ES-модуль с CSS карточки в Shadow DOM. |
-| Типы | TypeScript `strict`, `strictTemplates`, `vue-tsc --noEmit` в проверках. |
-| Тесты | Vitest. При появлении тестов монтирования компонентов подключаем `@vue/test-utils`. Интеграцию с Lovelace проверяем в HA. |
-| Линтинг | ESLint, `eslint-plugin-vue` с `flat/essential` и рекомендованный пресет `@vue/eslint-config-typescript`. Шаблонные правила Vue входят в один прогон. Линтинг шаблонов [пока отсутствует в Oxlint](https://oxc.rs/compatibility). |
+| Типы | TypeScript `7.1.0-beta` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
+| Тесты | Vitest с Happy DOM для тестов адаптера Lovelace и с окружением Node.js для тестов без DOM. При необходимости изолированных тестов Vue-компонентов подключаем `@vue/test-utils`. Браузерную интеграцию с Lovelace проверяем в HA. |
+| Линтинг | Oxlint с плагином Vue проверяет TypeScript и скрипты SFC. Типы в шаблонах проверяет `tsc` с Vue content mapper. Отдельный [линтинг шаблонов Vue](https://oxc.rs/compatibility) в текущем наборе инструментов отсутствует. |
 | Форматирование | [Oxfmt](https://oxc.rs/docs/guide/usage/formatter/language-support) со стандартными настройками в каталоге фронтенда. Поддерживает SFC, TS и CSS. |
 
-В Vue PoC определение `ha-select` загружала соседняя карточка Entities. В BREW-0010 проверяем загрузку на пустом дашборде, штатный вызов WebSocket и воспроизводимую поставку через HACS. Локализация следует T13.
+Проверка типов переходит на [content mappers TypeScript 7.1](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1-beta/) и [Vue Language Tools v4](https://github.com/vuejs/language-tools/pull/6170). Флаг `--runExternalCode` разрешает запуск закреплённого mapper из `frontend/tsconfig.json`. Прежняя настройка `strictTemplates` больше не нужна: mapper проверяет шаблоны SFC с `lang="ts"` по правилам TypeScript. Повторный прогон Vue PoC прошёл на корректных файлах и выявил все девять заложенных ошибок с позициями в `.vue`.
+
+Версии компилятора и mapper предварительные и закреплены в общем lockfile. `npm run check:card` запускает проверку типов, линтинг, проверку форматирования и тесты.
+
+## 7. Поставка карточки
+
+Рабочий пример из [BREW-0010](../tasks/BREW-0010.md) показывает количество рецептов через `hass.callWS` и существующую команду `brewery/recipes/list`. У карточки нет зависимости от регистрации `ha-select` соседним элементом. Экран каталога появится в BREW-0011.
+
+`npm run build:card` собирает ES-модуль, общий CSS компонентов Vue для Shadow DOM, отдельные языковые модули и лицензии. Общая сборка включает их в `brewery.zip`. Интеграция раздаёт ресурс средствами HTTP HA, и автоматически регистрирует его в хранилище ресурсов Lovelace. При управлении ресурсами через YAML URL указывается в конфигурации. [Команды сборки и подключения](../../README.md#карточка-lovelace)
+
+Пример загружает язык из `hass.language` и разрешает ключи по цепочке полного тега, базового языка и EN. ICU использует грамматику языка найденного шаблона. Первый экземпляр карточки загружает CSS и создаёт общий `CSSStyleSheet`. Каждый экземпляр подключает его через `adoptedStyleSheets` своего Shadow Root.
+
+Карточка загружает общие каталоги `data/locales` через реактивный `useI18n()`. Сейчас каталоги содержат ключи первого экрана, а полная проверка комплектности и наполнение предусмотрены в [BREW-0037](../tasks/BREW-0037.md).
+
+
+Проверка на HA 2026.11.0 и Chromium: на дашборде с одной карточкой ресурс из распакованного `brewery.zip` загрузился, команда `brewery/recipes/list` вернула пустой каталог, карточка отобразила результат. До смены языка карточки браузер загрузил только EN, после смены на `ru-RU` загрузил RU и перерисовал статус. Две сборки одного коммита, включая чистый checkout после `npm ci --ignore-scripts`, дали побайтно одинаковый ZIP.
