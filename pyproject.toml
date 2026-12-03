@@ -74,7 +74,7 @@ indent-style = "space"
 
 [tool.mypy]
 python_version = "3.14"
-files = ["custom_components/brewery", "tests/test_quantities.py"]
+files = ["custom_components/brewery", "tests/typechecks"]
 explicit_package_bases = true
 strict = true
 warn_unreachable = true

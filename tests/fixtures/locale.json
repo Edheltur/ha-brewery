@@ -1,4 +1,30 @@
 {
+  "units": {
+    "mass": {
+      "mg": "mg",
+      "g": "g",
+      "kg": "kg",
+      "lb": "lb",
+      "oz": "oz"
+    },
+    "volume": {
+      "ml": "mL",
+      "l": "L",
+      "tsp": "US tsp",
+      "tbsp": "US tbsp",
+      "floz": "US fl oz",
+      "cup": "US cup",
+      "pt": "US pt",
+      "qt": "US qt",
+      "gal": "US gal",
+      "bbl": "US beer bbl",
+      "ifloz": "imp fl oz",
+      "ipt": "imp pt",
+      "iqt": "imp qt",
+      "igal": "imp gal",
+      "ibbl": "imp bbl"
+    }
+  },
   "process": {
     "stages": {
       "prepare": {

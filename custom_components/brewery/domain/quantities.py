@@ -52,7 +52,11 @@ class _Quantity[UnitCode: str]:
             ) from error
 
     def _result(self, quantity: Quantity, unit: UnitCode) -> Self:
-        return type(self)({"value": _finite_number(quantity.magnitude), "unit": unit})
+        _finite_number(quantity.magnitude)
+        result = object.__new__(type(self))
+        result._quantity = quantity
+        result._unit = unit
+        return result
 
     def to(self, unit: UnitCode) -> Self:
         """Return a value converted to the specified BeerJSON unit."""
