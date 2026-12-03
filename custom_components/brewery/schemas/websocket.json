@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
+  "$defs": {
+    "RecipeResult": {
+      "title": "RecipeResult",
+      "type": "object",
+      "properties": {
+        "recipe": { "$ref": "recipe.json" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["recipe", "revision"],
+      "additionalProperties": false
+    }
+  },
+  "$ref": "#/$defs/RecipeResult"
+}

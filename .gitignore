@@ -6,3 +6,4 @@ __pycache__/
 .import_linter_cache/
 .venv/
 /custom_components/brewery/domain/models/generated/
+/custom_components/brewery/adapters/generated/

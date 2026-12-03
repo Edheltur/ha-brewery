@@ -57,6 +57,7 @@ ignore = [
 "tests/**" = ["S101", "D100", "D101", "D102", "D103", "PT009", "PT027"]
 "scripts/**" = ["T20"]
 "custom_components/brewery/domain/models/generated/**" = ["D100", "D101"]
+"custom_components/brewery/adapters/generated/**" = ["D100", "D101", "TID252"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -121,4 +122,4 @@ distribute-allof-over-unions = true
 distribute-allof-over-object-branches = true
 use-object-type = true
 use-title-as-name = true
-model-name-map = { "vendor/beerjson/beer.json#" = "BeerJsonDocument" }
+model-name-map = { "domain/models/generated/vendor/beerjson/beer.json#" = "BeerJsonDocument" }

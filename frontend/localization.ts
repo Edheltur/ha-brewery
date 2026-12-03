@@ -1,6 +1,6 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import { computed, shallowReactive } from "vue";
-import type { Localization } from "./documents.jsonschema";
+import type { Localization } from "./domain/models/models.jsonschema";
 
 type FixedMessageKeys<Catalog> = string extends keyof Catalog
   ? never

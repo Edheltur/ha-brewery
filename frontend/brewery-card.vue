@@ -2,7 +2,7 @@
 import { computed, shallowRef } from "vue";
 import type { HomeAssistant } from "./brewery-card";
 import { useI18n } from "./localization";
-import type { RecipeResult } from "./websocket";
+import type { RecipeResult } from "./websocket/models.jsonschema";
 
 const props = defineProps<{ hass?: HomeAssistant }>();
 

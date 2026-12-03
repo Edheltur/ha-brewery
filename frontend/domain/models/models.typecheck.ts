@@ -1,6 +1,6 @@
-import type { Batch, Brew, Localization, Recipe } from "./documents.jsonschema";
-import { useI18n } from "./localization";
-import type { RecipeResult } from "./websocket";
+import type { Batch, Brew, Localization, Recipe } from "./models.jsonschema";
+import { useI18n } from "../../localization";
+import type { RecipeResult } from "../../websocket/models.jsonschema";
 
 const recipe: Recipe = {
   id: "cascade",

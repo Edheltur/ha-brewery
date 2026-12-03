@@ -35,6 +35,7 @@ jobs:
           PYTHONPATH: dist
         run: |
           uv run --no-sync python - <<'PYTHON'
+          from brewery.adapters.generated.websocket import RecipeResult
           from brewery.domain.models.generated.brew import Brew
           from brewery.domain.models.generated.recipe import Recipe
           from brewery.domain.models.generated.vendor.beerjson.beer import BeerJsonDocument

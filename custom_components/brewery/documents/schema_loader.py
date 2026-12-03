@@ -43,7 +43,7 @@ class DocumentValidationError(ValueError):
 
 
 def _validate(
-    document: JsonValue, schema: _Schema, registry: Registry[JsonValue]
+    document: object, schema: _Schema, registry: Registry[JsonValue]
 ) -> Draft202012Validator:
     unresolved: list[ValidationError] = []
 
@@ -244,6 +244,11 @@ class DocumentLoader:
                 schema,
             )
         self._registry = Registry[JsonValue]().with_resources(resources.items()).crawl()
+
+    def validate(self, document: object, schema_name: str) -> None:
+        """Validate an already decoded value against a local schema."""
+        _, schema = self._schemas[schema_name]
+        _validate(document, schema, self._registry)
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
         schema_id, schema = self._schemas[schema_name]
