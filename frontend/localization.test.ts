@@ -70,3 +70,20 @@ it.each([
   const { t } = useI18n(() => "ru");
   await vi.waitFor(() => expect(t("ui.card.recipe_count", { count })).toBe(expected));
 });
+
+it.each(["en", "ru"])("preserves user names in the shipped %s templates", async (language) => {
+  const { t } = useI18n(() => language);
+  const name = "Porter {A} ' # <b>";
+  await vi.waitFor(() => {
+    const message = t("tasks.shopping.malt", { name, amount: "1.5 kg" });
+    expect(message).toBe(language === "en" ? `Malt · ${name}, 1.5 kg` : `Солод · ${name}, 1.5 kg`);
+  });
+});
+
+it("resolves distinct Russian BJCP variants sharing a style code", async () => {
+  const { t } = useI18n(() => "ru");
+  await vi.waitFor(() => {
+    expect(t("bjcp.styles.2021.21b.specialty_ipa_belgian_ipa.title")).toBe("Бельгийский IPA");
+    expect(t("bjcp.styles.2021.21b.specialty_ipa_black_ipa.title")).toBe("Чёрный IPA");
+  });
+});

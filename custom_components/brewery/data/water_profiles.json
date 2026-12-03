@@ -3,7 +3,6 @@
   "profiles": [
     {
       "name": "balanced_amber",
-      "title": "Янтарное сбалансированное",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -20,7 +19,6 @@
     },
     {
       "name": "balanced_amber_strong",
-      "title": "Янтарное сбалансированное, повышенная минерализация",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -37,7 +35,6 @@
     },
     {
       "name": "pale_malty",
-      "title": "Светлое солодовое",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -54,7 +51,6 @@
     },
     {
       "name": "pale_hoppy",
-      "title": "Светлое охмелённое",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -71,7 +67,6 @@
     },
     {
       "name": "burton_historic",
-      "title": "Бертон-апон-Трент, исторический",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -88,7 +83,6 @@
     },
     {
       "name": "burton_decarbonated",
-      "title": "Бертон-апон-Трент, декарбонизированный",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -105,7 +99,6 @@
     },
     {
       "name": "dortmund_historic",
-      "title": "Дортмунд, исторический",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "5C"
@@ -124,7 +117,6 @@
     },
     {
       "name": "dortmund_decarbonated",
-      "title": "Дортмунд, декарбонизированный",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "5C"
@@ -143,7 +135,6 @@
     },
     {
       "name": "dublin",
-      "title": "Дублин, сухой стаут",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "15B"
@@ -162,7 +153,6 @@
     },
     {
       "name": "edinburgh",
-      "title": "Эдинбург, шотландский эль",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [],
       "ions": {
@@ -179,7 +169,6 @@
     },
     {
       "name": "london",
-      "title": "Лондон, портер",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "13C"
@@ -198,7 +187,6 @@
     },
     {
       "name": "munich",
-      "title": "Мюнхен, тёмный лагер",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "8A",
@@ -219,7 +207,6 @@
     },
     {
       "name": "munich_decarbonated",
-      "title": "Мюнхен, декарбонизированный",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "6A",
@@ -239,7 +226,6 @@
     },
     {
       "name": "pilsen",
-      "title": "Пльзень, светлый лагер",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "3B",
@@ -259,7 +245,6 @@
     },
     {
       "name": "dusseldorf",
-      "title": "Дюссельдорф, альтбир",
       "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
       "bjcp_styles": [
         "7B"
@@ -278,7 +263,6 @@
     },
     {
       "name": "spirit_of_the_west",
-      "title": "Вестбаунд энд Даун — Дух Запада",
       "source_url": "https://www.beerandbrewing.com/recipe-westbound-down-spirit-of-the-west",
       "bjcp_styles": [
         "21A"
@@ -294,7 +278,6 @@
     },
     {
       "name": "tropical_vibes",
-      "title": "Свамп Хед — Тропическое настроение",
       "source_url": "https://www.beerandbrewing.com/recipe-swamp-head-tropical-vibes",
       "bjcp_styles": [
         "29A"

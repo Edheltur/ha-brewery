@@ -2,7 +2,6 @@
   "salts": [
     {
       "name": "calcium_chloride_anhydrous",
-      "title": "Хлорид кальция, безводный",
       "base_salt_name": "calcium_chloride",
       "ions": {
         "unit": "mg/g",
@@ -14,7 +13,6 @@
     },
     {
       "name": "calcium_chloride_dihydrate",
-      "title": "Хлорид кальция, двуводный",
       "base_salt_name": "calcium_chloride",
       "ions": {
         "unit": "mg/g",
@@ -26,7 +24,6 @@
     },
     {
       "name": "calcium_sulfate_dihydrate",
-      "title": "Сульфат кальция, двуводный (гипс)",
       "base_salt_name": "calcium_sulfate",
       "ions": {
         "unit": "mg/g",
@@ -38,7 +35,6 @@
     },
     {
       "name": "magnesium_sulfate_heptahydrate",
-      "title": "Сульфат магния, семиводный",
       "base_salt_name": "magnesium_sulfate",
       "ions": {
         "unit": "mg/g",
@@ -50,7 +46,6 @@
     },
     {
       "name": "sodium_bicarbonate",
-      "title": "Гидрокарбонат натрия (пищевая сода)",
       "base_salt_name": "sodium_bicarbonate",
       "ions": {
         "unit": "mg/g",
@@ -62,7 +57,6 @@
     },
     {
       "name": "sodium_chloride",
-      "title": "Хлорид натрия (поваренная соль)",
       "base_salt_name": "sodium_chloride",
       "ions": {
         "unit": "mg/g",
@@ -74,8 +68,6 @@
     },
     {
       "name": "calcium_carbonate",
-      "title": "Карбонат кальция (мел)",
-      "description": "Для мела в обычной воде ионный вклад зависит от растворения и считается неопределённым.",
       "base_salt_name": "calcium_carbonate",
       "ions": null
     }

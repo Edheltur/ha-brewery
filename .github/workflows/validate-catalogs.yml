@@ -24,11 +24,11 @@ jobs:
           version: '0.13.6'
           enable-cache: true
       - run: uv sync --locked --only-group build --only-group quality
-      - name: Generate model diagrams
-        run: uv run --no-sync python scripts/model_diagrams.py >> "$GITHUB_STEP_SUMMARY"
       - run: npm ci --ignore-scripts
       - run: npm run check:card
       - run: uv run --no-sync npm run build
+      - name: Generate model diagrams
+        run: uv run --no-sync python scripts/model_diagrams.py >> "$GITHUB_STEP_SUMMARY"
       - run: uv run --no-sync python -m zipfile -e dist/brewery.zip dist/brewery
       - name: Import document models from the release archive
         env:
@@ -39,7 +39,6 @@ jobs:
           from brewery.domain.models.generated.recipe import Recipe
           from brewery.domain.models.generated.vendor.beerjson.beer import BeerJsonDocument
           PYTHON
-      - run: uv run --no-sync python scripts/validate_catalogs.py
       - run: uv run --no-sync python -m unittest discover -s tests
       - uses: actions/upload-artifact@v6
         with:

@@ -147,9 +147,10 @@ class Diagram:
         return lines
 
 
-def process_diagram(process):
+def process_diagram(process, locale):
     """Render the process stages, actions and transitions from the bundled config."""
     stages = process["stages"]
+    labels = locale["process"]
     lines = [
         "---",
         "config:",
@@ -167,26 +168,42 @@ def process_diagram(process):
     for stage in stages:
         if stage["name"] not in local_targets and not stage.get("commands"):
             continue
-        lines.append(f'    s_{stage["name"]}["{stage["title"]}"]')
-    lines.append("    planned([Запланирована])")
-    lines.append(f"    planned -->|Начать варку| s_{process['initial_stage']}")
+        name = stage["name"]
+        lines.append(f'    s_{name}["{labels["stages"][name]["title"]}"]')
+    lines.append(f"    planned([{locale['brew']['states']['planned']['title']}])")
+    lines.append(
+        f"    planned -->|{locale['brew']['actions']['start_brew']}| "
+        f"s_{process['initial_stage']}"
+    )
     for stage in stages:
         local = stage.get("commands", [])
         if not any("to" in command for command in local):
             continue
         name = stage["name"]
         common = process.get("common_commands", [])
-        titles = [c["title"] for c in local + common if "type" in c]
+        local_labels = labels["stages"][name]["commands"]
+        common_labels = labels["common_commands"]
+        titles = [
+            command_labels[command["name"]]["title"]
+            for commands, command_labels in (
+                (local, local_labels),
+                (common, common_labels),
+            )
+            for command in commands
+            if "type" in command
+        ]
         if titles:
             lines.append(f'    a_{name}["{"<br/>".join(titles)}"]')
             lines.append(f"    s_{name} -.- a_{name}")
         for command in local:
             if "to" in command:
-                lines.append(f"    s_{name} -->|{command['title']}| s_{command['to']}")
+                title = local_labels[command["name"]]["title"]
+                lines.append(f"    s_{name} -->|{title}| s_{command['to']}")
         for index, command in enumerate(common):
             if "to" in command:
                 end = f"end_{name}_{index}"
-                lines.append(f'    s_{name} -->|{command["title"]}| {end}[" "]')
+                title = common_labels[command["name"]]["title"]
+                lines.append(f'    s_{name} -->|{title}| {end}[" "]')
                 lines.append(f"    style {end} fill:none,stroke:none")
     return "\n".join(lines)
 
@@ -241,9 +258,11 @@ def main() -> None:
         + "\n".join(combined)
         + "\n```"
     )
-    process = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+    data = SCHEMAS.parent / "data"
+    process = json.loads((data / "process.json").read_text(encoding="utf-8"))
+    locale = json.loads((data / "locales" / "ru.json").read_text(encoding="utf-8"))
     sections.append(
-        "## Процесс варки\n\n```mermaid\n" + process_diagram(process) + "\n```"
+        "## Процесс варки\n\n```mermaid\n" + process_diagram(process, locale) + "\n```"
     )
     print("\n\n".join(sections))
 

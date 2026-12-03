@@ -662,14 +662,12 @@
           "description": "Общие элементы форм и диалогов.",
           "$ref": "#/$defs/message_map",
           "required": ["save", "cancel", "confirm", "close", "select", "retry", "refresh"],
-          "x-initial-required": ["refresh"],
           "maxProperties": 7
         },
         "states": {
           "description": "Общие состояния представления.",
           "$ref": "#/$defs/message_map",
           "required": ["loading", "no_data", "unknown", "unavailable", "not_set"],
-          "x-initial-required": ["loading", "unavailable"],
           "maxProperties": 5
         },
         "fields": {
@@ -680,12 +678,10 @@
         }
       },
       "required": ["actions", "states", "fields", "card"],
-      "x-initial-required": ["actions", "states", "card"],
       "additionalProperties": false
     }
   },
   "required": ["process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui"],
-  "x-initial-required": ["ui"],
   "additionalProperties": false,
   "$comment": "Для закрытого однородного словаря required и maxProperties (равное числу обязательных ключей) задают точный набор ключей; additionalProperties задаёт общую схему значений. Для закрытого разнородного объекта с большим числом полей minProperties может задавать обязательность всех объявленных properties."
 }
