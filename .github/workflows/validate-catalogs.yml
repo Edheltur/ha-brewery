@@ -23,7 +23,7 @@ jobs:
         with:
           version: '0.13.6'
           enable-cache: true
-      - run: uv sync --locked --only-group build --only-group quality
+      - run: uv sync --locked --no-default-groups --group build --group quality
       - run: npm ci --ignore-scripts
       - run: npm run check:card
       - run: uv run --no-sync npm run build
