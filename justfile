@@ -71,10 +71,10 @@ test-frontend:
     npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend
 
 # Run all source checks.
-check: check-backend check-frontend contracts
+check: check-backend check-frontend
 
-# Run Python lint, type checks and source tests.
-check-backend: lint-backend typecheck-backend test-backend
+# Run Python lint, type checks, source tests and contract validation.
+check-backend: lint-backend typecheck-backend test-backend contracts
 
 # Run frontend lint, type checks and source tests.
 check-frontend: lint-frontend typecheck-frontend test-frontend
