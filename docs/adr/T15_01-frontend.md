@@ -137,7 +137,7 @@ Stencil — первый резервный кандидат. Angular остаё
 | Пакеты | npm, один `package-lock.json`, установка через `npm ci`. |
 | Сборка | Vite и `@vitejs/plugin-vue`, локальный ES-модуль с CSS карточки в Shadow DOM. |
 | Типы | TypeScript `7.1.0-beta` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
-| Тесты | Vitest. При появлении тестов монтирования компонентов подключаем `@vue/test-utils`. Интеграцию с Lovelace проверяем в HA. |
+| Тесты | Vitest с Happy DOM для тестов адаптера Lovelace и с окружением Node.js для тестов без DOM. При необходимости изолированных тестов Vue-компонентов подключаем `@vue/test-utils`. Браузерную интеграцию с Lovelace проверяем в HA. |
 | Линтинг | Oxlint с плагином Vue проверяет TypeScript и скрипты SFC. Типы в шаблонах проверяет `tsc` с Vue content mapper. Отдельный [линтинг шаблонов Vue](https://oxc.rs/compatibility) в текущем наборе инструментов отсутствует. |
 | Форматирование | [Oxfmt](https://oxc.rs/docs/guide/usage/formatter/language-support) со стандартными настройками в каталоге фронтенда. Поддерживает SFC, TS и CSS. |
 

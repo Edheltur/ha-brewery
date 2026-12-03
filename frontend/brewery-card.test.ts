@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import "./brewery-card";
