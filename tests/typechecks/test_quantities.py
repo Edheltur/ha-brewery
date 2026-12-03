@@ -1,6 +1,4 @@
-import json
 import unittest
-from pathlib import Path
 from typing import assert_type, get_args
 
 from custom_components.brewery.domain.quantities import Mass, Volume
@@ -48,23 +46,6 @@ class QuantitiesTest(unittest.TestCase):
         self.assertEqual(
             set(_VOLUME_IN_LITERS), set(get_args(VolumeUnitType.__value__))
         )
-
-    def test_locales_cover_beerjson_units(self) -> None:
-        locales = (
-            Path(__file__).resolve().parents[2]
-            / "custom_components/brewery/data/locales"
-        )
-        for language in ("en", "ru"):
-            with self.subTest(language=language):
-                units = json.loads(
-                    (locales / f"{language}.json").read_text(encoding="utf-8")
-                )["units"]
-                self.assertEqual(
-                    set(units["mass"]), set(get_args(MassUnitType.__value__))
-                )
-                self.assertEqual(
-                    set(units["volume"]), set(get_args(VolumeUnitType.__value__))
-                )
 
     def test_convert_all_mass_units(self) -> None:
         for unit, grams in _MASS_IN_GRAMS.items():

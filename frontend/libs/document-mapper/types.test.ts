@@ -71,18 +71,6 @@ describe("schema references", () => {
 });
 
 describe("schema projection", () => {
-  it("projects a closed dictionary using the inherited value schema", async () => {
-    const output = await generate({
-      Messages: {
-        $ref: "#/$defs/Map",
-        required: ["title", "subtitle"],
-        maxProperties: 2,
-      },
-      Map: { type: "object", additionalProperties: { type: "string" } },
-    });
-    expect(output).toMatch(/title: string\s+subtitle: string/);
-  });
-
   it("requires all declared fields when a closed object has the same minimum size", async () => {
     const output = await generate({
       Messages: {

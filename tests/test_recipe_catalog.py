@@ -140,5 +140,6 @@ class RecipeCatalogTest(unittest.TestCase):
                 self.assertIs(type(value), int)
                 self.assertEqual(value, 60)
 
+
 def _beerjson(*recipes: dict[str, object]) -> str:
     return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})

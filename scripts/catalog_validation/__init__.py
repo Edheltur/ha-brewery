@@ -83,6 +83,18 @@ def main(package: Path = PACKAGE) -> int:
             )
         )
     if not errors:
+        locale_schema = validators["locale.json"].schema
+        units = locale_schema["properties"]["units"]["properties"]
+        beerjson = validators["vendor/beerjson/json/measureable_units.json"].schema
+        for kind, definition in (
+            ("mass", "MassUnitType"),
+            ("volume", "VolumeUnitType"),
+        ):
+            expected = set(beerjson["$defs"][definition]["enum"])
+            if expected != set(units[kind]["properties"]) or expected != set(
+                units[kind]["required"]
+            ):
+                errors.append(f"locale.json: {kind} units differ from BeerJSON")
         errors.extend(check_locales(catalogs, validators["locale.json"], package))
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
