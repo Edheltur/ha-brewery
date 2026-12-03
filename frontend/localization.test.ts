@@ -1,0 +1,58 @@
+import { describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
+import { useI18n } from "./localization";
+
+const en = {
+  card: { title: "Brewery", count: "{count, plural, one {# recipe} other {# recipes}}" },
+};
+const ru = { card: { title: "Пивоварение" } };
+const path = (locale: string) => `../custom_components/brewery/data/locales/${locale}.json`;
+
+function setup(language: string, loadRussian = async () => ru) {
+  const activeLanguage = ref(language);
+  const loadEnglish = vi.fn(async () => en);
+  const { t } = useI18n(() => activeLanguage.value, {
+    [path("en")]: loadEnglish,
+    [path("ru")]: loadRussian,
+  });
+  return { activeLanguage, loadEnglish, t };
+}
+
+describe("card localization", () => {
+  it("loads RU for a regional tag and EN only when a key needs it", async () => {
+    const { loadEnglish, t } = setup("ru-RU");
+    await vi.waitFor(() => expect(t("card.title")).toBe("Пивоварение"));
+    expect(loadEnglish).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(t("card.count", { count: 21 })).toBe("21 recipes"));
+  });
+
+  it("returns the key after exhausting the catalogs", async () => {
+    const { t } = setup("ru");
+    await vi.waitFor(() => expect(t("card.missing")).toBe("card.missing"));
+  });
+
+  it("falls back when loading the selected locale fails", async () => {
+    const { t } = setup("ru", async () => {
+      throw new Error("request failed");
+    });
+    await vi.waitFor(() => expect(t("card.title")).toBe("Brewery"));
+  });
+
+  it("falls back past an invalid ICU template", async () => {
+    const { t } = setup("ru", async () => ({ card: { title: "{" } }));
+    await vi.waitFor(() => expect(t("card.title")).toBe("Brewery"));
+  });
+
+  it("keeps the new language when the previous request finishes later", async () => {
+    const russian = Promise.withResolvers<typeof ru>();
+    const { activeLanguage, t } = setup("ru", () => russian.promise);
+
+    expect(t("card.title")).toBeUndefined();
+    activeLanguage.value = "en";
+    await vi.waitFor(() => expect(t("card.title")).toBe("Brewery"));
+
+    russian.resolve(ru);
+    await russian.promise;
+    expect(t("card.title")).toBe("Brewery");
+  });
+});

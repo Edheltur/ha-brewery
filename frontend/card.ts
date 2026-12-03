@@ -1,11 +1,12 @@
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./BreweryCard.vue";
-import styles from "./card.css?inline";
 
 export interface HomeAssistant {
   language: string;
   callWS<T>(message: { type: string }): Promise<T>;
 }
+
+const stylesheet = "brewery-card.css";
 
 class BreweryCard extends HTMLElement {
   #mount = document.createElement("div");
@@ -14,8 +15,9 @@ class BreweryCard extends HTMLElement {
 
   constructor() {
     super();
-    const style = document.createElement("style");
-    style.textContent = styles;
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = new URL(stylesheet, import.meta.url).href;
     this.attachShadow({ mode: "open" }).append(style, this.#mount);
   }
 

@@ -81,7 +81,12 @@ def main() -> int:
             )
         )
     if not errors:
-        errors.extend(check_locales(catalogs, validators["locale.json"], PACKAGE))
+        # BREW-0037 completes the initial catalogs and enables completeness checks.
+        errors.extend(
+            check_locales(
+                catalogs, validators["locale.json"], PACKAGE, allow_partial=True
+            )
+        )
     errors.extend(
         f"{filename}: examples[{index}] {error.json_path}: {error.message}"
         for filename, validator in validators.items()

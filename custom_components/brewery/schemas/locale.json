@@ -646,6 +646,18 @@
       "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
       "type": "object",
       "properties": {
+        "card": {
+          "type": "object",
+          "properties": {
+            "title": { "$ref": "#/$defs/message" },
+            "recipe_count": {
+              "$ref": "#/$defs/message",
+              "description": "Параметр count — количество рецептов; ICU plural."
+            }
+          },
+          "required": ["title", "recipe_count"],
+          "additionalProperties": false
+        },
         "actions": {
           "description": "Общие элементы форм и диалогов.",
           "$ref": "#/$defs/message_map",
@@ -665,7 +677,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields"],
+      "required": ["actions", "states", "fields", "card"],
       "additionalProperties": false
     }
   },

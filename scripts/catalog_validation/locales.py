@@ -6,8 +6,6 @@ import unicodedata
 from .schemas import read_json
 
 REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
-# Enable when the first own language catalogs are introduced.
-LOCALES_REQUIRED = False
 
 
 def check_keys(expected, actual, location, *, allow_missing=False):
@@ -153,11 +151,9 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
     )
 
 
-def check_locales(catalogs, validator, package):
+def check_locales(catalogs, validator, package, *, allow_partial=False):
     """Validate own language catalogs independently, before any fallback."""
     directory = package / "data" / "locales"
-    if not LOCALES_REQUIRED and not directory.exists():
-        return
     required = {
         directory / f"{language}.json" for language in REQUIRED_LOCALE_LANGUAGES
     }
@@ -167,9 +163,13 @@ def check_locales(catalogs, validator, package):
         except ValueError as error:
             yield str(error)
             continue
-        errors = list(validator.iter_errors(locale))
+        errors = [
+            error
+            for error in validator.iter_errors(locale)
+            if not allow_partial or error.validator != "required"
+        ]
         if errors:
             for error in errors:
                 yield f"{path.relative_to(package)}: {error.json_path}: {error.message}"
-        else:
+        elif not allow_partial:
             yield from check_locale_links(catalogs, locale, path.stem)
