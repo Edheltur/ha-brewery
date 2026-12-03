@@ -106,7 +106,7 @@ forbidden_modules = ["custom_components.brewery.models.generated.websocket"]
 name = "Brewery domain layers"
 type = "layers"
 containers = ["custom_components.brewery.domain"]
-layers = ["calculations | storage", "quantities"]
+layers = ["calculations | efsm | storage", "quantities"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
