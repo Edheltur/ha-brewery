@@ -226,7 +226,7 @@ class DocumentLoader:
     """Load typed brewery documents from JSON using a local schema registry."""
 
     def __init__(self, schema_directory: Path = _SCHEMAS) -> None:
-        vendor = schema_directory / "vendor" / "beerjson"
+        vendor = schema_directory / "vendor" / "beerjson" / "json"
         self._schemas: dict[str, tuple[str, _Schema]] = {}
         resources: dict[str, Resource[JsonValue]] = {}
         for path in sorted(schema_directory.glob("*.json")) + sorted(
@@ -271,7 +271,7 @@ class DocumentLoader:
     def beerjson(self, document: str) -> BeerJsonDocument:
         """Read a BeerJSON interchange document."""
         return cast(
-            "BeerJsonDocument", self._load(document, "vendor/beerjson/beer.json")
+            "BeerJsonDocument", self._load(document, "vendor/beerjson/json/beer.json")
         )
 
     def recipe(self, document: str) -> Recipe:

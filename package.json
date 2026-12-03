@@ -12,7 +12,6 @@
     "format:card": "oxfmt frontend"
   },
   "devDependencies": {
-    "@beerjson/beerjson": "git+https://github.com/beerjson/beerjson.git#main",
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.4",
     "@vue/content-mapper": "4.0.0-alpha.7",

@@ -79,7 +79,7 @@ def load_validators(package=PACKAGE):
     """Load Draft 2020-12 schemas without a network retrieval callback."""
     schemas_dir = package / "schemas"
     paths = sorted(schemas_dir.glob("*.json"))
-    paths.extend(sorted((schemas_dir / "vendor" / "beerjson").glob("*.json")))
+    paths.extend(sorted((schemas_dir / "vendor" / "beerjson" / "json").glob("*.json")))
     schemas = {path: read_json(path, package=package) for path in paths}
     registry = Registry()
     ids = set()

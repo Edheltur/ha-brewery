@@ -22,7 +22,7 @@
       "options": {
         "schemaDirectories": [
           "../custom_components/brewery/schemas",
-          "../node_modules/@beerjson/beerjson/json"
+          "../custom_components/brewery/schemas/vendor/beerjson/json"
         ]
       }
     }
