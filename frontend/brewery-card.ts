@@ -7,18 +7,32 @@ export interface HomeAssistant {
 }
 
 const stylesheet = "brewery-card.css";
+let stylesheetRequest: Promise<CSSStyleSheet | undefined> | undefined;
+
+function loadStylesheet() {
+  return (stylesheetRequest ??= fetch(new URL(stylesheet, import.meta.url))
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(await response.text());
+      return sheet;
+    })
+    .catch((error: unknown) => {
+      stylesheetRequest = undefined;
+      console.warn("Could not load brewery card styles", error);
+      return undefined;
+    }));
+}
 
 class BreweryCard extends HTMLElement {
+  #root = this.attachShadow({ mode: "open" });
   #mount = document.createElement("div");
   #app?: App;
   #hass = shallowRef<HomeAssistant>();
 
   constructor() {
     super();
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = new URL(stylesheet, import.meta.url).href;
-    this.attachShadow({ mode: "open" }).append(style, this.#mount);
+    this.#root.append(this.#mount);
   }
 
   set hass(hass: HomeAssistant) {
@@ -34,6 +48,11 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    void loadStylesheet().then((sheet) => {
+      if (sheet && !this.#root.adoptedStyleSheets.includes(sheet)) {
+        this.#root.adoptedStyleSheets.push(sheet);
+      }
+    });
     this.#app = createApp({
       render: () => h(Card, { hass: this.#hass.value }),
     });

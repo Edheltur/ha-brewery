@@ -1,12 +1,40 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import "./brewery-card";
 import type { HomeAssistant } from "./brewery-card";
 
 type CardElement = HTMLElement & { hass: HomeAssistant };
 
+const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
+
+beforeAll(() => vi.stubGlobal("fetch", fetchStylesheet));
+afterAll(() => vi.unstubAllGlobals());
 afterEach(() => document.body.replaceChildren());
+
+it("loads CSS once and shares the sheet across separate shadow roots", async () => {
+  const first = document.createElement("brewery-card");
+  const second = document.createElement("brewery-card");
+  document.body.append(first, second);
+
+  const firstRoot = first.shadowRoot!;
+  const secondRoot = second.shadowRoot!;
+  await vi.waitFor(() => expect(secondRoot.adoptedStyleSheets).toHaveLength(1));
+  const sheet = secondRoot.adoptedStyleSheets[0];
+
+  expect(firstRoot.adoptedStyleSheets).toEqual([sheet]);
+  expect(firstRoot.adoptedStyleSheets[0]).toBe(sheet);
+  expect(sheet.cssRules[0].cssText).toContain("padding: 16px");
+  expect(fetchStylesheet).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ pathname: expect.stringMatching(/\/brewery-card\.css$/) }),
+  );
+  expect(document.adoptedStyleSheets).toHaveLength(0);
+
+  first.remove();
+  document.body.append(first);
+  await nextTick();
+  expect(firstRoot.adoptedStyleSheets).toHaveLength(1);
+});
 
 it("passes hass across mount, updates and reconnect", async () => {
   const card = document.createElement("brewery-card") as CardElement;
@@ -39,6 +67,4 @@ it("passes hass across mount, updates and reconnect", async () => {
   await vi.waitFor(() => expect(cardRoot.querySelectorAll("button")).toHaveLength(1));
   cardRoot.querySelector("button")?.click();
   expect(updated).toHaveBeenCalledTimes(2);
-  expect(cardRoot.querySelector("link")?.href).toMatch(/\/brewery-card\.css$/);
-  expect(document.querySelector("link")).toBeNull();
 });
