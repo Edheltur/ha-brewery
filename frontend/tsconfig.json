@@ -7,8 +7,14 @@
     "types": ["node", "vite/client"],
     "lib": ["ES2024", "DOM"]
   },
-  "vueCompilerOptions": {
-    "strictTemplates": true
-  },
-  "include": ["*.ts", "*.vue"]
+  "include": ["*.ts", "*.vue"],
+  "contentMappers": [
+    {
+      "package": "@vue/content-mapper",
+      "extensions": [".vue"],
+      "options": {
+        "target": 3.5
+      }
+    }
+  ]
 }

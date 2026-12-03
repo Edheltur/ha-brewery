@@ -1,0 +1,12 @@
+{
+  "name": "@ha-brewery/frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --runExternalCode --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@vue/content-mapper": "4.0.0-alpha.7",
+    "typescript": "7.1.0-beta"
+  }
+}
