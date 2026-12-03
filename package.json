@@ -13,16 +13,19 @@
   },
   "devDependencies": {
     "@beerjson/beerjson": "git+https://github.com/beerjson/beerjson.git#main",
+    "@ha-brewery/document-mapper": "file:scripts/document-mapper",
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.4",
     "@vue/content-mapper": "4.0.0-alpha.7",
     "happy-dom": "21.0.4",
     "intl-messageformat": "12.2.1",
+    "json-schema-to-typescript": "16.0.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
-    "typescript": "7.1.0-beta",
+    "typescript": "7.1.0-dev.20261202.1",
     "vite": "7.3.1",
     "vitest": "4.1.12",
+    "vscode-jsonrpc": "10.0.2",
     "vue": "3.5.46"
   },
   "type": "module"

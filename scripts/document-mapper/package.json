@@ -1,0 +1,14 @@
+{
+  "name": "@ha-brewery/document-mapper",
+  "private": true,
+  "type": "module",
+  "typescript": {
+    "contentMapper": {
+      "dynamicConfig": true,
+      "exec": [
+        "node",
+        "server.mjs"
+      ]
+    }
+  }
+}
