@@ -80,7 +80,7 @@ def card_files(directory: Path) -> set[Path]:
             raise ValueError("invalid output path")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise SystemExit(
-            f"Invalid Vite manifest {manifest_path}: {error}. Run npm run build:card."
+            f"Invalid Vite manifest {manifest_path}: {error}. Run just build-frontend."
         ) from error
     return files
 
@@ -98,9 +98,9 @@ def _require_files(directory: Path, files: set[Path], command: str) -> None:
 def main() -> None:
     """Write the ZIP only after the prepared inputs pass completeness checks."""
     models = model_files()
-    _require_files(GENERATED, models, "python scripts/generate_models.py")
+    _require_files(GENERATED, models, "just generate")
     card = card_files(CARD)
-    _require_files(CARD, card, "npm run build:card")
+    _require_files(CARD, card, "just build-frontend")
 
     members = {member: COMPONENT / member for member in component_files()}
     members.update(
