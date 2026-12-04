@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "FormDefinition": { "$ref": "../../custom_components/brewery/schemas/forms.json#/$defs/FormDefinition" },
+    "FormField": { "$ref": "../../custom_components/brewery/schemas/forms.json#/$defs/FormField" },
+    "FormValues": { "$ref": "../../custom_components/brewery/schemas/forms.json#/$defs/FormValues" }
+  }
+}

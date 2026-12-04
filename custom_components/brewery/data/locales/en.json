@@ -658,6 +658,17 @@
     }
   },
   "ui": {
+    "form": {
+      "celsius": "°C",
+      "pilsner_malt": "Pilsner malt",
+      "wheat_malt": "Wheat malt",
+      "specific_gravity": "Specific gravity (SG)",
+      "brix": "Brix (°Bx)",
+      "required": "Enter a value.",
+      "invalid": "Enter a valid value.",
+      "range": "Enter a value within the allowed range.",
+      "step": "Enter a value that matches the required increment."
+    },
     "card": {
       "title": "Brewery",
       "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"

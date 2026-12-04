@@ -1,0 +1,56 @@
+<script setup lang="ts">
+import { computed, shallowRef } from "vue";
+import type { HomeAssistant } from "../../brewery-card";
+import BreweryForm from "../brewery-form.vue";
+import { gravitySample, preparation, waterVolumes } from "../examples";
+import type { FormValues } from "../models.jsonschema";
+
+const props = defineProps<{ hass: HomeAssistant }>();
+const examples = {
+  "Water volumes": waterVolumes,
+  Preparation: preparation,
+  "Gravity sample": gravitySample,
+};
+const selected = shallowRef<keyof typeof examples>();
+const language = shallowRef<string>();
+const hass = computed(() => ({ ...props.hass, language: language.value ?? props.hass.language }));
+const result = shallowRef<FormValues>();
+const errors = shallowRef<Record<string, string>>();
+const rejectNext = shallowRef(false);
+
+function choose(name: keyof typeof examples) {
+  selected.value = name;
+  result.value = undefined;
+  errors.value = undefined;
+}
+
+function confirm(values: FormValues) {
+  if (rejectNext.value) {
+    rejectNext.value = false;
+    errors.value = { base: "ui.form.invalid" };
+    return;
+  }
+  errors.value = undefined;
+  result.value = values;
+}
+</script>
+
+<template>
+  <div style="padding: 16px">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px">
+      <button v-for="(_, name) in examples" :key="name" @click="choose(name)">{{ name }}</button>
+      <button @click="language = hass.language === 'ru' ? 'en' : 'ru'">EN / RU</button>
+      <label><input v-model="rejectNext" type="checkbox" />Reject next submission</label>
+    </div>
+    <BreweryForm
+      v-if="selected"
+      :key="selected"
+      :definition="examples[selected]"
+      :hass="hass"
+      :errors="errors"
+      @confirm="confirm"
+      @cancel="selected = undefined"
+    />
+    <output v-if="result">{{ JSON.stringify(result) }}</output>
+  </div>
+</template>

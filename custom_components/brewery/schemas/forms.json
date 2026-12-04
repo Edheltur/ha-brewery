@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/forms.json",
+  "$ref": "#/$defs/FormDefinition",
+  "$defs": {
+    "FormDefinition": {
+      "type": "object",
+      "properties": {
+        "schema": { "type": "array", "items": { "$ref": "#/$defs/FormField" } },
+        "data": { "$ref": "#/$defs/FormValues" }
+      },
+      "required": ["schema", "data"],
+      "additionalProperties": false
+    },
+    "FormValues": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/FormValue" }
+    },
+    "FormValue": {
+      "oneOf": [
+        { "type": "number" },
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "FormField": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "not": { "const": "base" } },
+        "label_key": { "type": "string", "minLength": 1 },
+        "helper_key": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" },
+        "visible": { "$ref": "#/$defs/FormVisibility" },
+        "selector": { "$ref": "#/$defs/FormSelector" }
+      },
+      "required": ["name", "label_key", "selector"],
+      "additionalProperties": false
+    },
+    "FormVisibility": {
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "value": { "type": ["string", "boolean"] }
+      },
+      "required": ["field", "value"],
+      "additionalProperties": false
+    },
+    "FormSelector": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "object",
+              "properties": {
+                "mode": { "const": "box" },
+                "min": { "type": "number" },
+                "max": { "type": "number" },
+                "step": { "oneOf": [{ "const": "any" }, { "type": "number", "exclusiveMinimum": 0 }] },
+                "unit_of_measurement": { "type": "string", "minLength": 1 },
+                "unit_label_key": { "type": "string", "minLength": 1 }
+              },
+              "required": ["mode", "step"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["number"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "object",
+              "properties": { "multiline": { "type": "boolean" } },
+              "additionalProperties": false
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "boolean": { "$ref": "#/$defs/EmptySelectorOptions" } },
+          "required": ["boolean"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "select": {
+              "type": "object",
+              "properties": {
+                "options": { "type": "array", "items": { "$ref": "#/$defs/FormOption" } },
+                "multiple": { "type": "boolean" }
+              },
+              "required": ["options"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["select"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "date": { "$ref": "#/$defs/EmptySelectorOptions" } },
+          "required": ["date"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": { "datetime": { "$ref": "#/$defs/EmptySelectorOptions" } },
+          "required": ["datetime"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EmptySelectorOptions": { "type": "object", "additionalProperties": false },
+    "FormOption": {
+      "type": "object",
+      "properties": {
+        "value": { "type": "string", "minLength": 1 },
+        "label_key": { "type": "string", "minLength": 1 }
+      },
+      "required": ["value", "label_key"],
+      "additionalProperties": false
+    }
+  }
+}

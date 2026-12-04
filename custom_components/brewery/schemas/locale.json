@@ -696,6 +696,11 @@
       "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
       "type": "object",
       "properties": {
+        "form": {
+          "$ref": "#/$defs/message_map",
+          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius"],
+          "maxProperties": 9
+        },
         "catalog": {
           "type": "object",
           "properties": {
@@ -751,7 +756,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields", "card", "catalog"],
+      "required": ["actions", "states", "fields", "card", "catalog", "form"],
       "additionalProperties": false
     }
   },
