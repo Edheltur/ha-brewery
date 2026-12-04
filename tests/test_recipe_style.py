@@ -72,7 +72,6 @@ class RecipeStyleTest(TestCase):
         for unit, expected in (
             ("plato", 9.993534208),
             ("brix", 9.993534208),
-            ("Lovi", 2.775727152),
             ("EBC", 5.91),
         ):
             field = (
@@ -87,6 +86,14 @@ class RecipeStyleTest(TestCase):
                         **{field: {"value": interval.maximum + offset, "unit": unit}}
                     )[metric]
                     self.assertIs(result.outside, outside)
+
+    def test_lovibond_target_has_no_bjcp_range(self) -> None:
+        ranges = self._ranges(
+            color_estimate={"value": 5, "unit": "Lovi"},
+            original_gravity={"value": 1.04, "unit": "sg"},
+        )
+        self.assertNotIn("color", ranges)
+        self.assertIn("original_gravity", ranges)
 
     def test_style_matching_and_color_variants(self) -> None:
         for code, name, guide, expected in (

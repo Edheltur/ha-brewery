@@ -55,8 +55,6 @@ def _convert_boundary(value: float, unit: str) -> float:
             return ((135.997 * value - 630.272) * value + 1111.14) * value - 616.868
         case "EBC":
             return value * 1.97
-        case "Lovi":
-            return (value + 0.76) / 1.3546
         case _:
             return value
 
@@ -97,10 +95,12 @@ def recipe_style_ranges(recipe: RecipeType, catalog: BjcpCatalog) -> list[StyleR
             continue
         bounds = cast("ColorInterval", interval)
         unit = amount["unit"]
+        if unit == "Lovi":
+            continue
         minimum = _convert_boundary(bounds["min"], unit)
         maximum = _convert_boundary(bounds["max"], unit)
         # Allow roundoff from unit conversion, including cancellation in the ASBC polynomial.
-        tolerance = 1e-10 if unit in {"plato", "brix", "EBC", "Lovi"} else 0.0
+        tolerance = 1e-10 if unit in {"plato", "brix", "EBC"} else 0.0
         value = amount["value"]
         outside = (
             value < minimum
