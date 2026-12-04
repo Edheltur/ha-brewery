@@ -12,6 +12,19 @@
       "required": ["position", "name"],
       "additionalProperties": false
     },
+    "RecipeStyleRange": {
+      "title": "RecipeStyleRange",
+      "type": "object",
+      "properties": {
+        "metric": { "enum": ["original_gravity", "final_gravity", "ibu", "color", "alcohol_by_volume"] },
+        "code": { "type": "string" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "outside": { "type": "boolean" }
+      },
+      "required": ["metric", "code", "min", "max", "outside"],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",
@@ -22,6 +35,10 @@
         "revision": {
           "type": "integer",
           "minimum": 1
+        },
+        "style_ranges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RecipeStyleRange" }
         }
       },
       "required": [

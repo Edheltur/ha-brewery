@@ -1,18 +1,32 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { recipeTargets } from "./recipe-targets";
 import { createNumberFormatter } from "./number-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import type { useI18n } from "./localization";
 
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
+  styleRanges?: RecipeResult["style_ranges"];
   language: string;
   numberFormat?: string;
   i18n: ReturnType<typeof useI18n>;
   lists: boolean;
 }>();
-const targets = computed(() => recipeTargets(props.recipe));
+const targets = computed(() => {
+  const recipe = props.recipe;
+  const values = [
+    ["original_gravity", recipe.original_gravity],
+    ["final_gravity", recipe.final_gravity],
+    ["ibu", recipe.ibu_estimate?.value],
+    ["color", recipe.color_estimate],
+    ["alcohol_by_volume", recipe.alcohol_by_volume],
+  ] as const;
+  return values.flatMap(([field, amount]) =>
+    amount
+      ? [{ field, amount, range: props.styleRanges?.find((range) => range.metric === field) }]
+      : [],
+  );
+});
 const groups = computed(() => {
   const ingredients = props.recipe.ingredients;
   return [
@@ -28,9 +42,23 @@ const number = computed(() =>
   createNumberFormatter(props.language, props.numberFormat, { maximumSignificantDigits: 15 }),
 );
 
-const boundary = computed(() =>
-  createNumberFormatter(props.language, props.numberFormat, { maximumFractionDigits: 3 }),
+const targetNumbers = computed(() =>
+  [0, 1, 3].map((digits) =>
+    createNumberFormatter(props.language, props.numberFormat, { maximumFractionDigits: digits }),
+  ),
 );
+const targetUnits: Readonly<Record<string, string>> = {
+  sg: "SG",
+  plato: "°P",
+  brix: "°Bx",
+  IBUs: "IBU",
+  Lovi: "°L",
+};
+
+function targetNumber(value: number, unit: string) {
+  const index = unit === "IBUs" ? 0 : unit === "sg" ? 2 : 1;
+  return targetNumbers.value[index].format(value);
+}
 
 function unitLabel(unit: string) {
   const t = props.i18n.t;
@@ -61,12 +89,15 @@ function unitLabel(unit: string) {
   <dl v-if="targets.length" class="targets">
     <div v-for="target in targets" :key="target.field">
       <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
-      <dd>{{ number.format(target.value) }} {{ target.unit }}</dd>
+      <dd>
+        {{ targetNumber(target.amount.value, target.amount.unit) }}
+        {{ targetUnits[target.amount.unit] ?? target.amount.unit }}
+      </dd>
       <dd v-if="target.range" class="range" :class="{ outside: target.range.outside }">
         {{
           i18n.t("recipe.messages.bjcp_range", {
             code: target.range.code,
-            range: `${boundary.format(target.range.min)}–${boundary.format(target.range.max)} ${target.unit}`,
+            range: `${targetNumber(target.range.min, target.amount.unit)}–${targetNumber(target.range.max, target.amount.unit)} ${targetUnits[target.amount.unit] ?? target.amount.unit}`,
           })
         }}
         <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>

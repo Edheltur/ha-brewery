@@ -271,6 +271,7 @@ function importSelected() {
     <RecipeIngredients
       v-else-if="recipe && hass"
       :recipe="recipe.recipe.beerjson"
+      :style-ranges="recipe.style_ranges"
       :language="hass.language"
       :number-format="hass.locale?.number_format"
       :i18n="i18n"

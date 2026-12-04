@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from referencing._core import Resolver
 
     from ..models.generated.batch import Batch
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
     from ..models.generated.process import Process
     from ..models.generated.recipe import Recipe
@@ -297,3 +298,7 @@ class DocumentLoader:
     def water_profiles(self, document: str) -> WaterProfileCatalog:
         """Read the water profiles catalog."""
         return cast("WaterProfileCatalog", self._load(document, "water_profiles.json"))
+
+    def bjcp(self, document: str) -> BjcpCatalog:
+        """Read the bundled BJCP catalog."""
+        return cast("BjcpCatalog", self._load(document, "bjcp.json"))
