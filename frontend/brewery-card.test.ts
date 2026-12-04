@@ -12,6 +12,15 @@ beforeAll(() => vi.stubGlobal("fetch", fetchStylesheet));
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => document.body.replaceChildren());
 
+it("lists Brewery in the Lovelace card picker", () => {
+  expect(window.customCards).toContainEqual(
+    expect.objectContaining({
+      type: "brewery-card",
+      name: "Brewery",
+    }),
+  );
+});
+
 it("loads CSS once and shares the sheet across separate shadow roots", async () => {
   const first = document.createElement("brewery-card");
   const second = document.createElement("brewery-card");
