@@ -6,6 +6,11 @@ on:
     branches: [master]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      prerelease:
+        description: Package a preview version tied to the source commit
+        type: boolean
+        default: false
     outputs:
       artifact_id:
         description: ID of the smoke-tested HACS ZIP
@@ -35,6 +40,14 @@ jobs:
           node-version: '26'
           cache: npm
       - run: just setup
+      - name: Set preview version for packaging
+        if: inputs.prerelease
+        shell: bash
+        run: |
+          manifest=custom_components/brewery/manifest.json
+          suffix="-dev.${GITHUB_RUN_NUMBER}+g${GITHUB_SHA:0:7}"
+          updated=$(jq -e --arg suffix "$suffix" '.version += $suffix' "$manifest")
+          printf '%s\n' "$updated" > "$manifest"
       - name: Check sources, build and smoke-test the package
         run: just check build check-package
       - name: Generate model diagrams
