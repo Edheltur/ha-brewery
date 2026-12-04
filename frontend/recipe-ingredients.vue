@@ -2,14 +2,14 @@
 import { computed } from "vue";
 import { createNumberFormatter } from "./number-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
-import type { useI18n } from "./localization";
+import type { BreweryLocalization } from "./localization";
 
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
   styleRanges?: RecipeResult["style_ranges"];
   language: string;
   numberFormat?: string;
-  i18n: ReturnType<typeof useI18n>;
+  i18n: BreweryLocalization;
   lists: boolean;
 }>();
 const targets = computed(() => {

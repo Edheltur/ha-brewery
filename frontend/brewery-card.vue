@@ -16,7 +16,7 @@ const navigation = createNavigation<Screen>({ name: "catalog" });
 const current = useStore(navigation.state);
 const screen = computed(() => current.value.screen);
 const i18n = useI18n(() => props.hass?.language);
-const { t } = i18n;
+const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
 const api = computed(() => props.hass && recipeCatalog(props.hass));
 
 const componentNames = [
@@ -146,7 +146,11 @@ function importSelected() {
 </script>
 
 <template>
-  <section v-if="t('ui.catalog.title')" class="card" :aria-busy="pending">
+  <section
+    v-if="hass && i18n.status !== 'initial'"
+    class="card"
+    :aria-busy="pending || i18n.status === 'switching'"
+  >
     <component
       :is="buttons"
       v-if="current.canBack"

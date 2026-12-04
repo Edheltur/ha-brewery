@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
 import type { HomeAssistant } from "../../brewery-card";
+import { useI18n } from "../../localization";
 import BreweryForm from "../brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "../examples";
 import type { FormValues } from "../models.jsonschema";
@@ -14,6 +15,7 @@ const examples = {
 const selected = shallowRef<keyof typeof examples>();
 const language = shallowRef<string>();
 const hass = computed(() => ({ ...props.hass, language: language.value ?? props.hass.language }));
+const i18n = useI18n(() => hass.value.language);
 const result = shallowRef<FormValues>();
 const errors = shallowRef<Record<string, string>>();
 const rejectNext = shallowRef(false);
@@ -55,6 +57,7 @@ function rejectSubmission() {
       :key="selected"
       :definition="examples[selected]"
       :hass="hass"
+      :i18n="i18n"
       :errors="errors"
       :pending="pending"
       @confirm="confirm"

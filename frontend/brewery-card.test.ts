@@ -12,6 +12,29 @@ beforeAll(() => vi.stubGlobal("fetch", fetchStylesheet));
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => document.body.replaceChildren());
 
+it("waits for the first catalog before showing interactive controls", async ({
+  onTestFinished,
+}) => {
+  const catalog = Promise.withResolvers<void>();
+  const started = vi.fn();
+  vi.doMock("../custom_components/brewery/data/locales/en.json", async (importOriginal) => {
+    started();
+    await catalog.promise;
+    return importOriginal();
+  });
+  onTestFinished(() => {
+    catalog.resolve();
+    vi.doUnmock("../custom_components/brewery/data/locales/en.json");
+  });
+
+  const card = mountCatalog(vi.fn(async () => []) as HomeAssistant["callWS"], true);
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  expect(card.shadowRoot!.querySelector("button")).toBeNull();
+
+  catalog.resolve();
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import BeerJSON"));
+});
+
 it("lists Brewery in the Lovelace card picker", () => {
   expect(window.customCards).toContainEqual(
     expect.objectContaining({
@@ -344,4 +367,27 @@ it.each([true, false])("renders recipe targets with style ranges present=%s", as
   }
   expect(root.textContent?.includes("BJCP 1A · 3.9–5.9 EBC")).toBe(hasRange);
   expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
+});
+
+it("keeps the active recipe and its DOM when HA changes language", async () => {
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? [stout] : stout,
+  );
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  const root = card.shadowRoot!;
+  const recipeButton = await vi.waitFor(() => {
+    const button = [...root.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Dry stout"),
+    );
+    expect(button).toBeDefined();
+    return button!;
+  });
+  recipeButton.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
+  const section = root.querySelector("section");
+  card.hass = { language: "ru", callWS: callWS as HomeAssistant["callWS"] };
+
+  await vi.waitFor(() => expect(root.textContent).toMatch(/3[,.]8\s+кг/));
+  expect(root.querySelector("section")).toBe(section);
+  expect(callWS).toHaveBeenCalledTimes(2);
 });
