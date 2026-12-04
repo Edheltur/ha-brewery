@@ -64,4 +64,9 @@ type: custom:brewery-card
 
 ## Выпуск
 
-Обновите версию в `custom_components/brewery/manifest.json` и вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) из `master`. Workflow запускает проверки исходников, проверку ZIP и Hassfest на SHA запуска. После их успеха он публикует тот же проверенный `brewery.zip` в GitHub Release с тегом `v<версия>`, привязанным к этому SHA. В архив входят схемы и лицензия BeerJSON.
+Вручную запустите [Release brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/release.yml) и выберите ветку с актуальным workflow. GitHub Actions проверит исходники, соберёт и проверит `brewery.zip`, запустит Hassfest и сохранит ZIP как артефакт. Для публикации включите **Publish release** при запуске.
+
+- Из `master` публикуется обычный релиз с версией из `custom_components/brewery/manifest.json`. Перед новым стабильным выпуском обновите эту версию.
+- Из другой ветки публикуется предрелиз, например `v0.1.0-dev.123+ge3f01d2`. Суффикс содержит номер запуска и короткий SHA. Версия в манифесте внутри ZIP совпадает с тегом.
+
+Тег привязан к SHA запуска. В GitHub Release прикрепляется тот же ZIP, который прошёл проверку.

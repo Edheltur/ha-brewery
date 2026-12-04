@@ -2,20 +2,26 @@ name: Release brewery
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish release after successful checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/master'
     uses: ./.github/workflows/validate-catalogs.yml
+    with:
+      prerelease: ${{ github.ref != 'refs/heads/master' }}
 
   hassfest:
-    if: github.ref == 'refs/heads/master'
     uses: ./.github/workflows/hassfest.yml
 
   release:
+    if: inputs.publish && github.ref_type == 'branch'
     needs: [build, hassfest]
     runs-on: ubuntu-latest
     permissions:
@@ -28,10 +34,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
       - name: Publish HACS release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(jq -er .version custom_components/brewery/manifest.json)
+          version=$(unzip -p brewery.zip manifest.json | jq -er .version)
           tag="v$version"
           ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$tag"
           if ! gh api "$ref" --silent; then
@@ -44,4 +51,8 @@ jobs:
             echo "::error::Tag $tag does not point to the checked commit $GITHUB_SHA"
             exit 1
           fi
-          gh release create "$tag" brewery.zip --verify-tag --title "Brewery $version" --generate-notes
+          flags=()
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$tag" brewery.zip --verify-tag --title "Brewery $version" --generate-notes "${flags[@]}"
