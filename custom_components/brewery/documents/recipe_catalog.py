@@ -13,11 +13,32 @@ from .numbers import parse_number
 from .schema_loader import DocumentValidationError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
+    from ..models.generated.batch import Batch  # noqa: TID252
     from ..models.generated.recipe import Recipe  # noqa: TID252
     from .schema_loader import DocumentLoader
 
 _RECIPE = "recipe"
+
+
+def _indexed_grains(recipe: Recipe) -> list[tuple[int, object]]:
+    return [
+        (index, ingredient)
+        for index, ingredient in enumerate(
+            recipe["beerjson"]["ingredients"]["fermentable_additions"]
+        )
+        if ingredient["type"] == "grain"
+    ]
+
+
+class RecipeNotFoundError(ValueError):
+    """The linked catalog recipe does not exist."""
+
+
+class RecipeInUseError(ValueError):
+    """A planned brew still links to the recipe."""
 
 
 class RecipeCatalog:
@@ -52,6 +73,10 @@ class RecipeCatalog:
                 raise RevisionConflictError(expected_revision, current)
 
             recipe = self._stored_recipe({**current.payload, "beerjson": beerjson})
+            if _indexed_grains(self._stored_recipe(current.payload)) != _indexed_grains(
+                recipe
+            ):
+                self._invalidate_milling_choices(recipe_id)
             updated = self._store.update(
                 _RECIPE,
                 recipe_id,
@@ -59,6 +84,13 @@ class RecipeCatalog:
                 expected_revision=expected_revision,
             )
         return StoredDocument(recipe, updated.revision)
+
+    def delete(self, recipe_id: str, *, expected_revision: int) -> None:
+        """Delete a recipe only when no planned brew links to it."""
+        with self._store.transaction():
+            if next(self._planned_batches(recipe_id), None) is not None:
+                raise RecipeInUseError(recipe_id)
+            self._store.delete(_RECIPE, recipe_id, expected_revision=expected_revision)
 
     def read(self, recipe_id: str) -> StoredDocument[Recipe] | None:
         """Read a recipe and its revision by catalog ID."""
@@ -73,6 +105,23 @@ class RecipeCatalog:
                 _RECIPE, parse_float=parse_number
             )
         ]
+
+    def _planned_batches(self, recipe_id: str) -> Iterator[StoredDocument[Batch]]:
+        for document in self._store.list_documents("batch"):
+            batch = self._loader.batch_payload(document.payload)
+            brew = batch["brew"]
+            if "recipe_id" in brew and brew["recipe_id"] == recipe_id:
+                yield StoredDocument(batch, document.revision)
+
+    def _invalidate_milling_choices(self, recipe_id: str) -> None:
+        for document in self._planned_batches(recipe_id):
+            batch = document.payload
+            clarifications = batch.get("clarifications")
+            if clarifications is not None and "milling_indices" in clarifications:
+                del clarifications["milling_indices"]
+                self._store.update(
+                    "batch", batch["id"], batch, expected_revision=document.revision
+                )
 
     def _decode(
         self, document: StoredDocument[dict[str, object]]
