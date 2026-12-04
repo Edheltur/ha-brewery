@@ -698,8 +698,8 @@
       "properties": {
         "form": {
           "$ref": "#/$defs/message_map",
-          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius"],
-          "maxProperties": 9
+          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
+          "maxProperties": 14
         },
         "catalog": {
           "type": "object",

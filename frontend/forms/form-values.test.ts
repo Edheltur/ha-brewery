@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gravitySample, preparation, waterVolumes } from "./examples";
-import { collectValues, parseDecimal } from "./form-values";
+import { collectValues, hasBooleanDefaults, parseDecimal } from "./form-values";
 
 describe("form confirmation", () => {
   it("keeps precise quantities and zero and rejects a cleared required number", () => {
@@ -20,6 +20,25 @@ describe("form confirmation", () => {
     expect(collectValues(preparation.schema, { chiller: "none" }).values).toEqual({
       chiller: "none",
     });
+  });
+
+  it("accepts explicit false defaults, including for a hidden switch", () => {
+    expect(hasBooleanDefaults(preparation)).toBe(true);
+    expect(hasBooleanDefaults({ ...preparation, data: { conditioning: false } })).toBe(false);
+  });
+
+  it("validates a whole-number step relative to its minimum", () => {
+    const schema = [
+      {
+        name: "count",
+        label_key: "ui.fields.amount",
+        selector: { number: { mode: "box", min: 101, step: 2 } },
+      },
+    ] satisfies typeof waterVolumes.schema;
+    expect(collectValues(schema, { count: 103 })).toEqual({ values: { count: 103 }, errors: {} });
+    expect(collectValues(schema, { count: 102 }).errors).toEqual({ count: "step" });
+    expect(collectValues(schema, { count: 103.000000000001 }).errors).toEqual({ count: "step" });
+    expect(collectValues(schema, { count: 100 }).errors).toEqual({ count: "range" });
   });
 
   it("keeps the previous draft for a hidden field and omits it from confirmation", () => {

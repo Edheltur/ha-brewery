@@ -85,12 +85,16 @@ export const preparation: FormDefinition = {
           options: [
             { value: "0", label_key: "ui.form.pilsner_malt" },
             { value: "1", label_key: "ui.form.wheat_malt" },
+            { value: "2", label_key: "ui.form.vienna_malt" },
+            { value: "3", label_key: "ui.form.munich_malt" },
+            { value: "4", label_key: "ui.form.rye_malt" },
+            { value: "5", label_key: "ui.form.oat_malt" },
           ],
         },
       },
     },
   ],
-  data: { chiller: "immersion", conditioning: false, grain: [] },
+  data: { chiller: "immersion", conditioning: false, prechiller: false, grain: [] },
 };
 
 export const gravitySample: FormDefinition = {
@@ -131,6 +135,18 @@ export const gravitySample: FormDefinition = {
           step: "any",
           unit_of_measurement: "C",
           unit_label_key: "ui.form.celsius",
+        },
+      },
+    },
+    {
+      name: "checkpoint",
+      label_key: "brew.journal.fields.checkpoint",
+      selector: {
+        select: {
+          options: [
+            { value: "start", label_key: "brew.checkpoints.start.title" },
+            { value: "end", label_key: "brew.checkpoints.end.title" },
+          ],
         },
       },
     },
