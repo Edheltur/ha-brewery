@@ -36,6 +36,17 @@ _DRY = Volume({"value": 0, "unit": "l"})
 
 
 class SaltOptimizationTest(unittest.TestCase):
+    def test_fits_two_independent_salts_to_three_targets(self) -> None:
+        plan = suggest_mineralization(
+            _MASH,
+            _DRY,
+            {"calcium": 50, "chloride": 40, "sulfate": 60},
+            ("chloride_a", "gypsum"),
+            _CATALOG,
+        )
+        self.assertAlmostEqual(plan.doses_g_l["chloride_a"], 0.2, places=10)
+        self.assertAlmostEqual(plan.doses_g_l["gypsum"], 0.3, places=10)
+
     def test_partial_targets_with_rank_deficient_matrix(self) -> None:
         plan = suggest_mineralization(
             _MASH, _DRY, {"calcium": 50}, ("chloride_a", "gypsum"), _CATALOG
