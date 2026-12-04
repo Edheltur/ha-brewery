@@ -97,10 +97,13 @@ ignore_imports = [
 unmatched_ignore_imports_alerting = "warn"
 
 [[tool.importlinter.contracts]]
-name = "Domain is independent of transport models"
+name = "Domain is independent of transport and form models"
 type = "forbidden"
 source_modules = ["custom_components.brewery.domain"]
-forbidden_modules = ["custom_components.brewery.models.generated.websocket"]
+forbidden_modules = [
+    "custom_components.brewery.models.generated.websocket",
+    "custom_components.brewery.models.generated.forms",
+]
 
 [[tool.importlinter.contracts]]
 name = "Brewery domain layers"
