@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import type { CatalogFailure, RecipeScreenUi } from "./recipe-screen-ui";
+
+const props = defineProps<{
+  ui: RecipeScreenUi;
+  pending: boolean;
+  title?: string;
+  failure?: CatalogFailure;
+  canBack?: boolean;
+  backDisabled?: boolean;
+}>();
+const emit = defineEmits<{ back: [] }>();
+const { button, i18n, t, has, ready } = props.ui;
+</script>
+
+<template>
+  <section v-if="ready" class="card" :aria-busy="pending || i18n.status === 'switching'">
+    <component
+      :is="button"
+      v-if="canBack"
+      :disabled="backDisabled"
+      appearance="plain"
+      @click="emit('back')"
+      >‹ {{ t("ui.catalog.back") }}</component
+    >
+    <h2 v-if="title">{{ title }}</h2>
+    <slot />
+    <div v-if="pending" role="status" class="status">
+      <component :is="'ha-spinner'" v-if="has('ha-spinner')" aria-hidden="true" />
+      {{ t("ui.states.loading") }}
+    </div>
+    <component
+      :is="has('ha-alert') ? 'ha-alert' : 'div'"
+      v-if="failure"
+      alert-type="error"
+      role="alert"
+      class="status"
+    >
+      {{ failure.message ?? t("ui.catalog.request_failed") }}
+      <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
+    </component>
+    <slot name="after-status" />
+  </section>
+</template>
+
+<style scoped>
+.card {
+  padding: 16px;
+  color: var(--primary-text-color);
+  background: var(--ha-card-background, var(--card-background-color));
+  border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
+  border-radius: var(--ha-card-border-radius, 12px);
+  overflow-wrap: anywhere;
+}
+h2 {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+}
+.card :deep(button) {
+  min-height: 44px;
+  font: inherit;
+  color: inherit;
+}
+.status {
+  margin-block: 12px;
+}
+code {
+  display: block;
+}
+.status ha-spinner {
+  vertical-align: middle;
+}
+</style>
