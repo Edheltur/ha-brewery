@@ -221,15 +221,16 @@ function importSelected() {
             }
           "
         />
-        <span v-if="file">{{ file.name }}</span>
+        <div v-if="file" class="file-name">{{ file.name }}</div>
       </div>
       <p v-if="documentText !== undefined && !previews.length" role="status">
         {{ t("ui.catalog.empty_file") }}
       </p>
       <template v-if="previews.length">
+        <p v-if="previews.length === 1">{{ previews[0].name }}</p>
         <component
           :is="'ha-radio-group'"
-          v-if="radios"
+          v-else-if="radios"
           :label="t('ui.catalog.choose_recipe')"
           orientation="vertical"
           :value.prop="selected === undefined ? '' : String(selected)"
@@ -329,6 +330,9 @@ code {
 .recipes button {
   width: 100%;
   text-align: start;
+}
+.file-name {
+  margin-block-start: 4px;
 }
 .option {
   display: flex;

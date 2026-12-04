@@ -122,6 +122,33 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   ).toHaveLength(2);
 });
 
+it("shows the filename below the file picker and confirms a single recipe without a selection", async () => {
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [];
+    if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
+    return stout;
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  const input = await openImport(root);
+  chooseFile(input, "example");
+  const confirm = () => root.querySelectorAll("button")[2];
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+
+  expect(input.nextElementSibling?.tagName).toBe("DIV");
+  expect(input.nextElementSibling?.textContent).toBe("recipes.json");
+  expect(root.textContent).toContain("Dry stout");
+  expect(root.querySelector("fieldset, ha-radio-group")).toBeNull();
+  expect(root.textContent).not.toContain("Choose a recipe");
+
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/recipes/import",
+    document: "example",
+    position: 0,
+  });
+});
+
 it("localizes invalid BeerJSON and keeps internal errors out of the card", async () => {
   const path = "$.beerjson.recipes[1].name";
   const callWS = vi.fn(async ({ type, document }: { type: string; document?: string }) => {
