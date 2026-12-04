@@ -57,11 +57,13 @@
                 "mode": { "const": "box" },
                 "min": { "type": "number" },
                 "max": { "type": "number" },
-                "step": { "oneOf": [{ "const": "any" }, { "type": "number", "exclusiveMinimum": 0 }] },
+                "step": { "oneOf": [{ "const": "any" }, { "type": "integer", "minimum": 1 }] },
                 "unit_of_measurement": { "type": "string", "minLength": 1 },
                 "unit_label_key": { "type": "string", "minLength": 1 }
               },
               "required": ["mode", "step"],
+              "if": { "properties": { "step": { "type": "integer" } } },
+              "then": { "properties": { "min": { "type": "integer" } } },
               "additionalProperties": false
             }
           },

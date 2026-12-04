@@ -3,7 +3,7 @@ import { computed, shallowRef, useId } from "vue";
 import type { HomeAssistant } from "../brewery-card";
 import { useHaComponents } from "../ha-components";
 import { useI18n } from "../localization";
-import { collectValues, parseDecimal, visibleFields } from "./form-values";
+import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
 const props = defineProps<{
@@ -15,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ confirm: [values: FormValues]; cancel: [] }>();
 const { t, translateDynamic } = useI18n(() => props.hass.language);
 const id = useId();
+const validDefinition = hasBooleanDefaults(props.definition);
 const draft = shallowRef<FormValues>({ ...props.definition.data });
 const numericInput = shallowRef(
   Object.fromEntries(
@@ -57,6 +58,7 @@ const rows = computed(() =>
         ? {
             select: {
               ...selector.select,
+              mode: !field.required && !selector.select.multiple ? "dropdown" : undefined,
               options: selector.select.options.map(({ value, label_key }) => ({
                 value,
                 label: translateDynamic(label_key) ?? "",
@@ -84,6 +86,7 @@ const result = computed(() =>
 );
 
 function change(name: string, value: FormValues[string] | undefined) {
+  if (props.pending) return;
   const next = { ...draft.value };
   if (value === undefined) delete next[name];
   else next[name] = value;
@@ -99,6 +102,7 @@ function selectorChanged(field: FormField, event: Event) {
 }
 
 function numberChanged(name: string, event: Event) {
+  if (props.pending) return;
   const raw = (event.target as HTMLInputElement).value;
   numericInput.value = { ...numericInput.value, [name]: raw };
   change(name, parseDecimal(raw));
@@ -115,16 +119,17 @@ function errorMessage(name: string) {
 }
 
 function confirm() {
-  if (props.pending || !ready.value) return;
+  if (props.pending || !validDefinition || !ready.value) return;
   attempted.value = true;
   if (!Object.keys(result.value.errors).length) emit("confirm", result.value.values);
 }
 </script>
 
 <template>
-  <form @submit.prevent="confirm">
+  <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
+  <form v-else :aria-busy="pending ?? false" @submit.prevent="confirm">
     <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
-    <div v-for="row in rows" :key="row.field.name" class="field">
+    <div v-for="row in rows" :key="row.field.name" :inert="pending ?? false" class="field">
       <template v-if="row.control !== 'selector'">
         <label :for="`${id}-${row.field.name}`"
           >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label

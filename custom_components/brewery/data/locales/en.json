@@ -659,6 +659,11 @@
   },
   "ui": {
     "form": {
+      "vienna_malt": "Vienna malt",
+      "munich_malt": "Munich malt",
+      "rye_malt": "Rye malt",
+      "oat_malt": "Oat malt",
+      "invalid_definition": "This form is unavailable because its definition is invalid.",
       "celsius": "°C",
       "pilsner_malt": "Pilsner malt",
       "wheat_malt": "Wheat malt",

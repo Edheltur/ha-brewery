@@ -18,16 +18,8 @@ function fieldError(
     if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
       return "range";
     }
-    if (step !== "any") {
-      const steps = (value - (min ?? 0)) / step;
-      const integerStep = Number.isInteger(step) && Number.isInteger(min ?? 0);
-      if (
-        integerStep
-          ? !Number.isInteger(steps)
-          : Math.abs(steps - Math.round(steps)) > Number.EPSILON * Math.max(1, Math.abs(steps)) * 4
-      ) {
-        return "step";
-      }
+    if (step !== "any" && (!Number.isInteger(value) || (value - (min ?? 0)) % step !== 0)) {
+      return "step";
     }
     return;
   }
@@ -62,6 +54,12 @@ export function parseDecimal(raw: string): number | undefined {
   if (!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(text)) return;
   const value = Number(text.replace(",", "."));
   return Number.isFinite(value) ? value : undefined;
+}
+
+export function hasBooleanDefaults({ schema, data }: FormDefinition): boolean {
+  return schema.every(
+    ({ name, selector }) => !("boolean" in selector) || typeof data[name] === "boolean",
+  );
 }
 
 export function visibleFields(schema: FormDefinition["schema"], draft: FormValues) {

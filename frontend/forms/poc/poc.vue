@@ -17,6 +17,7 @@ const hass = computed(() => ({ ...props.hass, language: language.value ?? props.
 const result = shallowRef<FormValues>();
 const errors = shallowRef<Record<string, string>>();
 const rejectNext = shallowRef(false);
+const pending = shallowRef(false);
 
 function choose(name: keyof typeof examples) {
   selected.value = name;
@@ -27,20 +28,27 @@ function choose(name: keyof typeof examples) {
 function confirm(values: FormValues) {
   if (rejectNext.value) {
     rejectNext.value = false;
-    errors.value = { base: "ui.form.invalid" };
+    pending.value = true;
     return;
   }
   errors.value = undefined;
   result.value = values;
+}
+function rejectSubmission() {
+  pending.value = false;
+  errors.value = { base: "ui.form.invalid" };
 }
 </script>
 
 <template>
   <div style="padding: 16px">
     <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px">
-      <button v-for="(_, name) in examples" :key="name" @click="choose(name)">{{ name }}</button>
+      <button v-for="(_, name) in examples" :key="name" :disabled="pending" @click="choose(name)">
+        {{ name }}
+      </button>
       <button @click="language = hass.language === 'ru' ? 'en' : 'ru'">EN / RU</button>
       <label><input v-model="rejectNext" type="checkbox" />Reject next submission</label>
+      <button v-if="pending" @click="rejectSubmission">Return server error</button>
     </div>
     <BreweryForm
       v-if="selected"
@@ -48,6 +56,7 @@ function confirm(values: FormValues) {
       :definition="examples[selected]"
       :hass="hass"
       :errors="errors"
+      :pending="pending"
       @confirm="confirm"
       @cancel="selected = undefined"
     />
