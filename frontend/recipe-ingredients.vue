@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { createNumberFormatter } from "./number-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import type { useI18n } from "./localization";
 
@@ -21,23 +22,9 @@ const groups = computed(() => {
   ].filter((group) => group.items?.length);
 });
 
-const number = computed(() => {
-  const locale = {
-    comma_decimal: "en-US",
-    decimal_comma: "de-DE",
-    space_comma: "fr-FR",
-    system: undefined,
-  };
-  const format = props.numberFormat;
-  const language =
-    format && Object.hasOwn(locale, format)
-      ? locale[format as keyof typeof locale]
-      : props.language.replaceAll("_", "-");
-  return new Intl.NumberFormat(language, {
-    useGrouping: format !== "none",
-    maximumSignificantDigits: 15,
-  });
-});
+const number = computed(() =>
+  createNumberFormatter(props.language, props.numberFormat, { maximumSignificantDigits: 15 }),
+);
 
 function unitLabel(unit: string) {
   const t = props.i18n.t;

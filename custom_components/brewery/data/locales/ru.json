@@ -688,6 +688,7 @@
       "notes": "Заметки"
     },
     "catalog": {
+      "empty_file": "В файле нет рецептов.",
       "title": "Каталог рецептов",
       "import_file": "Импортировать BeerJSON",
       "import_recipe": "Импорт рецепта",

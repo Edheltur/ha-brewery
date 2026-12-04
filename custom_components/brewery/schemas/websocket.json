@@ -2,6 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "RecipePreview": {
+      "title": "RecipePreview",
+      "type": "object",
+      "properties": {
+        "position": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" }
+      },
+      "required": ["position", "name"],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",

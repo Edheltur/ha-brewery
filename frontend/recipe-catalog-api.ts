@@ -1,7 +1,5 @@
 import type { HomeAssistant } from "./brewery-card";
-import type { RecipeResult } from "./websocket/models.jsonschema";
-
-export type RecipePreview = { position: number; name: string };
+import type { RecipePreview, RecipeResult } from "./websocket/models.jsonschema";
 
 export function recipeCatalog(hass: HomeAssistant) {
   return {
@@ -40,7 +38,7 @@ export async function catalogError(hass: HomeAssistant | undefined, error: unkno
         `component.brewery.exceptions.${error.translation_key}.message`,
         path === undefined ? undefined : { path },
       );
-      if (message || path !== undefined) return { message, path };
+      if (message) return { message, path };
     } catch (translationError) {
       console.warn("Could not load Brewery exception translations", translationError);
     }

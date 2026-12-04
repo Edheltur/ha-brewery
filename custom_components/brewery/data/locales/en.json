@@ -688,6 +688,7 @@
       "notes": "Notes"
     },
     "catalog": {
+      "empty_file": "This file contains no recipes.",
       "title": "Recipe catalog",
       "import_file": "Import BeerJSON",
       "import_recipe": "Import recipe",

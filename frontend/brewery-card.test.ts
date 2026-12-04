@@ -166,3 +166,110 @@ it("shows the catalog to a non-admin without offering import", async () => {
   );
   expect(root.textContent).not.toContain("Import BeerJSON");
 });
+
+it("explains an empty BeerJSON preview", async () => {
+  const callWS = vi.fn(async () => []);
+  const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  chooseFile(await openImport(root), "empty");
+  await vi.waitFor(() =>
+    expect(root.querySelector("[role=status]")?.textContent).toContain(
+      "This file contains no recipes",
+    ),
+  );
+  expect(root.querySelector("fieldset")).toBeNull();
+});
+
+it("shows a safe message and the field path when HA has no translation", async () => {
+  const path = "$.beerjson.recipes[0].name";
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [];
+    throw {
+      code: "invalid_document",
+      translation_domain: "brewery",
+      translation_key: "invalid_document",
+      translation_placeholders: { path },
+    };
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    true,
+    async () => () => "",
+  ).shadowRoot!;
+  chooseFile(await openImport(root), "invalid");
+  await vi.waitFor(() => {
+    const alert = root.querySelector("[role=alert]");
+    expect(alert?.textContent).toContain("Could not complete the request");
+    expect(alert?.querySelector("code")?.textContent).toBe(path);
+  });
+});
+
+it("refreshes with updated hass and reloads the catalog on reconnect", async () => {
+  const first = vi.fn(async () => []);
+  const updated = vi.fn(async () => [stout]);
+  const card = mountCatalog(first as HomeAssistant["callWS"]);
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(root.textContent).toContain("No recipes"));
+
+  card.hass = { language: "en", callWS: updated as HomeAssistant["callWS"] };
+  await nextTick();
+  root.querySelector("button")?.click();
+  await vi.waitFor(() =>
+    expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
+  );
+  expect(updated).toHaveBeenCalledExactlyOnceWith({ type: "brewery/recipes/list" });
+
+  card.remove();
+  expect(root.querySelector("section")).toBeNull();
+  document.body.append(card);
+  await vi.waitFor(() =>
+    expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
+  );
+  expect(updated).toHaveBeenCalledTimes(2);
+});
+
+it("imports through HA file and radio elements registered after mounting", async () => {
+  class FileUpload extends HTMLElement {
+    value?: File;
+    disabled = false;
+  }
+  class RadioGroup extends HTMLElement {
+    value = "";
+    disabled = false;
+  }
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [];
+    if (type === "brewery/recipes/preview") {
+      return [
+        { position: 0, name: "Amber" },
+        { position: 1, name: "Dry stout" },
+      ];
+    }
+    return stout;
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  expect(await openImport(root)).not.toBeNull();
+  customElements.define("ha-file-upload", FileUpload);
+  customElements.define("ha-radio-group", RadioGroup);
+  customElements.define("ha-radio-option", class extends HTMLElement {});
+
+  await vi.waitFor(() => expect(root.querySelector("ha-file-upload")).toBeInstanceOf(FileUpload));
+  const upload = root.querySelector<FileUpload>("ha-file-upload")!;
+  const file = new File(["example"], "recipes.json");
+  upload.dispatchEvent(new CustomEvent("file-picked", { detail: { files: [file] } }));
+  await vi.waitFor(() => expect(root.querySelectorAll("ha-radio-option")).toHaveLength(2));
+  expect(upload.value).toBe(file);
+  expect(upload.disabled).toBe(false);
+
+  const group = root.querySelector<RadioGroup>("ha-radio-group")!;
+  expect(group.value).toBe("");
+  group.value = root.querySelectorAll("ha-radio-option")[1].getAttribute("value")!;
+  group.dispatchEvent(new Event("change"));
+  await nextTick();
+  root.querySelectorAll("button")[1].click();
+  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/recipes/import",
+    document: "example",
+    position: 1,
+  });
+});

@@ -1,5 +1,23 @@
-<script lang="ts">
-import { shallowRef } from "vue";
+<script setup lang="ts">
+import { computed, shallowRef, watch } from "vue";
+import { useStore } from "@nanostores/vue";
+import { createNavigation } from "@ha-brewery/navigation";
+import type { HomeAssistant } from "./brewery-card";
+import { useHaComponents } from "./ha-components";
+import { useI18n } from "./localization";
+import { catalogError, recipeCatalog } from "./recipe-catalog-api";
+import RecipeIngredients from "./recipe-ingredients.vue";
+import type { RecipePreview, RecipeResult } from "./websocket/models.jsonschema";
+
+const props = defineProps<{ hass?: HomeAssistant }>();
+
+type Screen = { name: "catalog" } | { name: "import" } | { name: "recipe"; id: string };
+const navigation = createNavigation<Screen>({ name: "catalog" });
+const current = useStore(navigation.state);
+const screen = computed(() => current.value.screen);
+const i18n = useI18n(() => props.hass?.language);
+const { t } = i18n;
+const api = computed(() => props.hass && recipeCatalog(props.hass));
 
 const componentNames = [
   "ha-button",
@@ -12,47 +30,16 @@ const componentNames = [
   "ha-radio-group",
   "ha-radio-option",
 ] as const;
-const available = shallowRef(new Set(componentNames.filter((name) => customElements.get(name))));
-for (const name of componentNames) {
-  if (!available.value.has(name)) {
-    void customElements.whenDefined(name).then(() => {
-      available.value = new Set([...available.value, name]);
-    });
-  }
-}
-</script>
-
-<script setup lang="ts">
-import { computed, watch } from "vue";
-import { useStore } from "@nanostores/vue";
-import { createNavigation } from "@ha-brewery/navigation";
-import type { HomeAssistant } from "./brewery-card";
-import { useI18n } from "./localization";
-import { catalogError, recipeCatalog, type RecipePreview } from "./recipe-catalog-api";
-import RecipeIngredients from "./recipe-ingredients.vue";
-import type { RecipeResult } from "./websocket/models.jsonschema";
-
-const props = defineProps<{ hass?: HomeAssistant }>();
-
-type Screen = { name: "catalog" } | { name: "import" } | { name: "recipe"; id: string };
-const navigation = createNavigation<Screen>({ name: "catalog" });
-const current = useStore(navigation.state);
-const screen = computed(() => current.value.screen);
-const i18n = useI18n(() => props.hass?.language);
-const { t } = i18n;
-const api = computed(() => props.hass && recipeCatalog(props.hass));
-
-const buttons = computed(() => (available.value.has("ha-button") ? "ha-button" : "button"));
-const alerts = computed(() => (available.value.has("ha-alert") ? "ha-alert" : "div"));
+const available = useHaComponents(componentNames);
+const buttons = computed(() => (available.has("ha-button") ? "ha-button" : "button"));
+const alerts = computed(() => (available.has("ha-alert") ? "ha-alert" : "div"));
 const catalogList = computed(
-  () => available.value.has("ha-list-base") && available.value.has("ha-list-item-button"),
+  () => available.has("ha-list-base") && available.has("ha-list-item-button"),
 );
 const ingredientList = computed(
-  () => available.value.has("ha-list-base") && available.value.has("ha-list-item-base"),
+  () => available.has("ha-list-base") && available.has("ha-list-item-base"),
 );
-const radios = computed(
-  () => available.value.has("ha-radio-group") && available.value.has("ha-radio-option"),
-);
+const radios = computed(() => available.has("ha-radio-group") && available.has("ha-radio-option"));
 
 const recipes = shallowRef<RecipeResult[]>([]);
 const recipe = shallowRef<RecipeResult>();
@@ -60,7 +47,7 @@ const pending = shallowRef(false);
 const failure = shallowRef<Awaited<ReturnType<typeof catalogError>>>();
 const file = shallowRef<File>();
 const fileInput = shallowRef<HTMLInputElement>();
-const documentText = shallowRef("");
+const documentText = shallowRef<string>();
 const previews = shallowRef<RecipePreview[]>([]);
 const selected = shallowRef<number>();
 let operation = 0;
@@ -106,7 +93,7 @@ function resetFile() {
   file.value = undefined;
   previews.value = [];
   selected.value = undefined;
-  documentText.value = "";
+  documentText.value = undefined;
   failure.value = undefined;
 }
 watch(
@@ -140,9 +127,17 @@ function previewFile(chosen?: File) {
 function importSelected() {
   const client = api.value;
   const position = selected.value;
-  if (!client || position === undefined || pending.value || !props.hass?.user?.is_admin) return;
+  const document = documentText.value;
+  if (
+    !client ||
+    document === undefined ||
+    position === undefined ||
+    pending.value ||
+    !props.hass?.user?.is_admin
+  )
+    return;
   void request(
-    () => client.importRecipe(documentText.value, position),
+    () => client.importRecipe(document, position),
     (result) => {
       navigation.replace({ name: "recipe", id: result.recipe.id });
     },
@@ -171,6 +166,9 @@ function importSelected() {
         @click="navigation.push({ name: 'import' })"
         >{{ t("ui.catalog.import_file") }}</component
       >
+      <component :is="buttons" appearance="plain" :disabled="pending" @click="loadScreen">
+        {{ t("ui.actions.refresh") }}
+      </component>
       <component
         :is="catalogList ? 'ha-list-base' : 'div'"
         v-if="recipes.length"
@@ -225,6 +223,9 @@ function importSelected() {
         />
         <span v-if="file">{{ file.name }}</span>
       </div>
+      <p v-if="documentText !== undefined && !previews.length" role="status">
+        {{ t("ui.catalog.empty_file") }}
+      </p>
       <template v-if="previews.length">
         <component
           :is="'ha-radio-group'"
@@ -283,7 +284,7 @@ function importSelected() {
       {{ failure.message ?? t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </component>
-    <component :is="buttons" v-if="failure && screen.name !== 'import'" @click="loadScreen">
+    <component :is="buttons" v-if="failure && screen.name === 'recipe'" @click="loadScreen">
       {{ t("ui.actions.retry") }}
     </component>
   </section>
