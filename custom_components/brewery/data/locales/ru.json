@@ -686,6 +686,25 @@
       "duration": "Длительность",
       "temperature": "Температура",
       "notes": "Заметки"
+    },
+    "catalog": {
+      "empty_file": "В файле нет рецептов.",
+      "title": "Каталог рецептов",
+      "import_file": "Импортировать BeerJSON",
+      "import_recipe": "Импорт рецепта",
+      "choose_recipe": "Выберите рецепт из файла",
+      "choose_file": "Выберите файл BeerJSON",
+      "recipes": "Рецепты",
+      "request_failed": "Не удалось выполнить запрос. Попробуйте ещё раз.",
+      "fermentables": "Сбраживаемые ингредиенты",
+      "hops": "Хмель",
+      "cultures": "Дрожжи и культуры",
+      "miscellaneous": "Прочие ингредиенты",
+      "water": "Вода",
+      "empty": "Состав не указан",
+      "back": "Назад к каталогу",
+      "packages": "упак.",
+      "pieces": "шт."
     }
   },
   "bjcp": {

@@ -694,6 +694,30 @@
       "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
       "type": "object",
       "properties": {
+        "catalog": {
+          "type": "object",
+          "properties": {
+            "empty_file": { "$ref": "#/$defs/message" },
+            "title": { "$ref": "#/$defs/message" },
+            "import_file": { "$ref": "#/$defs/message" },
+            "import_recipe": { "$ref": "#/$defs/message" },
+            "choose_recipe": { "$ref": "#/$defs/message" },
+            "choose_file": { "$ref": "#/$defs/message" },
+            "recipes": { "$ref": "#/$defs/message" },
+            "request_failed": { "$ref": "#/$defs/message" },
+            "fermentables": { "$ref": "#/$defs/message" },
+            "hops": { "$ref": "#/$defs/message" },
+            "cultures": { "$ref": "#/$defs/message" },
+            "miscellaneous": { "$ref": "#/$defs/message" },
+            "water": { "$ref": "#/$defs/message" },
+            "empty": { "$ref": "#/$defs/message" },
+            "back": { "$ref": "#/$defs/message" },
+            "packages": { "$ref": "#/$defs/message" },
+            "pieces": { "$ref": "#/$defs/message" }
+          },
+          "required": ["empty_file", "title", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "additionalProperties": false
+        },
         "card": {
           "type": "object",
           "properties": {
@@ -725,7 +749,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields", "card"],
+      "required": ["actions", "states", "fields", "card", "catalog"],
       "additionalProperties": false
     }
   },

@@ -3,9 +3,22 @@ import Card from "./brewery-card.vue";
 
 export interface HomeAssistant {
   language: string;
-  callWS<T>(message: { type: string }): Promise<T>;
+  user?: { is_admin: boolean };
+  locale?: { number_format: string };
+  callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
+  loadBackendTranslation?(
+    category: "exceptions",
+    integrations: string[],
+  ): Promise<(key: string, values?: Record<string, string>) => string | undefined>;
 }
 
+declare global {
+  interface Window {
+    customCards?: { type: string; name?: string; description?: string }[];
+  }
+}
+
+const cardType = "brewery-card";
 const stylesheet = "brewery-card.css";
 let stylesheetRequest: Promise<CSSStyleSheet | undefined> | undefined;
 
@@ -40,7 +53,7 @@ class BreweryCard extends HTMLElement {
   }
 
   setConfig() {
-    // The sample card has no configurable options.
+    // The card has no configurable options.
   }
 
   getCardSize() {
@@ -65,6 +78,15 @@ class BreweryCard extends HTMLElement {
   }
 }
 
-if (!customElements.get("brewery-card")) {
-  customElements.define("brewery-card", BreweryCard);
+if (!customElements.get(cardType)) {
+  customElements.define(cardType, BreweryCard);
+}
+
+const customCards = (window.customCards ??= []);
+if (!customCards.some((card) => card.type === cardType)) {
+  customCards.push({
+    type: cardType,
+    name: "Brewery",
+    description: "Browse and import BeerJSON recipes.",
+  });
 }

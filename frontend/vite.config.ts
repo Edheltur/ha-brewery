@@ -3,7 +3,9 @@ import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue({ template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith("ha-") } } }),
+  ],
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
     lib: {
