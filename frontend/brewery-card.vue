@@ -1,77 +1,340 @@
-<script setup lang="ts">
-import { computed, shallowRef } from "vue";
-import type { HomeAssistant } from "./brewery-card";
-import { useI18n } from "./localization";
-import type { RecipeResult } from "./websocket/models.jsonschema";
+<script lang="ts">
+import { shallowRef } from "vue";
 
-const props = defineProps<{ hass?: HomeAssistant }>();
-
-type CatalogStatus = "idle" | "loading" | "loaded" | "unavailable";
-
-const status = shallowRef<CatalogStatus>("idle");
-const count = shallowRef(0);
-const { t } = useI18n(() => props.hass?.language);
-const title = computed(() => t("ui.card.title"));
-
-async function refreshRecipes() {
-  if (!props.hass || status.value === "loading") return;
-
-  status.value = "loading";
-  try {
-    const recipes = await props.hass.callWS<RecipeResult[]>({ type: "brewery/recipes/list" });
-    count.value = recipes.length;
-    status.value = "loaded";
-  } catch {
-    status.value = "unavailable";
+const componentNames = [
+  "ha-button",
+  "ha-alert",
+  "ha-spinner",
+  "ha-file-upload",
+  "ha-list-base",
+  "ha-list-item-base",
+  "ha-list-item-button",
+  "ha-radio-group",
+  "ha-radio-option",
+] as const;
+const available = shallowRef(new Set(componentNames.filter((name) => customElements.get(name))));
+for (const name of componentNames) {
+  if (!available.value.has(name)) {
+    void customElements.whenDefined(name).then(() => {
+      available.value = new Set([...available.value, name]);
+    });
   }
 }
 </script>
 
+<script setup lang="ts">
+import { computed, watch } from "vue";
+import { useStore } from "@nanostores/vue";
+import { createNavigation } from "@ha-brewery/navigation";
+import type { HomeAssistant } from "./brewery-card";
+import { useI18n } from "./localization";
+import { catalogError, recipeCatalog, type RecipePreview } from "./recipe-catalog-api";
+import RecipeIngredients from "./recipe-ingredients.vue";
+import type { RecipeResult } from "./websocket/models.jsonschema";
+
+const props = defineProps<{ hass?: HomeAssistant }>();
+
+type Screen = { name: "catalog" } | { name: "import" } | { name: "recipe"; id: string };
+const navigation = createNavigation<Screen>({ name: "catalog" });
+const current = useStore(navigation.state);
+const screen = computed(() => current.value.screen);
+const i18n = useI18n(() => props.hass?.language);
+const { t } = i18n;
+const api = computed(() => props.hass && recipeCatalog(props.hass));
+
+const buttons = computed(() => (available.value.has("ha-button") ? "ha-button" : "button"));
+const alerts = computed(() => (available.value.has("ha-alert") ? "ha-alert" : "div"));
+const catalogList = computed(
+  () => available.value.has("ha-list-base") && available.value.has("ha-list-item-button"),
+);
+const ingredientList = computed(
+  () => available.value.has("ha-list-base") && available.value.has("ha-list-item-base"),
+);
+const radios = computed(
+  () => available.value.has("ha-radio-group") && available.value.has("ha-radio-option"),
+);
+
+const recipes = shallowRef<RecipeResult[]>([]);
+const recipe = shallowRef<RecipeResult>();
+const pending = shallowRef(false);
+const failure = shallowRef<Awaited<ReturnType<typeof catalogError>>>();
+const file = shallowRef<File>();
+const fileInput = shallowRef<HTMLInputElement>();
+const documentText = shallowRef("");
+const previews = shallowRef<RecipePreview[]>([]);
+const selected = shallowRef<number>();
+let operation = 0;
+
+async function request<T>(run: () => Promise<T>, apply: (result: T) => void) {
+  const id = ++operation;
+  pending.value = true;
+  failure.value = undefined;
+  try {
+    const result = await run();
+    if (id === operation) apply(result);
+  } catch (error) {
+    if (id === operation) {
+      const message = await catalogError(props.hass, error);
+      if (id === operation) failure.value = message;
+    }
+  } finally {
+    if (id === operation) pending.value = false;
+  }
+}
+
+function loadScreen() {
+  const client = api.value;
+  const target = screen.value;
+  if (!client) return;
+  if (target.name === "catalog") {
+    void request(client.list, (result) => {
+      recipes.value = result;
+    });
+  } else if (target.name === "recipe") {
+    void request(
+      () => client.get(target.id),
+      (result) => {
+        recipe.value = result;
+      },
+    );
+  }
+}
+
+function resetFile() {
+  operation++;
+  pending.value = false;
+  file.value = undefined;
+  previews.value = [];
+  selected.value = undefined;
+  documentText.value = "";
+  failure.value = undefined;
+}
+watch(
+  [screen, () => Boolean(props.hass)],
+  () => {
+    resetFile();
+    recipe.value = undefined;
+    loadScreen();
+  },
+  { immediate: true },
+);
+
+function previewFile(chosen?: File) {
+  const client = api.value;
+  if (!client || !chosen || !props.hass?.user?.is_admin) return;
+  resetFile();
+  file.value = chosen;
+  void request(
+    async () => {
+      const document = await chosen.text();
+      return { document, options: await client.preview(document) };
+    },
+    ({ document, options }) => {
+      documentText.value = document;
+      previews.value = options;
+      if (options.length === 1) selected.value = options[0].position;
+    },
+  );
+}
+
+function importSelected() {
+  const client = api.value;
+  const position = selected.value;
+  if (!client || position === undefined || pending.value || !props.hass?.user?.is_admin) return;
+  void request(
+    () => client.importRecipe(documentText.value, position),
+    (result) => {
+      navigation.replace({ name: "recipe", id: result.recipe.id });
+    },
+  );
+}
+</script>
+
 <template>
-  <section v-if="title">
-    <h2>{{ title }}</h2>
-    <button type="button" :disabled="!hass || status === 'loading'" @click="refreshRecipes">
-      {{ t("ui.actions.refresh") }}
-    </button>
-    <div role="status">
-      <p v-if="status === 'loading'">{{ t("ui.states.loading") }}</p>
-      <p v-else-if="status === 'loaded'">{{ t("ui.card.recipe_count", { count }) }}</p>
-      <p v-else-if="status === 'unavailable'">{{ t("ui.states.unavailable") }}</p>
+  <section v-if="t('ui.catalog.title')" class="card" :aria-busy="pending">
+    <component
+      :is="buttons"
+      v-if="current.canBack"
+      :disabled="screen.name === 'import' && pending"
+      appearance="plain"
+      @click="navigation.back()"
+      >‹ {{ t("ui.catalog.back") }}</component
+    >
+
+    <template v-if="screen.name === 'catalog'">
+      <h2>{{ t("ui.catalog.title") }}</h2>
+      <component
+        :is="buttons"
+        v-if="hass?.user?.is_admin"
+        appearance="filled"
+        variant="brand"
+        @click="navigation.push({ name: 'import' })"
+        >{{ t("ui.catalog.import_file") }}</component
+      >
+      <component
+        :is="catalogList ? 'ha-list-base' : 'div'"
+        v-if="recipes.length"
+        class="recipes"
+        :aria-label="t('ui.catalog.recipes')"
+      >
+        <component
+          :is="catalogList ? 'ha-list-item-button' : 'button'"
+          v-for="{ recipe: entry } in recipes"
+          :key="entry.id"
+          @click="navigation.push({ name: 'recipe', id: entry.id })"
+        >
+          <span :slot.attr="'headline'">{{ entry.beerjson.name }}</span>
+          <span v-if="entry.beerjson.style" :slot.attr="'supporting-text'">{{
+            entry.beerjson.style.name
+          }}</span>
+          <span v-if="catalogList" :slot.attr="'end'" aria-hidden="true">›</span>
+        </component>
+      </component>
+      <p v-else-if="!pending && !failure">{{ t("ui.card.recipe_count", { count: 0 }) }}</p>
+    </template>
+
+    <template v-else-if="screen.name === 'import' && hass?.user?.is_admin">
+      <h2>{{ t("ui.catalog.import_recipe") }}</h2>
+      <component
+        :is="'ha-file-upload'"
+        v-if="available.has('ha-file-upload')"
+        accept=".json,application/json"
+        :label="t('ui.catalog.choose_file')"
+        :value.prop="file"
+        :disabled.prop="pending"
+        @file-picked="(event: CustomEvent<{ files: File[] }>) => previewFile(event.detail.files[0])"
+        @files-cleared="resetFile"
+      />
+      <div v-else>
+        <component :is="buttons" :disabled="pending" @click="fileInput?.click()">
+          {{ t("ui.catalog.choose_file") }}
+        </component>
+        <input
+          ref="fileInput"
+          type="file"
+          hidden
+          accept=".json,application/json"
+          :disabled="pending"
+          @change="
+            (event) => {
+              const input = event.target as HTMLInputElement;
+              previewFile(input.files?.[0]);
+              input.value = '';
+            }
+          "
+        />
+        <span v-if="file">{{ file.name }}</span>
+      </div>
+      <template v-if="previews.length">
+        <component
+          :is="'ha-radio-group'"
+          v-if="radios"
+          :label="t('ui.catalog.choose_recipe')"
+          orientation="vertical"
+          :value.prop="selected === undefined ? '' : String(selected)"
+          :disabled.prop="pending"
+          @change="
+            (event: Event) => {
+              const group = event.currentTarget as HTMLElement & { value: string };
+              selected = previews.find((entry) => String(entry.position) === group.value)?.position;
+            }
+          "
+        >
+          <component
+            :is="'ha-radio-option'"
+            v-for="entry in previews"
+            :key="entry.position"
+            :value="String(entry.position)"
+            >{{ entry.name }}</component
+          >
+        </component>
+        <fieldset v-else :disabled="pending">
+          <legend>{{ t("ui.catalog.choose_recipe") }}</legend>
+          <label v-for="entry in previews" :key="entry.position" class="option">
+            <input v-model="selected" type="radio" name="recipe" :value="entry.position" />
+            {{ entry.name }}
+          </label>
+        </fieldset>
+        <component
+          :is="buttons"
+          appearance="filled"
+          variant="brand"
+          :disabled="selected === undefined || pending"
+          @click="importSelected"
+          >{{ t("ui.catalog.import_recipe") }}</component
+        >
+      </template>
+    </template>
+
+    <RecipeIngredients
+      v-else-if="recipe && hass"
+      :recipe="recipe.recipe.beerjson"
+      :language="hass.language"
+      :number-format="hass.locale?.number_format"
+      :i18n="i18n"
+      :lists="ingredientList"
+    />
+
+    <div v-if="pending" role="status" class="status">
+      <component :is="'ha-spinner'" v-if="available.has('ha-spinner')" aria-hidden="true" />
+      {{ t("ui.states.loading") }}
     </div>
+    <component :is="alerts" v-if="failure" alert-type="error" role="alert" class="status">
+      {{ failure.message ?? t("ui.catalog.request_failed") }}
+      <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
+    </component>
+    <component :is="buttons" v-if="failure && screen.name !== 'import'" @click="loadScreen">
+      {{ t("ui.actions.retry") }}
+    </component>
   </section>
 </template>
 
 <style scoped>
-section {
+.card {
   padding: 16px;
   color: var(--primary-text-color);
   background: var(--ha-card-background, var(--card-background-color));
   border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
   border-radius: var(--ha-card-border-radius, 12px);
+  overflow-wrap: anywhere;
 }
-
 h2 {
   margin: 0 0 12px;
   font-size: 1.25rem;
 }
-
-button {
+h3 {
+  font-size: 1rem;
+}
+button,
+.option {
   min-height: 44px;
-  padding-inline: 12px;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--divider-color);
-  border-radius: 8px;
+}
+button {
   font: inherit;
-  cursor: pointer;
+  color: inherit;
 }
-
-button:disabled {
-  color: var(--disabled-text-color);
-  cursor: default;
+.recipes,
+.status,
+fieldset {
+  margin-block: 12px;
 }
-
-p {
-  margin: 12px 0 0;
+.recipes button,
+.recipes span,
+label,
+label span,
+code {
+  display: block;
+}
+.recipes button {
+  width: 100%;
+  text-align: start;
+}
+.option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.status ha-spinner {
+  vertical-align: middle;
 }
 </style>

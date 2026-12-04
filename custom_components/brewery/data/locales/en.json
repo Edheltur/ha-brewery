@@ -686,6 +686,24 @@
       "duration": "Duration",
       "temperature": "Temperature",
       "notes": "Notes"
+    },
+    "catalog": {
+      "title": "Recipe catalog",
+      "import_file": "Import BeerJSON",
+      "import_recipe": "Import recipe",
+      "choose_recipe": "Choose a recipe from the file",
+      "choose_file": "Choose a BeerJSON file",
+      "recipes": "Recipes",
+      "request_failed": "Could not complete the request. Try again.",
+      "fermentables": "Fermentables",
+      "hops": "Hops",
+      "cultures": "Cultures",
+      "miscellaneous": "Other ingredients",
+      "water": "Water",
+      "empty": "No ingredients listed",
+      "back": "Back to catalog",
+      "packages": "packs",
+      "pieces": "pcs"
     }
   }
 }

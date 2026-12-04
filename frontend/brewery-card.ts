@@ -3,7 +3,13 @@ import Card from "./brewery-card.vue";
 
 export interface HomeAssistant {
   language: string;
-  callWS<T>(message: { type: string }): Promise<T>;
+  user?: { is_admin: boolean };
+  locale?: { number_format: string };
+  callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
+  loadBackendTranslation?(
+    category: "exceptions",
+    integrations: string[],
+  ): Promise<(key: string, values?: Record<string, string>) => string | undefined>;
 }
 
 const stylesheet = "brewery-card.css";
