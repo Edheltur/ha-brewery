@@ -27,5 +27,5 @@
       }
     }
   ],
-  "exclude": ["libs"]
+  "exclude": ["libs/document-mapper"]
 }
