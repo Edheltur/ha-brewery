@@ -2,7 +2,6 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
-from collections.abc import Mapping
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -13,7 +12,7 @@ from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 if TYPE_CHECKING:
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, WaterPlan
+    from ..models.generated.batch import Batch, Clarifications, WaterPlan
     from ..models.generated.brew import PlannedBrew
     from ..models.generated.recipe import Recipe
     from .schema_loader import DocumentLoader
@@ -53,7 +52,8 @@ class BatchPlanning:
         mash_water_volume: float,
         sparge_water_volume: float,
         sparge_water_reserve_volume: float,
-        clarifications: Mapping[str, object] | None = None,
+        clarifications: Clarifications | None = None,
+        expected_recipe_revision: int | None = None,
     ) -> StoredDocument[Batch]:
         """Schedule one brew with three explicitly supplied volumes."""
         batch_id = str(uuid4())
@@ -72,7 +72,20 @@ class BatchPlanning:
             }
         )
         with self._store.transaction():
-            self.defaults(recipe_id)
+            current = self._catalog.read(recipe_id)
+            if current is None:
+                raise RecipeNotFoundError(recipe_id)
+            if clarifications is not None and "milling_indices" in clarifications:
+                if expected_recipe_revision is None:
+                    raise ValueError(
+                        "Selecting grain for milling requires a recipe revision"
+                    )
+                if current.revision != expected_recipe_revision:
+                    raise RevisionConflictError(
+                        expected_recipe_revision,
+                        StoredDocument(dict(current.payload), current.revision),
+                    )
+            water_volume_defaults(current.payload)
             self._store.insert(_BATCH, batch_id, batch)
         return StoredDocument(batch, revision=1)
 

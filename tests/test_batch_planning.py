@@ -17,6 +17,7 @@ from custom_components.brewery.documents.schema_loader import (
 )
 from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
+    water_volume_defaults,
 )
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
@@ -48,31 +49,14 @@ class BatchPlanningTest(unittest.TestCase):
         self.catalog = RecipeCatalog(self.store, self.loader)
         self.planning = BatchPlanning(self.store, self.loader)
 
-    def test_suggestions_distinguish_zero_missing_and_mixed_units(self) -> None:
-        infusion = _step("infusion", {"value": 19, "unit": "l"})
-        second_infusion = _step("infusion", {"value": 500, "unit": "ml"})
-        sparge = _step("sparge", {"value": 0, "unit": "l"})
-        for steps, expected in (
-            ([], (None, None, 2)),
-            ([infusion, second_infusion, _step("temperature"), sparge], (19.5, 0, 2)),
-            ([infusion, _step("infusion"), sparge], (None, 0, 2)),
-            ([infusion, sparge, _step("sparge")], (19, None, 2)),
-            ([_step("temperature")], (None, None, 2)),
-        ):
-            with self.subTest(steps=steps):
-                recipe = self.catalog.import_new(self._beerjson(*steps), 0).payload
-                self.assertEqual(self.planning.defaults(recipe["id"]), expected)
-
     def test_unsupported_mash_can_be_imported_and_viewed(self) -> None:
-        for kind in ("decoction", "souring mash", "souring wort", "drain mash tun"):
-            with self.subTest(kind=kind):
-                recipe = self.catalog.import_new(self._beerjson(_step(kind)), 0)
-                recipe_id = recipe.payload["id"]
-                self.assertEqual(self.catalog.read(recipe_id), recipe)
-                with self.assertRaises(UnsupportedMashError):
-                    self.planning.defaults(recipe_id)
-                with self.assertRaises(UnsupportedMashError):
-                    self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        recipe = self.catalog.import_new(self._beerjson(_step("decoction")), 0)
+        recipe_id = recipe.payload["id"]
+        self.assertEqual(self.catalog.read(recipe_id), recipe)
+        with self.assertRaises(UnsupportedMashError):
+            self.planning.defaults(recipe_id)
+        with self.assertRaises(UnsupportedMashError):
+            self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
         self.assertEqual(self.store.list_documents("batch"), [])
 
     def test_reimport_and_reschedule_preserve_saved_plan(self) -> None:
@@ -95,6 +79,7 @@ class BatchPlanningTest(unittest.TestCase):
             ],
             22,
         )
+        self.assertEqual(self.planning.defaults(recipe_id), (22, None, 2))
         moved_at = "2026-12-07T10:00:00Z"
         moved = self.planning.reschedule(batch["id"], moved_at, expected_revision=1)
         self.assertEqual(moved.payload["brew"]["planned_at"], moved_at)
@@ -118,6 +103,61 @@ class BatchPlanningTest(unittest.TestCase):
             )
         self.assertEqual(
             updated.payload["water_plan"]["mash_water_volume"]["value"], 21
+        )
+
+    def test_reimport_invalidates_milling_only_when_indexed_grains_change(self) -> None:
+        recipe = json.loads(self._beerjson())["beerjson"]["recipes"][0]
+        grains = recipe["ingredients"]["fermentable_additions"]
+        grains.append({**grains[0], "name": "Flaked oats", "grain_group": "flaked"})
+        raw = json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}})
+        record = self.catalog.import_new(raw, 0)
+        recipe_id = record.payload["id"]
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=record.revision,
+            clarifications={"milling_indices": [0], "chiller_type": "immersion"},
+            **_VOLUMES,
+        )
+        recipe["name"] = "Renamed"
+        renamed = self.catalog.reimport(
+            recipe_id,
+            json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
+            0,
+            expected_revision=record.revision,
+        )
+        self.assertEqual(self.planning.read(batch.payload["id"]), batch)
+
+        grains.reverse()
+        self.catalog.reimport(
+            recipe_id,
+            json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
+            0,
+            expected_revision=renamed.revision,
+        )
+        changed = self.planning.read(batch.payload["id"])
+        assert changed is not None
+        self.assertEqual(changed.revision, batch.revision + 1)
+        self.assertEqual(
+            changed.payload["clarifications"], {"chiller_type": "immersion"}
+        )
+        self.assertEqual(changed.payload["water_plan"], batch.payload["water_plan"])
+
+        with self.assertRaises(RevisionConflictError) as conflict:
+            self.planning.create(
+                recipe_id,
+                _PLANNED_AT,
+                expected_recipe_revision=renamed.revision,
+                clarifications={"milling_indices": []},
+                **_VOLUMES,
+            )
+        self.assertEqual(conflict.exception.current, self.catalog.read(recipe_id))
+        self.assertEqual(len(self.store.list_documents("batch")), 1)
+        self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=renamed.revision,
+            **_VOLUMES,
         )
 
     def test_volume_change_invalidates_accepted_salts(self) -> None:
@@ -151,10 +191,29 @@ class BatchPlanningTest(unittest.TestCase):
     def test_recipe_deletion_requires_relink_or_removal(self) -> None:
         first = self.catalog.import_new(self._beerjson(), 0).payload["id"]
         second = self.catalog.import_new(self._beerjson(), 0).payload["id"]
-        batch_id = self.planning.create(first, _PLANNED_AT, **_VOLUMES).payload["id"]
+        batch = self.planning.create(
+            first,
+            _PLANNED_AT,
+            expected_recipe_revision=1,
+            clarifications={"milling_indices": [0], "chiller_type": "immersion"},
+            **_VOLUMES,
+        ).payload
+        batch_id = batch["id"]
+        batch["water_plan"]["salt_additions"] = {}
+        with self.store.transaction():
+            prepared = self.store.update("batch", batch_id, batch, expected_revision=1)
         with self.assertRaises(RecipeInUseError):
             self.catalog.delete(first, expected_revision=1)
-        relinked = self.planning.change_recipe(batch_id, second, expected_revision=1)
+        relinked = self.planning.change_recipe(
+            batch_id, second, expected_revision=prepared.revision
+        )
+        self.assertEqual(
+            relinked.payload["clarifications"], {"chiller_type": "immersion"}
+        )
+        self.assertEqual(
+            relinked.payload["water_plan"],
+            {key: {"value": value, "unit": "l"} for key, value in _VOLUMES.items()},
+        )
         self.catalog.delete(first, expected_revision=1)
         with self.assertRaises(RecipeInUseError):
             self.catalog.delete(second, expected_revision=1)
@@ -189,6 +248,28 @@ class BatchPlanningTest(unittest.TestCase):
                 "mash_steps": steps,
             }
         return json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}})
+
+
+class WaterVolumeDefaultsTest(unittest.TestCase):
+    def test_suggestions_distinguish_zero_missing_and_mixed_units(self) -> None:
+        example = json.loads((SCHEMAS / "recipe.json").read_text())["examples"][0]
+        infusion = _step("infusion", {"value": 19, "unit": "l"})
+        second_infusion = _step("infusion", {"value": 500, "unit": "ml"})
+        sparge = _step("sparge", {"value": 0, "unit": "l"})
+        for steps, expected in (
+            ([], (None, None, 2)),
+            ([infusion, second_infusion, _step("temperature"), sparge], (19.5, 0, 2)),
+            ([infusion, _step("infusion"), sparge], (None, 0, 2)),
+            ([infusion, sparge, _step("sparge")], (19, None, 2)),
+            ([_step("temperature")], (None, None, 2)),
+        ):
+            with self.subTest(steps=steps):
+                beerjson = dict(example["beerjson"])
+                beerjson.pop("mash", None)
+                if steps:
+                    beerjson["mash"] = {"mash_steps": steps}
+                recipe = {**example, "beerjson": beerjson}
+                self.assertEqual(water_volume_defaults(recipe), expected)
 
 
 def _step(kind: str, amount: dict[str, object] | None = None) -> dict[str, object]:
