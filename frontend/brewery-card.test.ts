@@ -309,3 +309,49 @@ it("imports through HA file and radio elements registered after mounting", async
     position: 1,
   });
 });
+
+it.each([
+  ["American Light Lager", 1, "A", "BJCP 1A · 3.94–5.91 EBC", true],
+  ["Specialty IPA: Black IPA", 21, "B", "BJCP 21B · 49.25–78.8 EBC", true],
+  ["Specialty IPA", 21, "B", undefined, false],
+  ["Saison", 25, "B", undefined, false],
+  [undefined, undefined, undefined, undefined, false],
+] as const)(
+  "shows a comparable BJCP color range for %s when available",
+  async (name, category_number, style_letter, range, outside) => {
+    const entry = {
+      ...stout,
+      recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          style: name && { name, category_number, style_letter, style_guide: "BJCP 2021" },
+          color_estimate: { value: 10, unit: "EBC" },
+          original_gravity: { value: 1.04, unit: "sg" },
+        },
+      },
+    };
+    const callWS = vi.fn(async ({ type }: { type: string }) =>
+      type === "brewery/recipes/list" ? [entry] : entry,
+    );
+    const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector(".recipes button")).toBeTruthy());
+    root.querySelector<HTMLButtonElement>(".recipes button")?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("10 EBC"));
+
+    expect(root.textContent).toContain("Pale malt");
+    if (name === "American Light Lager") {
+      expect(root.textContent).toContain("BJCP 1A · 1.028–1.04 SG");
+      expect(root.querySelectorAll(".outside")).toHaveLength(1);
+    }
+    const colorRange = Array.from(root.querySelectorAll(".targets > div"))
+      .find((metric) => metric.textContent?.includes("10 EBC"))
+      ?.querySelector(".range");
+    if (range) {
+      expect(colorRange?.textContent).toContain(range);
+    } else {
+      expect(colorRange).toBeNull();
+    }
+    expect(root.textContent?.includes("Outside style range")).toBe(outside);
+  },
+);

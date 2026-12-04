@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { recipeTargets } from "./recipe-targets";
 import { createNumberFormatter } from "./number-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import type { useI18n } from "./localization";
@@ -11,6 +12,7 @@ const props = defineProps<{
   i18n: ReturnType<typeof useI18n>;
   lists: boolean;
 }>();
+const targets = computed(() => recipeTargets(props.recipe));
 const groups = computed(() => {
   const ingredients = props.recipe.ingredients;
   return [
@@ -24,6 +26,10 @@ const groups = computed(() => {
 
 const number = computed(() =>
   createNumberFormatter(props.language, props.numberFormat, { maximumSignificantDigits: 15 }),
+);
+
+const boundary = computed(() =>
+  createNumberFormatter(props.language, props.numberFormat, { maximumFractionDigits: 3 }),
 );
 
 function unitLabel(unit: string) {
@@ -52,6 +58,21 @@ function unitLabel(unit: string) {
 <template>
   <h2>{{ recipe.name }}</h2>
   <p v-if="recipe.style">{{ recipe.style.name }}</p>
+  <dl v-if="targets.length" class="targets">
+    <div v-for="target in targets" :key="target.field">
+      <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
+      <dd>{{ number.format(target.value) }} {{ target.unit }}</dd>
+      <dd v-if="target.range" class="range" :class="{ outside: target.range.outside }">
+        {{
+          i18n.t("recipe.messages.bjcp_range", {
+            code: target.range.code,
+            range: `${boundary.format(target.range.min)}–${boundary.format(target.range.max)} ${target.unit}`,
+          })
+        }}
+        <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
+      </dd>
+    </div>
+  </dl>
   <p v-if="!groups.length">{{ i18n.t("ui.catalog.empty") }}</p>
   <section v-for="group in groups" :key="group.label">
     <h3>{{ group.label }}</h3>
@@ -71,6 +92,23 @@ function unitLabel(unit: string) {
 </template>
 
 <style scoped>
+.targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.targets dt {
+  font-weight: 500;
+}
+.targets dd {
+  margin: 0;
+}
+.range {
+  color: var(--secondary-text-color, inherit);
+}
+.outside {
+  color: var(--warning-color, inherit);
+}
 li {
   display: flex;
   justify-content: space-between;

@@ -470,7 +470,8 @@
     "messages": {
       "invalid_format": "Invalid BeerJSON at {path}.",
       "incomplete_recipe": "The recipe is incomplete.",
-      "bjcp_range": "BJCP {code}: {range}",
+      "bjcp_range": "BJCP {code} · {range}",
+      "bjcp_outside_range": "Outside style range",
       "bjcp_style_with_original": "{code} · {translation} ({original})"
     }
   },
