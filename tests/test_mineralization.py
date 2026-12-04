@@ -36,6 +36,10 @@ class MineralizationTest(unittest.TestCase):
         self.assertAlmostEqual(result.deviations_mg_l["chloride"], 48.23)
         self.assertEqual(set(result.deviations_mg_l), {"calcium", "chloride"})
         self.assertEqual(result.concentrations_mg_l["magnesium"], 0)
+        self.assertEqual(
+            set(result.concentrations_mg_l),
+            {"calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"},
+        )
 
     def test_contributions_use_individually_rounded_masses(self) -> None:
         result = calculate_mineralization(
@@ -54,6 +58,37 @@ class MineralizationTest(unittest.TestCase):
         self.assertAlmostEqual(result.concentrations_mg_l["chloride"], 50.6415)
         self.assertAlmostEqual(result.concentrations_mg_l["sulfate"], 55.79)
         self.assertAlmostEqual(result.deviations_mg_l["calcium"], 1.903)
+
+    def test_equivalent_masses_round_the_same_at_a_decimal_tie(self) -> None:
+        for mass in (
+            Mass({"value": 0.000385, "unit": "kg"}),
+            Mass({"value": 0.385, "unit": "g"}),
+            Mass({"value": 385, "unit": "mg"}),
+        ):
+            with self.subTest(amount=mass.to_dict()):
+                result = calculate_mineralization(
+                    Volume({"value": 2, "unit": "l"}),
+                    {_DIHYDRATE: mass},
+                    self.catalog,
+                )
+                assert result is not None
+                self.assertEqual(result.masses_g, {_DIHYDRATE: 0.39})
+
+    def test_negative_volume_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError, "Preparation volume cannot be negative"
+        ):
+            calculate_mineralization(
+                Volume({"value": -1, "unit": "l"}), {}, self.catalog
+            )
+
+    def test_negative_mass_is_rejected_before_rounding(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Salt mass cannot be negative"):
+            calculate_mineralization(
+                Volume({"value": 2, "unit": "l"}),
+                {_DIHYDRATE: Mass({"value": -0.004, "unit": "g"})},
+                self.catalog,
+            )
 
     def test_zero_volume_has_no_masses_or_profile(self) -> None:
         self.assertIsNone(
