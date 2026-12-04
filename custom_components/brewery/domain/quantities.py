@@ -125,7 +125,7 @@ class Mass(_Quantity[MassUnitType]):
             converted = _DECIMAL_REGISTRY.Quantity(
                 magnitude, self._pint_unit(self._unit)
             ).to(self._pint_unit(unit))
-        return cast("Decimal", converted.magnitude)
+        return converted.magnitude
 
     def to_dict(self) -> MassType:
         """Return a fresh BeerJSON mass document."""
