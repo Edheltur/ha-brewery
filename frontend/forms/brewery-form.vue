@@ -2,18 +2,21 @@
 import { computed, shallowRef, useId } from "vue";
 import type { HomeAssistant } from "../brewery-card";
 import { useHaComponents } from "../ha-components";
-import { useI18n } from "../localization";
+import type { BreweryLocalization } from "../localization";
 import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
 const props = defineProps<{
   definition: FormDefinition;
   hass: HomeAssistant;
+  i18n: BreweryLocalization;
   pending?: boolean;
   errors?: Readonly<Record<string, string>>;
 }>();
 const emit = defineEmits<{ confirm: [values: FormValues]; cancel: [] }>();
-const { t, translateDynamic } = useI18n(() => props.hass.language);
+const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
+const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
+  props.i18n.translateDynamic(key, values);
 const id = useId();
 const validDefinition = hasBooleanDefaults(props.definition);
 const draft = shallowRef<FormValues>({ ...props.definition.data });
@@ -76,10 +79,13 @@ const rows = computed(() =>
     };
   }),
 );
-const ready = computed(() =>
-  rows.value.every(
-    (row) => row.control !== "selector" || (available.has("ha-selector") && available.has(row.tag)),
-  ),
+const ready = computed(
+  () =>
+    props.i18n.ready &&
+    rows.value.every(
+      (row) =>
+        row.control !== "selector" || (available.has("ha-selector") && available.has(row.tag)),
+    ),
 );
 const result = computed(() =>
   collectValues(props.definition.schema, draft.value, numericInput.value),

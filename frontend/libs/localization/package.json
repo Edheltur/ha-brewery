@@ -1,0 +1,10 @@
+{
+  "name": "@ha-brewery/localization",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "intl-messageformat": "12.2.1",
+    "nanostores": "1.5.5"
+  }
+}
