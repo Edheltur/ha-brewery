@@ -146,7 +146,11 @@ function importSelected() {
 </script>
 
 <template>
-  <section v-if="hass" class="card" :aria-busy="pending || !i18n.ready">
+  <section
+    v-if="hass && i18n.status !== 'initial'"
+    class="card"
+    :aria-busy="pending || i18n.status === 'switching'"
+  >
     <component
       :is="buttons"
       v-if="current.canBack"

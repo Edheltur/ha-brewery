@@ -12,6 +12,29 @@ beforeAll(() => vi.stubGlobal("fetch", fetchStylesheet));
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => document.body.replaceChildren());
 
+it("waits for the first catalog before showing interactive controls", async ({
+  onTestFinished,
+}) => {
+  const catalog = Promise.withResolvers<void>();
+  const started = vi.fn();
+  vi.doMock("../custom_components/brewery/data/locales/en.json", async (importOriginal) => {
+    started();
+    await catalog.promise;
+    return importOriginal();
+  });
+  onTestFinished(() => {
+    catalog.resolve();
+    vi.doUnmock("../custom_components/brewery/data/locales/en.json");
+  });
+
+  const card = mountCatalog(vi.fn(async () => []) as HomeAssistant["callWS"], true);
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  expect(card.shadowRoot!.querySelector("button")).toBeNull();
+
+  catalog.resolve();
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import BeerJSON"));
+});
+
 it("lists Brewery in the Lovelace card picker", () => {
   expect(window.customCards).toContainEqual(
     expect.objectContaining({

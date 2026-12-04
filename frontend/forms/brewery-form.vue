@@ -81,7 +81,7 @@ const rows = computed(() =>
 );
 const ready = computed(
   () =>
-    props.i18n.ready &&
+    props.i18n.status === "ready" &&
     rows.value.every(
       (row) =>
         row.control !== "selector" || (available.has("ha-selector") && available.has(row.tag)),
@@ -132,7 +132,11 @@ function confirm() {
 </script>
 
 <template>
-  <form :aria-busy="validDefinition && (pending ?? false)" @submit.prevent="confirm">
+  <form
+    v-if="i18n.status !== 'initial'"
+    :aria-busy="validDefinition && (pending ?? false)"
+    @submit.prevent="confirm"
+  >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
       <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>

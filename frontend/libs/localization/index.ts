@@ -1,5 +1,5 @@
 import { IntlMessageFormat } from "intl-messageformat";
-import { atom, type ReadableAtom } from "nanostores";
+import { atom, readonlyType } from "nanostores";
 
 type FixedMessageKeys<Catalog> = string extends keyof Catalog
   ? never
@@ -15,9 +15,9 @@ type Loader = () => Promise<Catalog>;
 type Translate<Key extends string> = (key: Key, values?: MessageValues) => string | undefined;
 
 export interface LocalizationState<Messages> {
-  ready: boolean;
-  t: Translate<FixedMessageKeys<Messages>>;
-  translateDynamic: Translate<string>;
+  readonly status: "initial" | "switching" | "ready";
+  readonly t: Translate<FixedMessageKeys<Messages>>;
+  readonly translateDynamic: Translate<string>;
 }
 
 function findMessage(catalog: Catalog, key: string): string | undefined {
@@ -34,7 +34,7 @@ export function createLocalization<Messages>(
   fallback: string,
 ) {
   const state = atom<LocalizationState<Messages>>({
-    ready: false,
+    status: "initial",
     t: () => undefined,
     translateDynamic: () => undefined,
   });
@@ -70,7 +70,8 @@ export function createLocalization<Messages>(
       console.warn("Invalid locale", language, error);
     }
 
-    state.set({ ...state.get(), ready: false });
+    const current = state.get();
+    if (current.status === "ready") state.set({ ...current, status: "switching" });
     const catalogs = await Promise.all(locales.map(load));
     if (id !== request) return;
 
@@ -103,8 +104,8 @@ export function createLocalization<Messages>(
       }
       return key;
     };
-    state.set({ ready: true, t: translate, translateDynamic: translate });
+    state.set({ status: "ready", t: translate, translateDynamic: translate });
   }
 
-  return { state: state as ReadableAtom<LocalizationState<Messages>>, setLocale };
+  return { state: readonlyType<LocalizationState<Messages>>(state), setLocale };
 }
