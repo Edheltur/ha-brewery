@@ -1,6 +1,7 @@
 """Nominal mass and volume values for brewery calculations."""
 
 from collections.abc import Mapping
+from decimal import Context, Decimal, localcontext
 from math import isfinite
 from types import MappingProxyType
 from typing import ReadOnly, Self, TypedDict, cast, final
@@ -15,6 +16,7 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
 )
 
 _REGISTRY = UnitRegistry()
+_DECIMAL_REGISTRY = UnitRegistry(non_int_type=Decimal)
 
 
 class _QuantityInput[UnitCode: str](TypedDict):
@@ -115,6 +117,15 @@ class Mass(_Quantity[MassUnitType]):
             "oz": "ounce",
         }
     )
+
+    def decimal_magnitude_in(self, unit: MassUnitType) -> Decimal:
+        """Convert mass using decimal arithmetic for precision-sensitive dosing."""
+        magnitude = Decimal(str(_finite_number(self._quantity.magnitude)))
+        with localcontext(Context()):
+            converted = _DECIMAL_REGISTRY.Quantity(
+                magnitude, self._pint_unit(self._unit)
+            ).to(self._pint_unit(unit))
+        return cast("Decimal", converted.magnitude)
 
     def to_dict(self) -> MassType:
         """Return a fresh BeerJSON mass document."""

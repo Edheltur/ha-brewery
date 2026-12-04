@@ -8,20 +8,9 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
-    from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
-        MassUnitType,
-    )
 
     from ..quantities import Mass, Volume  # noqa: TID252
 
-# Exact factors preserve decimal halfway values through the conversion to grams.
-_GRAMS_PER_UNIT: Mapping[MassUnitType, Decimal] = {
-    "mg": Decimal("0.001"),
-    "g": Decimal("1"),
-    "kg": Decimal("1000"),
-    "lb": Decimal("453.59237"),
-    "oz": Decimal("28.349523125"),
-}
 _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
     "calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"
@@ -60,16 +49,16 @@ def calculate_mineralization(
     salts = {salt["name"]: salt["ions"] for salt in catalog["salts"]}
     masses_g: dict[str, float] = {}
     contributions: list[tuple[Ions, float]] = []
-    # Allow binary64 magnitudes converted to grams and quantized to hundredths.
-    dosing = Context(prec=320, rounding=ROUND_HALF_UP)
+    dosing = Context(rounding=ROUND_HALF_UP)
     for name, mass in masses.items():
-        amount = mass.to_dict()
-        if amount["value"] < 0:
+        decimal_grams = mass.decimal_magnitude_in("g")
+        if decimal_grams < 0:
             raise ValueError(f"Salt mass cannot be negative: {name}")
-        decimal_grams = dosing.multiply(
-            Decimal(str(amount["value"])), _GRAMS_PER_UNIT[amount["unit"]]
-        )
-        grams = float(dosing.quantize(decimal_grams, _SALT_MASS_STEP))
+        # A mass already expressed in whole hundredths needs no quantization.
+        exponent = decimal_grams.as_tuple().exponent
+        if isinstance(exponent, int) and exponent < -2:
+            decimal_grams = dosing.quantize(decimal_grams, _SALT_MASS_STEP)
+        grams = float(decimal_grams)
         if not isfinite(grams):
             raise ValueError(f"Salt mass in grams must be finite: {name}")
         if grams == 0:
