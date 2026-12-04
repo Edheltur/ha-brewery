@@ -92,6 +92,36 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         missing = await self._command("get", recipe_id="missing")
         self.assertEqual(missing["error"]["code"], "recipe_not_found")
 
+    async def test_recipe_details_include_bundled_style_ranges(self) -> None:
+        recipe = {
+            **self.original,
+            "style": {
+                "name": "American Light Lager",
+                "category": "Standard American Beer",
+                "category_number": 1,
+                "style_letter": "A",
+                "style_guide": "BJCP 2021",
+                "type": "beer",
+            },
+            "color_estimate": {"value": 10, "unit": "EBC"},
+        }
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        self.assertNotIn("style_ranges", imported)
+        read = await self._command("get", recipe_id=imported["recipe"]["id"])
+        self.assertEqual(read["result"]["recipe"], imported["recipe"])
+        self.assertIn(
+            {
+                "metric": "color",
+                "code": "1A",
+                "min": 3.94,
+                "max": 5.91,
+                "outside": True,
+            },
+            read["result"]["style_ranges"],
+        )
+
     async def test_invalid_field_does_not_create_document(self) -> None:
         bad = {**self.original, "batch_size": {"value": 4.5, "unit": "invalid"}}
         document = self._document(self.original, bad)

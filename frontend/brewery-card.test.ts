@@ -309,3 +309,39 @@ it("imports through HA file and radio elements registered after mounting", async
     position: 1,
   });
 });
+
+it.each([true, false])("renders recipe targets with style ranges present=%s", async (hasRange) => {
+  const entry = {
+    ...stout,
+    recipe: {
+      ...stout.recipe,
+      beerjson: {
+        ...stout.recipe.beerjson,
+        color_estimate: { value: 10.04, unit: "EBC" },
+        original_gravity: { value: 1.0404, unit: "sg" },
+        ibu_estimate: { value: { value: 15.4, unit: "IBUs" } },
+        alcohol_by_volume: { value: 4.25, unit: "%" },
+      },
+    },
+  };
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list"
+      ? [entry]
+      : {
+          ...entry,
+          style_ranges: hasRange
+            ? [{ metric: "color", code: "1A", min: 3.94, max: 5.91, outside: true }]
+            : undefined,
+        },
+  );
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelector(".recipes button")).toBeTruthy());
+  root.querySelector<HTMLButtonElement>(".recipes button")?.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("10 EBC"));
+
+  for (const text of ["Pale malt", "1.04 SG", "15 IBU", "4.3 %"]) {
+    expect(root.textContent).toContain(text);
+  }
+  expect(root.textContent?.includes("BJCP 1A · 3.9–5.9 EBC")).toBe(hasRange);
+  expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
+});

@@ -3,6 +3,7 @@
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -13,10 +14,12 @@ from homeassistant.util.hass_dict import HassKey
 from ..documents.beerjson_import import load_recipes
 from ..documents.recipe_catalog import RecipeCatalog
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..domain.calculations.recipe_style import recipe_style_ranges
 from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.recipe import Recipe
     from ..models.generated.websocket import RecipePreview, RecipeResult
     from .storage import BreweryStorage
@@ -30,6 +33,12 @@ def _loader() -> DocumentLoader:
     return DocumentLoader()
 
 
+@cache
+def _bjcp_catalog() -> BjcpCatalog:
+    path = Path(__file__).resolve().parents[1] / "data" / "bjcp-2021.json"
+    return _loader().bjcp(path.read_text(encoding="utf-8"))
+
+
 def _catalog(store: DocumentStore) -> RecipeCatalog:
     return RecipeCatalog(store, _loader())
 
@@ -40,7 +49,24 @@ def _recipe_result(document: StoredDocument[Recipe]) -> RecipeResult:
 
 def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | None:
     document = _catalog(store).read(recipe_id)
-    return _recipe_result(document) if document is not None else None
+    if document is None:
+        return None
+    result = _recipe_result(document)
+    beerjson = document.payload["beerjson"]
+    if "style" in beerjson:
+        ranges = recipe_style_ranges(beerjson, _bjcp_catalog())
+        if ranges:
+            result["style_ranges"] = [
+                {
+                    "metric": interval.metric,
+                    "code": interval.code,
+                    "min": interval.minimum,
+                    "max": interval.maximum,
+                    "outside": interval.outside,
+                }
+                for interval in ranges
+            ]
+    return result
 
 
 def _send_error(

@@ -464,6 +464,7 @@
               "$ref": "#/$defs/message",
               "description": "Параметры code, range — код стиля и отформатированный диапазон."
             },
+            "bjcp_outside_range": { "$ref": "#/$defs/message" },
             "bjcp_style_with_original": {
               "$ref": "#/$defs/message",
               "description": "Параметры code, translation, original — код, перевод и исходное имя."
@@ -473,6 +474,7 @@
             "invalid_format",
             "incomplete_recipe",
             "bjcp_range",
+            "bjcp_outside_range",
             "bjcp_style_with_original"
           ],
           "additionalProperties": false
