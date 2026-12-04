@@ -697,6 +697,7 @@
         "catalog": {
           "type": "object",
           "properties": {
+            "empty_file": { "$ref": "#/$defs/message" },
             "title": { "$ref": "#/$defs/message" },
             "import_file": { "$ref": "#/$defs/message" },
             "import_recipe": { "$ref": "#/$defs/message" },
@@ -714,7 +715,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["title", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["empty_file", "title", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {

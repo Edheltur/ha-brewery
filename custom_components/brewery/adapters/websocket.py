@@ -18,7 +18,7 @@ from ..domain.storage.sqlite import RevisionConflictError
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.recipe import Recipe
-    from ..models.generated.websocket import RecipeResult
+    from ..models.generated.websocket import RecipePreview, RecipeResult
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -85,7 +85,7 @@ def _invalid_document(
     )
 
 
-def _preview(document: str) -> list[dict[str, object]]:
+def _preview(document: str) -> list[RecipePreview]:
     return [
         {"position": position, "name": recipe["name"]}
         for position, recipe in enumerate(load_recipes(document, loader=_loader()))
