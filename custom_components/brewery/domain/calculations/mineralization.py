@@ -15,7 +15,7 @@ _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
     "calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"
 ]
-_IONS: tuple[Ion, ...] = (
+ION_NAMES: tuple[Ion, ...] = (
     "calcium",
     "magnesium",
     "sodium",
@@ -86,7 +86,7 @@ def calculate_mineralization(
     }
     deviations = {
         ion: concentrations[ion] - targets[ion]
-        for ion in _IONS
+        for ion in ION_NAMES
         if targets is not None and ion in targets
     }
     return Mineralization(masses_g, concentrations, deviations)
