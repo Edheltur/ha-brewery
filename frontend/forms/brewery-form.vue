@@ -126,68 +126,72 @@ function confirm() {
 </script>
 
 <template>
-  <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
-  <form v-else :aria-busy="pending ?? false" @submit.prevent="confirm">
-    <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
-    <div v-for="row in rows" :key="row.field.name" :inert="pending ?? false" class="field">
-      <template v-if="row.control !== 'selector'">
-        <label :for="`${id}-${row.field.name}`"
-          >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
-        >
-        <div class="input">
-          <input
-            v-if="row.control === 'number'"
-            :id="`${id}-${row.field.name}`"
-            :value="numericInput[row.field.name] ?? ''"
-            type="text"
-            :inputmode="row.inputMode"
-            :disabled="pending"
-            :aria-required="row.field.required"
-            :aria-invalid="Boolean(errorMessage(row.field.name))"
-            :aria-describedby="`${id}-${row.field.name}-help`"
-            @input="numberChanged(row.field.name, $event)"
-          />
-          <input
-            v-else
-            :id="`${id}-${row.field.name}`"
-            :value="draft[row.field.name] ?? ''"
-            :type="row.type"
-            :step="row.type === 'datetime-local' ? 1 : undefined"
-            :disabled="pending"
-            :aria-required="row.field.required"
-            :aria-invalid="Boolean(errorMessage(row.field.name))"
-            :aria-describedby="`${id}-${row.field.name}-help`"
-            @input="dateChanged(row.field.name, $event)"
-          />
-          <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
-        </div>
-      </template>
-      <component
-        :is="'ha-selector'"
-        v-else-if="available.has('ha-selector')"
-        :hass.prop="hass"
-        :name.prop="row.field.name"
-        :selector.prop="row.config"
-        :value.prop="draft[row.field.name]"
-        :label.prop="row.label"
-        :helper.prop="row.helper"
-        :disabled.prop="pending ?? false"
-        :required.prop="row.field.required ?? false"
-        @value-changed="selectorChanged(row.field, $event)"
-      ></component>
-      <div :id="`${id}-${row.field.name}-help`">
-        <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
-        <div v-if="errorMessage(row.field.name)" class="error" role="alert">
-          {{ errorMessage(row.field.name) }}
+  <form :aria-busy="validDefinition && (pending ?? false)" @submit.prevent="confirm">
+    <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
+    <template v-else>
+      <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
+      <div v-for="row in rows" :key="row.field.name" :inert="pending ?? false" class="field">
+        <template v-if="row.control !== 'selector'">
+          <label :for="`${id}-${row.field.name}`"
+            >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
+          >
+          <div class="input">
+            <input
+              v-if="row.control === 'number'"
+              :id="`${id}-${row.field.name}`"
+              :value="numericInput[row.field.name] ?? ''"
+              type="text"
+              :inputmode="row.inputMode"
+              :disabled="pending"
+              :aria-required="row.field.required"
+              :aria-invalid="Boolean(errorMessage(row.field.name))"
+              :aria-describedby="`${id}-${row.field.name}-help`"
+              @input="numberChanged(row.field.name, $event)"
+            />
+            <input
+              v-else
+              :id="`${id}-${row.field.name}`"
+              :value="draft[row.field.name] ?? ''"
+              :type="row.type"
+              :step="row.type === 'datetime-local' ? 1 : undefined"
+              :disabled="pending"
+              :aria-required="row.field.required"
+              :aria-invalid="Boolean(errorMessage(row.field.name))"
+              :aria-describedby="`${id}-${row.field.name}-help`"
+              @input="dateChanged(row.field.name, $event)"
+            />
+            <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
+          </div>
+        </template>
+        <component
+          :is="'ha-selector'"
+          v-else-if="available.has('ha-selector')"
+          :hass.prop="hass"
+          :name.prop="row.field.name"
+          :selector.prop="row.config"
+          :value.prop="draft[row.field.name]"
+          :label.prop="row.label"
+          :helper.prop="row.helper"
+          :disabled.prop="pending ?? false"
+          :required.prop="row.field.required ?? false"
+          @value-changed="selectorChanged(row.field, $event)"
+        ></component>
+        <div :id="`${id}-${row.field.name}-help`">
+          <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
+          <div v-if="errorMessage(row.field.name)" class="error" role="alert">
+            {{ errorMessage(row.field.name) }}
+          </div>
         </div>
       </div>
-    </div>
-    <p v-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
+      <p v-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
+    </template>
     <div class="actions">
-      <button type="button" :disabled="pending" @click="emit('cancel')">
+      <button type="button" :disabled="validDefinition && pending" @click="emit('cancel')">
         {{ t("ui.actions.cancel") }}
       </button>
-      <button type="submit" :disabled="!ready || pending">{{ t("ui.actions.confirm") }}</button>
+      <button v-if="validDefinition" type="submit" :disabled="!ready || pending">
+        {{ t("ui.actions.confirm") }}
+      </button>
     </div>
   </form>
 </template>

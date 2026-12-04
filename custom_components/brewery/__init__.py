@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from homeassistant.helpers import config_validation as cv
+
 from .adapters.frontend import async_register_card
 from .adapters.storage import BreweryStorage
 from .adapters.websocket import STORAGE, async_register_commands
@@ -13,6 +15,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import ConfigType
 
 DOMAIN = "brewery"
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type BreweryConfigEntry = ConfigEntry[BreweryStorage]
 
