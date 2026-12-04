@@ -1,0 +1,9 @@
+{
+  "name": "@ha-brewery/navigation",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "nanostores": "1.5.5"
+  }
+}

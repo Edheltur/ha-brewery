@@ -6,6 +6,7 @@
     "npm": "11.x"
   },
   "devDependencies": {
+    "@nanostores/vue": "1.1.0",
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.4",
     "@vue/content-mapper": "4.0.0-alpha.7",
