@@ -25,10 +25,11 @@ class SaltOptimizationError(RuntimeError):
 
 
 class MineralizationPlan(NamedTuple):
-    """Profiles for the mash and full sparge preparation volumes."""
+    """Continuous doses in g/L and profiles from the rounded masses."""
 
     mash: Mineralization | None
     sparge: Mineralization | None
+    doses_g_l: dict[str, float]
 
 
 def suggest_mineralization(
@@ -51,7 +52,9 @@ def suggest_mineralization(
         }
         return calculate_mineralization(volume, masses, catalog, targets)
 
-    return MineralizationPlan(prepare(mash_volume), prepare(sparge_preparation_volume))
+    return MineralizationPlan(
+        prepare(mash_volume), prepare(sparge_preparation_volume), doses
+    )
 
 
 def _fit_salt_doses(
