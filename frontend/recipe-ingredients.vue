@@ -27,16 +27,18 @@ const targets = computed(() => {
       : [],
   );
 });
-const groups = computed(() => {
-  const ingredients = props.recipe.ingredients;
-  return [
-    { label: props.i18n.t("ui.catalog.fermentables"), items: ingredients.fermentable_additions },
-    { label: props.i18n.t("ui.catalog.hops"), items: ingredients.hop_additions },
-    { label: props.i18n.t("ui.catalog.cultures"), items: ingredients.culture_additions },
-    { label: props.i18n.t("ui.catalog.miscellaneous"), items: ingredients.miscellaneous_additions },
-    { label: props.i18n.t("ui.catalog.water"), items: ingredients.water_additions },
-  ].filter((group) => group.items?.length);
-});
+const ingredientGroups = [
+  ["ui.catalog.fermentables", "fermentable_additions"],
+  ["ui.catalog.hops", "hop_additions"],
+  ["ui.catalog.cultures", "culture_additions"],
+  ["ui.catalog.miscellaneous", "miscellaneous_additions"],
+  ["ui.catalog.water", "water_additions"],
+] as const;
+const groups = computed(() =>
+  ingredientGroups
+    .map(([key, field]) => ({ key, items: props.recipe.ingredients[field] }))
+    .filter((group) => group.items?.length),
+);
 
 const number = computed(() =>
   createNumberFormatter(props.language, props.numberFormat, { maximumSignificantDigits: 15 }),
@@ -105,8 +107,8 @@ function unitLabel(unit: string) {
     </div>
   </dl>
   <p v-if="!groups.length">{{ i18n.t("ui.catalog.empty") }}</p>
-  <section v-for="group in groups" :key="group.label">
-    <h3>{{ group.label }}</h3>
+  <section v-for="group in groups" :key="group.key">
+    <h3>{{ i18n.t(group.key) }}</h3>
     <component :is="lists ? 'ha-list-base' : 'ul'">
       <component
         :is="lists ? 'ha-list-item-base' : 'li'"

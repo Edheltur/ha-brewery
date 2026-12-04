@@ -552,9 +552,12 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   recipeButton.click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   const section = root.querySelector("section");
+  const ingredients = root.querySelector("section section");
+  expect(ingredients).not.toBeNull();
   card.hass = { language: "ru", callWS: callWS as HomeAssistant["callWS"] };
 
   await vi.waitFor(() => expect(root.textContent).toMatch(/3[,.]8\s+кг/));
   expect(root.querySelector("section")).toBe(section);
+  expect(root.querySelector("section section")).toBe(ingredients);
   expect(callWS).toHaveBeenCalledTimes(2);
 });

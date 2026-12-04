@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
-import type { HomeAssistant } from "../brewery-card";
+import { computed, shallowRef, watch } from "vue";
+import { useHaComponents } from "../ha-components";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
-import type { CatalogFailure, RecipeScreenUi } from "./recipe-screen-ui";
+import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
-  hass?: HomeAssistant;
-  ui: RecipeScreenUi;
   id: string;
   canBack: boolean;
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { i18n, t, button, has } = props.ui;
+const { hass, i18n, button } = useRecipeScreenUi();
+const { has } = useHaComponents(["ha-list-base", "ha-list-item-base"]);
 const ingredientList = computed(() => has("ha-list-base") && has("ha-list-item-base"));
 
 type Load =
@@ -23,35 +22,36 @@ type Load =
   | { phase: "failed"; failure: CatalogFailure };
 
 const load = shallowRef<Load>({ phase: "idle" });
-const retry = ref(0);
 
 watch(
-  [() => Boolean(props.hass), retry],
-  async ([enabled], _, onCleanup) => {
-    const hass = props.hass;
-    if (!enabled || !hass) {
-      load.value = { phase: "idle" };
-      return;
-    }
-    let current = true;
-    onCleanup(() => (current = false));
-    load.value = { phase: "loading" };
-    try {
-      const recipe = await recipeCatalog(hass).get(props.id);
-      if (current) load.value = { phase: "ready", recipe };
-    } catch (error) {
-      if (!current) return;
-      const failure = await catalogError(props.hass, error);
-      if (current) load.value = { phase: "failed", failure };
-    }
+  [() => Boolean(hass.value), () => props.id],
+  ([enabled], _, onCleanup) => {
+    if (!enabled) return;
+    onCleanup(() => (load.value = { phase: "idle" }));
+    void loadRecipe();
   },
   { immediate: true, flush: "sync" },
 );
+
+async function loadRecipe() {
+  const client = hass.value;
+  if (!client) return;
+
+  const request = { phase: "loading" } as const;
+  load.value = request;
+  try {
+    const recipe = await recipeCatalog(client).get(props.id);
+    if (load.value === request) load.value = { phase: "ready", recipe };
+  } catch (error) {
+    if (load.value !== request) return;
+    const failure = await catalogError(hass.value, error);
+    if (load.value === request) load.value = { phase: "failed", failure };
+  }
+}
 </script>
 
 <template>
   <RecipeScreen
-    :ui="ui"
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"
@@ -67,8 +67,8 @@ watch(
       :lists="ingredientList"
     />
     <template #after-status>
-      <component :is="button" v-if="load.phase === 'failed'" @click="retry++">
-        {{ t("ui.actions.retry") }}
+      <component :is="button" v-if="load.phase === 'failed'" @click="loadRecipe">
+        {{ i18n.t("ui.actions.retry") }}
       </component>
     </template>
   </RecipeScreen>

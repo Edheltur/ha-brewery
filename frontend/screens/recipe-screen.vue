@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { CatalogFailure, RecipeScreenUi } from "./recipe-screen-ui";
+import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{
-  ui: RecipeScreenUi;
+defineProps<{
   pending: boolean;
   title?: string;
   failure?: CatalogFailure;
@@ -10,24 +9,28 @@ const props = defineProps<{
   backDisabled?: boolean;
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { button, i18n, t, has, ready } = props.ui;
+const { hass, i18n, button, has } = useRecipeScreenUi();
 </script>
 
 <template>
-  <section v-if="ready" class="card" :aria-busy="pending || i18n.status === 'switching'">
+  <section
+    v-if="hass && i18n.status !== 'initial'"
+    class="card"
+    :aria-busy="pending || i18n.status === 'switching'"
+  >
     <component
       :is="button"
       v-if="canBack"
       :disabled="backDisabled"
       appearance="plain"
       @click="emit('back')"
-      >‹ {{ t("ui.catalog.back") }}</component
+      >‹ {{ i18n.t("ui.catalog.back") }}</component
     >
     <h2 v-if="title">{{ title }}</h2>
     <slot />
     <div v-if="pending" role="status" class="status">
       <component :is="'ha-spinner'" v-if="has('ha-spinner')" aria-hidden="true" />
-      {{ t("ui.states.loading") }}
+      {{ i18n.t("ui.states.loading") }}
     </div>
     <component
       :is="has('ha-alert') ? 'ha-alert' : 'div'"
@@ -36,7 +39,7 @@ const { button, i18n, t, has, ready } = props.ui;
       role="alert"
       class="status"
     >
-      {{ failure.message ?? t("ui.catalog.request_failed") }}
+      {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </component>
     <slot name="after-status" />

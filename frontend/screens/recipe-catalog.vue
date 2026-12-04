@@ -1,56 +1,57 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, ref, shallowRef, watch } from "vue";
-import type { HomeAssistant } from "../brewery-card";
+import { useHaComponents } from "../ha-components";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
-import type { CatalogFailure, RecipeScreenUi } from "./recipe-screen-ui";
+import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ hass?: HomeAssistant; ui: RecipeScreenUi }>();
 const emit = defineEmits<{ import: []; open: [id: string] }>();
-const { t, button, has } = props.ui;
+const { hass, i18n, button } = useRecipeScreenUi();
+const { has } = useHaComponents(["ha-list-base", "ha-list-item-button"]);
 const catalogList = computed(() => has("ha-list-base") && has("ha-list-item-button"));
 
 type Load = { phase: "idle" | "loading" } | { phase: "failed"; failure: CatalogFailure };
 
 const active = ref(false);
-const refresh = ref(0);
 const recipes = shallowRef<RecipeResult[]>([]);
 const load = shallowRef<Load>({ phase: "idle" });
 onActivated(() => (active.value = true));
 onDeactivated(() => (active.value = false));
 
 watch(
-  [() => active.value && Boolean(props.hass), refresh],
-  async ([enabled], _, onCleanup) => {
-    const hass = props.hass;
-    if (!enabled || !hass) {
-      load.value = { phase: "idle" };
-      return;
-    }
-    let current = true;
-    onCleanup(() => (current = false));
-    load.value = { phase: "loading" };
-    try {
-      const result = await recipeCatalog(hass).list();
-      if (current) {
-        recipes.value = result;
-        load.value = { phase: "idle" };
-      }
-    } catch (error) {
-      if (!current) return;
-      const failure = await catalogError(props.hass, error);
-      if (current) load.value = { phase: "failed", failure };
-    }
+  () => active.value && Boolean(hass.value),
+  (enabled, _, onCleanup) => {
+    if (!enabled) return;
+    onCleanup(() => (load.value = { phase: "idle" }));
+    void refresh();
   },
   { flush: "sync" },
 );
+
+async function refresh() {
+  const client = hass.value;
+  if (!client || !active.value) return;
+
+  const request = { phase: "loading" } as const;
+  load.value = request;
+  try {
+    const result = await recipeCatalog(client).list();
+    if (load.value === request) {
+      recipes.value = result;
+      load.value = { phase: "idle" };
+    }
+  } catch (error) {
+    if (load.value !== request) return;
+    const failure = await catalogError(hass.value, error);
+    if (load.value === request) load.value = { phase: "failed", failure };
+  }
+}
 </script>
 
 <template>
   <RecipeScreen
-    :ui="ui"
-    :title="t('ui.catalog.title')"
+    :title="i18n.t('ui.catalog.title')"
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
   >
@@ -60,21 +61,21 @@ watch(
       appearance="filled"
       variant="brand"
       @click="emit('import')"
-      >{{ t("ui.catalog.import_file") }}</component
+      >{{ i18n.t("ui.catalog.import_file") }}</component
     >
     <component
       :is="button"
       appearance="plain"
       :disabled="load.phase === 'loading'"
-      @click="refresh++"
+      @click="refresh"
     >
-      {{ t("ui.actions.refresh") }}
+      {{ i18n.t("ui.actions.refresh") }}
     </component>
     <component
       :is="catalogList ? 'ha-list-base' : 'div'"
       v-if="recipes.length"
       class="recipes"
-      :aria-label="t('ui.catalog.recipes')"
+      :aria-label="i18n.t('ui.catalog.recipes')"
     >
       <component
         :is="catalogList ? 'ha-list-item-button' : 'button'"
@@ -89,7 +90,7 @@ watch(
         <span v-if="catalogList" :slot.attr="'end'" aria-hidden="true">›</span>
       </component>
     </component>
-    <p v-else-if="load.phase === 'idle'">{{ t("ui.card.recipe_count", { count: 0 }) }}</p>
+    <p v-else-if="load.phase === 'idle'">{{ i18n.t("ui.card.recipe_count", { count: 0 }) }}</p>
   </RecipeScreen>
 </template>
 

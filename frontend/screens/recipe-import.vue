@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
-import type { HomeAssistant } from "../brewery-card";
+import { useHaComponents } from "../ha-components";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
-import type { CatalogFailure, RecipeScreenUi } from "./recipe-screen-ui";
+import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ hass?: HomeAssistant; ui: RecipeScreenUi; canBack: boolean }>();
+const props = defineProps<{ canBack: boolean }>();
 const emit = defineEmits<{ back: []; imported: [id: string] }>();
-const { t, button, has } = props.ui;
-const allowed = computed(() => Boolean(props.hass?.user?.is_admin));
+const { hass, i18n, button } = useRecipeScreenUi();
+const { has } = useHaComponents(["ha-file-upload", "ha-radio-group", "ha-radio-option"]);
+const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
 const radios = computed(() => has("ha-radio-group") && has("ha-radio-option"));
 
 type Draft = { file: File; document: string; options: RecipePreview[]; position?: number };
@@ -50,8 +51,8 @@ watch(allowed, (canImport) => {
 });
 
 async function previewFile(chosen?: File) {
-  const hass = props.hass;
-  if (!hass || !allowed.value || !chosen || state.value.phase === "submitting") return;
+  const client = hass.value;
+  if (!client || !allowed.value || !chosen || state.value.phase === "submitting") return;
 
   const preview = { phase: "previewing", file: chosen } as const;
   state.value = preview;
@@ -59,7 +60,7 @@ async function previewFile(chosen?: File) {
   try {
     const document = await chosen.text();
     if (!isCurrent()) return;
-    const options = await recipeCatalog(hass).preview(document);
+    const options = await recipeCatalog(client).preview(document);
     if (isCurrent()) {
       state.value = {
         phase: "ready",
@@ -73,27 +74,27 @@ async function previewFile(chosen?: File) {
     }
   } catch (error) {
     if (!isCurrent()) return;
-    const failure = await catalogError(props.hass, error);
+    const failure = await catalogError(hass.value, error);
     if (isCurrent()) state.value = { phase: "preview-failed", file: chosen, failure };
   }
 }
 
 async function importSelected() {
-  const hass = props.hass;
+  const client = hass.value;
   const current = state.value;
-  if (!hass || !allowed.value || current.phase !== "ready") return;
+  if (!client || !allowed.value || current.phase !== "ready") return;
   const { draft } = current;
   if (draft.position === undefined) return;
 
   state.value = { phase: "submitting", draft };
   try {
-    const result = await recipeCatalog(hass).importRecipe(draft.document, draft.position);
+    const result = await recipeCatalog(client).importRecipe(draft.document, draft.position);
     if (disposed) return;
     if (allowed.value) emit("imported", result.recipe.id);
     else state.value = { phase: "empty" };
   } catch (error) {
     if (disposed) return;
-    const failure = await catalogError(props.hass, error);
+    const failure = await catalogError(hass.value, error);
     if (!disposed)
       state.value = allowed.value ? { phase: "ready", draft, failure } : { phase: "empty" };
   }
@@ -102,8 +103,7 @@ async function importSelected() {
 
 <template>
   <RecipeScreen
-    :ui="ui"
-    :title="allowed ? t('ui.catalog.import_recipe') : undefined"
+    :title="allowed ? i18n.t('ui.catalog.import_recipe') : undefined"
     :pending="pending"
     :failure="failure"
     :can-back="canBack"
@@ -115,7 +115,7 @@ async function importSelected() {
         :is="'ha-file-upload'"
         v-if="has('ha-file-upload')"
         accept=".json,application/json"
-        :label="t('ui.catalog.choose_file')"
+        :label="i18n.t('ui.catalog.choose_file')"
         :value.prop="file"
         :disabled.prop="pending"
         @file-picked="(event: CustomEvent<{ files: File[] }>) => previewFile(event.detail.files[0])"
@@ -123,7 +123,7 @@ async function importSelected() {
       />
       <div v-else>
         <component :is="button" :disabled="pending" @click="fileInput?.click()">
-          {{ t("ui.catalog.choose_file") }}
+          {{ i18n.t("ui.catalog.choose_file") }}
         </component>
         <input
           ref="fileInput"
@@ -142,14 +142,14 @@ async function importSelected() {
         <div v-if="file" class="file-name">{{ file.name }}</div>
       </div>
       <p v-if="draft && !draft.options.length" role="status">
-        {{ t("ui.catalog.empty_file") }}
+        {{ i18n.t("ui.catalog.empty_file") }}
       </p>
       <template v-if="draft?.options.length">
         <p v-if="draft.options.length === 1">{{ draft.options[0].name }}</p>
         <component
           :is="'ha-radio-group'"
           v-else-if="radios"
-          :label="t('ui.catalog.choose_recipe')"
+          :label="i18n.t('ui.catalog.choose_recipe')"
           orientation="vertical"
           :value.prop="selected === undefined ? '' : String(selected)"
           :disabled.prop="pending"
@@ -171,7 +171,7 @@ async function importSelected() {
           >
         </component>
         <fieldset v-else :disabled="pending">
-          <legend>{{ t("ui.catalog.choose_recipe") }}</legend>
+          <legend>{{ i18n.t("ui.catalog.choose_recipe") }}</legend>
           <label v-for="entry in draft.options" :key="entry.position" class="option">
             <input v-model="selected" type="radio" name="recipe" :value="entry.position" />
             {{ entry.name }}
@@ -183,7 +183,7 @@ async function importSelected() {
           variant="brand"
           :disabled="selected === undefined || pending"
           @click="importSelected"
-          >{{ t("ui.catalog.import_recipe") }}</component
+          >{{ i18n.t("ui.catalog.import_recipe") }}</component
         >
       </template>
     </template>
