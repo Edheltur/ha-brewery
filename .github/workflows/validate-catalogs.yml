@@ -61,13 +61,11 @@ jobs:
           printf '%s\n' "$updated" > "$manifest"
       - name: Check sources, build and smoke-test the package
         run: just check build check-package
-      - name: Generate model diagrams
-        if: github.workflow != 'Release brewery'
-        continue-on-error: true
-        run: just diagrams >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         id: upload
         with:
-          name: brewery-${{ github.sha }}-${{ github.run_attempt }}
+          name: brewery.zip # Used by overwrite when rerunning the build.
           path: dist/brewery.zip
+          archive: false
+          overwrite: true
           if-no-files-found: error
