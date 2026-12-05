@@ -701,6 +701,11 @@
           "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
           "maxProperties": 14
         },
+        "shopping": {
+          "$ref": "#/$defs/message_map",
+          "required": ["title", "malt", "hop", "yeast", "send", "sending", "unavailable", "added", "failed"],
+          "maxProperties": 9
+        },
         "catalog": {
           "type": "object",
           "properties": {
@@ -756,7 +761,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields", "card", "catalog", "form"],
+      "required": ["actions", "states", "fields", "card", "catalog", "form", "shopping"],
       "additionalProperties": false
     }
   },

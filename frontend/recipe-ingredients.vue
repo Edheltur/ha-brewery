@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { ingredientUnitLabel } from "./ingredient-unit";
 import { createNumberFormatter } from "./number-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import type { BreweryLocalization } from "./localization";
@@ -60,28 +61,6 @@ function targetNumber(value: number, unit: string) {
   const index = unit === "IBUs" ? 0 : unit === "sg" ? 2 : 1;
   return targetNumbers.value[index].format(value);
 }
-
-function unitLabel(unit: string) {
-  const t = props.i18n.t;
-  switch (unit) {
-    case "mg":
-    case "g":
-    case "kg":
-    case "lb":
-    case "oz":
-      return t(`units.mass.${unit}`);
-    case "1":
-    case "dimensionless":
-      return "";
-    case "unit":
-    case "each":
-      return t("ui.catalog.pieces");
-    case "pkg":
-      return t("ui.catalog.packages");
-    default:
-      return props.i18n.translateDynamic(`units.volume.${unit}`);
-  }
-}
 </script>
 
 <template>
@@ -112,7 +91,8 @@ function unitLabel(unit: string) {
       <ha-list-item-base v-for="(item, index) in group.items" :key="index">
         <span slot="headline">{{ item.name }}</span>
         <span v-if="item.amount" slot="end"
-          >{{ number.format(item.amount.value) }} {{ unitLabel(item.amount.unit) }}</span
+          >{{ number.format(item.amount.value) }}
+          {{ ingredientUnitLabel(i18n, item.amount.unit) }}</span
         >
       </ha-list-item-base>
     </ha-list-base>

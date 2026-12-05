@@ -705,6 +705,17 @@
       "temperature": "Temperature",
       "notes": "Notes"
     },
+    "shopping": {
+      "title": "Shopping list",
+      "malt": "Malt: {name}",
+      "hop": "Hops: {name}",
+      "yeast": "Yeast: {name}",
+      "send": "Add selected items to Shopping list",
+      "sending": "Adding items…",
+      "unavailable": "Shopping list is unavailable. Enable the Shopping List integration and its to-do entity in Home Assistant.",
+      "added": "Added: {added}",
+      "failed": "Added: {added}. Failed: {failed}. You can retry the selected items."
+    },
     "catalog": {
       "empty_file": "This file contains no recipes.",
       "title": "Recipe catalog",
