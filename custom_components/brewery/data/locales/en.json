@@ -570,6 +570,11 @@
     }
   },
   "water": {
+    "profiles": {
+      "author": "Author’s water",
+      "catalog": "Profile catalogue",
+      "select": "Select a profile"
+    },
     "title": "Water treatment",
     "ions": {
       "calcium": {

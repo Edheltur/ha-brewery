@@ -10,6 +10,9 @@
     "invalid_document": {
       "message": "Invalid BeerJSON at {path}"
     },
+    "invalid_water_targets": {
+      "message": "Invalid target concentration at {path}"
+    },
     "catalog_unavailable": {
       "message": "Recipe catalog is unavailable"
     },

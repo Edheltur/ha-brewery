@@ -732,3 +732,87 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
   expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 5 kg"]]);
   expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });
+
+it("copies a chosen profile into editable targets and saves zero separately from an empty field", async () => {
+  const recipe = {
+    ...stout,
+    water: {
+      targets: { magnesium: 10 },
+      author: [
+        { name: "Mash water", values: { sulfate: 70 } },
+        { name: "Sparge water", values: { sulfate: 40 } },
+      ],
+      catalog: [
+        {
+          name: "pale_hoppy",
+          values: { sulfate: 150, chloride: 50, calcium: 100 },
+          matches_style: true,
+        },
+      ],
+    },
+  };
+  const callWS = vi.fn(async (message: { type: string }) => {
+    switch (message.type) {
+      case "brewery/recipes/list":
+        return [recipe];
+      case "brewery/recipes/get":
+        return recipe;
+      case "brewery/recipes/set_water_targets":
+        return {
+          revision: 2,
+          recipe: {
+            ...recipe.recipe,
+            target_ions: { unit: "mg/l", values: { sulfate: 120.5, calcium: 0 } },
+          },
+        };
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
+  await vi.waitFor(() => expect(root.querySelector("select")).not.toBeNull());
+  const editor = root.querySelector("select")!.closest("details")!;
+  editor.open = true;
+  const select = editor.querySelector("select")!;
+  expect(select.textContent).toContain("Matches style");
+  const apply = editor.querySelector<HTMLElement>("ha-button")!;
+  const choose = async (label: string) => {
+    select.value = Array.from(select.querySelectorAll("option")).find((option) =>
+      option.textContent!.includes(label),
+    )!.value;
+    select.dispatchEvent(new Event("change"));
+    await nextTick();
+    apply.click();
+    await nextTick();
+  };
+  const ion = (name: string) => editor.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
+  await choose("Sparge water");
+  expect(ion("sulfate").value).toBe("40");
+  await choose("Matches style");
+  expect(ion("sulfate").value).toBe("150");
+  expect(ion("magnesium").value).toBe("");
+  expect(callWS.mock.calls.some(([message]) => message.type.endsWith("/set_water_targets"))).toBe(
+    false,
+  );
+
+  for (const [name, value] of [
+    ["sulfate", "120,5"],
+    ["chloride", ""],
+    ["calcium", "0"],
+  ] as const) {
+    const field = ion(name);
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  }
+  editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenLastCalledWith({
+      type: "brewery/recipes/set_water_targets",
+      recipe_id: recipe.recipe.id,
+      expected_revision: recipe.revision,
+      values: { sulfate: 120.5, calcium: 0 },
+    }),
+  );
+  expect(ion("chloride").value).toBe("");
+  expect(ion("calcium").value).toBe("0");
+});

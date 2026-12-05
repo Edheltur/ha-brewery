@@ -60,6 +60,24 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/recipes/set_water_targets": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "values": { "$ref": "#/$defs/WaterTargetValues" }
+              },
+              "required": ["recipe_id", "expected_revision", "values"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/recipes/list": {
           "type": "object",
           "properties": {
@@ -94,7 +112,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["brewery/recipes/preview", "brewery/recipes/import", "brewery/recipes/reimport", "brewery/recipes/list", "brewery/recipes/get"],
+      "required": ["brewery/recipes/preview", "brewery/recipes/import", "brewery/recipes/reimport", "brewery/recipes/set_water_targets", "brewery/recipes/list", "brewery/recipes/get"],
       "additionalProperties": false
     },
     "RecipePreview": {
@@ -120,6 +138,36 @@
       "required": ["metric", "code", "min", "max", "outside"],
       "additionalProperties": false
     },
+    "WaterTargetValues": {
+      "title": "WaterTargetValues",
+      "description": "Concentrations in mg/l. An empty object clears all targets.",
+      "anyOf": [
+        { "$ref": "ions.json" },
+        { "type": "object", "additionalProperties": false }
+      ]
+    },
+    "WaterProfileOption": {
+      "title": "WaterProfileOption",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "values": { "$ref": "ions.json" },
+        "matches_style": { "type": "boolean" }
+      },
+      "required": ["name", "values"],
+      "additionalProperties": false
+    },
+    "RecipeWaterOptions": {
+      "title": "RecipeWaterOptions",
+      "type": "object",
+      "properties": {
+        "targets": { "$ref": "#/$defs/WaterTargetValues" },
+        "author": { "type": "array", "items": { "$ref": "#/$defs/WaterProfileOption" } },
+        "catalog": { "type": "array", "items": { "$ref": "#/$defs/WaterProfileOption" } }
+      },
+      "required": ["targets", "author", "catalog"],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",
@@ -131,6 +179,7 @@
           "type": "integer",
           "minimum": 1
         },
+        "water": { "$ref": "#/$defs/RecipeWaterOptions" },
         "style_ranges": {
           "type": "array",
           "items": { "$ref": "#/$defs/RecipeStyleRange" }

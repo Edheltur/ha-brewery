@@ -588,6 +588,11 @@
       "type": "object",
       "properties": {
         "title": { "$ref": "#/$defs/message" },
+        "profiles": {
+          "$ref": "#/$defs/message_map",
+          "required": ["author", "catalog", "select"],
+          "maxProperties": 3
+        },
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
           "$ref": "#/$defs/title_map",
@@ -643,7 +648,7 @@
           "maxProperties": 4
         }
       },
-      "required": ["title", "ions", "vessels", "modes", "fields", "actions", "messages"],
+      "required": ["title", "profiles", "ions", "vessels", "modes", "fields", "actions", "messages"],
       "additionalProperties": false
     },
     "tasks": {

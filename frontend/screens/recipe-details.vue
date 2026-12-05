@@ -5,6 +5,7 @@ import { breweryWsError } from "../websocket/home-assistant";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeShopping from "./recipe-shopping.vue";
+import RecipeWater from "./recipe-water.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -21,6 +22,7 @@ type Load =
   | { phase: "failed"; failure: CatalogFailure };
 
 const sending = ref(false);
+const savingWater = ref(false);
 const load = shallowRef<Load>({ phase: "idle" });
 
 watch(
@@ -48,6 +50,20 @@ async function loadRecipe() {
     if (load.value === request) load.value = { phase: "failed", failure };
   }
 }
+function waterSaved(result: RecipeResult) {
+  if (load.value.phase !== "ready" || result.recipe.id !== props.id) return;
+  const previous = load.value.recipe;
+  const water = previous.water;
+  if (!water) return;
+  load.value = {
+    phase: "ready",
+    recipe: {
+      ...previous,
+      ...result,
+      water: { ...water, targets: result.recipe.target_ions?.values ?? {} },
+    },
+  };
+}
 </script>
 
 <template>
@@ -56,7 +72,7 @@ async function loadRecipe() {
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"
-    :back-disabled="sending"
+    :back-disabled="sending || savingWater"
     @back="emit('back')"
   >
     <RecipeIngredients
@@ -66,6 +82,15 @@ async function loadRecipe() {
       :language="hass.language"
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
+    />
+    <RecipeWater
+      v-if="load.phase === 'ready' && load.recipe.water"
+      :key="id"
+      :recipe-id="id"
+      :revision="load.recipe.revision"
+      :water="load.recipe.water"
+      @saved="waterSaved"
+      @sending="savingWater = $event"
     />
     <RecipeShopping
       v-if="load.phase === 'ready'"

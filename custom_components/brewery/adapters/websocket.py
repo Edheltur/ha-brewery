@@ -14,8 +14,13 @@ from homeassistant.util.hass_dict import HassKey
 
 from ..documents.beerjson_import import load_recipes
 from ..documents.recipe_catalog import RecipeCatalog
+from ..documents.recipe_water import (
+    concentrations_mg_l,
+    recipe_targets_mg_l,
+    water_addition_mg_l,
+)
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
-from ..domain.calculations.recipe_style import recipe_style_ranges
+from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
 from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
@@ -24,7 +29,13 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.recipe import Recipe
-    from ..models.generated.websocket import RecipePreview, RecipeResult
+    from ..models.generated.water_profiles import WaterProfileCatalog
+    from ..models.generated.websocket import (
+        RecipePreview,
+        RecipeResult,
+        RecipeWaterOptions,
+        WaterProfileOption,
+    )
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -42,6 +53,45 @@ def _bjcp_catalog() -> BjcpCatalog:
     return _loader().bjcp(path.read_text(encoding="utf-8"))
 
 
+@cache
+def _water_profiles() -> WaterProfileCatalog:
+    path = Path(__file__).resolve().parents[1] / "data" / "water_profiles.json"
+    return _loader().water_profiles(path.read_text(encoding="utf-8"))
+
+
+def _water_options(recipe: Recipe) -> RecipeWaterOptions:
+    beerjson = recipe["beerjson"]
+    profiles = _water_profiles()
+    style = beerjson.get("style")
+    bjcp = _bjcp_catalog() if style is not None else None
+    match = (
+        find_bjcp_style(bjcp, style)
+        if style is not None
+        and bjcp is not None
+        and bjcp["edition"] == profiles["bjcp_edition"]
+        else None
+    )
+    catalog: list[WaterProfileOption] = []
+    for profile in profiles["profiles"]:
+        ions = profile["ions"]
+        option: WaterProfileOption = {
+            "name": profile["name"],
+            "values": concentrations_mg_l(ions["values"], ions["unit"]),
+        }
+        if match is not None and match["code"] in profile["bjcp_styles"]:
+            option["matches_style"] = True
+        catalog.append(option)
+    return {
+        "targets": recipe_targets_mg_l(recipe),
+        "author": [
+            {"name": addition["name"], "values": values}
+            for addition in beerjson["ingredients"].get("water_additions", [])
+            if (values := water_addition_mg_l(addition)) is not None
+        ],
+        "catalog": catalog,
+    }
+
+
 def _catalog(store: DocumentStore) -> RecipeCatalog:
     return RecipeCatalog(store, _loader())
 
@@ -55,6 +105,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     if document is None:
         return None
     result = _recipe_result(document)
+    result["water"] = _water_options(document.payload)
     beerjson = document.payload["beerjson"]
     if "style" in beerjson:
         ranges = recipe_style_ranges(beerjson, _bjcp_catalog())
@@ -181,6 +232,40 @@ async def _async_reimport(
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _async_set_water_targets(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    try:
+        result = await storage.async_run(
+            lambda store: _recipe_result(
+                _catalog(store).set_water_targets(
+                    msg["recipe_id"],
+                    msg["values"],
+                    expected_revision=msg["expected_revision"],
+                )
+            )
+        )
+    except DocumentValidationError as error:
+        _send_error(
+            connection,
+            msg["id"],
+            "invalid_water_targets",
+            "Invalid target concentration",
+            {"path": error.path},
+        )
+        return
+    except RevisionConflictError:
+        _send_error(
+            connection, msg["id"], "revision_conflict", "Recipe revision has changed"
+        )
+        return
+    connection.send_result(msg["id"], result)
+
+
 @websocket_api.async_response
 async def _async_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -210,19 +295,24 @@ async def _async_get(
 
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
-    fields = {"string": str, "integer": int}
+    fields = {
+        ("type", "string"): str,
+        ("type", "integer"): int,
+        ("$ref", "#/$defs/WaterTargetValues"): dict,
+    }
     schemas: dict[str, VolDictType] = {}
     for command, contract in definitions["Commands"]["properties"].items():
         request = contract["properties"]["request"]
         properties = request["properties"]
         if set(properties) != set(request["required"]) or any(
-            field.keys() != {"type"} for field in properties.values()
+            len(field) != 1 or next(iter(field.items())) not in fields
+            for field in properties.values()
         ):
-            raise ValueError(f"{command}: expected required primitive request fields")
+            raise ValueError(f"{command}: unsupported request fields")
         schemas[command] = {
             "type": command,
             **{
-                probatio.Required(name): fields[field["type"]]
+                probatio.Required(name): fields[next(iter(field.items()))]
                 for name, field in properties.items()
             },
         }
@@ -235,6 +325,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/preview": _async_preview,
         "brewery/recipes/import": _async_import,
         "brewery/recipes/reimport": _async_reimport,
+        "brewery/recipes/set_water_targets": _async_set_water_targets,
         "brewery/recipes/list": _async_list,
         "brewery/recipes/get": _async_get,
     }
