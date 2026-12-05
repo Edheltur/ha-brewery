@@ -1,7 +1,8 @@
-"""Persist and maintain planned batches."""
+"""Plan batches and pin their brew snapshots at start."""
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cached_property
 from hashlib import sha256
@@ -17,6 +18,7 @@ from ..domain.calculations.mineralization import (
 )
 from ..domain.calculations.salt_optimization import suggest_mineralization
 from ..domain.calculations.water_volumes import liters, water_volume_defaults
+from ..domain.efsm import InvalidProcess
 from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
@@ -27,14 +29,14 @@ if TYPE_CHECKING:
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, Clarifications, SaltAdditions, WaterPlan
-    from ..models.generated.brew import PlannedBrew
+    from ..models.generated.brew import PlannedBrew, StartedBrew
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
 
 _BATCH = "batch"
-_SALTS = Path(__file__).resolve().parents[1] / "data" / "salts.json"
+_DATA = Path(__file__).resolve().parents[1] / "data"
 
 
 class BatchStartedError(ValueError):
@@ -42,11 +44,15 @@ class BatchStartedError(ValueError):
 
 
 class WaterPlanOutdatedError(ValueError):
-    """The confirmed preview no longer matches the calculation."""
+    """The preview or accepted plan no longer matches its inputs."""
 
 
 class WaterVolumesRequiredError(ValueError):
-    """All three water volumes must be supplied before calculating."""
+    """All three water volumes must be supplied."""
+
+
+class WaterPlanRequiredError(ValueError):
+    """Water targets require an accepted mineralization plan."""
 
 
 class WaterPlanStatus(StrEnum):
@@ -240,6 +246,58 @@ class BatchPlanning:
                 batch["water_plan"] = plan
             return self._update(batch, expected_revision)
 
+    def start(
+        self, batch_id: str, *, expected_revision: int, expected_recipe_revision: int
+    ) -> StoredDocument[Batch]:
+        """Start the brew using the exact batch and recipe revisions reviewed."""
+        with self._store.transaction():
+            batch, brew = self._planned(batch_id, expected_revision)
+            recipe = self._catalog.read(brew["recipe_id"])
+            if recipe is None:
+                raise RecipeNotFoundError(brew["recipe_id"])
+            if recipe.revision != expected_recipe_revision:
+                raise RevisionConflictError(
+                    expected_recipe_revision,
+                    StoredDocument(dict(recipe.payload), recipe.revision),
+                )
+            water_volume_defaults(recipe.payload)
+            plan = batch.get("water_plan", {})
+            volumes = _volumes(plan)
+            status = self._water_plan_status(batch_id, recipe.payload, plan, volumes)
+            if status is WaterPlanStatus.REQUIRED:
+                raise WaterPlanRequiredError(batch_id)
+            if status is WaterPlanStatus.OUTDATED:
+                raise WaterPlanOutdatedError(batch_id)
+
+            selected = batch.get("clarifications", {}).get("milling_indices", [])
+            additions = recipe.payload["beerjson"]["ingredients"][
+                "fermentable_additions"
+            ]
+            if any(
+                index >= len(additions) or additions[index]["type"] != "grain"
+                for index in selected
+            ):
+                raise ValueError("Milling indices must refer to grain additions")
+
+            process = self._loader.process(
+                (_DATA / "process.json").read_text(encoding="utf-8")
+            )
+            if process["initial_stage"] not in {
+                stage["name"] for stage in process["stages"]
+            }:
+                raise InvalidProcess(
+                    f"Unknown initial stage {process['initial_stage']!r}"
+                )
+            started: StartedBrew = {
+                "planned_at": brew["planned_at"],
+                "started_at": datetime.now(UTC).isoformat(),
+                "recipe": recipe.payload,
+                "process": process,
+                "journal": [],
+            }
+            batch["brew"] = started
+            return self._update(batch, expected_revision)
+
     def water_plan_status(self, batch: Batch) -> WaterPlanStatus:
         """Evaluate readiness using the live recipe or the brew's snapshot."""
         plan = batch.get("water_plan", {})
@@ -247,16 +305,22 @@ class BatchPlanning:
             volumes = _volumes(plan)
         except WaterVolumesRequiredError:
             return WaterPlanStatus.VOLUMES_REQUIRED
-        recipe = self.recipe(batch)
+        return self._water_plan_status(batch["id"], self.recipe(batch), plan, volumes)
+
+    @staticmethod
+    def _water_plan_status(
+        batch_id: str,
+        recipe: Recipe,
+        plan: WaterPlan,
+        volumes: tuple[float, float, float],
+    ) -> WaterPlanStatus:
         if "salt_additions" not in plan:
             return (
                 WaterPlanStatus.REQUIRED
                 if recipe.get("target_ions")
                 else WaterPlanStatus.MANUAL
             )
-        if plan.get("salt_additions_basis") != _salt_basis(
-            batch["id"], recipe, volumes
-        ):
+        if plan.get("salt_additions_basis") != _salt_basis(batch_id, recipe, volumes):
             return WaterPlanStatus.OUTDATED
         return WaterPlanStatus.ACCEPTED
 
@@ -290,7 +354,7 @@ class BatchPlanning:
 
     @cached_property
     def _salt_catalog(self) -> SaltCatalog:
-        return self._loader.salts(_SALTS.read_text(encoding="utf-8"))
+        return self._loader.salts((_DATA / "salts.json").read_text(encoding="utf-8"))
 
     def _calculate_water_plan(
         self, batch: Batch, calculation: WaterCalculation

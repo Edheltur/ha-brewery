@@ -1,5 +1,8 @@
 import json
+import sqlite3
 import unittest
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,7 +12,9 @@ from custom_components.brewery.documents.batch_planning import (
     DirectWaterCalculation,
     InverseWaterCalculation,
     WaterPlanOutdatedError,
+    WaterPlanRequiredError,
     WaterPlanStatus,
+    WaterVolumesRequiredError,
 )
 from custom_components.brewery.documents.recipe_catalog import (
     RecipeCatalog,
@@ -52,6 +57,134 @@ class BatchPlanningTest(unittest.TestCase):
         self.store = self.enterContext(open_document_store(self.path))
         self.catalog = RecipeCatalog(self.store, self.loader)
         self.planning = BatchPlanning(self.store, self.loader)
+
+    def test_start_pins_recipe_process_and_preparation(self) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=recipe.revision,
+            clarifications={"milling_indices": [0]},
+            **_VOLUMES,
+        )
+        batch_id = batch.payload["id"]
+        calculation = DirectWaterCalculation({"calcium_chloride_dihydrate": 0.1})
+        preview = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=batch.revision
+        )
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=preview.confirmation,
+            expected_revision=batch.revision,
+        )
+
+        before = datetime.now(UTC)
+        started = self.planning.start(
+            batch_id,
+            expected_revision=accepted.revision,
+            expected_recipe_revision=recipe.revision,
+        )
+        brew = started.payload["brew"]
+        assert "started_at" in brew
+        self.assertNotIn("recipe_id", brew)
+        self.assertEqual(brew["planned_at"], _PLANNED_AT)
+        self.assertEqual(brew["journal"], [])
+        process = self.loader.process(
+            (SCHEMAS.parent / "data" / "process.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(brew["process"], process)
+        self.assertLessEqual(before, datetime.fromisoformat(brew["started_at"]))
+        self.assertLessEqual(
+            datetime.fromisoformat(brew["started_at"]), datetime.now(UTC)
+        )
+        self.assertEqual(brew["recipe"], recipe.payload)
+        self.assertEqual(
+            started.payload["clarifications"], accepted.payload["clarifications"]
+        )
+        self.assertEqual(started.payload["water_plan"], accepted.payload["water_plan"])
+        self.assertEqual(self.catalog.read(recipe_id), recipe)
+        with self.assertRaises(RevisionConflictError):
+            self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+            )
+        with self.assertRaises(BatchStartedError):
+            self.planning.start(
+                batch_id,
+                expected_revision=started.revision,
+                expected_recipe_revision=recipe.revision,
+            )
+
+        self.catalog.reimport(
+            recipe_id,
+            self._beerjson(_step("infusion", {"value": 22, "unit": "l"})),
+            0,
+            expected_revision=recipe.revision,
+        )
+        with open_document_store(self.path) as reopened:
+            planning = BatchPlanning(reopened, self.loader)
+            self.assertEqual(planning.read(batch_id), started)
+            self.assertEqual(planning.recipe(started.payload), recipe.payload)
+
+    def test_start_requires_all_volumes_and_current_recipe(self) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        updated = self.catalog.reimport(
+            recipe_id,
+            self._beerjson(_step("infusion", {"value": 22, "unit": "l"})),
+            0,
+            expected_revision=recipe.revision,
+        )
+        with self.assertRaises(RevisionConflictError):
+            self.planning.start(
+                batch_id,
+                expected_revision=batch.revision,
+                expected_recipe_revision=recipe.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), batch)
+
+        del batch.payload["water_plan"]["sparge_water_reserve_volume"]
+        with self.store.transaction():
+            incomplete = self.store.update(
+                "batch", batch_id, batch.payload, expected_revision=batch.revision
+            )
+        with self.assertRaises(WaterVolumesRequiredError):
+            self.planning.start(
+                batch_id,
+                expected_revision=incomplete.revision,
+                expected_recipe_revision=updated.revision,
+            )
+        self.assertEqual(self.store.read("batch", batch_id), incomplete)
+
+    def test_start_write_failure_leaves_batch_planned(self) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        batch = self.planning.create(recipe.payload["id"], _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_update AFTER UPDATE ON documents "
+                "BEGIN SELECT RAISE(FAIL, 'write failed'); END"
+            )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "write failed"):
+                self.planning.start(
+                    batch_id,
+                    expected_revision=batch.revision,
+                    expected_recipe_revision=recipe.revision,
+                )
+            self.assertEqual(self.planning.read(batch_id), batch)
+            connection.execute("DROP TRIGGER reject_update")
+
+        started = self.planning.start(
+            batch_id,
+            expected_revision=batch.revision,
+            expected_recipe_revision=recipe.revision,
+        )
+        self.assertIn("started_at", started.payload["brew"])
 
     def test_unsupported_mash_can_be_imported_and_viewed(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(_step("decoction")), 0)
@@ -270,6 +403,11 @@ class BatchPlanningTest(unittest.TestCase):
             self.planning.water_plan_status(batch.payload), WaterPlanStatus.REQUIRED
         )
 
+        with self.assertRaises(WaterPlanRequiredError):
+            self.planning.start(
+                batch_id, expected_revision=1, expected_recipe_revision=stored.revision
+            )
+
         salt = "calcium_chloride_dihydrate"
         calculation = InverseWaterCalculation((salt, "calcium_chloride_anhydrous"))
         preview = self.planning.preview_water_plan(
@@ -303,12 +441,18 @@ class BatchPlanningTest(unittest.TestCase):
 
         recipe["target_ions"]["values"]["sulfate"] = 0
         with self.store.transaction():
-            self.store.update(
+            changed = self.store.update(
                 "recipe", recipe_id, recipe, expected_revision=equivalent.revision
             )
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.OUTDATED
         )
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.start(
+                batch_id,
+                expected_revision=moved.revision,
+                expected_recipe_revision=changed.revision,
+            )
         with self.assertRaises(WaterPlanOutdatedError):
             self.planning.accept_water_plan(
                 batch_id,
