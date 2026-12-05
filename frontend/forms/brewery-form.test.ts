@@ -54,7 +54,7 @@ it("updates PoC form labels without replacing the input or losing the draft", as
     expect(root.querySelector("form")?.textContent).toContain("Mash water volume"),
   );
   const input = root.querySelector<HTMLInputElement>("form input")!;
-  input.value = "26.5";
+  input.value = "26.512345";
   input.dispatchEvent(new Event("input"));
   [...root.querySelectorAll("button")].find((button) => button.textContent === "EN / RU")!.click();
 
@@ -62,10 +62,12 @@ it("updates PoC form labels without replacing the input or losing the draft", as
     expect(root.querySelector("form")?.textContent).toContain("Объём воды для затора"),
   );
   expect(root.querySelector("form input")).toBe(input);
-  expect(input.value).toBe("26.5");
+  expect(input.value).toBe("26.512345");
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>
-    expect(JSON.parse(root.querySelector("output")!.textContent!)).toMatchObject({ mash: 26.5 }),
+    expect(JSON.parse(root.querySelector("output")!.textContent!)).toMatchObject({
+      mash: 26.512345,
+    }),
   );
 });
 

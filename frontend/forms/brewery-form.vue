@@ -8,6 +8,7 @@ import {
   type HaSelectorConfig,
 } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
+import { quantityUnitLabel } from "../quantity-format";
 import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
@@ -40,9 +41,11 @@ const rows = computed(() =>
     const label = translateDynamic(field.label_key);
     const helper = field.helper_key ? translateDynamic(field.helper_key) : undefined;
     if ("number" in selector) {
-      const unit = selector.number.unit_label_key
-        ? translateDynamic(selector.number.unit_label_key)
-        : selector.number.unit_of_measurement;
+      const unit = quantityUnitLabel(
+        props.i18n,
+        selector.number.unit_of_measurement,
+        selector.number.unit_label_key,
+      );
       const inputMode = (selector.number.min ?? -1) < 0 ? undefined : ("decimal" as const);
       return { field, label, helper, control: "number" as const, unit, inputMode };
     }

@@ -1,0 +1,81 @@
+import { expect, it, vi } from "vitest";
+import { createBreweryLocalization } from "./localization";
+import { createQuantityFormatter, quantityUnitLabel } from "./quantity-format";
+
+async function localization(language: string) {
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale(language);
+  return state.get();
+}
+
+it.each([
+  ["comma_decimal", "1,234.5"],
+  ["decimal_comma", "1.234,5"],
+  ["space_comma", "1\u202f234,5"],
+  ["quote_decimal", "1'234.5"],
+  ["none", "1234.5"],
+])("honors HA's %s preference independently of the UI language", async (format, expected) => {
+  const formatter = createQuantityFormatter(await localization("ru"), "ru", format);
+  const value = formatter.quantity({ value: 1234.5, unit: "l" }, "waterPlan");
+  expect(value?.replace("’", "'").replace("\u00a0", "\u202f")).toBe(`${expected} л`);
+});
+
+it("uses the same precision and unit for a target and its BJCP bounds", async () => {
+  const formatter = createQuantityFormatter(await localization("en"), "en");
+  expect(formatter.quantity({ value: 1.0405, unit: "sg" }, "recipeTarget")).toBe("1.041 SG");
+  expect(formatter.range(1.0405, 1.0495, "sg", "recipeTarget")).toBe("1.041–1.05 SG");
+  expect(formatter.quantity({ value: -4.25, unit: "%" }, "recipeTarget")).toBe("-4.3 %");
+});
+
+it("distinguishes absence, zero, and small nonzero doses", async () => {
+  const formatter = createQuantityFormatter(await localization("en"), "en");
+  expect(formatter.quantity(undefined, "ingredientDose")).toBeUndefined();
+  expect(formatter.quantity({ value: 0, unit: "g" }, "ingredientDose")).toBe("0 g");
+  expect(formatter.quantity({ value: 0.003, unit: "g" }, "ingredientDose")).toBe("0.003 g");
+  expect(formatter.quantity({ value: 0.05, unit: "g" }, "ingredientDose")).toBe("0.1 g");
+});
+
+it("uses the display step for the context and keeps the supplied unit", async () => {
+  const formatter = createQuantityFormatter(await localization("en"), "en");
+  const amount = { value: 1.23456, unit: "kg" };
+  expect(formatter.quantity(amount, "fermentable")).toBe("1.235 kg");
+  expect(formatter.quantity(amount, "ingredientDose")).toBe("1.2346 kg");
+  expect(amount.value).toBe(1.23456);
+  expect(formatter.quantity({ value: 15, unit: "mg" }, "saltDose")).toBe("20 mg");
+  expect(formatter.quantity({ value: 1.25, unit: "l" }, "measuredVolume")).toBe("1.3 L");
+  expect(formatter.quantity({ value: 0.001234, unit: "l" }, "spargeRemainder")).toBe("0.001234 L");
+});
+
+it.each([
+  ["en", "g", "L"],
+  ["ru", "г", "л"],
+])("shares %s unit labels with forms", async (language, mass, volume) => {
+  const i18n = await localization(language);
+  expect(quantityUnitLabel(i18n, "g")).toBe(mass);
+  expect(quantityUnitLabel(i18n, "l")).toBe(volume);
+  expect(quantityUnitLabel(i18n, undefined, "units.volume.l")).toBe(volume);
+  expect(quantityUnitLabel(i18n, "dimensionless")).toBe("");
+  expect(quantityUnitLabel(i18n, "custom")).toBe("custom");
+});
+
+it("translates known units without probing missing keys", async ({ onTestFinished }) => {
+  const i18n = await localization("en");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+
+  const units = ["sg", "IBUs", "plato", "EBC", "%", "kg", "gal", "custom"];
+  expect(units.map((unit) => quantityUnitLabel(i18n, unit))).toEqual([
+    "SG",
+    "IBU",
+    "°P",
+    "EBC",
+    "%",
+    "kg",
+    "US gal",
+    "custom",
+  ]);
+  expect(warn).not.toHaveBeenCalled();
+
+  quantityUnitLabel(i18n, "l", "units.volume.missing_for_test");
+  expect(warn).toHaveBeenCalledWith("Missing translation", "units.volume.missing_for_test");
+});
