@@ -110,9 +110,169 @@
           },
           "required": ["request", "result"],
           "additionalProperties": false
+        },
+        "brewery/batches/create_form": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" }
+              },
+              "required": ["recipe_id"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "forms.json#/$defs/FormDefinition" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/get": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" }
+              },
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchPlanningResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/create": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" },
+                "planned_at": { "type": "string" },
+                "mash_water_volume": { "type": "number" },
+                "sparge_water_volume": { "type": "number" },
+                "sparge_water_reserve_volume": { "type": "number" }
+              },
+              "required": ["recipe_id", "planned_at", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/reschedule": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "planned_at": { "type": "string" }
+              },
+              "required": ["batch_id", "expected_revision", "planned_at"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/set_water_volumes": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "mash_water_volume": { "type": "number" },
+                "sparge_water_volume": { "type": "number" },
+                "sparge_water_reserve_volume": { "type": "number" }
+              },
+              "required": ["batch_id", "expected_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/preview_water_plan": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "calculation": { "$ref": "#/$defs/WaterCalculationRequest" }
+              },
+              "required": ["batch_id", "expected_revision", "calculation"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/WaterPlanPreview" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/accept_water_plan": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "calculation": { "$ref": "#/$defs/WaterCalculationRequest" },
+                "confirmation": { "type": "string" }
+              },
+              "required": ["batch_id", "expected_revision", "calculation", "confirmation"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/start": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "expected_recipe_revision": { "type": "integer" }
+              },
+              "required": ["batch_id", "expected_revision", "expected_recipe_revision"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
         }
       },
-      "required": ["brewery/recipes/preview", "brewery/recipes/import", "brewery/recipes/reimport", "brewery/recipes/set_water_targets", "brewery/recipes/list", "brewery/recipes/get"],
+      "required": [
+        "brewery/recipes/preview",
+        "brewery/recipes/import",
+        "brewery/recipes/reimport",
+        "brewery/recipes/set_water_targets",
+        "brewery/recipes/list",
+        "brewery/recipes/get",
+        "brewery/batches/create_form",
+        "brewery/batches/get",
+        "brewery/batches/create",
+        "brewery/batches/reschedule",
+        "brewery/batches/set_water_volumes",
+        "brewery/batches/preview_water_plan",
+        "brewery/batches/accept_water_plan",
+        "brewery/batches/start"
+      ],
       "additionalProperties": false
     },
     "RecipePreview": {
@@ -189,6 +349,106 @@
         "recipe",
         "revision"
       ],
+      "additionalProperties": false
+    },
+    "BatchResult": {
+      "title": "BatchResult",
+      "type": "object",
+      "properties": {
+        "batch": { "$ref": "batch.json" },
+        "revision": { "type": "integer" }
+      },
+      "required": ["batch", "revision"],
+      "additionalProperties": false
+    },
+    "BatchPlanningResult": {
+      "title": "BatchPlanningResult",
+      "type": "object",
+      "properties": {
+        "batch": { "$ref": "batch.json" },
+        "revision": { "type": "integer" },
+        "recipe_revision": { "type": "integer" },
+        "water_plan_status": {
+          "enum": [
+            "volumes_required",
+            "manual",
+            "required",
+            "outdated",
+            "accepted"
+          ]
+        },
+        "edit_form": { "$ref": "forms.json#/$defs/FormDefinition" }
+      },
+      "required": ["batch", "revision"],
+      "additionalProperties": false
+    },
+    "WaterCalculationRequest": {
+      "title": "WaterCalculationRequest",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "doses_g_l": {
+              "type": "object",
+              "additionalProperties": { "type": "number" }
+            }
+          },
+          "required": ["doses_g_l"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "preferred_forms": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "required": ["preferred_forms"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "VesselMineralization": {
+      "title": "VesselMineralization",
+      "type": "object",
+      "properties": {
+        "masses_g": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        },
+        "concentrations_mg_l": { "$ref": "#/$defs/WaterTargetValues" },
+        "deviations_mg_l": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        }
+      },
+      "required": ["masses_g", "concentrations_mg_l", "deviations_mg_l"],
+      "additionalProperties": false
+    },
+    "WaterPlanPreview": {
+      "title": "WaterPlanPreview",
+      "type": "object",
+      "properties": {
+        "confirmation": { "type": "string" },
+        "doses_g_l": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        },
+        "mash": {
+          "anyOf": [
+            { "$ref": "#/$defs/VesselMineralization" },
+            { "type": "null" }
+          ]
+        },
+        "sparge": {
+          "anyOf": [
+            { "$ref": "#/$defs/VesselMineralization" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["confirmation", "doses_g_l", "mash", "sparge"],
       "additionalProperties": false
     }
   }

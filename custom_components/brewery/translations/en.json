@@ -21,6 +21,39 @@
     },
     "recipe_not_found": {
       "message": "Recipe was not found"
+    },
+    "batch_not_found": {
+      "message": "Batch was not found"
+    },
+    "batch_started": {
+      "message": "The brew has already started"
+    },
+    "planning_conflict": {
+      "message": "The batch or recipe has changed. Reload the plan."
+    },
+    "unsupported_mash": {
+      "message": "The recipe contains an unsupported mash step"
+    },
+    "water_volumes_required": {
+      "message": "Enter all three water volumes"
+    },
+    "water_plan_required": {
+      "message": "Accept a water plan before starting"
+    },
+    "water_plan_outdated": {
+      "message": "Recalculate and accept the current water plan"
+    },
+    "salt_optimization_failed": {
+      "message": "Could not calculate the salt doses"
+    },
+    "invalid_planning": {
+      "message": "Check the planned date, water volumes, salt inputs or recipe preparation data"
+    },
+    "planning_unavailable": {
+      "message": "Batch planning is unavailable"
+    },
+    "invalid_planning_field": {
+      "message": "Invalid planning field at {path}"
     }
   }
 }

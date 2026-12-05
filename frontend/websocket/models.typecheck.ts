@@ -42,3 +42,32 @@ export async function checkBreweryCommands(hass: HomeAssistant) {
 
   return { previews, revision, list };
 }
+
+export async function checkBatchPlanningCommands(hass: HomeAssistant) {
+  const form = await callBreweryWS(hass, {
+    type: "brewery/batches/create_form",
+    recipe_id: "stout",
+  });
+  const result = await callBreweryWS(hass, {
+    type: "brewery/batches/get",
+    batch_id: "stout",
+  });
+  const parameters = { batch_id: result.batch.id, expected_revision: result.revision };
+  if (result.recipe_revision !== undefined) {
+    await callBreweryWS(hass, {
+      type: "brewery/batches/start",
+      ...parameters,
+      expected_recipe_revision: result.recipe_revision,
+    });
+  }
+  // @ts-expect-error Start also guards the live recipe revision.
+  await callBreweryWS(hass, { type: "brewery/batches/start", ...parameters });
+  // @ts-expect-error Updating water requires an explicit reserve.
+  await callBreweryWS(hass, {
+    type: "brewery/batches/set_water_volumes",
+    ...parameters,
+    mash_water_volume: 10,
+    sparge_water_volume: 0,
+  });
+  return { schema: form.schema, edit: result.edit_form?.data };
+}
