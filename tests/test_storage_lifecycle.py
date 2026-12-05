@@ -1,13 +1,24 @@
 import asyncio
+import json
 import sqlite3
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
-from custom_components.brewery.domain.storage.sqlite import DocumentStore
+from custom_components.brewery.documents.schema_loader import DocumentValidationError
+from custom_components.brewery.domain.storage import sqlite
+from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
+    StoredDocument,
+    open_document_store,
+)
+from scripts.catalog_validation.schemas import SCHEMAS
 
 
 class StorageLifecycleTest(IsolatedAsyncioTestCase):
@@ -49,6 +60,111 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with self.assertRaises(sqlite3.OperationalError):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
+
+    async def test_migrates_recipe_and_batch_through_config_entry(self) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        examples = {
+            kind: json.loads((SCHEMAS / f"{kind}.json").read_text(encoding="utf-8"))[
+                "examples"
+            ][0]
+            for kind in ("recipe", "batch")
+        }
+        legacy = {
+            kind: StoredDocument(
+                {key: value for key, value in examples[kind].items() if key != "id"}
+                | {"legacy_id": examples[kind]["id"]},
+                revision,
+            )
+            for kind, revision in (("recipe", 2), ("batch", 3))
+        }
+        with open_document_store(path):
+            pass
+        with closing(sqlite3.connect(path, autocommit=False)) as connection, connection:
+            connection.executemany(
+                "INSERT INTO documents VALUES (?, ?, ?, ?)",
+                [
+                    (
+                        kind,
+                        examples[kind]["id"],
+                        json.dumps(document.payload),
+                        document.revision,
+                    )
+                    for kind, document in legacy.items()
+                ],
+            )
+
+        def restore_id(connection: sqlite3.Connection, kind: str) -> None:
+            connection.execute(
+                """
+                UPDATE documents
+                SET payload = json_remove(
+                    json_set(payload, '$.id', json_extract(payload, '$.legacy_id')),
+                    '$.legacy_id'
+                )
+                WHERE document_type = ?
+                """,
+                (kind,),
+            )
+
+        def read_documents(
+            store: DocumentStore,
+        ) -> dict[str, StoredDocument[dict[str, object]] | None]:
+            return {
+                kind: store.read(kind, payload["id"])
+                for kind, payload in examples.items()
+            }
+
+        expected = {
+            kind: StoredDocument(payload, legacy[kind].revision)
+            for kind, payload in examples.items()
+        }
+
+        with patch.dict(
+            sqlite._MIGRATIONS,
+            {
+                2: partial(restore_id, kind="recipe"),
+                3: partial(restore_id, kind="batch"),
+            },
+        ):
+            for opening in ("migration", "reopen"):
+                with self.subTest(opening=opening):
+                    self.assertTrue(await async_setup_entry(self.hass, self.entry))
+                    actual = await self.entry.runtime_data.async_run(read_documents)
+                    self.assertEqual(actual, expected)
+                    self.assertTrue(await async_unload_entry(self.hass, self.entry))
+
+        with closing(sqlite3.connect(path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
+
+        backup = path.with_suffix(".sqlite3.v1.bak")
+        self.assertTrue(backup.is_file())
+        with closing(sqlite3.connect(backup)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(read_documents(DocumentStore(connection)), legacy)
+
+    async def test_invalid_migrated_document_blocks_setup(self) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        with open_document_store(path) as store:
+            store.insert("recipe", "id", {"name": "Legacy"})
+
+        def migrate(connection: sqlite3.Connection) -> None:
+            connection.execute("UPDATE documents SET payload = '{}'")
+
+        with (
+            patch.dict(sqlite._MIGRATIONS, {2: migrate}),
+            self.assertRaises(DocumentValidationError),
+        ):
+            await async_setup_entry(self.hass, self.entry)
+        self.assertFalse(hasattr(self.entry, "runtime_data"))
+
+        with closing(sqlite3.connect(path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+        with open_document_store(path) as store:
+            document = store.read("recipe", "id")
+            self.assertIsNotNone(document)
+            self.assertEqual(document.payload, {"name": "Legacy"})
 
     async def test_unload_drains_cancelled_callers_worker(self) -> None:
         self.assertTrue(await async_setup_entry(self.hass, self.entry))

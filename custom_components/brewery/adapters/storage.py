@@ -1,9 +1,15 @@
 """Run SQLite document operations in the Home Assistant executor."""
 
 import asyncio
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
-from ..domain.storage.sqlite import DocumentStore, open_document_store  # noqa: TID252
+from ..documents.schema_loader import DocumentLoader  # noqa: TID252
+from ..domain.storage.sqlite import (  # noqa: TID252
+    DocumentStore,
+    StorageFormatError,
+    open_document_store,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,7 +33,7 @@ class BreweryStorage:
 
     def _initialize(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        with open_document_store(self._path):
+        with open_document_store(self._path, validate_document=_validate_document):
             pass
 
     async def async_run[Result](
@@ -49,7 +55,9 @@ class BreweryStorage:
             job.exception()
 
     def _run[Result](self, operation: Callable[[DocumentStore], Result]) -> Result:
-        with open_document_store(self._path) as store:
+        with open_document_store(
+            self._path, validate_document=_validate_document
+        ) as store:
             return operation(store)
 
     async def async_close(self) -> None:
@@ -57,3 +65,19 @@ class BreweryStorage:
         self._closed = True
         if self._pending:
             await asyncio.wait(self._pending)
+
+
+@cache
+def _migration_loader() -> DocumentLoader:
+    return DocumentLoader()
+
+
+def _validate_document(document_type: str, payload: str) -> None:
+    loader = _migration_loader()
+    match document_type:
+        case "recipe":
+            loader.recipe(payload)
+        case "batch":
+            loader.batch(payload)
+        case _:
+            raise StorageFormatError(f"Unknown stored document type {document_type!r}")

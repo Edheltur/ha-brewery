@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import TestCase
+from unittest.mock import patch
 
+from custom_components.brewery.domain.storage import sqlite
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     RevisionConflictError,
@@ -221,4 +223,108 @@ class TestDocumentStore(TestCase):
             self.assertEqual(
                 connection.execute("SELECT name FROM sqlite_schema").fetchall(),
                 [("unrelated",)],
+            )
+
+
+class TestStorageMigrations(TestCase):
+    def setUp(self) -> None:
+        directory = self.enterContext(TemporaryDirectory())
+        self.path = Path(directory) / "brewery.sqlite3"
+        self.backup = self.path.with_suffix(".sqlite3.v1.bak")
+        writer = self.enterContext(closing(sqlite3.connect(self.path, autocommit=True)))
+        writer.execute("PRAGMA journal_mode = WAL")
+        writer.execute(
+            "CREATE TABLE documents (document_type, document_id, payload, revision)"
+        )
+        writer.execute(
+            """INSERT INTO documents VALUES ('recipe', 'id', '{"name":"Old"}', 7)"""
+        )
+        writer.execute("PRAGMA user_version = 1")
+        self.enterContext(patch.dict(sqlite._MIGRATIONS, {2: self._upgrade_to_v2}))
+
+    @staticmethod
+    def _upgrade_to_v2(connection: sqlite3.Connection) -> None:
+        connection.execute("ALTER TABLE documents ADD COLUMN migrated INTEGER")
+        connection.execute(
+            """UPDATE documents SET payload = '{"name":"Updated"}', migrated = 1"""
+        )
+
+    def _validate_document(self, document_type: str, payload: str) -> None:
+        self.assertEqual(document_type, "recipe")
+        self.assertEqual(payload, '{"name":"Updated"}')
+
+    def test_upgrades_once_and_leaves_restorable_backup(self) -> None:
+        with open_document_store(
+            self.path, validate_document=self._validate_document
+        ) as store:
+            self.assertEqual(
+                store.read("recipe", "id"), StoredDocument({"name": "Updated"}, 7)
+            )
+
+        with open_document_store(self.path) as store:
+            self.assertEqual(
+                store.read("recipe", "id"), StoredDocument({"name": "Updated"}, 7)
+            )
+
+        with closing(sqlite3.connect(self.backup)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(
+                connection.execute(
+                    "SELECT payload, revision FROM documents"
+                ).fetchone(),
+                ('{"name":"Old"}', 7),
+            )
+
+    def test_error_rolls_back_the_chain_and_allows_retry(self) -> None:
+        def fail(connection: sqlite3.Connection) -> None:
+            connection.execute("DELETE FROM documents")
+            raise RuntimeError("migration failed")
+
+        with (
+            patch.dict(sqlite._MIGRATIONS, {3: fail}),
+            self.assertRaisesRegex(RuntimeError, "migration failed"),
+            open_document_store(self.path, validate_document=self._validate_document),
+        ):
+            self.fail("Opened after a failed migration")
+
+        self.assertTrue(self.backup.is_file())
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(
+                connection.execute("SELECT * FROM documents").fetchall(),
+                [("recipe", "id", '{"name":"Old"}', 7)],
+            )
+
+        with open_document_store(
+            self.path, validate_document=self._validate_document
+        ) as store:
+            self.assertEqual(
+                store.read("recipe", "id"), StoredDocument({"name": "Updated"}, 7)
+            )
+
+    def test_missing_step_leaves_database_intact(self) -> None:
+        with (
+            patch.dict(
+                sqlite._MIGRATIONS,
+                {1: sqlite._MIGRATIONS[1], 3: self._upgrade_to_v2},
+                clear=True,
+            ),
+            self.assertRaisesRegex(
+                StorageFormatError, "Missing storage migration to version 2"
+            ),
+            open_document_store(self.path),
+        ):
+            self.fail("Opened after skipping a migration")
+        self.assertFalse(self.backup.exists())
+
+    def test_backup_failure_prevents_migration(self) -> None:
+        self.backup.mkdir()
+        with self.assertRaises(IsADirectoryError), open_document_store(self.path):
+            self.fail("Opened after a failed backup")
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(
+                connection.execute("SELECT * FROM documents").fetchall(),
+                [("recipe", "id", '{"name":"Old"}', 7)],
             )
