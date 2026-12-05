@@ -9,6 +9,8 @@ from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID
 from ..quantities import Mass  # noqa: TID252
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ...models.generated.batch import Batch, Clarifications, WaterPlan  # noqa: TID252
     from ...models.generated.brew_context import (  # noqa: TID252
         BrewContext,
@@ -19,6 +21,9 @@ if TYPE_CHECKING:
         Water,
     )
     from ...models.generated.recipe import Recipe  # noqa: TID252
+    from ...models.generated.vendor.beerjson.fermentable import (  # noqa: TID252
+        FermentableAdditionType,
+    )
     from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
         MassType,
         VolumeType,
@@ -31,16 +36,34 @@ def _is_mass(amount: MassType | VolumeType) -> TypeIs[MassType]:
     return amount["unit"] in _MASS_UNITS
 
 
-def _grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
+def _grain_additions(
+    recipe: Recipe,
+) -> Iterator[tuple[int, FermentableAdditionType, MassType]]:
     additions = recipe["beerjson"]["ingredients"]["fermentable_additions"]
+    for index, addition in enumerate(additions):
+        amount = addition["amount"]
+        if addition["type"] == "grain" and _is_mass(amount):
+            yield index, addition, amount
+
+
+def validate_grain_preparation(recipe: Recipe) -> None:
+    """Reject grain entries that cannot be represented in the preparation context."""
+    for index, addition, amount in _grain_additions(recipe):
+        name = addition["name"]
+        if not name:
+            raise ValueError(f"Fermentable addition #{index + 1}: grain name is empty")
+        if amount["value"] < 0:
+            raise ValueError(
+                f"Fermentable addition #{index + 1} ({name!r}): grain mass is negative"
+            )
+
+
+def _grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
     selected = clarifications.get("milling_indices")
     indices = set(selected) if selected is not None else None
     items: list[Item] = []
     milling_items: list[MillingItem] = []
-    for index, addition in enumerate(additions):
-        amount = addition["amount"]
-        if addition["type"] != "grain" or not _is_mass(amount):
-            continue
+    for index, addition, amount in _grain_additions(recipe):
         items.append({"name": addition["name"], "mass": amount.copy()})
         if addition.get("grain_group") != "flaked" and (
             indices is None or index in indices
