@@ -351,6 +351,28 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         return imported["result"]["recipe"]["id"]
 
+    async def test_batch_form_reads_lowercase_utc_suffix(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        planned_at = "2026-12-07T10:00:00z"
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at=planned_at,
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=2,
+            )
+        )["result"]
+        response = await self._batch_command("get", batch_id=created["batch"]["id"])
+        self.assertTrue(response["success"], response)
+        current = response["result"]
+
+        self.assertEqual(
+            current["edit_form"]["data"]["planned_at"], "2026-12-07T10:00:00"
+        )
+        self.assertEqual(current["batch"]["brew"]["planned_at"], planned_at)
+
     async def test_batch_forms_edits_and_concurrent_start(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         volumes = {

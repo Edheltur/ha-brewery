@@ -96,7 +96,10 @@ def _get(
             mash = plan.get("mash_water_volume")
             sparge = plan.get("sparge_water_volume")
             reserve = plan.get("sparge_water_reserve_volume")
-            planned_at = datetime.fromisoformat(brew["planned_at"]).astimezone(
+            timestamp = brew["planned_at"]
+            if timestamp.endswith("z"):
+                timestamp = timestamp[:-1] + "Z"
+            planned_at = datetime.fromisoformat(timestamp).astimezone(
                 ZoneInfo(time_zone)
             )
             result["recipe_revision"] = recipe.revision
