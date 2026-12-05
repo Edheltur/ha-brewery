@@ -545,7 +545,7 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   expect(callWS).toHaveBeenCalledTimes(2);
 });
 
-it("sends edited purchases and retries only failed rows on explicit request", async () => {
+function mountShopping(state = "0") {
   const recipe = {
     ...stout,
     recipe: {
@@ -571,7 +571,6 @@ it("sends edited purchases and retries only failed rows on explicit request", as
     { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
   ];
   const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
-  addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
       case "brewery/recipes/list":
@@ -584,25 +583,45 @@ it("sends edited purchases and retries only failed rows on explicit request", as
         return addItem(message.service_data!.item);
     }
   });
-  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const client = callWS as HomeAssistant["callWS"];
+  const card = mountCatalog(client);
+  const root = card.shadowRoot!;
+  const setState = (state: string) => {
+    card.hass = {
+      language: "en",
+      callWS: client,
+      states: { "todo.groceries": { state }, "todo.shopping_list": { state: "0" } },
+    };
+  };
+  setState(state);
   const openRecipe = async () => {
     await vi.waitFor(() =>
       expect(root.querySelector(".recipes ha-list-item-button")).not.toBeNull(),
     );
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
     await vi.waitFor(() => expect(root.querySelector("details summary")).not.toBeNull());
-    root.querySelector("details")!.open = true;
+    const purchases = root.querySelector("details")!;
+    purchases.open = true;
+    return purchases;
   };
+  return { root, openRecipe, addItem, callWS, setState };
+}
 
-  await openRecipe();
-  const purchases = root.querySelector("details")!;
+function editPurchase(purchases: HTMLDetailsElement, quantity: string) {
+  const malt = purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  malt.value = quantity;
+  malt.dispatchEvent(new Event("input"));
+}
+
+it("sends edited purchases and retries only failed rows on explicit request", async () => {
+  const { root, openRecipe, addItem, callWS } = mountShopping();
+  addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+  const purchases = await openRecipe();
   expect(purchases.textContent).not.toContain("Dextrose");
   expect(purchases.textContent).not.toContain("Lactobacillus");
   expect(addItem).not.toHaveBeenCalled();
-  const malt = purchases.querySelector<HTMLInputElement>('input[type="number"]')!;
-  expect(malt.value).toBe("5");
-  malt.value = "2";
-  malt.dispatchEvent(new Event("input"));
+  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("5");
+  editPurchase(purchases, "2");
   purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click();
   await nextTick();
 
@@ -629,4 +648,48 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   root.querySelector("ha-button")!.click();
   await openRecipe();
   expect(addItem).toHaveBeenCalledTimes(3);
+});
+
+it.each(["2,125", "2.125"])("sends decimal purchase quantity %s exactly", async (input) => {
+  const { openRecipe, addItem } = mountShopping();
+  const purchases = await openRecipe();
+  const [, hops, yeast] = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  hops.click();
+  yeast.click();
+  editPurchase(purchases, input);
+  await nextTick();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 2.125 kg"]]));
+});
+
+it("keeps all purchases selected while Shopping List is unavailable", async () => {
+  const { openRecipe, addItem, setState } = mountShopping("unavailable");
+  const purchases = await openRecipe();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain(
+      "Shopping list is unavailable",
+    ),
+  );
+  expect(addItem).not.toHaveBeenCalled();
+  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(3);
+  expect(purchases.querySelector('[role="status"]')).toBeNull();
+
+  setState("0");
+  await nextTick();
+  expect(addItem).not.toHaveBeenCalled();
+});
+
+it("stops a purchase series when Shopping List becomes unavailable", async () => {
+  const { openRecipe, addItem, setState } = mountShopping();
+  addItem.mockImplementationOnce(async () => setState("unavailable"));
+  const purchases = await openRecipe();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain(
+      "Shopping list is unavailable",
+    ),
+  );
+  expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 5 kg"]]);
+  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });

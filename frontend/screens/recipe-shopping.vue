@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { parseDecimal } from "../forms/form-values";
 import { ingredientUnitLabel } from "../ingredient-unit";
 import { createNumberFormatter } from "../number-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -15,6 +16,10 @@ const groups = [
   ["hop", ingredients.hop_additions],
   ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
 ] as const;
+const decimal = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 17,
+});
 const rows = ref(
   groups.flatMap(([kind, items]) =>
     (items ?? []).flatMap(({ name, amount }) =>
@@ -24,7 +29,7 @@ const rows = ref(
               kind,
               name,
               unit: amount.unit,
-              quantity: amount.value as number | string,
+              quantity: decimal.format(amount.value),
               selected: true,
             },
           ]
@@ -37,12 +42,13 @@ const sending = ref(false);
 const result = ref<{ added: number; failed: number }>();
 const unavailable = ref(false);
 const selected = computed(() => rows.value.filter((row) => row.selected));
+const quantities = computed(() =>
+  selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
+);
 const canSend = computed(
   () =>
-    selected.value.length > 0 &&
-    selected.value.every(
-      ({ quantity }) => typeof quantity === "number" && Number.isFinite(quantity) && quantity > 0,
-    ),
+    quantities.value.length > 0 &&
+    quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
 );
 const rowLabel = (row: (typeof rows.value)[number]) =>
   i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
@@ -54,9 +60,9 @@ async function send() {
   const number = createNumberFormatter(client.language, client.locale?.number_format, {
     maximumSignificantDigits: 17,
   });
-  const items = selected.value.map((row) => ({
+  const items = quantities.value.map(({ row, quantity }) => ({
     row,
-    item: `${rowLabel(row)} — ${number.format(Number(row.quantity))} ${ingredientUnitLabel(i18n.value, row.unit)}`.trimEnd(),
+    item: `${rowLabel(row)} — ${number.format(quantity!)} ${ingredientUnitLabel(i18n.value, row.unit)}`.trimEnd(),
   }));
 
   sending.value = true;
@@ -78,8 +84,14 @@ async function send() {
 
     let added = 0;
     for (const { row, item } of items) {
+      const current = hass.value;
+      const state = current?.states?.[target.entity_id];
+      if (!current || !state || state.state === "unavailable") {
+        unavailable.value = true;
+        break;
+      }
       try {
-        await client.callWS({
+        await current.callWS({
           type: "call_service",
           domain: "todo",
           service: "add_item",
@@ -92,7 +104,7 @@ async function send() {
         // Leave the failed row selected for an explicit retry.
       }
     }
-    result.value = { added, failed: items.length - added };
+    if (added || !unavailable.value) result.value = { added, failed: items.length - added };
   } catch {
     result.value = { added: 0, failed: items.length };
   } finally {
@@ -112,10 +124,9 @@ async function send() {
       </label>
       <label>
         <input
-          v-model.number="row.quantity"
-          type="number"
-          step="any"
-          min="0"
+          v-model="row.quantity"
+          type="text"
+          inputmode="decimal"
           :aria-label="`${i18n.t('ui.fields.amount')} — ${rowLabel(row)}`"
           :disabled="sending || !row.selected"
         />
@@ -146,7 +157,7 @@ summary {
   gap: 8px;
   margin-block: 8px;
 }
-input[type="number"] {
+input[inputmode="decimal"] {
   width: 5em;
 }
 </style>
