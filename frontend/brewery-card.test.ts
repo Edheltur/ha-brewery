@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import "./brewery-card";
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 
 class FileUpload extends HTMLElement {
   value?: File;

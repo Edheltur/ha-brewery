@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 
 defineProps<{ hass: HomeAssistant }>();
 

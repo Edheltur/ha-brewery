@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId } from "vue";
-import type { HomeAssistant } from "../brewery-card";
+import type { HomeAssistant } from "../websocket/home-assistant";
 import {
   selectorGroup,
   useHaComponents,

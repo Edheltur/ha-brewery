@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
 import { effectScope, nextTick, shallowRef } from "vue";
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 import { useHaComponents } from "./ha-components";
 
 it("shares lazy loading and removes the temporary selector when registration times out", async ({

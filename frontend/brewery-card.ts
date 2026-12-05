@@ -1,17 +1,7 @@
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
 
-export interface HomeAssistant {
-  language: string;
-  states?: Readonly<Record<string, { state: string }>>;
-  user?: { is_admin: boolean };
-  locale?: { number_format: string };
-  callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
-  loadBackendTranslation?(
-    category: "exceptions",
-    integrations: string[],
-  ): Promise<(key: string, values?: Record<string, string>) => string | undefined>;
-}
+import type { HomeAssistant } from "./websocket/home-assistant";
 
 declare global {
   interface Window {
