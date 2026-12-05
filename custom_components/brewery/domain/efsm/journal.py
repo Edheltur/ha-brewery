@@ -1,0 +1,19 @@
+"""Restore the stage of a started brew from its journal."""
+
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from custom_components.brewery.domain.efsm import StageState
+
+if TYPE_CHECKING:
+    from custom_components.brewery.models.generated.brew import StartedBrew
+
+
+def restore_stage(brew: StartedBrew) -> StageState:
+    """Find the last accepted transition in append order."""
+    for entry in reversed(brew["journal"]):
+        if entry["type"] == "transition":
+            return StageState(entry["to"], datetime.fromisoformat(entry["occurred_at"]))
+    return StageState(
+        brew["process"]["initial_stage"], datetime.fromisoformat(brew["started_at"])
+    )

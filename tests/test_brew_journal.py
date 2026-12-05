@@ -1,0 +1,237 @@
+"""Exercise the brew journal against a real SQLite document store."""
+
+import json
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from unittest import TestCase
+
+from custom_components.brewery.documents.brew_journal import BrewJournal
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
+from custom_components.brewery.domain.efsm import CommandUnavailable, StageState
+from custom_components.brewery.domain.efsm.journal import restore_stage
+from custom_components.brewery.domain.storage.sqlite import (
+    RevisionConflictError,
+    open_document_store,
+)
+from custom_components.brewery.models.generated.batch import Batch
+from custom_components.brewery.models.generated.brew import StartedBrew
+from custom_components.brewery.models.generated.process import Action
+from scripts.catalog_validation.schemas import SCHEMAS
+
+_START = datetime(2026, 12, 5, 10, tzinfo=UTC)
+_FIRST = _START + timedelta(minutes=10)
+_SECOND = _START + timedelta(minutes=5)
+
+
+class NoteHandler:
+    def validate(self, action: Action) -> None:
+        pass
+
+    def offer(
+        self, action: Action, state: StageState, context: Batch
+    ) -> Mapping[str, object]:
+        return {}
+
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        return {"type": "note", "text": payload["text"]}
+
+
+class MutatingNoteHandler(NoteHandler):
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        brew = context["brew"]
+        assert "started_at" in brew
+        brew["process"]["stages"][0]["commands"][0]["name"] = "changed_command"
+        brew["journal"].clear()
+        return {"type": "note", "text": payload["text"]}
+
+
+class BrewJournalTest(TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.loader = DocumentLoader(SCHEMAS)
+
+    def setUp(self) -> None:
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "brewery.db"
+        batch = json.loads((SCHEMAS / "batch.json").read_text())["examples"][0]
+        self.batch_id = batch["id"]
+        batch["brew"] = {
+            "planned_at": _START.isoformat(),
+            "started_at": _START.isoformat(),
+            "recipe": json.loads((SCHEMAS / "recipe.json").read_text())["examples"][0],
+            "process": {
+                "initial_stage": "preparation",
+                "stages": [
+                    {
+                        "name": "preparation",
+                        "commands": [{"name": "start_mash", "to": "mashing"}],
+                    },
+                    {
+                        "name": "mashing",
+                        "commands": [{"name": "finish_mash", "to": "completed"}],
+                    },
+                    {"name": "completed"},
+                ],
+                "common_commands": [
+                    {"name": "add_note", "type": "note", "on_stage_exit": "allow"}
+                ],
+            },
+            "journal": [],
+        }
+        with open_document_store(self.path) as store:
+            store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
+
+    def _read_brew(self) -> StartedBrew:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+        assert current is not None
+        brew = self.loader.batch_payload(current.payload)["brew"]
+        assert "started_at" in brew
+        return brew
+
+    def test_restore_empty_journal_and_replay_backdated_transition(self) -> None:
+        self.assertEqual(
+            restore_stage(self._read_brew()), StageState("preparation", _START)
+        )
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            first = journal.execute(
+                self.batch_id, "start_mash", {}, expected_revision=1, occurred_at=_FIRST
+            )
+            note = journal.execute(
+                self.batch_id,
+                "add_note",
+                {"text": "Mash stirred"},
+                expected_revision=first.revision,
+                occurred_at=_FIRST + timedelta(minutes=1),
+            )
+
+        brew = self._read_brew()
+        self.assertEqual(restore_stage(brew), StageState("mashing", _FIRST))
+        transition, entry = brew["journal"]
+        self.assertEqual(
+            transition,
+            {
+                "id": transition["id"],
+                "type": "transition",
+                "stage": "preparation",
+                "to": "mashing",
+                "occurred_at": _FIRST.isoformat(),
+            },
+        )
+        self.assertEqual(entry["stage"], "mashing")
+        self.assertEqual(entry["type"], "note")
+        self.assertEqual(entry["text"], "Mash stirred")
+        self.assertNotEqual(transition["id"], entry["id"])
+
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            journal.execute(
+                self.batch_id,
+                "finish_mash",
+                {},
+                expected_revision=note.revision,
+                occurred_at=_SECOND,
+            )
+        self.assertEqual(
+            restore_stage(self._read_brew()), StageState("completed", _SECOND)
+        )
+
+    def test_handler_mutations_do_not_change_saved_brew(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": MutatingNoteHandler()})
+            first = journal.execute(
+                self.batch_id, "start_mash", {}, expected_revision=1, occurred_at=_FIRST
+            )
+            previous = self._read_brew()
+            result = journal.execute(
+                self.batch_id,
+                "add_note",
+                {"text": "Mash stirred"},
+                expected_revision=first.revision,
+                occurred_at=_SECOND,
+            )
+            saved = store.read("batch", self.batch_id)
+
+        assert saved is not None
+        self.assertEqual(saved.revision, first.revision + 1)
+        self.assertEqual(result.revision, saved.revision)
+        brew = self._read_brew()
+        notes = brew["journal"]
+        self.assertEqual(len(notes), len(previous["journal"]) + 1)
+        self.assertEqual(
+            {**brew, "journal": notes[:-1]},
+            previous,
+        )
+        self.assertEqual(notes[-1]["type"], "note")
+        self.assertEqual(notes[-1]["text"], "Mash stirred")
+        self.assertEqual(restore_stage(brew), StageState("mashing", _FIRST))
+
+    def test_rejected_commands_leave_document_unchanged(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            before = store.read("batch", self.batch_id)
+            with self.assertRaises(CommandUnavailable):
+                journal.execute(
+                    self.batch_id,
+                    "finish_mash",
+                    {},
+                    expected_revision=1,
+                    occurred_at=_FIRST,
+                )
+            with self.assertRaises(DocumentValidationError):
+                journal.execute(
+                    self.batch_id,
+                    "add_note",
+                    {"text": ""},
+                    expected_revision=1,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(store.read("batch", self.batch_id), before)
+
+    def test_competing_requests_for_one_revision_append_once(self) -> None:
+        ready = Barrier(2, timeout=5)
+
+        def submit() -> int | None:
+            with open_document_store(self.path) as store:
+                journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+                ready.wait()
+                try:
+                    return journal.execute(
+                        self.batch_id,
+                        "add_note",
+                        {"text": "Mash stirred"},
+                        expected_revision=1,
+                        occurred_at=_FIRST,
+                    ).revision
+                except RevisionConflictError:
+                    return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(submit), pool.submit(submit)]
+            self.assertCountEqual([request.result() for request in requests], [None, 2])
+        self.assertEqual(len(self._read_brew()["journal"]), 1)
