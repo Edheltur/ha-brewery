@@ -88,7 +88,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.client = self._connect(admin=False)
         self.assertEqual((await self._command("list"))["result"], [imported])
         read = await self._command("get", recipe_id=imported["recipe"]["id"])
-        self.assertEqual(read["result"], imported)
+        self.assertEqual(read["result"]["recipe"], imported["recipe"])
+        self.assertEqual(read["result"]["revision"], imported["revision"])
+        water = read["result"]["water"]
+        self.assertEqual(water["targets"], {})
+        self.assertEqual(water["author"], [])
+        self.assertTrue(water["catalog"])
+        self.assertTrue(
+            all("matches_style" not in profile for profile in water["catalog"])
+        )
         missing = await self._command("get", recipe_id="missing")
         self.assertEqual(missing["error"]["code"], "recipe_not_found")
 
@@ -120,6 +128,127 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "outside": True,
             },
             read["result"]["style_ranges"],
+        )
+
+    async def test_water_targets_survive_reimport_and_distinguish_zero_from_clear(
+        self,
+    ) -> None:
+        imported = (
+            await self._command(
+                "import", document=self._document(self.original), position=0
+            )
+        )["result"]
+        recipe_id = imported["recipe"]["id"]
+        fields = {"recipe_id": recipe_id, "expected_revision": 1}
+        targets = {"sulfate": 120, "chloride": 0}
+        self.client = self._connect(admin=False)
+        denied = await self._command("set_water_targets", **fields, values=targets)
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+        self.client = self._connect(admin=True)
+        for values in ({"sulfate": -1}, {"unknown": 2}, {"sulfate": True}):
+            with self.subTest(values=values):
+                invalid = await self._command(
+                    "set_water_targets", **fields, values=values
+                )
+                self.assertEqual(invalid["error"]["code"], "invalid_water_targets")
+
+        updated = (await self._command("set_water_targets", **fields, values=targets))[
+            "result"
+        ]
+        self.assertEqual(updated["revision"], 2)
+        stale = await self._command("set_water_targets", **fields, values={})
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        replacement = {**self.original, "name": "New BeerJSON"}
+        reimported = (
+            await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                expected_revision=2,
+                position=0,
+                document=self._document(replacement),
+            )
+        )["result"]
+        self.assertEqual(reimported["recipe"]["beerjson"], replacement)
+        self.assertEqual(
+            reimported["recipe"]["target_ions"], {"unit": "mg/l", "values": targets}
+        )
+        read = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(read["water"]["targets"], targets)
+
+        cleared = (
+            await self._command(
+                "set_water_targets", recipe_id=recipe_id, expected_revision=3, values={}
+            )
+        )["result"]
+        self.assertNotIn("target_ions", cleared["recipe"])
+
+    async def test_water_sources_include_author_ions_and_mark_style_without_ranges(
+        self,
+    ) -> None:
+        water = {
+            "name": "Mash",
+            "calcium": {"value": 20, "unit": "ppm"},
+            "magnesium": {"value": 0, "unit": "ppm"},
+            "sodium": {"value": 10, "unit": "mg/l"},
+            "chloride": {"value": 40, "unit": "mg/l"},
+            "sulfate": {"value": 150_000, "unit": "ppb"},
+            "bicarbonate": {"value": 30, "unit": "ppm"},
+            "amount": {"value": 20, "unit": "l"},
+        }
+        recipe = {
+            **self.original,
+            "ingredients": {
+                **self.original["ingredients"],
+                "water_additions": [
+                    water,
+                    {**water, "name": "Sparge", "sulfate": {"value": 0, "unit": "ppm"}},
+                    {
+                        **water,
+                        "name": "Invalid source",
+                        "sulfate": {"value": -1, "unit": "ppm"},
+                    },
+                ],
+            },
+            "style": {
+                "name": "American IPA",
+                "category": "IPA",
+                "category_number": 21,
+                "style_letter": "A",
+                "style_guide": "BJCP 2021",
+                "type": "beer",
+            },
+        }
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        read = (await self._command("get", recipe_id=imported["recipe"]["id"]))[
+            "result"
+        ]
+        self.assertNotIn("style_ranges", read)
+        sources = read["water"]
+        self.assertEqual(sources["targets"], {})
+        self.assertEqual(
+            sources["author"],
+            [
+                {
+                    "name": name,
+                    "values": {
+                        "calcium": 20,
+                        "magnesium": 0,
+                        "sodium": 10,
+                        "chloride": 40,
+                        "sulfate": sulfate,
+                        "bicarbonate": 30,
+                    },
+                }
+                for name, sulfate in (("Mash", 150), ("Sparge", 0))
+            ],
+        )
+        self.assertTrue(
+            any(profile.get("matches_style") for profile in sources["catalog"])
+        )
+        self.assertTrue(
+            any(not profile.get("matches_style") for profile in sources["catalog"])
         )
 
     async def test_invalid_field_does_not_create_document(self) -> None:

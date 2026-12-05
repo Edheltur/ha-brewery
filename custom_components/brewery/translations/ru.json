@@ -10,6 +10,9 @@
     "invalid_document": {
       "message": "Ошибка BeerJSON по пути {path}"
     },
+    "invalid_water_targets": {
+      "message": "Недопустимая целевая концентрация: {path}"
+    },
     "catalog_unavailable": {
       "message": "Каталог рецептов недоступен"
     },

@@ -1,5 +1,6 @@
 """Import and retrieve recipes in the brewery catalog."""
 
+from sys import float_info
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -82,6 +83,31 @@ class RecipeCatalog:
                 recipe_id,
                 recipe,
                 expected_revision=expected_revision,
+            )
+        return StoredDocument(recipe, updated.revision)
+
+    def set_water_targets(
+        self, recipe_id: str, values: dict[str, object], *, expected_revision: int
+    ) -> StoredDocument[Recipe]:
+        """Replace the local targets at the revision the brewer edited."""
+        with self._store.transaction():
+            current = self._store.read(_RECIPE, recipe_id, parse_float=parse_number)
+            if current is None or current.revision != expected_revision:
+                raise RevisionConflictError(expected_revision, current)
+
+            payload = {**current.payload}
+            if values:
+                payload["target_ions"] = {"unit": "mg/l", "values": values}
+            else:
+                payload.pop("target_ions", None)
+            recipe = self._loader.recipe_payload(payload)
+            for ion, value in values.items():
+                if isinstance(value, (int, float)) and not 0 <= value <= float_info.max:
+                    raise DocumentValidationError(
+                        f"$.target_ions.values.{ion}", "Expected a finite concentration"
+                    )
+            updated = self._store.update(
+                _RECIPE, recipe_id, recipe, expected_revision=expected_revision
             )
         return StoredDocument(recipe, updated.revision)
 

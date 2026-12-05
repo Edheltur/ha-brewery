@@ -25,7 +25,8 @@ class StyleRange:
     outside: bool
 
 
-def _find_style(catalog: BjcpCatalog, style: RecipeStyleType) -> Style | None:
+def find_bjcp_style(catalog: BjcpCatalog, style: RecipeStyleType) -> Style | None:
+    """Identify a recipe style in the supplied BJCP catalogue."""
     guide = style["style_guide"]
     if re.search(r"\bbjcp\b", guide, re.IGNORECASE) is None:
         return None
@@ -62,7 +63,7 @@ def _convert_boundary(value: float, unit: str) -> float:
 def recipe_style_ranges(recipe: RecipeType, catalog: BjcpCatalog) -> list[StyleRange]:
     """Return comparable ranges for targets present in the recipe."""
     style = recipe.get("style")
-    match = _find_style(catalog, style) if style is not None else None
+    match = find_bjcp_style(catalog, style) if style is not None else None
     if match is None:
         return []
 

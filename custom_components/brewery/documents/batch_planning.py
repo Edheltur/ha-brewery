@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from ..domain.calculations.brew_context import validate_grain_preparation
 from ..domain.calculations.mineralization import (
-    ION_NAMES,
     MineralizationPlan,
     calculate_mineralization_plan,
 )
@@ -23,6 +22,7 @@ from ..domain.efsm import InvalidProcess
 from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
+from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, Clarifications, SaltAdditions, WaterPlan
     from ..models.generated.brew import PlannedBrew, StartedBrew
-    from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
@@ -106,24 +105,10 @@ def _volumes(plan: WaterPlan) -> tuple[float, float, float]:
     )
 
 
-def _targets_mg_l(recipe: Recipe) -> Ions:
-    targets = recipe.get("target_ions")
-    if targets is None:
-        return {}
-    # BeerJSON ppm and ppb are mass ratios. For dilute brewing water, use 1 kg/L.
-    divisor = 1000 if targets["unit"] == "ppb" else 1
-    values = targets["values"]
-    result: Ions = {}
-    for ion in ION_NAMES:
-        if ion in values:
-            result[ion] = (values[ion] + 0.0) / divisor
-    return result
-
-
 def _salt_basis(
     batch_id: str, recipe: Recipe, volumes: tuple[float, float, float]
 ) -> str:
-    return _fingerprint((batch_id, recipe["id"], volumes, _targets_mg_l(recipe)))
+    return _fingerprint((batch_id, recipe["id"], volumes, recipe_targets_mg_l(recipe)))
 
 
 def _salt_additions(plan: MineralizationPlan) -> dict[str, SaltAdditions]:
@@ -365,7 +350,7 @@ class BatchPlanning:
         volumes = _volumes(batch.get("water_plan", {}))
         mash, sparge, reserve = volumes
         recipe = self.recipe(batch)
-        targets = _targets_mg_l(recipe)
+        targets = recipe_targets_mg_l(recipe)
         mash_volume = Volume(liters(mash))
         sparge_volume = Volume(liters(sparge))
         reserve_volume = Volume(liters(reserve))

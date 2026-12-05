@@ -4,6 +4,17 @@ export function recipeCatalog(hass: HomeAssistant) {
   return {
     list: () => callBreweryWS(hass, { type: "brewery/recipes/list" }),
     get: (recipe_id: string) => callBreweryWS(hass, { type: "brewery/recipes/get", recipe_id }),
+    setWaterTargets: (
+      recipe_id: string,
+      expected_revision: number,
+      values: Record<string, number>,
+    ) =>
+      callBreweryWS(hass, {
+        type: "brewery/recipes/set_water_targets",
+        recipe_id,
+        expected_revision,
+        values,
+      }),
     preview: (document: string) =>
       callBreweryWS(hass, { type: "brewery/recipes/preview", document }),
     importRecipe: (document: string, position: number) =>
