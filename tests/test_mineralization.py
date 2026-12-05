@@ -5,6 +5,7 @@ from typing import ClassVar
 
 from custom_components.brewery.domain.calculations.mineralization import (
     calculate_mineralization,
+    calculate_mineralization_plan,
 )
 from custom_components.brewery.domain.quantities import Mass, Volume
 from custom_components.brewery.models.generated.salts import SaltCatalog
@@ -58,6 +59,16 @@ class MineralizationTest(unittest.TestCase):
         self.assertAlmostEqual(result.concentrations_mg_l["chloride"], 50.6415)
         self.assertAlmostEqual(result.concentrations_mg_l["sulfate"], 55.79)
         self.assertAlmostEqual(result.deviations_mg_l["calcium"], 1.903)
+
+    def test_dose_times_volume_rounds_up_at_decimal_tie(self) -> None:
+        plan = calculate_mineralization_plan(
+            Volume({"value": 10.1, "unit": "l"}),
+            Volume({"value": 0, "unit": "l"}),
+            {_DIHYDRATE: 0.35},
+            self.catalog,
+        )
+        assert plan.mash is not None
+        self.assertEqual(plan.mash.masses_g, {_DIHYDRATE: 3.54})
 
     def test_equivalent_masses_round_the_same_at_a_decimal_tie(self) -> None:
         for mass in (

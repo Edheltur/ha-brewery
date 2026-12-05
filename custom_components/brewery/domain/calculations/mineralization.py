@@ -6,6 +6,8 @@ from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
 
@@ -40,7 +42,20 @@ def calculate_mineralization(
     targets: Ions | None = None,
 ) -> Mineralization | None:
     """Calculate using rounded masses by salt form and the full preparation volume."""
-    liters = volume.magnitude_in("l")
+    return _calculate_mineralization(
+        volume.magnitude_in("l"),
+        ((name, mass.decimal_magnitude_in("g")) for name, mass in masses.items()),
+        catalog,
+        targets,
+    )
+
+
+def _calculate_mineralization(
+    liters: float,
+    decimal_masses_g: Iterable[tuple[str, Decimal]],
+    catalog: SaltCatalog,
+    targets: Ions | None,
+) -> Mineralization | None:
     if liters < 0:
         raise ValueError("Preparation volume cannot be negative")
     if liters == 0:
@@ -50,8 +65,7 @@ def calculate_mineralization(
     masses_g: dict[str, float] = {}
     contributions: list[tuple[Ions, float]] = []
     dosing = Context(rounding=ROUND_HALF_UP)
-    for name, mass in masses.items():
-        decimal_grams = mass.decimal_magnitude_in("g")
+    for name, decimal_grams in decimal_masses_g:
         if decimal_grams < 0:
             raise ValueError(f"Salt mass cannot be negative: {name}")
         # A mass already expressed in whole hundredths needs no quantization.
@@ -90,3 +104,55 @@ def calculate_mineralization(
         if targets is not None and ion in targets
     }
     return Mineralization(masses_g, concentrations, deviations)
+
+
+class MineralizationPlan(NamedTuple):
+    """Doses in g/L and profiles from the rounded masses for both vessels."""
+
+    mash: Mineralization | None
+    sparge: Mineralization | None
+    doses_g_l: dict[str, float]
+
+
+def calculate_mineralization_plan(
+    mash_volume: Volume,
+    sparge_preparation_volume: Volume,
+    doses: Mapping[str, float],
+    catalog: SaltCatalog,
+    targets: Ions | None = None,
+    *,
+    sparge_reserve_volume: Volume | None = None,
+) -> MineralizationPlan:
+    """Apply the same doses per liter to each vessel and round by vessel."""
+    available = {salt["name"] for salt in catalog["salts"] if salt["ions"] is not None}
+    for name, dose in doses.items():
+        if name not in available:
+            raise ValueError(f"No ion contributions for salt form: {name}")
+        if not isfinite(dose) or dose < 0:
+            raise ValueError(
+                f"Expected a finite nonnegative dose for salt form: {name}"
+            )
+
+    # Keep the sparge sum and dose product decimal until the masses are rounded.
+    arithmetic = Context(prec=36)
+    mash_liters = Decimal(str(mash_volume.magnitude_in("l")))
+    sparge_liters = Decimal(str(sparge_preparation_volume.magnitude_in("l")))
+    if sparge_reserve_volume is not None:
+        reserve_liters = Decimal(str(sparge_reserve_volume.magnitude_in("l")))
+        sparge_liters = arithmetic.add(sparge_liters, reserve_liters)
+
+    def prepare(decimal_liters: Decimal) -> Mineralization | None:
+        liters = float(decimal_liters)
+        if not isfinite(liters):
+            raise ValueError("Preparation volume must be finite")
+        return _calculate_mineralization(
+            liters,
+            (
+                (name, arithmetic.multiply(Decimal(str(float(dose))), decimal_liters))
+                for name, dose in doses.items()
+            ),
+            catalog,
+            targets,
+        )
+
+    return MineralizationPlan(prepare(mash_liters), prepare(sparge_liters), dict(doses))

@@ -2,26 +2,132 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
-from typing import TYPE_CHECKING
+from enum import StrEnum
+from functools import cached_property
+from hashlib import sha256
+from json import dumps
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
+from ..domain.calculations.mineralization import (
+    ION_NAMES,
+    MineralizationPlan,
+    calculate_mineralization_plan,
+)
+from ..domain.calculations.salt_optimization import suggest_mineralization
 from ..domain.calculations.water_volumes import liters, water_volume_defaults
+from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, Clarifications, WaterPlan
+    from ..models.generated.batch import Batch, Clarifications, SaltAdditions, WaterPlan
     from ..models.generated.brew import PlannedBrew
+    from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
+    from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
 
 _BATCH = "batch"
+_SALTS = Path(__file__).resolve().parents[1] / "data" / "salts.json"
 
 
 class BatchStartedError(ValueError):
     """The planned brew has already started."""
+
+
+class WaterPlanOutdatedError(ValueError):
+    """The confirmed preview no longer matches the calculation."""
+
+
+class WaterVolumesRequiredError(ValueError):
+    """All three water volumes must be supplied before calculating."""
+
+
+class WaterPlanStatus(StrEnum):
+    """Readiness of water preparation for the batch."""
+
+    VOLUMES_REQUIRED = "volumes_required"
+    MANUAL = "manual"
+    REQUIRED = "required"
+    OUTDATED = "outdated"
+    ACCEPTED = "accepted"
+
+
+class DirectWaterCalculation(NamedTuple):
+    """User-supplied doses by salt form, in grams per liter."""
+
+    doses_g_l: Mapping[str, float]
+
+
+class InverseWaterCalculation(NamedTuple):
+    """Available salt forms in preference order."""
+
+    preferred_forms: Sequence[str]
+
+
+type WaterCalculation = DirectWaterCalculation | InverseWaterCalculation
+
+
+class WaterPlanPreview(NamedTuple):
+    """Rounded mineralization and token for confirming the displayed result."""
+
+    mineralization: MineralizationPlan
+    confirmation: str
+
+
+def _fingerprint(value: object) -> str:
+    return sha256(dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _volumes(plan: WaterPlan) -> tuple[float, float, float]:
+    try:
+        mash = plan["mash_water_volume"]
+        sparge = plan["sparge_water_volume"]
+        reserve = plan["sparge_water_reserve_volume"]
+    except KeyError as error:
+        raise WaterVolumesRequiredError from error
+    return (
+        Volume(mash).magnitude_in("l") + 0.0,
+        Volume(sparge).magnitude_in("l") + 0.0,
+        Volume(reserve).magnitude_in("l") + 0.0,
+    )
+
+
+def _targets_mg_l(recipe: Recipe) -> Ions:
+    targets = recipe.get("target_ions")
+    if targets is None:
+        return {}
+    # BeerJSON ppm and ppb are mass ratios. For dilute brewing water, use 1 kg/L.
+    divisor = 1000 if targets["unit"] == "ppb" else 1
+    values = targets["values"]
+    result: Ions = {}
+    for ion in ION_NAMES:
+        if ion in values:
+            result[ion] = (values[ion] + 0.0) / divisor
+    return result
+
+
+def _salt_basis(
+    batch_id: str, recipe: Recipe, volumes: tuple[float, float, float]
+) -> str:
+    return _fingerprint((batch_id, recipe["id"], volumes, _targets_mg_l(recipe)))
+
+
+def _salt_additions(plan: MineralizationPlan) -> dict[str, SaltAdditions]:
+    additions: dict[str, SaltAdditions] = {}
+    if plan.mash is not None:
+        for name, grams in plan.mash.masses_g.items():
+            additions[name] = {"mash": {"value": grams, "unit": "g"}}
+    if plan.sparge is not None:
+        for name, grams in plan.sparge.masses_g.items():
+            additions.setdefault(name, {})["sparge"] = {"value": grams, "unit": "g"}
+    return additions
 
 
 def _water_plan(mash: float, sparge: float, reserve: float) -> WaterPlan:
@@ -130,12 +236,94 @@ class BatchPlanning:
         with self._store.transaction():
             batch, _ = self._planned(batch_id, expected_revision)
             previous = batch.get("water_plan", {})
-            if "salt_additions" in previous and all(
-                previous.get(field) == value for field, value in plan.items()
-            ):
-                plan["salt_additions"] = previous["salt_additions"]
-            batch["water_plan"] = plan
+            if any(previous.get(field) != value for field, value in plan.items()):
+                batch["water_plan"] = plan
             return self._update(batch, expected_revision)
+
+    def water_plan_status(self, batch: Batch) -> WaterPlanStatus:
+        """Evaluate readiness using the live recipe or the brew's snapshot."""
+        plan = batch.get("water_plan", {})
+        try:
+            volumes = _volumes(plan)
+        except WaterVolumesRequiredError:
+            return WaterPlanStatus.VOLUMES_REQUIRED
+        recipe = self.recipe(batch)
+        if "salt_additions" not in plan:
+            return (
+                WaterPlanStatus.REQUIRED
+                if recipe.get("target_ions")
+                else WaterPlanStatus.MANUAL
+            )
+        if plan.get("salt_additions_basis") != _salt_basis(
+            batch["id"], recipe, volumes
+        ):
+            return WaterPlanStatus.OUTDATED
+        return WaterPlanStatus.ACCEPTED
+
+    def preview_water_plan(
+        self, batch_id: str, calculation: WaterCalculation, *, expected_revision: int
+    ) -> WaterPlanPreview:
+        """Calculate a preview from a consistent view of the planned batch."""
+        with self._store.transaction():
+            batch, _ = self._planned(batch_id, expected_revision)
+            preview, _ = self._calculate_water_plan(batch, calculation)
+            return preview
+
+    def accept_water_plan(
+        self,
+        batch_id: str,
+        calculation: WaterCalculation,
+        *,
+        confirmation: str,
+        expected_revision: int,
+    ) -> StoredDocument[Batch]:
+        """Accept exactly the previewed rounded masses if its inputs still match."""
+        with self._store.transaction():
+            batch, _ = self._planned(batch_id, expected_revision)
+            preview, basis = self._calculate_water_plan(batch, calculation)
+            if confirmation != preview.confirmation:
+                raise WaterPlanOutdatedError(batch_id)
+            plan = batch["water_plan"]
+            plan["salt_additions"] = _salt_additions(preview.mineralization)
+            plan["salt_additions_basis"] = basis
+            return self._update(batch, expected_revision)
+
+    @cached_property
+    def _salt_catalog(self) -> SaltCatalog:
+        return self._loader.salts(_SALTS.read_text(encoding="utf-8"))
+
+    def _calculate_water_plan(
+        self, batch: Batch, calculation: WaterCalculation
+    ) -> tuple[WaterPlanPreview, str]:
+        volumes = _volumes(batch.get("water_plan", {}))
+        mash, sparge, reserve = volumes
+        recipe = self.recipe(batch)
+        targets = _targets_mg_l(recipe)
+        mash_volume = Volume(liters(mash))
+        sparge_volume = Volume(liters(sparge))
+        reserve_volume = Volume(liters(reserve))
+        if isinstance(calculation, DirectWaterCalculation):
+            mineralization = calculate_mineralization_plan(
+                mash_volume,
+                sparge_volume,
+                calculation.doses_g_l,
+                self._salt_catalog,
+                targets,
+                sparge_reserve_volume=reserve_volume,
+            )
+        else:
+            mineralization = suggest_mineralization(
+                mash_volume,
+                sparge_volume,
+                targets,
+                calculation.preferred_forms,
+                self._salt_catalog,
+                sparge_reserve_volume=reserve_volume,
+            )
+        basis = _salt_basis(batch["id"], recipe, volumes)
+        return WaterPlanPreview(
+            mineralization, _fingerprint((basis, mineralization))
+        ), basis
 
     def change_recipe(
         self, batch_id: str, recipe_id: str, *, expected_revision: int
@@ -148,6 +336,7 @@ class BatchPlanning:
                 brew["recipe_id"] = recipe_id
                 if "water_plan" in batch:
                     batch["water_plan"].pop("salt_additions", None)
+                    batch["water_plan"].pop("salt_additions_basis", None)
                 if "clarifications" in batch:
                     batch["clarifications"].pop("milling_indices", None)
             return self._update(batch, expected_revision)
