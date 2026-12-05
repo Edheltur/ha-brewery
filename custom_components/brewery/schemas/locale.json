@@ -746,8 +746,8 @@
         "states": {
           "description": "Общие состояния представления.",
           "$ref": "#/$defs/message_map",
-          "required": ["loading", "no_data", "unknown", "unavailable", "not_set"],
-          "maxProperties": 5
+          "required": ["loading", "no_data", "unknown", "unavailable", "not_set", "component_unavailable"],
+          "maxProperties": 6
         },
         "fields": {
           "description": "Общие подписи полей.",
