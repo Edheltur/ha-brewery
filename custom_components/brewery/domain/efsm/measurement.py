@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from custom_components.brewery.domain.efsm import StageState
+    from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
 
 
@@ -23,6 +24,20 @@ class MeasurementHandler:
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
         return action["parameters"]
+
+    def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
+        """Check for a recorded measurement matching the pinned action."""
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            return False
+        parameters: Mapping[str, object] = action["parameters"]
+        return any(
+            entry["type"] == "measurement"
+            and entry["stage"] == state.stage
+            and entry["metric"] == parameters["metric"]
+            and entry.get("checkpoint") == parameters.get("checkpoint")
+            for entry in brew["journal"]
+        )
 
     def execute(
         self,

@@ -14,9 +14,16 @@ from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
 )
-from custom_components.brewery.domain.efsm import CommandUnavailable, StageState
+from custom_components.brewery.domain.efsm import (
+    ActionAvailability,
+    AvailableTransition,
+    CommandUnavailable,
+    StageExitConfirmationRequired,
+    StageState,
+)
 from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
     RevisionConflictError,
     open_document_store,
 )
@@ -38,6 +45,9 @@ class NoteHandler:
         self, action: Action, state: StageState, context: Batch
     ) -> Mapping[str, object]:
         return {}
+
+    def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
+        return False
 
     def execute(
         self,
@@ -236,6 +246,187 @@ class BrewJournalTest(TestCase):
                 )
             self.assertEqual(store.read("batch", self.batch_id), before)
 
+    def _preparation_journal(self, store: DocumentStore) -> BrewJournal:
+        current = store.read("batch", self.batch_id)
+        assert current is not None
+        batch = self.loader.batch_payload(current.payload)
+        brew = batch["brew"]
+        assert "started_at" in brew
+        batch.pop("clarifications", None)
+        process = brew["process"]
+        process["stages"][0]["commands"].extend(
+            [
+                {
+                    "name": "attach_chiller",
+                    "type": "confirm_operation",
+                    "applicable_when": "/cooling/uses_immersion_chiller",
+                    "on_stage_exit": "warn",
+                },
+                {
+                    "name": "check_equipment",
+                    "type": "confirm_operation",
+                    "prerequisites": ["attach_chiller"],
+                    "on_stage_exit": "warn",
+                },
+                {
+                    "name": "clean_equipment",
+                    "type": "confirm_operation",
+                    "prerequisites": ["check_equipment"],
+                    "on_stage_exit": "warn",
+                },
+            ]
+        )
+        process["stages"].append({"name": "cancelled"})
+        process["common_commands"].append({"name": "cancel", "to": "cancelled"})
+        with store.transaction():
+            store.update(
+                "batch", self.batch_id, batch, expected_revision=current.revision
+            )
+        return BrewJournal(store, self.loader, {"note": NoteHandler()})
+
+    def test_exit_confirmation_uses_current_revision_and_applicable_actions(
+        self,
+    ) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._preparation_journal(store)
+            view = journal.inspect_commands(self.batch_id)
+            self.assertEqual(
+                [
+                    (action.name, action.status)
+                    for action in view.payload
+                    if isinstance(action, ActionAvailability)
+                ],
+                [
+                    ("attach_chiller", "not_applicable"),
+                    ("check_equipment", "available"),
+                    ("clean_equipment", "blocked"),
+                    ("add_note", "available"),
+                ],
+            )
+            self.assertEqual(
+                [
+                    command
+                    for command in view.payload
+                    if isinstance(command, AvailableTransition)
+                ],
+                [
+                    AvailableTransition(
+                        "start_mash", "mashing", ("check_equipment", "clean_equipment")
+                    ),
+                    AvailableTransition("cancel", "cancelled"),
+                ],
+            )
+            before = store.read("batch", self.batch_id)
+            for name in ("attach_chiller", "clean_equipment"):
+                with self.assertRaises(CommandUnavailable):
+                    journal.execute(
+                        self.batch_id,
+                        name,
+                        {},
+                        expected_revision=view.revision,
+                        occurred_at=_FIRST,
+                    )
+            with self.assertRaises(StageExitConfirmationRequired) as warning:
+                journal.execute(
+                    self.batch_id,
+                    "start_mash",
+                    {},
+                    expected_revision=view.revision,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(
+                warning.exception.actions, ("check_equipment", "clean_equipment")
+            )
+            self.assertEqual(store.read("batch", self.batch_id), before)
+            checked = journal.execute(
+                self.batch_id,
+                "check_equipment",
+                {},
+                expected_revision=view.revision,
+                occurred_at=_FIRST,
+            )
+            self.assertEqual(
+                [
+                    (action.name, action.status)
+                    for action in journal.inspect_commands(self.batch_id).payload
+                    if isinstance(action, ActionAvailability)
+                ][1:3],
+                [("check_equipment", "completed"), ("clean_equipment", "available")],
+            )
+            with self.assertRaises(CommandUnavailable):
+                journal.execute(
+                    self.batch_id,
+                    "check_equipment",
+                    {},
+                    expected_revision=checked.revision,
+                    occurred_at=_FIRST,
+                )
+            with self.assertRaises(RevisionConflictError):
+                journal.execute(
+                    self.batch_id,
+                    "start_mash",
+                    {},
+                    expected_revision=view.revision,
+                    occurred_at=_FIRST,
+                    confirm_skips=True,
+                )
+            with self.assertRaises(StageExitConfirmationRequired) as refreshed:
+                journal.execute(
+                    self.batch_id,
+                    "start_mash",
+                    {},
+                    expected_revision=checked.revision,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(refreshed.exception.actions, ("clean_equipment",))
+            journal.execute(
+                self.batch_id,
+                "start_mash",
+                {},
+                expected_revision=checked.revision,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+
+        brew = self._read_brew()
+        operation, transition = brew["journal"]
+        self.assertEqual(
+            operation,
+            {
+                "type": "operation_completed",
+                "action": "check_equipment",
+                "stage": "preparation",
+                "id": operation["id"],
+                "occurred_at": _FIRST.isoformat(),
+            },
+        )
+        self.assertEqual(transition["type"], "transition")
+        self.assertEqual(restore_stage(brew).stage, "mashing")
+
+    def test_cancel_appends_transition_with_unfinished_operations(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._preparation_journal(store)
+            revision = journal.inspect_commands(self.batch_id).revision
+            note = journal.execute(
+                self.batch_id,
+                "add_note",
+                {"text": "Cancelled by brewer"},
+                expected_revision=revision,
+                occurred_at=_FIRST,
+            )
+            journal.execute(
+                self.batch_id,
+                "cancel",
+                {},
+                expected_revision=note.revision,
+                occurred_at=_FIRST,
+            )
+        brew = self._read_brew()
+        self.assertEqual(
+            [entry["type"] for entry in brew["journal"]], ["note", "transition"]
+        )
+        self.assertEqual(restore_stage(brew).stage, "cancelled")
+
     def test_competing_requests_for_one_revision_append_once(self) -> None:
         ready = Barrier(2, timeout=5)
 
@@ -272,11 +463,10 @@ class BrewJournalTest(TestCase):
             ("start_mash", {}),
             ("measure_ph", ph),
             ("start_boil", {}),
+            ("measure_start_volume", volume),
             ("measure_volume", volume),
             ("measure_density", density),
             ("measure_end_volume", volume),
-            ("finish_boil", {}),
-            ("measure_temperature", temperature),
         )
         with open_document_store(self.path) as store:
             journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
@@ -289,6 +479,23 @@ class BrewJournalTest(TestCase):
                     occurred_at=_FIRST,
                 )
 
+            view = journal.inspect_commands(self.batch_id)
+            self.assertIn(AvailableTransition("finish_boil", "cooling"), view.payload)
+            cooling = journal.execute(
+                self.batch_id,
+                "finish_boil",
+                {},
+                expected_revision=view.revision,
+                occurred_at=_FIRST,
+            )
+            journal.execute(
+                self.batch_id,
+                "measure_temperature",
+                temperature,
+                expected_revision=cooling.revision,
+                occurred_at=_FIRST,
+            )
+
         entries = [
             {key: value for key, value in entry.items() if key != "id"}
             for entry in self._read_brew()["journal"]
@@ -299,6 +506,13 @@ class BrewJournalTest(TestCase):
             entries,
             [
                 {**recorded, "stage": "mashing", "metric": "ph", **ph},
+                {
+                    **recorded,
+                    "stage": "boil",
+                    "metric": "volume",
+                    "checkpoint": "start",
+                    **volume,
+                },
                 {**recorded, "stage": "boil", "metric": "volume", **volume},
                 {**recorded, "stage": "boil", "metric": "density", **density},
                 {
@@ -320,23 +534,58 @@ class BrewJournalTest(TestCase):
     def test_rejected_measurements_do_not_prevent_finishing_cooling(self) -> None:
         with open_document_store(self.path) as store:
             journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
-            for revision, name in enumerate(
-                ("start_mash", "start_boil", "finish_boil"), start=1
+            volume = {"value": {"value": 25, "unit": "l"}}
+            for revision, (name, payload) in enumerate(
+                (
+                    ("start_mash", {}),
+                    ("start_boil", {}),
+                    ("measure_start_volume", volume),
+                    ("measure_volume", volume),
+                ),
+                start=1,
             ):
                 journal.execute(
                     self.batch_id,
                     name,
-                    {},
+                    payload,
                     expected_revision=revision,
                     occurred_at=_FIRST,
                 )
+
+            self.assertIn(
+                AvailableTransition("finish_boil", "cooling", ("measure_end_volume",)),
+                journal.inspect_commands(self.batch_id).payload,
+            )
+            before = store.read("batch", self.batch_id)
+            with self.assertRaises(StageExitConfirmationRequired) as raised:
+                journal.execute(
+                    self.batch_id,
+                    "finish_boil",
+                    {},
+                    expected_revision=5,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(raised.exception.actions, ("measure_end_volume",))
+            self.assertEqual(store.read("batch", self.batch_id), before)
+            cooling = journal.execute(
+                self.batch_id,
+                "finish_boil",
+                {},
+                expected_revision=5,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+            self.assertIn(
+                AvailableTransition("finish_cooling", "transfer"),
+                journal.inspect_commands(self.batch_id).payload,
+            )
             before = store.read("batch", self.batch_id)
             with self.assertRaises(DocumentValidationError):
                 journal.execute(
                     self.batch_id,
                     "measure_temperature",
                     {"value": {"value": 18, "unit": "l"}},
-                    expected_revision=4,
+                    expected_revision=cooling.revision,
                     occurred_at=_SECOND,
                 )
             with self.assertRaisesRegex(ValueError, "Unexpected measurement payload"):
@@ -344,7 +593,7 @@ class BrewJournalTest(TestCase):
                     self.batch_id,
                     "measure_temperature",
                     {"value": {"value": 18, "unit": "C"}, "metric": "volume"},
-                    expected_revision=4,
+                    expected_revision=cooling.revision,
                     occurred_at=_SECOND,
                 )
             self.assertEqual(store.read("batch", self.batch_id), before)
@@ -352,7 +601,7 @@ class BrewJournalTest(TestCase):
                 self.batch_id,
                 "finish_cooling",
                 {},
-                expected_revision=4,
+                expected_revision=cooling.revision,
                 occurred_at=_FIRST,
             )
         self.assertEqual(

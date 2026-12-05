@@ -6,8 +6,9 @@ from copy import deepcopy
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from ..domain.calculations.brew_context import build_brew_context
 from ..domain.efsm import ProcessExecutor
-from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
@@ -15,9 +16,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import datetime
 
-    from ..domain.efsm import ActionHandler
+    from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch
+    from ..models.generated.brew import StartedBrew
     from .schema_loader import DocumentLoader
 
 _BATCH = "batch"
@@ -42,6 +44,31 @@ class BrewJournal:
         self._loader = loader
         self._handlers = {"measurement": MeasurementHandler(), **handlers}
 
+    def _started_brew(self, batch: Batch) -> StartedBrew:
+        brew = batch["brew"]
+        if "recipe_id" in brew:
+            raise BrewNotStartedError(batch["id"])
+        return brew
+
+    def inspect_commands(
+        self, batch_id: str
+    ) -> StoredDocument[tuple[CommandAvailability, ...]]:
+        """Report command availability and the revision it was computed from."""
+        current = self._store.read(_BATCH, batch_id)
+        if current is None:
+            raise BrewNotStartedError(batch_id)
+        batch = self._loader.batch_payload(current.payload)
+        brew = self._started_brew(batch)
+        state = restore_stage(brew)
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        commands = executor.inspect_commands(
+            state,
+            batch,
+            facts=build_brew_context(batch),
+            confirmed=confirmed_operations(brew, state.stage),
+        )
+        return StoredDocument(commands, current.revision)
+
     def execute(
         self,
         batch_id: str,
@@ -50,6 +77,7 @@ class BrewJournal:
         *,
         expected_revision: int,
         occurred_at: datetime,
+        confirm_skips: bool = False,
     ) -> StoredDocument[Batch]:
         """Accept one command at the expected revision and persist its result."""
         with self._store.transaction():
@@ -58,20 +86,32 @@ class BrewJournal:
                 raise RevisionConflictError(expected_revision, current)
 
             batch = self._loader.batch_payload(current.payload)
-            brew = batch["brew"]
-            if "recipe_id" in brew:
-                raise BrewNotStartedError(batch_id)
+            brew = self._started_brew(batch)
 
             state = restore_stage(brew)
             executor = ProcessExecutor(brew["process"], self._handlers)
             execution = executor.execute(
-                state, deepcopy(batch), name, payload, occurred_at=occurred_at
+                state,
+                deepcopy(batch),
+                name,
+                payload,
+                occurred_at=occurred_at,
+                facts=build_brew_context(batch),
+                confirmed=confirmed_operations(brew, state.stage),
+                confirm_skips=confirm_skips,
             )
             fields = execution.action_result
-            if fields is None:
+            if execution.confirmed_action is not None:
+                fields = {
+                    "type": "operation_completed",
+                    "action": execution.confirmed_action,
+                }
+            elif fields is None:
                 fields = {"type": "transition", "to": execution.state.stage}
-            elif fields.get("type") == "transition":
-                raise ValueError("An action cannot produce a stage transition")
+            elif fields.get("type") in ("transition", "operation_completed"):
+                raise ValueError(
+                    "A handler cannot produce a transition or confirmation"
+                )
 
             entry = {
                 **fields,

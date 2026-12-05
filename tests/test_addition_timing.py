@@ -1,0 +1,198 @@
+"""Exercise the advisory time plan against validated brew snapshots."""
+
+import unittest
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+
+from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.domain.calculations.addition_timing import (
+    build_action_time_plan,
+)
+from custom_components.brewery.models.generated.brew import StartedBrew
+from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+
+
+class AdditionTimingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.loader = DocumentLoader()
+        cls.example = load_validators()["brew.json"].schema["examples"][0]
+        cls.process = read_json(DATA / "process.json")
+
+    def setUp(self) -> None:
+        self.brew = deepcopy(self.example)
+        self.brew["process"] = deepcopy(self.process)
+        self.brew["journal"] = []
+        self.recipe = self.brew["recipe"]["beerjson"]
+
+    def _started(self) -> StartedBrew:
+        brew = self.loader.batch_payload({"id": "test", "brew": self.brew})["brew"]
+        assert "recipe" in brew
+        return brew
+
+    def _hops(self, *timings: dict[str, object]) -> None:
+        self.recipe["ingredients"]["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 30},
+                "timing": timing,
+            }
+            for timing in timings
+        ]
+
+    def test_boil_and_cooling_merge_with_process_timing(self) -> None:
+        self._hops(
+            {"use": "add_to_boil", "time": {"unit": "min", "value": 0}},
+            {
+                "use": "add_to_boil",
+                "time": {"unit": "sec", "value": 0},
+                "duration": {"unit": "min", "value": 20},
+            },
+            {"use": "add_to_boil", "time": {"unit": "sec", "value": 1200}},
+            {"use": "add_to_fermentation", "time": {"unit": "day", "value": 1}},
+        )
+        self.recipe["boil"]["boil_time"] = {"unit": "hr", "value": 1}
+        brew = self._started()
+        original = deepcopy(brew)
+        plan = build_action_time_plan(brew)
+        self.assertEqual(
+            [
+                (row.stage, row.command, row.addition.index if row.addition else None)
+                for row in plan
+            ],
+            [
+                ("mashing", "add_malt", 0),
+                ("boil", "add_hop", 2),
+                ("boil", "insert_chiller", None),
+                ("boil", "add_hop", 0),
+                ("cooling", "add_hop", 1),
+            ],
+        )
+        _, early, chiller, flameout, steep = plan
+        self.assertEqual(
+            early.timing,
+            {"relative_to": "stage_end", "offset": {"unit": "sec", "value": -1200}},
+        )
+        entered_at = datetime(2026, 12, 5, 14, tzinfo=UTC)
+        self.assertEqual(early.due_at(entered_at), entered_at + timedelta(minutes=40))
+        self.assertEqual(chiller.due_at(entered_at), entered_at + timedelta(minutes=50))
+        self.assertEqual(flameout.due_at(entered_at), entered_at + timedelta(hours=1))
+        self.assertEqual(steep.due_at(entered_at), entered_at)
+        self.assertIsNotNone(steep.addition)
+        assert steep.addition is not None
+        self.assertEqual(
+            steep.addition.timing["duration"], {"unit": "min", "value": 20}
+        )
+        self.assertEqual(brew, original)
+
+    def test_unknown_boil_duration_preserves_relative_offsets(self) -> None:
+        del self.recipe["boil"]
+        self._hops({"use": "add_to_boil", "time": {"unit": "min", "value": 10}})
+        hop, chiller = (
+            row
+            for row in build_action_time_plan(self._started())
+            if row.stage == "boil"
+        )
+        entered_at = datetime(2026, 12, 5, 14, tzinfo=UTC)
+        for row in (hop, chiller):
+            with self.subTest(command=row.command):
+                self.assertEqual(
+                    row.timing,
+                    {
+                        "relative_to": "stage_end",
+                        "offset": {"unit": "min", "value": -10},
+                    },
+                )
+                self.assertIsNone(row.due_at(entered_at))
+
+    def test_mash_step_resolves_only_with_a_known_position(self) -> None:
+        self.recipe["mash"] = {
+            "name": "Mash",
+            "grain_temperature": {"unit": "C", "value": 20},
+            "mash_steps": [
+                {
+                    "name": name,
+                    "type": "temperature",
+                    "step_time": {"unit": "min", "value": 30},
+                    "ramp_time": {"unit": "sec", "value": ramp},
+                    "step_temperature": {"unit": "C", "value": temp},
+                }
+                for name, ramp, temp in [("First", 0, 62), ("Second", 120, 68)]
+            ],
+        }
+        self._hops(
+            {"use": "add_to_mash", "step": 2, "time": {"unit": "min", "value": 10}},
+            {"use": "add_to_mash", "step": 3, "time": {"unit": "min", "value": 10}},
+            {
+                "use": "add_to_mash",
+                "continuous": True,
+                "time": {"unit": "min", "value": 10},
+            },
+            {"time": {"unit": "min", "value": 10}},
+        )
+        placed, missing, continuous, unknown = (
+            row
+            for row in build_action_time_plan(self._started())
+            if row.addition and row.addition.kind == "hop"
+        )
+        self.assertEqual(placed.elapsed_seconds, 42 * 60)
+        self.assertIsNone(missing.timing)
+        assert missing.addition is not None
+        self.assertEqual(missing.addition.timing["step"], 3)
+        self.assertIsNone(continuous.elapsed_seconds)
+        self.assertIsNone(unknown.stage)
+
+        second_step = self.recipe["mash"]["mash_steps"][1]
+        entered_at = datetime(2026, 12, 5, 14, tzinfo=UTC)
+        for ramp_seconds, elapsed_seconds in [(None, None), (0, 2400)]:
+            with self.subTest(ramp_seconds=ramp_seconds):
+                if ramp_seconds is None:
+                    del second_step["ramp_time"]
+                else:
+                    second_step["ramp_time"] = {"unit": "sec", "value": ramp_seconds}
+
+                [second_pause] = [
+                    row
+                    for row in build_action_time_plan(self._started())
+                    if row.addition
+                    and row.addition.kind == "hop"
+                    and row.addition.index == 0
+                ]
+                self.assertEqual(second_pause.stage, "mashing")
+                self.assertEqual(second_pause.command, "add_hop")
+                self.assertEqual(second_pause.elapsed_seconds, elapsed_seconds)
+                self.assertEqual(
+                    second_pause.due_at(entered_at),
+                    None
+                    if elapsed_seconds is None
+                    else entered_at + timedelta(minutes=40),
+                )
+                assert second_pause.addition is not None
+                self.assertEqual(
+                    second_pause.addition.timing,
+                    {
+                        "use": "add_to_mash",
+                        "step": 2,
+                        "time": {"unit": "min", "value": 10},
+                    },
+                )
+
+    def test_spice_index_and_negative_time(self) -> None:
+        self.recipe["ingredients"]["miscellaneous_additions"] = [
+            {
+                "name": name,
+                "type": kind,
+                "amount": {"unit": "g", "value": 4},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 65}},
+            }
+            for name, kind in [("Gypsum", "water agent"), ("Coriander", "spice")]
+        ]
+        [spice] = [
+            row
+            for row in build_action_time_plan(self._started())
+            if row.addition and row.addition.kind == "miscellaneous"
+        ]
+        assert spice.addition is not None
+        self.assertEqual(spice.addition.index, 1)
+        self.assertEqual(spice.elapsed_seconds, 0)
