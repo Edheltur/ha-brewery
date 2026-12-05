@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import type { HomeAssistant } from "../../brewery-card";
+import type { HomeAssistant } from "../../websocket/home-assistant";
 import { useI18n } from "../../localization";
 import BreweryForm from "../brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "../examples";

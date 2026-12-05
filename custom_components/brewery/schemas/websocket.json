@@ -2,6 +2,101 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "Commands": {
+      "type": "object",
+      "properties": {
+        "brewery/recipes/preview": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "document": { "type": "string" }
+              },
+              "required": ["document"],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RecipePreview" }
+            }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/recipes/import": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "document": { "type": "string" },
+                "position": { "type": "integer" }
+              },
+              "required": ["document", "position"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/recipes/reimport": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "document": { "type": "string" },
+                "position": { "type": "integer" },
+                "recipe_id": { "type": "string" },
+                "expected_revision": { "type": "integer" }
+              },
+              "required": ["document", "position", "recipe_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/recipes/list": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RecipeResult" }
+            }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/recipes/get": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" }
+              },
+              "required": ["recipe_id"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["brewery/recipes/preview", "brewery/recipes/import", "brewery/recipes/reimport", "brewery/recipes/list", "brewery/recipes/get"],
+      "additionalProperties": false
+    },
     "RecipePreview": {
       "title": "RecipePreview",
       "type": "object",

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
-import { catalogError, recipeCatalog } from "../recipe-catalog-api";
+import { recipeCatalog } from "../recipe-catalog-api";
+import { breweryWsError } from "../websocket/home-assistant";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
@@ -70,7 +71,7 @@ async function previewFile(chosen?: File) {
     }
   } catch (error) {
     if (!isCurrent()) return;
-    const failure = await catalogError(hass.value, error);
+    const failure = await breweryWsError(hass.value, error);
     if (isCurrent()) state.value = { phase: "preview-failed", file: chosen, failure };
   }
 }
@@ -90,7 +91,7 @@ async function importSelected() {
     else state.value = { phase: "empty" };
   } catch (error) {
     if (disposed) return;
-    const failure = await catalogError(hass.value, error);
+    const failure = await breweryWsError(hass.value, error);
     if (!disposed)
       state.value = allowed.value ? { phase: "ready", draft, failure } : { phase: "empty" };
   }

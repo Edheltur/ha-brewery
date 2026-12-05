@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onActivated, onDeactivated, ref, shallowRef, watch } from "vue";
-import { catalogError, recipeCatalog } from "../recipe-catalog-api";
+import { recipeCatalog } from "../recipe-catalog-api";
+import { breweryWsError } from "../websocket/home-assistant";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
@@ -40,7 +41,7 @@ async function refresh() {
     }
   } catch (error) {
     if (load.value !== request) return;
-    const failure = await catalogError(hass.value, error);
+    const failure = await breweryWsError(hass.value, error);
     if (load.value === request) load.value = { phase: "failed", failure };
   }
 }

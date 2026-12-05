@@ -1,5 +1,5 @@
 import { createApp, h, shallowRef, type App } from "vue";
-import type { HomeAssistant } from "../../brewery-card";
+import type { HomeAssistant } from "../../websocket/home-assistant";
 import Poc from "./poc.vue";
 const stylesheet = "brewery-form-poc.css";
 const styles = fetch(new URL(stylesheet, import.meta.url)).then(async (response) => {

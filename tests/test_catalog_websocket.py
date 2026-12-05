@@ -189,3 +189,21 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         stale = await self._command("reimport", **fields)
         self.assertEqual(stale["error"]["code"], "revision_conflict")
         self.assertEqual((await self._command("list"))["result"], [result])
+
+    async def test_registered_commands_validate_request_fields(self) -> None:
+        document = self._document(self.original)
+        cases = (
+            ("preview", {}),
+            ("import", {"document": document, "position": "0"}),
+            (
+                "reimport",
+                {"document": document, "position": 0, "recipe_id": "stout"},
+            ),
+            ("get", {"recipe_id": 1}),
+            ("get", {"recipe_id": "stout", "unexpected": True}),
+        )
+        for command, fields in cases:
+            with self.subTest(command=command, fields=fields):
+                response = await self._command(command, **fields)
+                self.assertEqual(response["error"]["code"], "invalid_format")
+        self.assertEqual((await self._command("list"))["result"], [])

@@ -1,9 +1,8 @@
 import { inject, provide, toRef, type InjectionKey } from "vue";
-import type { HomeAssistant } from "../brewery-card";
 import { useI18n } from "../localization";
-import type { catalogError } from "../recipe-catalog-api";
+import type { breweryWsError, HomeAssistant } from "../websocket/home-assistant";
 
-export type CatalogFailure = Awaited<ReturnType<typeof catalogError>>;
+export type CatalogFailure = Awaited<ReturnType<typeof breweryWsError>>;
 const screenUi: InjectionKey<ReturnType<typeof createScreenUi>> = Symbol();
 
 export function provideRecipeScreenUi(hass: () => HomeAssistant | undefined) {

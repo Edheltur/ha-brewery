@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from "vue";
-import { catalogError, recipeCatalog } from "../recipe-catalog-api";
+import { recipeCatalog } from "../recipe-catalog-api";
+import { breweryWsError } from "../websocket/home-assistant";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeShopping from "./recipe-shopping.vue";
@@ -43,7 +44,7 @@ async function loadRecipe() {
     if (load.value === request) load.value = { phase: "ready", recipe };
   } catch (error) {
     if (load.value !== request) return;
-    const failure = await catalogError(hass.value, error);
+    const failure = await breweryWsError(hass.value, error);
     if (load.value === request) load.value = { phase: "failed", failure };
   }
 }

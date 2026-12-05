@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "Commands": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/Commands" },
     "RecipePreview": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/RecipePreview" },
     "RecipeResult": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/RecipeResult" }
   }

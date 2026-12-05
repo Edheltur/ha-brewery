@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useStore } from "@nanostores/vue";
 import { createNavigation } from "@ha-brewery/navigation";
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 import RecipeCatalog from "./screens/recipe-catalog.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";

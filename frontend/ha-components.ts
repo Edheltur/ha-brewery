@@ -1,5 +1,5 @@
 import { computed, shallowReactive, watch } from "vue";
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 import type { FormField } from "./forms/models.jsonschema";
 
 type FormSelector = FormField["selector"];

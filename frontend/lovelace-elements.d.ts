@@ -1,5 +1,5 @@
 import type { HTMLAttributes, VNodeProps } from "vue";
-import type { HomeAssistant } from "./brewery-card";
+import type { HomeAssistant } from "./websocket/home-assistant";
 import type { FormValues } from "./forms/models.jsonschema";
 import type { HaSelectorConfig, LoaderSelector } from "./ha-components";
 

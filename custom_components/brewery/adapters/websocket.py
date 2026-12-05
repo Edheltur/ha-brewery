@@ -2,13 +2,14 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+import json
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import probatio
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.util.hass_dict import HassKey
 
 from ..documents.beerjson_import import load_recipes
@@ -18,6 +19,8 @@ from ..domain.calculations.recipe_style import recipe_style_ranges
 from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
+    from homeassistant.helpers.typing import VolDictType
+
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.recipe import Recipe
@@ -25,7 +28,7 @@ if TYPE_CHECKING:
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
-_DOCUMENT = probatio.Required("document")
+_SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "websocket.json"
 
 
 @cache
@@ -118,7 +121,6 @@ def _preview(document: str) -> list[RecipePreview]:
     ]
 
 
-@websocket_api.websocket_command({"type": "brewery/recipes/preview", _DOCUMENT: str})
 @websocket_api.async_response
 async def _async_preview(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -131,13 +133,6 @@ async def _async_preview(
     connection.send_result(msg["id"], recipes)
 
 
-@websocket_api.websocket_command(
-    {
-        "type": "brewery/recipes/import",
-        _DOCUMENT: str,
-        probatio.Required("position"): int,
-    }
-)
 @websocket_api.require_admin
 @websocket_api.async_response
 async def _async_import(
@@ -157,15 +152,6 @@ async def _async_import(
     connection.send_result(msg["id"], result)
 
 
-@websocket_api.websocket_command(
-    {
-        "type": "brewery/recipes/reimport",
-        _DOCUMENT: str,
-        probatio.Required("position"): int,
-        probatio.Required("recipe_id"): str,
-        probatio.Required("expected_revision"): int,
-    }
-)
 @websocket_api.require_admin
 @websocket_api.async_response
 async def _async_reimport(
@@ -195,7 +181,6 @@ async def _async_reimport(
     connection.send_result(msg["id"], result)
 
 
-@websocket_api.websocket_command({"type": "brewery/recipes/list"})
 @websocket_api.async_response
 async def _async_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -208,9 +193,6 @@ async def _async_list(
     connection.send_result(msg["id"], results)
 
 
-@websocket_api.websocket_command(
-    {"type": "brewery/recipes/get", probatio.Required("recipe_id"): str}
-)
 @websocket_api.async_response
 async def _async_get(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -226,14 +208,40 @@ async def _async_get(
     connection.send_result(msg["id"], result)
 
 
-@callback
-def async_register_commands(hass: HomeAssistant) -> None:
-    """Register the supported catalog commands."""
-    for command in (
-        _async_preview,
-        _async_import,
-        _async_reimport,
-        _async_list,
-        _async_get,
-    ):
-        websocket_api.async_register_command(hass, command)
+def _command_schemas() -> dict[str, VolDictType]:
+    definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
+    fields = {"string": str, "integer": int}
+    schemas: dict[str, VolDictType] = {}
+    for command, contract in definitions["Commands"]["properties"].items():
+        request = contract["properties"]["request"]
+        properties = request["properties"]
+        if set(properties) != set(request["required"]) or any(
+            field.keys() != {"type"} for field in properties.values()
+        ):
+            raise ValueError(f"{command}: expected required primitive request fields")
+        schemas[command] = {
+            "type": command,
+            **{
+                probatio.Required(name): fields[field["type"]]
+                for name, field in properties.items()
+            },
+        }
+    return schemas
+
+
+async def async_register_commands(hass: HomeAssistant) -> None:
+    """Register catalog handlers with request validators from the shared contract."""
+    handlers = {
+        "brewery/recipes/preview": _async_preview,
+        "brewery/recipes/import": _async_import,
+        "brewery/recipes/reimport": _async_reimport,
+        "brewery/recipes/list": _async_list,
+        "brewery/recipes/get": _async_get,
+    }
+    schemas = await hass.async_add_executor_job(_command_schemas)
+    if schemas.keys() != handlers.keys():
+        raise ValueError("WebSocket handlers and command schemas must match")
+    for command, handler in handlers.items():
+        websocket_api.async_register_command(
+            hass, websocket_api.websocket_command(schemas[command])(handler)
+        )
