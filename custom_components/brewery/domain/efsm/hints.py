@@ -16,7 +16,10 @@ class ResolvedHint(TypedDict):
     args: dict[str, object]
 
 
-def _value(root: Mapping[str, object], pointer: str) -> object:
+def resolve_pointer(root: Mapping[str, object], pointer: str) -> object:
+    """Resolve an object pointer, or return None for an invalid path."""
+    if not pointer.startswith("/"):
+        return None
     value: object = root
     for part in pointer[1:].split("/"):
         if not isinstance(value, Mapping):
@@ -31,7 +34,7 @@ def _message(
 ) -> ResolvedHint | None:
     args: dict[str, object] = {}
     for argument, pointer in bindings.items():
-        value = _value(root, pointer)
+        value = resolve_pointer(root, pointer)
         if value is None:
             return None
         args[argument] = deepcopy(value)
@@ -50,7 +53,7 @@ def resolve_hints(hints: Sequence[Hint], context: BrewContext) -> list[ResolvedH
             if message is not None:
                 messages.append(message)
         else:
-            rows = _value(context, hint["source"])
+            rows = resolve_pointer(context, hint["source"])
             if isinstance(rows, list):
                 for row in rows:
                     message = _message(hint["item_key"], hint["args"], row)

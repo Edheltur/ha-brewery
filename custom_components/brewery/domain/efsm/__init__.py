@@ -4,7 +4,9 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol, TypeIs
+from typing import TYPE_CHECKING, Literal, Protocol, TypeIs
+
+from .hints import resolve_pointer
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.process import (
@@ -20,6 +22,26 @@ class InvalidProcess(ValueError):
 
 class CommandUnavailable(ValueError):
     """The command is unknown or unavailable in the current stage."""
+
+
+class StageExitConfirmationRequired(ValueError):
+    """The transition would skip applicable unfinished actions."""
+
+    def __init__(self, actions: tuple[str, ...]) -> None:
+        super().__init__("Unfinished actions: " + ", ".join(actions))
+        self.actions = actions
+
+
+type ActionStatus = Literal["not_applicable", "blocked", "available", "completed"]
+
+
+@dataclass(frozen=True, slots=True)
+class ActionAvailability:
+    """An action's status and its parameters when offered."""
+
+    name: str
+    status: ActionStatus
+    command: AvailableAction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,9 +67,11 @@ class AvailableTransition:
 
     name: str
     to: str
+    skipped_actions: tuple[str, ...] = ()
 
 
 type AvailableCommand = AvailableAction | AvailableTransition
+type CommandAvailability = ActionAvailability | AvailableTransition
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +80,7 @@ class Execution[Result]:
 
     state: StageState
     action_result: Result | None = None
+    confirmed_action: str | None = None
 
 
 class ActionHandler[Context, Payload, Result](Protocol):
@@ -68,6 +93,9 @@ class ActionHandler[Context, Payload, Result](Protocol):
         self, action: Action, state: StageState, context: Context
     ) -> Mapping[str, object] | None:
         """Compute command parameters without side effects, or return None if blocked."""
+
+    def is_complete(self, action: Action, state: StageState, context: Context) -> bool:
+        """Check the action-specific exit condition for a warn action."""
 
     def execute(
         self,
@@ -117,6 +145,7 @@ class ProcessExecutor[Context, Payload, Result]:
                         f"Duplicate command {duplicates[0]!r} in stage {name!r}"
                     )
                 self._commands[name] = indexed | common
+                self._check_prerequisites(self._commands[name])
             elif local:
                 raise InvalidProcess(f"Terminal stage {name!r} has commands")
             else:
@@ -138,7 +167,7 @@ class ProcessExecutor[Context, Payload, Result]:
                     raise InvalidProcess(
                         f"Unknown target {command['to']!r} for {name!r}"
                     )
-            else:
+            elif command["type"] != "confirm_operation":
                 handler = self._handlers.get(command["type"])
                 if handler is None:
                     raise InvalidProcess(
@@ -162,26 +191,127 @@ class ProcessExecutor[Context, Payload, Result]:
             raise InvalidProcess(f"Unknown current stage {state.stage!r}")
         return self._commands[state.stage]
 
-    def _offer(
-        self, command: Action | Transition, state: StageState, context: Context
-    ) -> Mapping[str, object] | None:
-        if _is_transition(command):
-            return {}
-        return self._handlers[command["type"]].offer(command, state, context)
+    @staticmethod
+    def _check_prerequisites(commands: Mapping[str, Action | Transition]) -> None:
+        dependencies = {
+            name: set(command.get("prerequisites", []))
+            for name, command in commands.items()
+            if not _is_transition(command) and command["type"] == "confirm_operation"
+        }
+        for command in commands.values():
+            if not _is_transition(command):
+                for name in command.get("prerequisites", []):
+                    if name not in dependencies:
+                        raise InvalidProcess(f"Invalid prerequisite {name!r}")
+        while dependencies:
+            ready = {name for name, required in dependencies.items() if not required}
+            if not ready:
+                raise InvalidProcess("Cyclic prerequisites")
+            dependencies = {
+                name: required - ready
+                for name, required in dependencies.items()
+                if name not in ready
+            }
+
+    @staticmethod
+    def _applies(action: Action, facts: Mapping[str, object] | None) -> bool:
+        pointer = action.get("applicable_when")
+        if pointer is None:
+            return True
+        value = resolve_pointer(facts or {}, pointer)
+        if not isinstance(value, bool):
+            raise InvalidProcess(f"Expected a boolean fact at {pointer!r}")
+        return value
+
+    def _availability(
+        self,
+        action: Action,
+        state: StageState,
+        context: Context,
+        facts: Mapping[str, object] | None,
+        confirmed: frozenset[str],
+    ) -> ActionAvailability:
+        name = action["name"]
+        if not self._applies(action, facts):
+            return ActionAvailability(name, "not_applicable")
+        if action["type"] == "confirm_operation" and name in confirmed:
+            return ActionAvailability(name, "completed")
+
+        commands = self._stage_commands(state)
+        for required in action.get("prerequisites", []):
+            prerequisite = commands[required]
+            if _is_transition(prerequisite):
+                raise InvalidProcess(f"Invalid prerequisite {required!r}")
+            if self._applies(prerequisite, facts) and required not in confirmed:
+                return ActionAvailability(name, "blocked")
+
+        parameters = (
+            {}
+            if action["type"] == "confirm_operation"
+            else self._handlers[action["type"]].offer(action, state, context)
+        )
+        if parameters is None:
+            return ActionAvailability(name, "blocked")
+        command = AvailableAction(name, action["type"], deepcopy(dict(parameters)))
+        return ActionAvailability(name, "available", command)
+
+    def inspect_commands(
+        self,
+        state: StageState,
+        context: Context,
+        *,
+        facts: Mapping[str, object] | None = None,
+        confirmed: frozenset[str] = frozenset(),
+    ) -> tuple[CommandAvailability, ...]:
+        """Report action statuses and transition warnings in process order."""
+        unfinished = self._unfinished(state, context, facts, confirmed)
+        return tuple(
+            AvailableTransition(
+                name, command["to"], unfinished if command["to"] != "cancelled" else ()
+            )
+            if _is_transition(command)
+            else self._availability(command, state, context, facts, confirmed)
+            for name, command in self._stage_commands(state).items()
+        )
 
     def available_commands(
-        self, state: StageState, context: Context
+        self,
+        state: StageState,
+        context: Context,
+        *,
+        facts: Mapping[str, object] | None = None,
+        confirmed: frozenset[str] = frozenset(),
     ) -> tuple[AvailableCommand, ...]:
         """List currently offered commands in process order."""
         available: list[AvailableCommand] = []
-        for name, command in self._stage_commands(state).items():
-            if _is_transition(command):
-                available.append(AvailableTransition(name, command["to"]))
-            elif (parameters := self._offer(command, state, context)) is not None:
-                available.append(
-                    AvailableAction(name, command["type"], deepcopy(dict(parameters)))
-                )
+        for command in self.inspect_commands(
+            state, context, facts=facts, confirmed=confirmed
+        ):
+            if isinstance(command, AvailableTransition):
+                available.append(command)
+            elif command.command is not None:
+                available.append(command.command)
         return tuple(available)
+
+    def _unfinished(
+        self,
+        state: StageState,
+        context: Context,
+        facts: Mapping[str, object] | None,
+        confirmed: frozenset[str],
+    ) -> tuple[str, ...]:
+        return tuple(
+            name
+            for name, action in self._stage_commands(state).items()
+            if not _is_transition(action)
+            and action["on_stage_exit"] == "warn"
+            and self._applies(action, facts)
+            and not (
+                name in confirmed
+                if action["type"] == "confirm_operation"
+                else self._handlers[action["type"]].is_complete(action, state, context)
+            )
+        )
 
     def execute(
         self,
@@ -191,22 +321,35 @@ class ProcessExecutor[Context, Payload, Result]:
         payload: Payload,
         *,
         occurred_at: datetime,
+        facts: Mapping[str, object] | None = None,
+        confirmed: frozenset[str] = frozenset(),
+        confirm_skips: bool = False,
     ) -> Execution[Result]:
         """Recheck availability and execute the command against the supplied state."""
         command = self._stage_commands(state).get(name)
-        if (
-            command is None
-            or (parameters := self._offer(command, state, context)) is None
-        ):
-            raise CommandUnavailable(f"Command {name!r} unavailable in {state.stage!r}")
+        unavailable = f"Command {name!r} unavailable in {state.stage!r}"
+        if command is None:
+            raise CommandUnavailable(unavailable)
         if _is_transition(command):
+            if command["to"] != "cancelled":
+                unfinished = self._unfinished(state, context, facts, confirmed)
+                if unfinished and not confirm_skips:
+                    raise StageExitConfirmationRequired(unfinished)
             return Execution(StageState(command["to"], occurred_at))
+
+        offered = self._availability(command, state, context, facts, confirmed)
+        if offered.command is None:
+            raise CommandUnavailable(unavailable)
+        if command["type"] == "confirm_operation":
+            if payload:
+                raise ValueError("An operation confirmation takes no payload")
+            return Execution(state, confirmed_action=name)
         result = self._handlers[command["type"]].execute(
             command,
             state,
             context,
             payload,
-            parameters=parameters,
+            parameters=offered.command.parameters,
             occurred_at=occurred_at,
         )
         return Execution(state, result)
