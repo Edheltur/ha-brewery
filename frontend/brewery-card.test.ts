@@ -8,7 +8,23 @@ type CardElement = HTMLElement & { hass: HomeAssistant };
 
 const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
 
-beforeAll(() => vi.stubGlobal("fetch", fetchStylesheet));
+class HaButton extends HTMLElement {
+  disabled = false;
+}
+
+beforeAll(() => {
+  vi.stubGlobal("fetch", fetchStylesheet);
+  customElements.define("ha-button", HaButton);
+  for (const tag of [
+    "ha-alert",
+    "ha-spinner",
+    "ha-list-base",
+    "ha-list-item-base",
+    "ha-list-item-button",
+  ]) {
+    customElements.define(tag, class extends HTMLElement {});
+  }
+});
 afterAll(() => vi.unstubAllGlobals());
 afterEach(() => document.body.replaceChildren());
 
@@ -29,7 +45,7 @@ it("waits for the first catalog before showing interactive controls", async ({
 
   const card = mountCatalog(vi.fn(async () => []) as HomeAssistant["callWS"], true);
   await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
-  expect(card.shadowRoot!.querySelector("button")).toBeNull();
+  expect(card.shadowRoot!.querySelector("ha-button")).toBeNull();
 
   catalog.resolve();
   await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import BeerJSON"));
@@ -94,9 +110,9 @@ function mountCatalog(
 
 async function openImport(root: ShadowRoot) {
   await vi.waitFor(() =>
-    expect(root.querySelector("button")?.textContent).toContain("Import BeerJSON"),
+    expect(root.querySelector("ha-button")?.textContent).toContain("Import BeerJSON"),
   );
-  root.querySelector("button")?.click();
+  root.querySelector("ha-button")?.click();
   await nextTick();
   return root.querySelector<HTMLInputElement>("input[type=file]")!;
 }
@@ -126,7 +142,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   await vi.waitFor(() => expect(root.querySelectorAll("input[type=radio]")).toHaveLength(2));
   root.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click();
   await nextTick();
-  root.querySelectorAll("button")[2].click();
+  root.querySelectorAll("ha-button")[2].click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/recipes/import",
@@ -134,11 +150,11 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
     document: "example",
   });
 
-  root.querySelector("button")?.click();
+  root.querySelector("ha-button")?.click();
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  root.querySelector<HTMLButtonElement>(".recipes button")?.click();
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   expect(
     callWS.mock.calls.filter(([message]) => message.type === "brewery/recipes/get"),
@@ -154,13 +170,13 @@ it("shows the filename below the file picker and confirms a single recipe withou
   const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const input = await openImport(root);
   chooseFile(input, "example");
-  const confirm = () => root.querySelectorAll("button")[2];
+  const confirm = () => root.querySelectorAll("ha-button")[2];
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
 
   expect(input.nextElementSibling?.tagName).toBe("DIV");
   expect(input.nextElementSibling?.textContent).toBe("recipes.json");
   expect(root.textContent).toContain("Dry stout");
-  expect(root.querySelector("fieldset, ha-radio-group")).toBeNull();
+  expect(root.querySelector("fieldset")).toBeNull();
   expect(root.textContent).not.toContain("Choose a recipe");
 
   confirm().click();
@@ -271,7 +287,7 @@ it("refreshes with updated hass and reloads the catalog on reconnect", async () 
 
   card.hass = { language: "en", callWS: updated as HomeAssistant["callWS"] };
   await nextTick();
-  root.querySelector("button")?.click();
+  root.querySelector("ha-button")?.click();
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
@@ -299,13 +315,13 @@ it("keeps the previous catalog on return and discards a refresh from the previou
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
 
-  const recipeButton = () => root.querySelector<HTMLButtonElement>(".recipes button");
+  const recipeButton = () => root.querySelector<HTMLElement>(".recipes ha-list-item-button");
   await vi.waitFor(() => expect(recipeButton()).toBeTruthy());
-  root.querySelector("button")!.click(); // Refresh
+  root.querySelector("ha-button")!.click(); // Refresh
   expect(list).toHaveBeenCalledTimes(2);
   recipeButton()!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
-  root.querySelector("button")!.click(); // Back
+  root.querySelector("ha-button")!.click(); // Back
   await nextTick();
   expect(list).toHaveBeenCalledTimes(3);
   expect(recipeButton()?.textContent).toContain("Dry stout");
@@ -329,14 +345,14 @@ it("discards a recipe response after leaving and reopening the same recipe", asy
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const open = async () => {
-    await vi.waitFor(() => expect(root.querySelector(".recipes button")).toBeTruthy());
-    root.querySelector<HTMLButtonElement>(".recipes button")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   };
 
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(1);
-  root.querySelector("button")!.click(); // Back
+  root.querySelector("ha-button")!.click(); // Back
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(2);
@@ -391,7 +407,7 @@ it("locks an import while it is pending and leaves another card independently us
   const second = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const input = await openImport(first);
   chooseFile(input, "example");
-  const confirm = () => first.querySelectorAll("button")[2];
+  const confirm = () => first.querySelectorAll("ha-button")[2];
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
 
   confirm().click();
@@ -399,7 +415,7 @@ it("locks an import while it is pending and leaves another card independently us
   chooseFile(input, "another file");
   await nextTick();
   expect(confirm().disabled).toBe(true);
-  expect(first.querySelector("button")?.disabled).toBe(true);
+  expect(first.querySelector("ha-button")?.disabled).toBe(true);
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/preview")).toHaveLength(
     1,
   );
@@ -437,7 +453,7 @@ it("retains the selected recipe for retry after a failed import", async () => {
     async () => () => "Import failed",
   ).shadowRoot!;
   chooseFile(await openImport(root), "example");
-  const confirm = () => root.querySelectorAll("button")[2];
+  const confirm = () => root.querySelectorAll("ha-button")[2];
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
 
   confirm().click();
@@ -451,53 +467,6 @@ it("retains the selected recipe for retry after a failed import", async () => {
     [{ type: "brewery/recipes/import", document: "example", position: 0 }],
     [{ type: "brewery/recipes/import", document: "example", position: 0 }],
   ]);
-});
-
-it("imports through HA file and radio elements registered after mounting", async () => {
-  class FileUpload extends HTMLElement {
-    value?: File;
-    disabled = false;
-  }
-  class RadioGroup extends HTMLElement {
-    value = "";
-    disabled = false;
-  }
-  const callWS = vi.fn(async ({ type }: { type: string }) => {
-    if (type === "brewery/recipes/list") return [];
-    if (type === "brewery/recipes/preview") {
-      return [
-        { position: 0, name: "Amber" },
-        { position: 1, name: "Dry stout" },
-      ];
-    }
-    return stout;
-  });
-  const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
-  expect(await openImport(root)).not.toBeNull();
-  customElements.define("ha-file-upload", FileUpload);
-  customElements.define("ha-radio-group", RadioGroup);
-  customElements.define("ha-radio-option", class extends HTMLElement {});
-
-  await vi.waitFor(() => expect(root.querySelector("ha-file-upload")).toBeInstanceOf(FileUpload));
-  const upload = root.querySelector<FileUpload>("ha-file-upload")!;
-  const file = new File(["example"], "recipes.json");
-  upload.dispatchEvent(new CustomEvent("file-picked", { detail: { files: [file] } }));
-  await vi.waitFor(() => expect(root.querySelectorAll("ha-radio-option")).toHaveLength(2));
-  expect(upload.value).toBe(file);
-  expect(upload.disabled).toBe(false);
-
-  const group = root.querySelector<RadioGroup>("ha-radio-group")!;
-  expect(group.value).toBe("");
-  group.value = root.querySelectorAll("ha-radio-option")[1].getAttribute("value")!;
-  group.dispatchEvent(new Event("change"));
-  await nextTick();
-  root.querySelectorAll("button")[1].click();
-  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
-  expect(callWS).toHaveBeenCalledWith({
-    type: "brewery/recipes/import",
-    document: "example",
-    position: 1,
-  });
 });
 
 it.each([true, false])("renders recipe targets with style ranges present=%s", async (hasRange) => {
@@ -525,8 +494,8 @@ it.each([true, false])("renders recipe targets with style ranges present=%s", as
         },
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
-  await vi.waitFor(() => expect(root.querySelector(".recipes button")).toBeTruthy());
-  root.querySelector<HTMLButtonElement>(".recipes button")?.click();
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
   await vi.waitFor(() => expect(root.textContent).toContain("10 EBC"));
 
   for (const text of ["Pale malt", "1.04 SG", "15 IBU", "4.3 %"]) {
@@ -543,7 +512,7 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
   const recipeButton = await vi.waitFor(() => {
-    const button = [...root.querySelectorAll("button")].find((item) =>
+    const button = [...root.querySelectorAll<HTMLElement>("ha-list-item-button")].find((item) =>
       item.textContent?.includes("Dry stout"),
     );
     expect(button).toBeDefined();

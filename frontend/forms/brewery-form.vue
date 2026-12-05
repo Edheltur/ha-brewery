@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId } from "vue";
 import type { HomeAssistant } from "../brewery-card";
-import { useHaComponents } from "../ha-components";
+import { useHaSelectors, type HaSelectorConfig } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
@@ -29,12 +29,7 @@ const numericInput = shallowRef(
 );
 const attempted = shallowRef(false);
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
-const available = useHaComponents([
-  "ha-selector",
-  "ha-selector-text",
-  "ha-selector-boolean",
-  "ha-selector-select",
-]);
+const { defined: selectorDefined, ready: selectorReady } = useHaSelectors();
 const rows = computed(() =>
   fields.value.map((field) => {
     const selector = field.selector;
@@ -56,7 +51,7 @@ const rows = computed(() =>
         type: "date" in selector ? "date" : "datetime-local",
       };
     }
-    const config =
+    const config: HaSelectorConfig =
       "select" in selector
         ? {
             select: {
@@ -75,17 +70,13 @@ const rows = computed(() =>
       helper,
       control: "selector" as const,
       config,
-      tag: `ha-selector-${Object.keys(config)[0]}`,
     };
   }),
 );
 const ready = computed(
   () =>
     props.i18n.status === "ready" &&
-    rows.value.every(
-      (row) =>
-        row.control !== "selector" || (available.has("ha-selector") && available.has(row.tag)),
-    ),
+    rows.value.every((row) => row.control !== "selector" || selectorReady(row.config)),
 );
 const result = computed(() =>
   collectValues(props.definition.schema, draft.value, numericInput.value),
@@ -99,8 +90,7 @@ function change(name: string, value: FormValues[string] | undefined) {
   draft.value = next;
 }
 
-function selectorChanged(field: FormField, event: Event) {
-  const { value } = (event as CustomEvent<{ value?: FormValues[string] | null }>).detail;
+function selectorChanged(field: FormField, value?: FormValues[string] | null) {
   change(
     field.name,
     value === "" && !("text" in field.selector) ? undefined : (value ?? undefined),
@@ -134,7 +124,7 @@ function confirm() {
 <template>
   <form
     v-if="i18n.status !== 'initial'"
-    :aria-busy="validDefinition && (pending ?? false)"
+    :aria-busy="validDefinition && (!ready || pending === true)"
     @submit.prevent="confirm"
   >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
@@ -173,19 +163,20 @@ function confirm() {
             <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
           </div>
         </template>
-        <component
-          :is="'ha-selector'"
-          v-else-if="available.has('ha-selector')"
+        <ha-selector
+          v-else-if="selectorDefined"
           :hass.prop="hass"
           :name.prop="row.field.name"
           :selector.prop="row.config"
           :value.prop="draft[row.field.name]"
           :label.prop="row.label"
           :helper.prop="row.helper"
-          :disabled.prop="pending ?? false"
+          :disabled.prop="pending === true || !selectorReady(row.config)"
           :required.prop="row.field.required ?? false"
-          @value-changed="selectorChanged(row.field, $event)"
-        ></component>
+          @value-changed="
+            selectorReady(row.config) && selectorChanged(row.field, $event.detail.value)
+          "
+        />
         <div :id="`${id}-${row.field.name}-help`">
           <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
           <div v-if="errorMessage(row.field.name)" class="error" role="alert">

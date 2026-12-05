@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
-import { useHaComponents } from "../ha-components";
+import { shallowRef, watch } from "vue";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -12,9 +11,7 @@ const props = defineProps<{
   canBack: boolean;
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { hass, i18n, button } = useRecipeScreenUi();
-const { has } = useHaComponents(["ha-list-base", "ha-list-item-base"]);
-const ingredientList = computed(() => has("ha-list-base") && has("ha-list-item-base"));
+const { hass, i18n } = useRecipeScreenUi();
 
 type Load =
   | { phase: "idle" | "loading" }
@@ -64,12 +61,11 @@ async function loadRecipe() {
       :language="hass.language"
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
-      :lists="ingredientList"
     />
     <template #after-status>
-      <component :is="button" v-if="load.phase === 'failed'" @click="loadRecipe">
+      <ha-button v-if="load.phase === 'failed'" @click="loadRecipe">
         {{ i18n.t("ui.actions.retry") }}
-      </component>
+      </ha-button>
     </template>
   </RecipeScreen>
 </template>

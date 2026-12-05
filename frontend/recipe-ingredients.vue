@@ -10,7 +10,6 @@ const props = defineProps<{
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
-  lists: boolean;
 }>();
 const targets = computed(() => {
   const recipe = props.recipe;
@@ -109,18 +108,14 @@ function unitLabel(unit: string) {
   <p v-if="!groups.length">{{ i18n.t("ui.catalog.empty") }}</p>
   <section v-for="group in groups" :key="group.key">
     <h3>{{ i18n.t(group.key) }}</h3>
-    <component :is="lists ? 'ha-list-base' : 'ul'">
-      <component
-        :is="lists ? 'ha-list-item-base' : 'li'"
-        v-for="(item, index) in group.items"
-        :key="index"
-      >
-        <span :slot.attr="'headline'">{{ item.name }}</span>
-        <span v-if="item.amount" :slot.attr="'end'"
+    <ha-list-base>
+      <ha-list-item-base v-for="(item, index) in group.items" :key="index">
+        <span slot="headline">{{ item.name }}</span>
+        <span v-if="item.amount" slot="end"
           >{{ number.format(item.amount.value) }} {{ unitLabel(item.amount.unit) }}</span
         >
-      </component>
-    </component>
+      </ha-list-item-base>
+    </ha-list-base>
   </section>
 </template>
 
@@ -141,14 +136,6 @@ function unitLabel(unit: string) {
 }
 .outside {
   color: var(--warning-color, inherit);
-}
-li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-ul {
-  padding: 0;
 }
 span {
   overflow-wrap: anywhere;

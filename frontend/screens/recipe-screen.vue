@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useHaComponents } from "../ha-components";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 defineProps<{
@@ -9,40 +10,41 @@ defineProps<{
   backDisabled?: boolean;
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { hass, i18n, button, has } = useRecipeScreenUi();
+const { hass, i18n } = useRecipeScreenUi();
+const { ready } = useHaComponents(
+  "ha-button",
+  "ha-alert",
+  "ha-spinner",
+  "ha-list-base",
+  "ha-list-item-base",
+  "ha-list-item-button",
+);
 </script>
 
 <template>
   <section
     v-if="hass && i18n.status !== 'initial'"
     class="card"
-    :aria-busy="pending || i18n.status === 'switching'"
+    :aria-busy="!ready || pending || i18n.status === 'switching'"
   >
-    <component
-      :is="button"
-      v-if="canBack"
+    <ha-button
+      v-if="ready && canBack"
       :disabled="backDisabled"
       appearance="plain"
       @click="emit('back')"
-      >‹ {{ i18n.t("ui.catalog.back") }}</component
+      >‹ {{ i18n.t("ui.catalog.back") }}</ha-button
     >
     <h2 v-if="title">{{ title }}</h2>
-    <slot />
-    <div v-if="pending" role="status" class="status">
-      <component :is="'ha-spinner'" v-if="has('ha-spinner')" aria-hidden="true" />
+    <slot v-if="ready" />
+    <div v-if="!ready || pending" role="status" class="status">
+      <ha-spinner v-if="ready" aria-hidden="true" />
       {{ i18n.t("ui.states.loading") }}
     </div>
-    <component
-      :is="has('ha-alert') ? 'ha-alert' : 'div'"
-      v-if="failure"
-      alert-type="error"
-      role="alert"
-      class="status"
-    >
+    <ha-alert v-if="ready && failure" alert-type="error" role="alert" class="status">
       {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
-    </component>
-    <slot name="after-status" />
+    </ha-alert>
+    <slot v-if="ready" name="after-status" />
   </section>
 </template>
 
@@ -58,11 +60,6 @@ const { hass, i18n, button, has } = useRecipeScreenUi();
 h2 {
   margin: 0 0 12px;
   font-size: 1.25rem;
-}
-.card :deep(button) {
-  min-height: 44px;
-  font: inherit;
-  color: inherit;
 }
 .status {
   margin-block: 12px;

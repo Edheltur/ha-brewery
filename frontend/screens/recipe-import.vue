@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
-import { useHaComponents } from "../ha-components";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
@@ -8,10 +7,8 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{ canBack: boolean }>();
 const emit = defineEmits<{ back: []; imported: [id: string] }>();
-const { hass, i18n, button } = useRecipeScreenUi();
-const { has } = useHaComponents(["ha-file-upload", "ha-radio-group", "ha-radio-option"]);
+const { hass, i18n } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
-const radios = computed(() => has("ha-radio-group") && has("ha-radio-option"));
 
 type Draft = { file: File; document: string; options: RecipePreview[]; position?: number };
 type ImportState =
@@ -41,6 +38,13 @@ const selected = computed({
 
 let disposed = false;
 onScopeDispose(() => (disposed = true));
+
+function chooseFile() {
+  const input = fileInput.value;
+  if (!input) return;
+  void previewFile(input.files?.[0]);
+  input.value = "";
+}
 
 function clearPreview() {
   if (state.value.phase !== "submitting") state.value = { phase: "empty" };
@@ -111,33 +115,17 @@ async function importSelected() {
     @back="!pending && emit('back')"
   >
     <template v-if="allowed">
-      <component
-        :is="'ha-file-upload'"
-        v-if="has('ha-file-upload')"
-        accept=".json,application/json"
-        :label="i18n.t('ui.catalog.choose_file')"
-        :value.prop="file"
-        :disabled.prop="pending"
-        @file-picked="(event: CustomEvent<{ files: File[] }>) => previewFile(event.detail.files[0])"
-        @files-cleared="clearPreview"
-      />
-      <div v-else>
-        <component :is="button" :disabled="pending" @click="fileInput?.click()">
+      <div>
+        <ha-button :disabled="pending" @click="fileInput?.click()">
           {{ i18n.t("ui.catalog.choose_file") }}
-        </component>
+        </ha-button>
         <input
           ref="fileInput"
           type="file"
           hidden
           accept=".json,application/json"
           :disabled="pending"
-          @change="
-            (event) => {
-              const input = event.target as HTMLInputElement;
-              previewFile(input.files?.[0]);
-              input.value = '';
-            }
-          "
+          @change="chooseFile"
         />
         <div v-if="file" class="file-name">{{ file.name }}</div>
       </div>
@@ -146,30 +134,6 @@ async function importSelected() {
       </p>
       <template v-if="draft?.options.length">
         <p v-if="draft.options.length === 1">{{ draft.options[0].name }}</p>
-        <component
-          :is="'ha-radio-group'"
-          v-else-if="radios"
-          :label="i18n.t('ui.catalog.choose_recipe')"
-          orientation="vertical"
-          :value.prop="selected === undefined ? '' : String(selected)"
-          :disabled.prop="pending"
-          @change="
-            (event: Event) => {
-              const group = event.currentTarget as HTMLElement & { value: string };
-              selected = draft?.options.find(
-                (entry) => String(entry.position) === group.value,
-              )?.position;
-            }
-          "
-        >
-          <component
-            :is="'ha-radio-option'"
-            v-for="entry in draft.options"
-            :key="entry.position"
-            :value="String(entry.position)"
-            >{{ entry.name }}</component
-          >
-        </component>
         <fieldset v-else :disabled="pending">
           <legend>{{ i18n.t("ui.catalog.choose_recipe") }}</legend>
           <label v-for="entry in draft.options" :key="entry.position" class="option">
@@ -177,13 +141,12 @@ async function importSelected() {
             {{ entry.name }}
           </label>
         </fieldset>
-        <component
-          :is="button"
+        <ha-button
           appearance="filled"
           variant="brand"
           :disabled="selected === undefined || pending"
           @click="importSelected"
-          >{{ i18n.t("ui.catalog.import_recipe") }}</component
+          >{{ i18n.t("ui.catalog.import_recipe") }}</ha-button
         >
       </template>
     </template>
