@@ -300,7 +300,8 @@ class BatchPlanning:
         recipe = self.recipe(batch)
         targets = _targets_mg_l(recipe)
         mash_volume = Volume(liters(mash))
-        sparge_volume = Volume(liters(sparge + reserve))
+        sparge_volume = Volume(liters(sparge))
+        reserve_volume = Volume(liters(reserve))
         if isinstance(calculation, DirectWaterCalculation):
             mineralization = calculate_mineralization_plan(
                 mash_volume,
@@ -308,6 +309,7 @@ class BatchPlanning:
                 calculation.doses_g_l,
                 self._salt_catalog,
                 targets,
+                sparge_reserve_volume=reserve_volume,
             )
         else:
             mineralization = suggest_mineralization(
@@ -316,6 +318,7 @@ class BatchPlanning:
                 targets,
                 calculation.preferred_forms,
                 self._salt_catalog,
+                sparge_reserve_volume=reserve_volume,
             )
         basis = _salt_basis(batch["id"], recipe, volumes)
         return WaterPlanPreview(

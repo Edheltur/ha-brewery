@@ -227,6 +227,33 @@ class BatchPlanningTest(unittest.TestCase):
         )
         self.assertIsNone(zero_sparge.mineralization.sparge)
 
+    def test_sparge_reserve_preserves_decimal_mass_tie(self) -> None:
+        recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            mash_water_volume=18.5,
+            sparge_water_volume=8.2,
+            sparge_water_reserve_volume=2.1,
+        )
+        batch_id = batch.payload["id"]
+        salt = "calcium_chloride_dihydrate"
+        calculation = DirectWaterCalculation({salt: 0.05})
+        preview = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=batch.revision
+        )
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=preview.confirmation,
+            expected_revision=batch.revision,
+        )
+        plan = accepted.payload["water_plan"]
+        self.assertEqual(
+            plan["salt_additions"][salt]["sparge"], {"value": 0.52, "unit": "g"}
+        )
+        self.assertEqual(plan["sparge_water_volume"], {"value": 8.2, "unit": "l"})
+
     def test_inverse_plan_accepts_deviations_and_tracks_live_targets(self) -> None:
         imported = self.catalog.import_new(self._beerjson(), 0)
         recipe = imported.payload

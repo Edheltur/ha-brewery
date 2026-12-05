@@ -120,6 +120,8 @@ def calculate_mineralization_plan(
     doses: Mapping[str, float],
     catalog: SaltCatalog,
     targets: Ions | None = None,
+    *,
+    sparge_reserve_volume: Volume | None = None,
 ) -> MineralizationPlan:
     """Apply the same doses per liter to each vessel and round by vessel."""
     available = {salt["name"] for salt in catalog["salts"] if salt["ions"] is not None}
@@ -131,22 +133,26 @@ def calculate_mineralization_plan(
                 f"Expected a finite nonnegative dose for salt form: {name}"
             )
 
-    # Two float inputs can each have up to 17 significant decimal digits.
-    product = Context(prec=34)
+    # Keep the sparge sum and dose product decimal until the masses are rounded.
+    arithmetic = Context(prec=36)
+    mash_liters = Decimal(str(mash_volume.magnitude_in("l")))
+    sparge_liters = Decimal(str(sparge_preparation_volume.magnitude_in("l")))
+    if sparge_reserve_volume is not None:
+        reserve_liters = Decimal(str(sparge_reserve_volume.magnitude_in("l")))
+        sparge_liters = arithmetic.add(sparge_liters, reserve_liters)
 
-    def prepare(volume: Volume) -> Mineralization | None:
-        liters = volume.magnitude_in("l")
-        decimal_liters = Decimal(str(liters))
+    def prepare(decimal_liters: Decimal) -> Mineralization | None:
+        liters = float(decimal_liters)
+        if not isfinite(liters):
+            raise ValueError("Preparation volume must be finite")
         return _calculate_mineralization(
             liters,
             (
-                (name, product.multiply(Decimal(str(float(dose))), decimal_liters))
+                (name, arithmetic.multiply(Decimal(str(float(dose))), decimal_liters))
                 for name, dose in doses.items()
             ),
             catalog,
             targets,
         )
 
-    return MineralizationPlan(
-        prepare(mash_volume), prepare(sparge_preparation_volume), dict(doses)
-    )
+    return MineralizationPlan(prepare(mash_liters), prepare(sparge_liters), dict(doses))

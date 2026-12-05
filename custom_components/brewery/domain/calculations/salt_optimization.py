@@ -31,12 +31,19 @@ def suggest_mineralization(
     targets: Ions,
     preferred_forms: Sequence[str],
     catalog: SaltCatalog,
+    *,
+    sparge_reserve_volume: Volume | None = None,
 ) -> MineralizationPlan:
     """Fit one dose per salt and calculate both profiles from their weighed masses."""
     doses = _fit_salt_doses(targets, preferred_forms, catalog)
 
     return calculate_mineralization_plan(
-        mash_volume, sparge_preparation_volume, doses, catalog, targets
+        mash_volume,
+        sparge_preparation_volume,
+        doses,
+        catalog,
+        targets,
+        sparge_reserve_volume=sparge_reserve_volume,
     )
 
 
