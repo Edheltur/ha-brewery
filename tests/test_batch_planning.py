@@ -161,6 +161,48 @@ class BatchPlanningTest(unittest.TestCase):
             )
         self.assertEqual(self.store.read("batch", batch_id), incomplete)
 
+    def test_start_rejects_invalid_grain_outside_milling_selection(self) -> None:
+        for overrides, error in (
+            (
+                {"amount": {"value": -1, "unit": "kg"}},
+                r"Fermentable addition #2 \(.*\): grain mass is negative",
+            ),
+            ({"name": ""}, "Fermentable addition #2: grain name is empty"),
+        ):
+            with self.subTest(overrides=overrides):
+                document = json.loads(self._beerjson())
+                additions = document["beerjson"]["recipes"][0]["ingredients"][
+                    "fermentable_additions"
+                ]
+                invalid_grain = {**additions[0], **overrides}
+                additions.append(invalid_grain)
+                recipe = self.catalog.import_new(json.dumps(document), 0)
+                recipe_id = recipe.payload["id"]
+                self.assertEqual(
+                    recipe.payload["beerjson"]["ingredients"]["fermentable_additions"][
+                        1
+                    ],
+                    invalid_grain,
+                )
+                batch = self.planning.create(
+                    recipe_id,
+                    _PLANNED_AT,
+                    expected_recipe_revision=recipe.revision,
+                    clarifications={"milling_indices": [0]},
+                    **_VOLUMES,
+                )
+                batch_id = batch.payload["id"]
+
+                with self.assertRaisesRegex(ValueError, error):
+                    self.planning.start(
+                        batch_id,
+                        expected_revision=batch.revision,
+                        expected_recipe_revision=recipe.revision,
+                    )
+
+                self.assertEqual(self.planning.read(batch_id), batch)
+                self.assertEqual(self.catalog.read(recipe_id), recipe)
+
     def test_start_write_failure_leaves_batch_planned(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0)
         batch = self.planning.create(recipe.payload["id"], _PLANNED_AT, **_VOLUMES)

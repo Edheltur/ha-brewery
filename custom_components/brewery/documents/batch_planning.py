@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
+from ..domain.calculations.brew_context import validate_grain_preparation
 from ..domain.calculations.mineralization import (
     ION_NAMES,
     MineralizationPlan,
@@ -278,6 +279,8 @@ class BatchPlanning:
                 for index in selected
             ):
                 raise ValueError("Milling indices must refer to grain additions")
+
+            validate_grain_preparation(recipe.payload)
 
             process = self._loader.process(
                 (_DATA / "process.json").read_text(encoding="utf-8")
