@@ -27,6 +27,32 @@ class StorageAccess:
         self.ready = asyncio.Event()
         self.ready.set()
         self.pending: set[asyncio.Future[Any]] = set()
+        self._backup_timer: asyncio.TimerHandle | None = None
+
+    async def async_pause_for_backup(self) -> None:
+        """Pause new operations and drain workers before the backup starts."""
+        if self._backup_timer is not None:
+            self._backup_timer.cancel()
+        self.ready.clear()
+
+        def resume_current_pause() -> None:
+            if self._backup_timer is timer:
+                self.resume_after_backup()
+
+        timer = asyncio.get_running_loop().call_later(30 * 60, resume_current_pause)
+        self._backup_timer = timer
+        try:
+            await self.async_drain()
+        except asyncio.CancelledError:
+            resume_current_pause()
+            raise
+
+    def resume_after_backup(self) -> None:
+        """Cancel the fallback timer and resume database operations."""
+        if self._backup_timer is not None:
+            self._backup_timer.cancel()
+            self._backup_timer = None
+        self.ready.set()
 
     async def async_drain(self) -> None:
         """Wait for submitted workers to close their SQLite connections."""

@@ -238,6 +238,42 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         self.assertEqual(await restored.async_run(continue_batch), 3)
         await async_unload_entry(self.hass, self.entry)
 
+    async def test_backup_timeout_only_resumes_its_own_pause(self) -> None:
+        await async_setup_entry(self.hass, self.entry)
+        storage = self.entry.runtime_data
+        loop = asyncio.get_running_loop()
+
+        with patch.object(loop, "call_later") as schedule:
+            await async_pre_backup(self.hass)
+            first_timer = schedule.return_value
+            delay, first_timeout = schedule.call_args.args
+            self.assertEqual(delay, 30 * 60)
+
+        read = asyncio.create_task(
+            storage.async_run(lambda store: store.list_documents("batch"))
+        )
+        await asyncio.sleep(0)
+        self.assertFalse(read.done())
+        await async_post_backup(self.hass)
+        first_timer.cancel.assert_called_once_with()
+        self.assertEqual(await asyncio.wait_for(read, timeout=5), [])
+
+        with patch.object(loop, "call_later") as schedule:
+            await async_pre_backup(self.hass)
+            delay, second_timeout = schedule.call_args.args
+            self.assertEqual(delay, 30 * 60)
+
+        read = asyncio.create_task(
+            storage.async_run(lambda store: store.list_documents("batch"))
+        )
+        await asyncio.sleep(0)
+        first_timeout()
+        await asyncio.sleep(0)
+        self.assertFalse(read.done())
+        second_timeout()
+        self.assertEqual(await asyncio.wait_for(read, timeout=5), [])
+        await async_unload_entry(self.hass, self.entry)
+
     async def test_unload_drains_cancelled_callers_worker(self) -> None:
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
         storage = self.entry.runtime_data
