@@ -17,3 +17,12 @@ def restore_stage(brew: StartedBrew) -> StageState:
     return StageState(
         brew["process"]["initial_stage"], datetime.fromisoformat(brew["started_at"])
     )
+
+
+def confirmed_operations(brew: StartedBrew, stage: str) -> frozenset[str]:
+    """Read the unique operation names already confirmed for this stage."""
+    return frozenset(
+        entry["action"]
+        for entry in brew["journal"]
+        if entry["type"] == "operation_completed" and entry["stage"] == stage
+    )

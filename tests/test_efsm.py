@@ -61,6 +61,9 @@ class AddWater:
             "portion": action["portion"],
         }
 
+    def is_complete(self, action: Action, state: StageState, context: int) -> bool:
+        return context == 0
+
     def execute(
         self,
         action: Action,
@@ -95,7 +98,7 @@ class TestProcessExecutor(TestCase):
                     "portioned_addition",
                     {"litres": 1, "portion": {"value": 2, "unit": "l"}},
                 ),
-                AvailableTransition("finish", "completed"),
+                AvailableTransition("finish", "completed", ("add_sparge_water",)),
                 AvailableTransition("cancel", "cancelled"),
             ),
         )
@@ -138,12 +141,12 @@ class TestProcessExecutor(TestCase):
         )
 
         self.assertEqual(
-            first.execute(self.state, 2, "finish", None, occurred_at=LATER),
+            first.execute(self.state, 0, "finish", None, occurred_at=LATER),
             Execution(StageState("completed", LATER)),
         )
         second_start = second.initial_state(LATER)
         self.assertEqual(
-            second.execute(second_start, 2, "finish", None, occurred_at=LATER),
+            second.execute(second_start, 0, "finish", None, occurred_at=LATER),
             Execution(StageState("transfer", LATER)),
         )
         restored = StageState("completed", LATER)
@@ -173,6 +176,44 @@ class TestProcessExecutor(TestCase):
                 )
         with self.assertRaisesRegex(InvalidProcess, "Unregistered action type"):
             ProcessExecutor[int, int | None, int](process(), {})
+
+    def test_invalid_facts_are_contract_errors(self) -> None:
+        snapshot = process()
+        snapshot["stages"][0]["commands"][0]["applicable_when"] = (
+            "/water/has_salt_additions"
+        )
+        executor = ProcessExecutor[int, int | None, int](
+            snapshot, {"portioned_addition": self.handler}
+        )
+        for facts in ({}, {"water": {"has_salt_additions": 1}}):
+            with (
+                self.subTest(facts=facts),
+                self.assertRaisesRegex(InvalidProcess, "boolean fact"),
+            ):
+                executor.available_commands(self.state, 1, facts=facts)
+            with self.assertRaises(InvalidProcess):
+                executor.execute(
+                    self.state, 1, "add_sparge_water", 1, occurred_at=LATER, facts=facts
+                )
+
+    def test_invalid_prerequisite_graph_is_rejected(self) -> None:
+        for prerequisite in ("missing", "verify"):
+            snapshot = process()
+            snapshot["stages"][0]["commands"].append(
+                {
+                    "name": "verify",
+                    "type": "confirm_operation",
+                    "prerequisites": [prerequisite],
+                    "on_stage_exit": "warn",
+                }
+            )
+            with (
+                self.subTest(prerequisite=prerequisite),
+                self.assertRaises(InvalidProcess),
+            ):
+                ProcessExecutor[int, int | None, int](
+                    snapshot, {"portioned_addition": self.handler}
+                )
 
     def test_preview_parameters_do_not_alias_snapshot(self) -> None:
         action, *_ = self.executor.available_commands(self.state, 10)
