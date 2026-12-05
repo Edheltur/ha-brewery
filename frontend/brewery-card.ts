@@ -3,6 +3,7 @@ import Card from "./brewery-card.vue";
 
 export interface HomeAssistant {
   language: string;
+  states?: Readonly<Record<string, { state: string }>>;
   user?: { is_admin: boolean };
   locale?: { number_format: string };
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;

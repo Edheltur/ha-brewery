@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { shallowRef, watch } from "vue";
+import { ref, shallowRef, watch } from "vue";
 import { catalogError, recipeCatalog } from "../recipe-catalog-api";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
+import RecipeShopping from "./recipe-shopping.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -18,6 +19,7 @@ type Load =
   | { phase: "ready"; recipe: RecipeResult }
   | { phase: "failed"; failure: CatalogFailure };
 
+const sending = ref(false);
 const load = shallowRef<Load>({ phase: "idle" });
 
 watch(
@@ -53,6 +55,7 @@ async function loadRecipe() {
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"
+    :back-disabled="sending"
     @back="emit('back')"
   >
     <RecipeIngredients
@@ -62,6 +65,11 @@ async function loadRecipe() {
       :language="hass.language"
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
+    />
+    <RecipeShopping
+      v-if="load.phase === 'ready'"
+      :recipe="load.recipe.recipe.beerjson"
+      @sending="sending = $event"
     />
     <template #after-status>
       <ha-button v-if="load.phase === 'failed'" @click="loadRecipe">

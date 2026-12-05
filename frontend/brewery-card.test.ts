@@ -583,3 +583,152 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   expect(root.querySelector("section section")).toBe(ingredients);
   expect(callWS).toHaveBeenCalledTimes(2);
 });
+
+function mountShopping(state = "0") {
+  const recipe = {
+    ...stout,
+    recipe: {
+      ...stout.recipe,
+      beerjson: {
+        ...stout.recipe.beerjson,
+        ingredients: {
+          fermentable_additions: [
+            { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
+            { name: "Dextrose", type: "sugar", amount: { value: 1, unit: "kg" } },
+          ],
+          hop_additions: [{ name: "Cascade", amount: { value: 20, unit: "g" } }],
+          culture_additions: [
+            { name: "US-05", type: "ale", amount: { value: 11, unit: "g" } },
+            { name: "Lactobacillus", type: "lacto", amount: { value: 10, unit: "ml" } },
+          ],
+        },
+      },
+    },
+  };
+  const registry = [
+    { entity_id: "todo.shopping_list", platform: "local_todo", disabled_by: null },
+    { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
+  ];
+  const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
+  const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
+    switch (message.type) {
+      case "brewery/recipes/list":
+        return [recipe];
+      case "brewery/recipes/get":
+        return recipe;
+      case "config/entity_registry/list":
+        return registry;
+      case "call_service":
+        return addItem(message.service_data!.item);
+    }
+  });
+  const client = callWS as HomeAssistant["callWS"];
+  const card = mountCatalog(client);
+  const root = card.shadowRoot!;
+  const setState = (state: string) => {
+    card.hass = {
+      language: "en",
+      callWS: client,
+      states: { "todo.groceries": { state }, "todo.shopping_list": { state: "0" } },
+    };
+  };
+  setState(state);
+  const openRecipe = async () => {
+    await vi.waitFor(() =>
+      expect(root.querySelector(".recipes ha-list-item-button")).not.toBeNull(),
+    );
+    root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(root.querySelector("details summary")).not.toBeNull());
+    const purchases = root.querySelector("details")!;
+    purchases.open = true;
+    return purchases;
+  };
+  return { root, openRecipe, addItem, callWS, setState };
+}
+
+function editPurchase(purchases: HTMLDetailsElement, quantity: string) {
+  const malt = purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
+  malt.value = quantity;
+  malt.dispatchEvent(new Event("input"));
+}
+
+it("sends edited purchases and retries only failed rows on explicit request", async () => {
+  const { root, openRecipe, addItem, callWS } = mountShopping();
+  addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+  const purchases = await openRecipe();
+  expect(purchases.textContent).not.toContain("Dextrose");
+  expect(purchases.textContent).not.toContain("Lactobacillus");
+  expect(addItem).not.toHaveBeenCalled();
+  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("5");
+  editPurchase(purchases, "2");
+  purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click();
+  await nextTick();
+
+  const send = purchases.querySelector("ha-button")!;
+  send.click();
+  send.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1"),
+  );
+  expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 2 kg"], ["Yeast: US-05 — 11 g"]]);
+  expect(callWS).toHaveBeenCalledWith({
+    type: "call_service",
+    domain: "todo",
+    service: "add_item",
+    target: { entity_id: "todo.groceries" },
+    service_data: { item: "Malt: Pale Ale — 2 kg" },
+  });
+  send.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="status"]')?.textContent).toContain("Added: 1"),
+  );
+  expect(addItem.mock.calls.at(-1)).toEqual(["Yeast: US-05 — 11 g"]);
+
+  root.querySelector("ha-button")!.click();
+  await openRecipe();
+  expect(addItem).toHaveBeenCalledTimes(3);
+});
+
+it.each(["2,125", "2.125"])("sends decimal purchase quantity %s exactly", async (input) => {
+  const { openRecipe, addItem } = mountShopping();
+  const purchases = await openRecipe();
+  const [, hops, yeast] = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  hops.click();
+  yeast.click();
+  editPurchase(purchases, input);
+  await nextTick();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 2.125 kg"]]));
+});
+
+it("keeps all purchases selected while Shopping List is unavailable", async () => {
+  const { openRecipe, addItem, setState } = mountShopping("unavailable");
+  const purchases = await openRecipe();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain(
+      "Shopping list is unavailable",
+    ),
+  );
+  expect(addItem).not.toHaveBeenCalled();
+  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(3);
+  expect(purchases.querySelector('[role="status"]')).toBeNull();
+
+  setState("0");
+  await nextTick();
+  expect(addItem).not.toHaveBeenCalled();
+});
+
+it("stops a purchase series when Shopping List becomes unavailable", async () => {
+  const { openRecipe, addItem, setState } = mountShopping();
+  addItem.mockImplementationOnce(async () => setState("unavailable"));
+  const purchases = await openRecipe();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain(
+      "Shopping list is unavailable",
+    ),
+  );
+  expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 5 kg"]]);
+  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
+});
