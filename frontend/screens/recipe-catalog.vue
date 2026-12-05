@@ -48,6 +48,7 @@ async function refresh() {
 
 <template>
   <RecipeScreen
+    :requires="['lists']"
     :title="i18n.t('ui.catalog.title')"
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"

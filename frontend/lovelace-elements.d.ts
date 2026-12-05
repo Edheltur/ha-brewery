@@ -1,13 +1,25 @@
 import type { HTMLAttributes, VNodeProps } from "vue";
 import type { HomeAssistant } from "./brewery-card";
 import type { FormValues } from "./forms/models.jsonschema";
-import type { HaSelectorConfig } from "./ha-components";
+import type { HaSelectorConfig, LoaderSelector } from "./ha-components";
+
+type FilePickedEvent = CustomEvent<{ files: File[] | FileList }>;
+type RadioGroup = HTMLElement & { value: string; disabled: boolean };
 
 type Element<Props> = new () => { $props: HTMLAttributes & VNodeProps & Props };
 
 declare global {
   interface HTMLElementTagNameMap {
     "ha-button": HTMLElement & { disabled: boolean };
+    "ha-selector": HTMLElement & {
+      hass: HomeAssistant;
+      selector:
+        | HaSelectorConfig
+        | { file: Record<string, never> }
+        | { select: { options: string[] } };
+      disabled: boolean;
+    };
+    "ha-radio-group": RadioGroup;
   }
 }
 
@@ -28,6 +40,23 @@ declare module "vue" {
     "ha-list-base": Element<unknown>;
     "ha-list-item-base": Element<unknown>;
     "ha-list-item-button": Element<{ onClick?: (event: MouseEvent) => void }>;
+
+    "ha-file-upload": Element<{
+      accept: string;
+      label?: string;
+      value?: File;
+      disabled: boolean;
+      onFilePicked?: (event: FilePickedEvent) => void;
+      onFilesCleared?: (event: Event) => void;
+    }>;
+    "ha-radio-group": Element<{
+      label?: string;
+      orientation: "vertical";
+      value: string;
+      disabled: boolean;
+      onChange?: (event: Event & { currentTarget: RadioGroup }) => void;
+    }>;
+    "ha-radio-option": Element<{ value: string }>;
 
     "ha-selector": Element<{
       hass: HomeAssistant;

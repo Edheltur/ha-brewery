@@ -688,6 +688,7 @@
       "refresh": "Обновить"
     },
     "states": {
+      "component_unavailable": "Home Assistant не загрузил необходимый элемент управления.",
       "loading": "Загрузка…",
       "no_data": "Нет данных",
       "unknown": "Неизвестно",

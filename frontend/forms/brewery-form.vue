@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId } from "vue";
 import type { HomeAssistant } from "../brewery-card";
-import { useHaSelectors, type HaSelectorConfig } from "../ha-components";
+import {
+  selectorGroup,
+  useHaComponents,
+  type HaComponentGroup,
+  type HaSelectorConfig,
+} from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
@@ -29,7 +34,6 @@ const numericInput = shallowRef(
 );
 const attempted = shallowRef(false);
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
-const { defined: selectorDefined, ready: selectorReady } = useHaSelectors();
 const rows = computed(() =>
   fields.value.map((field) => {
     const selector = field.selector;
@@ -70,14 +74,20 @@ const rows = computed(() =>
       helper,
       control: "selector" as const,
       config,
+      group: selectorGroup(config),
     };
   }),
 );
-const ready = computed(
-  () =>
-    props.i18n.status === "ready" &&
-    rows.value.every((row) => row.control !== "selector" || selectorReady(row.config)),
+const { state: components, stateOf } = useHaComponents(
+  () => {
+    const groups = rows.value.flatMap((row) => (row.control === "selector" ? [row.group] : []));
+    return validDefinition && groups.length
+      ? [...new Set<HaComponentGroup>(["selector", ...groups])]
+      : [];
+  },
+  () => props.hass,
 );
+const ready = computed(() => props.i18n.status === "ready" && components.value === "ready");
 const result = computed(() =>
   collectValues(props.definition.schema, draft.value, numericInput.value),
 );
@@ -124,7 +134,10 @@ function confirm() {
 <template>
   <form
     v-if="i18n.status !== 'initial'"
-    :aria-busy="validDefinition && (!ready || pending === true)"
+    :aria-busy="
+      validDefinition &&
+      (components === 'loading' || i18n.status === 'switching' || pending === true)
+    "
     @submit.prevent="confirm"
   >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
@@ -164,17 +177,17 @@ function confirm() {
           </div>
         </template>
         <ha-selector
-          v-else-if="selectorDefined"
+          v-else-if="stateOf('selector') === 'ready'"
           :hass.prop="hass"
           :name.prop="row.field.name"
           :selector.prop="row.config"
           :value.prop="draft[row.field.name]"
           :label.prop="row.label"
           :helper.prop="row.helper"
-          :disabled.prop="pending === true || !selectorReady(row.config)"
+          :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
           :required.prop="row.field.required ?? false"
           @value-changed="
-            selectorReady(row.config) && selectorChanged(row.field, $event.detail.value)
+            stateOf(row.group) === 'ready' && selectorChanged(row.field, $event.detail.value)
           "
         />
         <div :id="`${id}-${row.field.name}-help`">
@@ -184,7 +197,8 @@ function confirm() {
           </div>
         </div>
       </div>
-      <p v-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
+      <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
+      <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
     </template>
     <div class="actions">
       <button type="button" :disabled="validDefinition && pending" @click="emit('cancel')">

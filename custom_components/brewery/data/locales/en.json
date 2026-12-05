@@ -688,6 +688,7 @@
       "refresh": "Refresh"
     },
     "states": {
+      "component_unavailable": "Home Assistant could not load a required control.",
       "loading": "Loading…",
       "no_data": "No data",
       "unknown": "Unknown",

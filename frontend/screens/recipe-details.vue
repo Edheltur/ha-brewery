@@ -49,6 +49,7 @@ async function loadRecipe() {
 
 <template>
   <RecipeScreen
+    :requires="['lists']"
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"

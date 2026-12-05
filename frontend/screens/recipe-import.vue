@@ -19,7 +19,6 @@ type ImportState =
   | { phase: "submitting"; draft: Draft };
 
 const state = shallowRef<ImportState>({ phase: "empty" });
-const fileInput = shallowRef<HTMLInputElement>();
 const draft = computed(() => ("draft" in state.value ? state.value.draft : undefined));
 const file = computed(() => ("file" in state.value ? state.value.file : draft.value?.file));
 const pending = computed(
@@ -39,19 +38,12 @@ const selected = computed({
 let disposed = false;
 onScopeDispose(() => (disposed = true));
 
-function chooseFile() {
-  const input = fileInput.value;
-  if (!input) return;
-  void previewFile(input.files?.[0]);
-  input.value = "";
-}
-
 function clearPreview() {
-  if (state.value.phase !== "submitting") state.value = { phase: "empty" };
+  if (!pending.value) state.value = { phase: "empty" };
 }
 
 watch(allowed, (canImport) => {
-  if (!canImport) clearPreview();
+  if (!canImport && state.value.phase !== "submitting") state.value = { phase: "empty" };
 });
 
 async function previewFile(chosen?: File) {
@@ -107,6 +99,9 @@ async function importSelected() {
 
 <template>
   <RecipeScreen
+    :requires="
+      !allowed ? [] : draft && draft.options.length > 1 ? ['upload', 'radios'] : ['upload']
+    "
     :title="allowed ? i18n.t('ui.catalog.import_recipe') : undefined"
     :pending="pending"
     :failure="failure"
@@ -115,32 +110,39 @@ async function importSelected() {
     @back="!pending && emit('back')"
   >
     <template v-if="allowed">
-      <div>
-        <ha-button :disabled="pending" @click="fileInput?.click()">
-          {{ i18n.t("ui.catalog.choose_file") }}
-        </ha-button>
-        <input
-          ref="fileInput"
-          type="file"
-          hidden
-          accept=".json,application/json"
-          :disabled="pending"
-          @change="chooseFile"
-        />
-        <div v-if="file" class="file-name">{{ file.name }}</div>
-      </div>
+      <ha-file-upload
+        accept=".json,application/json"
+        :label="i18n.t('ui.catalog.choose_file')"
+        :value.prop="file"
+        :disabled.prop="pending"
+        :inert="pending"
+        @file-picked="previewFile($event.detail.files[0])"
+        @files-cleared="clearPreview"
+      />
       <p v-if="draft && !draft.options.length" role="status">
         {{ i18n.t("ui.catalog.empty_file") }}
       </p>
       <template v-if="draft?.options.length">
         <p v-if="draft.options.length === 1">{{ draft.options[0].name }}</p>
-        <fieldset v-else :disabled="pending">
-          <legend>{{ i18n.t("ui.catalog.choose_recipe") }}</legend>
-          <label v-for="entry in draft.options" :key="entry.position" class="option">
-            <input v-model="selected" type="radio" name="recipe" :value="entry.position" />
-            {{ entry.name }}
-          </label>
-        </fieldset>
+        <ha-radio-group
+          v-else
+          :label="i18n.t('ui.catalog.choose_recipe')"
+          orientation="vertical"
+          :value.prop="selected === undefined ? '' : String(selected)"
+          :disabled.prop="pending"
+          @change="
+            selected = draft.options.find(
+              (entry) => String(entry.position) === $event.currentTarget.value,
+            )?.position
+          "
+        >
+          <ha-radio-option
+            v-for="entry in draft.options"
+            :key="entry.position"
+            :value="String(entry.position)"
+            >{{ entry.name }}</ha-radio-option
+          >
+        </ha-radio-group>
         <ha-button
           appearance="filled"
           variant="brand"
@@ -154,16 +156,7 @@ async function importSelected() {
 </template>
 
 <style scoped>
-fieldset {
+ha-radio-group {
   margin-block: 12px;
-}
-.file-name {
-  margin-block-start: 4px;
-}
-.option {
-  display: flex;
-  gap: 8px;
-  min-height: 44px;
-  align-items: center;
 }
 </style>

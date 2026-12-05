@@ -1,50 +1,53 @@
 <script setup lang="ts">
-import { useHaComponents } from "../ha-components";
+import { computed, useTemplateRef } from "vue";
+import { useHaComponents, type HaComponentGroup } from "../ha-components";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-defineProps<{
+const props = defineProps<{
   pending: boolean;
   title?: string;
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
+  requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const { ready } = useHaComponents(
-  "ha-button",
-  "ha-alert",
-  "ha-spinner",
-  "ha-list-base",
-  "ha-list-item-base",
-  "ha-list-item-button",
+const host = useTemplateRef<HTMLElement>("host");
+const { state: components } = useHaComponents(
+  () => props.requires ?? [],
+  () => hass.value,
+  () => host.value,
+);
+const loading = computed(
+  () => components.value === "loading" || (components.value === "ready" && props.pending),
 );
 </script>
 
 <template>
   <section
     v-if="hass && i18n.status !== 'initial'"
+    ref="host"
     class="card"
-    :aria-busy="!ready || pending || i18n.status === 'switching'"
+    :aria-busy="loading || i18n.status === 'switching'"
   >
-    <ha-button
-      v-if="ready && canBack"
-      :disabled="backDisabled"
-      appearance="plain"
-      @click="emit('back')"
+    <ha-button v-if="canBack" :disabled="backDisabled" appearance="plain" @click="emit('back')"
       >‹ {{ i18n.t("ui.catalog.back") }}</ha-button
     >
     <h2 v-if="title">{{ title }}</h2>
-    <slot v-if="ready" />
-    <div v-if="!ready || pending" role="status" class="status">
-      <ha-spinner v-if="ready" aria-hidden="true" />
+    <slot v-if="components === 'ready'" />
+    <div v-if="loading" role="status" class="status">
+      <ha-spinner aria-hidden="true" />
       {{ i18n.t("ui.states.loading") }}
     </div>
-    <ha-alert v-if="ready && failure" alert-type="error" role="alert" class="status">
+    <ha-alert v-if="failure" alert-type="error" role="alert" class="status">
       {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </ha-alert>
-    <slot v-if="ready" name="after-status" />
+    <ha-alert v-if="components === 'error'" alert-type="error" role="alert" class="status">
+      {{ i18n.t("ui.states.component_unavailable") }}
+    </ha-alert>
+    <slot name="after-status" />
   </section>
 </template>
 
