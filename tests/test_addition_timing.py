@@ -143,6 +143,41 @@ class AdditionTimingTest(unittest.TestCase):
         self.assertIsNone(continuous.elapsed_seconds)
         self.assertIsNone(unknown.stage)
 
+        second_step = self.recipe["mash"]["mash_steps"][1]
+        entered_at = datetime(2026, 12, 5, 14, tzinfo=UTC)
+        for ramp_seconds, elapsed_seconds in [(None, None), (0, 2400)]:
+            with self.subTest(ramp_seconds=ramp_seconds):
+                if ramp_seconds is None:
+                    del second_step["ramp_time"]
+                else:
+                    second_step["ramp_time"] = {"unit": "sec", "value": ramp_seconds}
+
+                [second_pause] = [
+                    row
+                    for row in build_action_time_plan(self._started())
+                    if row.addition
+                    and row.addition.kind == "hop"
+                    and row.addition.index == 0
+                ]
+                self.assertEqual(second_pause.stage, "mashing")
+                self.assertEqual(second_pause.command, "add_hop")
+                self.assertEqual(second_pause.elapsed_seconds, elapsed_seconds)
+                self.assertEqual(
+                    second_pause.due_at(entered_at),
+                    None
+                    if elapsed_seconds is None
+                    else entered_at + timedelta(minutes=40),
+                )
+                assert second_pause.addition is not None
+                self.assertEqual(
+                    second_pause.addition.timing,
+                    {
+                        "use": "add_to_mash",
+                        "step": 2,
+                        "time": {"unit": "min", "value": 10},
+                    },
+                )
+
     def test_spice_index_and_negative_time(self) -> None:
         self.recipe["ingredients"]["miscellaneous_additions"] = [
             {

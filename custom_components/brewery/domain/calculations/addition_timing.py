@@ -112,10 +112,9 @@ def _step_anchor(
     for index, step in enumerate(steps[:number], start=1):
         if "type" in step and step["type"] == "sparge":
             return None
-        if "ramp_time" in step:
-            if step["ramp_time"]["value"] < 0:
-                return None
-            elapsed += _seconds(step["ramp_time"])
+        if "ramp_time" not in step or step["ramp_time"]["value"] < 0:
+            return None
+        elapsed += _seconds(step["ramp_time"])
         if index == number and not end:
             break
         if "step_time" not in step or step["step_time"]["value"] < 0:
