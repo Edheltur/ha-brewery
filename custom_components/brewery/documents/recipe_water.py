@@ -33,15 +33,17 @@ def recipe_targets_mg_l(recipe: Recipe) -> Ions:
 
 
 def water_addition_mg_l(addition: WaterAdditionType) -> Ions | None:
-    """Copy the six supported ions without the author's water volume."""
+    """Copy representable ion concentrations without the author's water volume."""
     result: Ions = {}
     for ion in ION_NAMES:
         amount = addition[ion]
         try:
             value = _mg_l(amount["value"], amount["unit"])
         except OverflowError:
-            return None
-        if not isfinite(value) or value < 0:
+            continue
+        if not isfinite(value):
+            continue
+        if value < 0:
             return None
         result[ion] = value
-    return result
+    return result or None

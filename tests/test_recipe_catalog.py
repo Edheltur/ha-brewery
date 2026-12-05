@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
+from custom_components.brewery.documents.recipe_water import water_addition_mg_l
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
@@ -27,6 +28,42 @@ class RecipeCatalogTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = self.enterContext(TemporaryDirectory())
         self.path = Path(directory) / "brewery.db"
+
+    def test_author_water_suggestion_skips_only_unrepresentable_ion(self) -> None:
+        extreme = 10**400
+        water = {
+            "name": "Mash water",
+            "calcium": {"value": extreme, "unit": "mg/l"},
+            "magnesium": {"value": 0, "unit": "ppm"},
+            "sodium": {"value": 10, "unit": "mg/l"},
+            "chloride": {"value": 50, "unit": "mg/l"},
+            "sulfate": {"value": 150_000, "unit": "ppb"},
+            "bicarbonate": {"value": 30, "unit": "ppm"},
+        }
+        beerjson = self.example["beerjson"]
+        document = {
+            **self.example,
+            "beerjson": {
+                **beerjson,
+                "ingredients": {
+                    **beerjson["ingredients"],
+                    "water_additions": [water],
+                },
+            },
+        }
+        recipe = self.loader.recipe_payload(document)
+        addition = recipe["beerjson"]["ingredients"]["water_additions"][0]
+        self.assertEqual(
+            water_addition_mg_l(addition),
+            {
+                "magnesium": 0,
+                "sodium": 10,
+                "chloride": 50,
+                "sulfate": 150,
+                "bicarbonate": 30,
+            },
+        )
+        self.assertEqual(addition["calcium"], {"value": extreme, "unit": "mg/l"})
 
     def test_import_and_list_after_reopening(self) -> None:
         first = self.example["beerjson"]
