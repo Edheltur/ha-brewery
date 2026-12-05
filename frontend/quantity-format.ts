@@ -18,6 +18,7 @@ const fractionDigits = {
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
   spargeRemainder: {},
+  source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 
 const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
@@ -29,19 +30,49 @@ const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
 type QuantityContext = keyof typeof fractionDigits;
 type Quantity = Readonly<{ value: number; unit: string }>;
 
-const massUnits = new Set(["mg", "g", "kg", "lb", "oz"]);
-
 export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labelKey?: string) {
   if (labelKey) return i18n.translateDynamic(labelKey);
-  if (!unit || unit === "1" || unit === "dimensionless") return "";
-  if (unit === "unit" || unit === "each") return i18n.t("ui.catalog.pieces");
-  if (unit === "pkg") return i18n.t("ui.catalog.packages");
-  const key = `units.${massUnits.has(unit) ? "mass" : "volume"}.${unit}`;
-  const label = i18n.translateDynamic(key);
-  if (label && label !== key) return label;
-  const targetKey = `units.recipe_target.${unit}`;
-  const targetLabel = i18n.translateDynamic(targetKey);
-  return targetLabel && targetLabel !== targetKey ? targetLabel : unit;
+  switch (unit) {
+    case undefined:
+    case "1":
+    case "dimensionless":
+      return "";
+    case "unit":
+    case "each":
+      return i18n.t("ui.catalog.pieces");
+    case "pkg":
+      return i18n.t("ui.catalog.packages");
+    case "mg":
+    case "g":
+    case "kg":
+    case "lb":
+    case "oz":
+      return i18n.t(`units.mass.${unit}`) ?? unit;
+    case "ml":
+    case "l":
+    case "tsp":
+    case "tbsp":
+    case "floz":
+    case "cup":
+    case "pt":
+    case "qt":
+    case "gal":
+    case "bbl":
+    case "ifloz":
+    case "ipt":
+    case "iqt":
+    case "igal":
+    case "ibbl":
+      return i18n.t(`units.volume.${unit}`) ?? unit;
+    case "sg":
+    case "plato":
+    case "brix":
+    case "IBUs":
+    case "Lovi":
+      return i18n.t(`units.recipe_target.${unit}`) ?? unit;
+    default:
+      return unit;
+  }
 }
 
 export function createQuantityFormatter(
@@ -62,7 +93,7 @@ export function createQuantityFormatter(
 
   function number(value: number, unit: string, context: QuantityContext) {
     const digits = (fractionDigits[context] as Readonly<Record<string, number>>)[unit];
-    // Unclassified units and executable sparge remainders retain the source precision.
+    // Source precision also covers units without an applicable display step.
     if (digits === undefined) return sourcePrecision.format(value);
     // Keep a dose visible when its normal display step would round it to zero.
     if (

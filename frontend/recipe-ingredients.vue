@@ -35,7 +35,12 @@ const ingredientGroups = [
 ] as const;
 const groups = computed(() =>
   ingredientGroups
-    .map(([key, field, context]) => ({ key, context, items: props.recipe.ingredients[field] }))
+    .map(([key, field, context]) => ({
+      key,
+      field,
+      context,
+      items: props.recipe.ingredients[field],
+    }))
     .filter((group) => group.items?.length),
 );
 
@@ -75,7 +80,16 @@ const format = computed(() =>
     <ha-list-base>
       <ha-list-item-base v-for="(item, index) in group.items" :key="index">
         <span slot="headline">{{ item.name }}</span>
-        <span v-if="item.amount" slot="end">{{ format.quantity(item.amount, group.context) }}</span>
+        <span v-if="item.amount" slot="end">{{
+          format.quantity(
+            item.amount,
+            group.field === "miscellaneous_additions" &&
+              "type" in item &&
+              item.type === "water agent"
+              ? "source"
+              : group.context,
+          )
+        }}</span>
       </ha-list-item-base>
     </ha-list-base>
   </section>

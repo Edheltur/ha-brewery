@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createBreweryLocalization } from "./localization";
 import { createQuantityFormatter, quantityUnitLabel } from "./quantity-format";
 
@@ -56,4 +56,26 @@ it.each([
   expect(quantityUnitLabel(i18n, undefined, "units.volume.l")).toBe(volume);
   expect(quantityUnitLabel(i18n, "dimensionless")).toBe("");
   expect(quantityUnitLabel(i18n, "custom")).toBe("custom");
+});
+
+it("translates known units without probing missing keys", async ({ onTestFinished }) => {
+  const i18n = await localization("en");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+
+  const units = ["sg", "IBUs", "plato", "EBC", "%", "kg", "gal", "custom"];
+  expect(units.map((unit) => quantityUnitLabel(i18n, unit))).toEqual([
+    "SG",
+    "IBU",
+    "°P",
+    "EBC",
+    "%",
+    "kg",
+    "US gal",
+    "custom",
+  ]);
+  expect(warn).not.toHaveBeenCalled();
+
+  quantityUnitLabel(i18n, "l", "units.volume.missing_for_test");
+  expect(warn).toHaveBeenCalledWith("Missing translation", "units.volume.missing_for_test");
 });
