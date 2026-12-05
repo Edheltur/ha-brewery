@@ -5,10 +5,12 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ...serialization import strict_json  # noqa: TID252
 
-_FORMAT_VERSION = 1
+type _Migration = Callable[[sqlite3.Connection], None]
+type DocumentValidator = Callable[[str, str], None]
 
 
 class StorageFormatError(ValueError):
@@ -162,21 +164,72 @@ def _decode_document(
 
 
 @contextmanager
-def open_document_store(path: Path) -> Iterator[DocumentStore]:
-    """Open or initialize a document store and close it on context exit."""
+def open_document_store(
+    path: Path, *, validate_document: DocumentValidator | None = None
+) -> Iterator[DocumentStore]:
+    """Open or migrate a document store before allowing access to it."""
     with closing(sqlite3.connect(path, autocommit=True)) as connection:
-        version = _read_version(connection)
-        if version == 0:
-            with _write_transaction(connection):
-                # Another connection may have initialized the database while we waited.
-                version = _read_version(connection)
-                if version == 0:
-                    _initialize(connection)
-                    version = _FORMAT_VERSION
-
-        if version != _FORMAT_VERSION:
-            raise StorageFormatError(f"Unsupported storage format version {version}")
+        _migrate(connection, path, validate_document)
         yield DocumentStore(connection)
+
+
+def _migrate(
+    connection: sqlite3.Connection,
+    path: Path,
+    validate_document: DocumentValidator | None,
+) -> None:
+    target = max(_MIGRATIONS)
+    version = _read_version(connection)
+    if version == target:
+        return
+    if version < 0 or version > target:
+        raise StorageFormatError(f"Unsupported storage format version {version}")
+
+    with _write_transaction(connection):
+        # A concurrent opener may have upgraded the database while we waited.
+        version = _read_version(connection)
+        if version == target:
+            return
+        if version != 0 and version not in _MIGRATIONS:
+            raise StorageFormatError(f"Unsupported storage format version {version}")
+
+        steps = range(version + 1, target + 1)
+        for step in steps:
+            if step not in _MIGRATIONS:
+                raise StorageFormatError(f"Missing storage migration to version {step}")
+
+        if version > 0:
+            _backup_before_migration(path, version)
+
+        for step in steps:
+            _MIGRATIONS[step](connection)
+
+        for document_type, payload in connection.execute(
+            "SELECT document_type, payload FROM documents"
+        ):
+            if validate_document is None:
+                raise StorageFormatError(
+                    "Document validation is required for migration"
+                )
+            validate_document(document_type, payload)
+
+        connection.execute(f"PRAGMA user_version = {target}")
+
+
+def _backup_before_migration(path: Path, version: int) -> None:
+    backup = path.with_name(f"{path.name}.v{version}.bak")
+    # BEGIN IMMEDIATE blocks writers. A separate reader can back up the
+    # committed snapshot without waiting on the migration's own write lock.
+    with TemporaryDirectory(dir=path.parent) as directory:
+        temporary = Path(directory) / backup.name
+        with (
+            closing(
+                sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+            ) as source,
+            closing(sqlite3.connect(temporary)) as destination,
+        ):
+            source.backup(destination)
+        temporary.replace(backup)
 
 
 @contextmanager
@@ -211,4 +264,6 @@ def _initialize(connection: sqlite3.Connection) -> None:
         )
         """
     )
-    connection.execute(f"PRAGMA user_version = {_FORMAT_VERSION}")
+
+
+_MIGRATIONS: dict[int, _Migration] = {1: _initialize}

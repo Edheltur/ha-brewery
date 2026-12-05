@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.generated.brew import Brew
     from ..models.generated.process import Process
     from ..models.generated.recipe import Recipe
+    from ..models.generated.salts import SaltCatalog
     from ..models.generated.vendor.beerjson.beer import BeerJsonDocument
     from ..models.generated.water_profiles import WaterProfileCatalog
 
@@ -302,3 +303,7 @@ class DocumentLoader:
     def bjcp(self, document: str) -> BjcpCatalog:
         """Read the bundled BJCP catalog."""
         return cast("BjcpCatalog", self._load(document, "bjcp.json"))
+
+    def salts(self, document: str) -> SaltCatalog:
+        """Read the bundled catalog of salt forms."""
+        return cast("SaltCatalog", self._load(document, "salts.json"))

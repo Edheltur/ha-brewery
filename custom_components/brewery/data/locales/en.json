@@ -1,5 +1,12 @@
 {
   "units": {
+    "recipe_target": {
+      "sg": "SG",
+      "plato": "°P",
+      "brix": "°Bx",
+      "IBUs": "IBU",
+      "Lovi": "°L"
+    },
     "mass": {
       "mg": "mg",
       "g": "g",

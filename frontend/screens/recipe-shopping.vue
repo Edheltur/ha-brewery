@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { parseDecimal } from "../forms/form-values";
-import { ingredientUnitLabel } from "../ingredient-unit";
-import { createNumberFormatter } from "../number-format";
+import { createQuantityFormatter, quantityUnitLabel } from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
@@ -57,12 +56,10 @@ async function send() {
   const client = hass.value;
   if (!client || sending.value || !canSend.value) return;
 
-  const number = createNumberFormatter(client.language, client.locale?.number_format, {
-    maximumSignificantDigits: 17,
-  });
+  const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
   const items = quantities.value.map(({ row, quantity }) => ({
     row,
-    item: `${rowLabel(row)} — ${number.format(quantity!)} ${ingredientUnitLabel(i18n.value, row.unit)}`.trimEnd(),
+    item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
   }));
 
   sending.value = true;
@@ -130,7 +127,7 @@ async function send() {
           :aria-label="`${i18n.t('ui.fields.amount')} — ${rowLabel(row)}`"
           :disabled="sending || !row.selected"
         />
-        {{ ingredientUnitLabel(i18n, row.unit) }}
+        {{ quantityUnitLabel(i18n, row.unit) }}
       </label>
     </div>
     <ha-button :disabled="sending || !canSend" @click="send">

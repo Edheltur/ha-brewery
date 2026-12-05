@@ -268,6 +268,11 @@
             }
           }
         },
+        "salt_additions_basis": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Отпечаток партии, рецепта, объёмов воды и целевых концентраций при принятии навесок."
+        },
         "salt_additions": {
           "type": "object",
           "description": "Принятые навески по name формы из salts.json. Пустой объект означает принятую подготовку без солей. Поле отсутствует до принятия расчёта.",
@@ -299,6 +304,9 @@
             "description": "Массы для заторной и подготовленной промывной воды соответственно. Указываются только положительные навески."
           }
         }
+      },
+      "dependentRequired": {
+        "salt_additions_basis": ["salt_additions"]
       },
       "additionalProperties": false
     }

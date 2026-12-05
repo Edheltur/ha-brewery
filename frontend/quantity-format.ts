@@ -1,0 +1,136 @@
+import type { BreweryLocalization } from "./localization";
+
+const regionalLocales: ReadonlyMap<string, string | undefined> = new Map([
+  ["comma_decimal", "en-US"],
+  ["decimal_comma", "de-DE"],
+  ["space_comma", "fr-FR"],
+  ["quote_decimal", "de-CH"],
+  ["none", "en-US"],
+  ["system", undefined],
+]);
+
+const fractionDigits = {
+  recipeTarget: { sg: 3, plato: 1, brix: 1, IBUs: 0, EBC: 1, SRM: 1, Lovi: 1, "%": 1 },
+  fermentable: { mg: -3, g: 0, kg: 3 },
+  ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
+  waterPlan: { l: 2, ml: -1 },
+  measuredVolume: { l: 1, ml: -2 },
+  saltDose: { mg: -1, g: 2 },
+  liquidAcidDose: { ml: 1 },
+  spargeRemainder: {},
+  source: {},
+} satisfies Record<string, Readonly<Record<string, number>>>;
+
+const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
+  [-1]: 10,
+  [-2]: 100,
+  [-3]: 1000,
+};
+
+type QuantityContext = keyof typeof fractionDigits;
+type Quantity = Readonly<{ value: number; unit: string }>;
+
+export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labelKey?: string) {
+  if (labelKey) return i18n.translateDynamic(labelKey);
+  switch (unit) {
+    case undefined:
+    case "1":
+    case "dimensionless":
+      return "";
+    case "unit":
+    case "each":
+      return i18n.t("ui.catalog.pieces");
+    case "pkg":
+      return i18n.t("ui.catalog.packages");
+    case "mg":
+    case "g":
+    case "kg":
+    case "lb":
+    case "oz":
+      return i18n.t(`units.mass.${unit}`) ?? unit;
+    case "ml":
+    case "l":
+    case "tsp":
+    case "tbsp":
+    case "floz":
+    case "cup":
+    case "pt":
+    case "qt":
+    case "gal":
+    case "bbl":
+    case "ifloz":
+    case "ipt":
+    case "iqt":
+    case "igal":
+    case "ibbl":
+      return i18n.t(`units.volume.${unit}`) ?? unit;
+    case "sg":
+    case "plato":
+    case "brix":
+    case "IBUs":
+    case "Lovi":
+      return i18n.t(`units.recipe_target.${unit}`) ?? unit;
+    default:
+      return unit;
+  }
+}
+
+export function createQuantityFormatter(
+  i18n: BreweryLocalization,
+  language: string,
+  regionalFormat?: string,
+) {
+  const locale =
+    regionalFormat && regionalLocales.has(regionalFormat)
+      ? regionalLocales.get(regionalFormat)
+      : language.replaceAll("_", "-");
+  const useGrouping = regionalFormat === "none" ? false : undefined;
+  const sourcePrecision = new Intl.NumberFormat(locale, {
+    useGrouping,
+    maximumSignificantDigits: 21,
+  });
+  const roundedFormatters = new Map<number, Intl.NumberFormat>();
+
+  function number(value: number, unit: string, context: QuantityContext) {
+    const digits = (fractionDigits[context] as Readonly<Record<string, number>>)[unit];
+    // Source precision also covers units without an applicable display step.
+    if (digits === undefined) return sourcePrecision.format(value);
+    // Keep a dose visible when its normal display step would round it to zero.
+    if (
+      context !== "recipeTarget" &&
+      context !== "measuredVolume" &&
+      value !== 0 &&
+      Math.abs(value) < 0.5 / 10 ** digits
+    ) {
+      return sourcePrecision.format(value);
+    }
+
+    let rounded = roundedFormatters.get(digits);
+    if (!rounded) {
+      rounded = new Intl.NumberFormat(locale, {
+        useGrouping,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: Math.max(0, digits),
+        roundingIncrement: roundingIncrements[digits] ?? 1,
+        roundingMode: "halfExpand",
+      });
+      roundedFormatters.set(digits, rounded);
+    }
+    return rounded.format(value);
+  }
+
+  function withUnit(text: string, unit: string) {
+    const label = quantityUnitLabel(i18n, unit);
+    return label ? `${text} ${label}` : text;
+  }
+
+  return {
+    quantity(amount: Quantity | null | undefined, context: QuantityContext) {
+      if (amount == null) return undefined;
+      return withUnit(number(amount.value, amount.unit, context), amount.unit);
+    },
+    range(min: number, max: number, unit: string, context: QuantityContext) {
+      return withUnit(`${number(min, unit, context)}–${number(max, unit, context)}`, unit);
+    },
+  };
+}

@@ -40,6 +40,18 @@
       "description": "Подписи канонических единиц BeerJSON для отображения.",
       "type": "object",
       "properties": {
+        "recipe_target": {
+          "type": "object",
+          "properties": {
+            "sg": { "$ref": "#/$defs/message" },
+            "plato": { "$ref": "#/$defs/message" },
+            "brix": { "$ref": "#/$defs/message" },
+            "IBUs": { "$ref": "#/$defs/message" },
+            "Lovi": { "$ref": "#/$defs/message" }
+          },
+          "required": ["sg", "plato", "brix", "IBUs", "Lovi"],
+          "additionalProperties": false
+        },
         "mass": {
           "type": "object",
           "properties": {
@@ -75,7 +87,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["mass", "volume"],
+      "required": ["recipe_target", "mass", "volume"],
       "additionalProperties": false
     },
     "process": {

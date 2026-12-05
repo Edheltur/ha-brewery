@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ingredientUnitLabel } from "./ingredient-unit";
-import { createNumberFormatter } from "./number-format";
+import { createQuantityFormatter } from "./quantity-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import type { BreweryLocalization } from "./localization";
 
@@ -28,39 +27,26 @@ const targets = computed(() => {
   );
 });
 const ingredientGroups = [
-  ["ui.catalog.fermentables", "fermentable_additions"],
-  ["ui.catalog.hops", "hop_additions"],
-  ["ui.catalog.cultures", "culture_additions"],
-  ["ui.catalog.miscellaneous", "miscellaneous_additions"],
-  ["ui.catalog.water", "water_additions"],
+  ["ui.catalog.fermentables", "fermentable_additions", "fermentable"],
+  ["ui.catalog.hops", "hop_additions", "ingredientDose"],
+  ["ui.catalog.cultures", "culture_additions", "ingredientDose"],
+  ["ui.catalog.miscellaneous", "miscellaneous_additions", "ingredientDose"],
+  ["ui.catalog.water", "water_additions", "waterPlan"],
 ] as const;
 const groups = computed(() =>
   ingredientGroups
-    .map(([key, field]) => ({ key, items: props.recipe.ingredients[field] }))
+    .map(([key, field, context]) => ({
+      key,
+      field,
+      context,
+      items: props.recipe.ingredients[field],
+    }))
     .filter((group) => group.items?.length),
 );
 
-const number = computed(() =>
-  createNumberFormatter(props.language, props.numberFormat, { maximumSignificantDigits: 15 }),
+const format = computed(() =>
+  createQuantityFormatter(props.i18n, props.language, props.numberFormat),
 );
-
-const targetNumbers = computed(() =>
-  [0, 1, 3].map((digits) =>
-    createNumberFormatter(props.language, props.numberFormat, { maximumFractionDigits: digits }),
-  ),
-);
-const targetUnits: Readonly<Record<string, string>> = {
-  sg: "SG",
-  plato: "°P",
-  brix: "°Bx",
-  IBUs: "IBU",
-  Lovi: "°L",
-};
-
-function targetNumber(value: number, unit: string) {
-  const index = unit === "IBUs" ? 0 : unit === "sg" ? 2 : 1;
-  return targetNumbers.value[index].format(value);
-}
 </script>
 
 <template>
@@ -70,14 +56,18 @@ function targetNumber(value: number, unit: string) {
     <div v-for="target in targets" :key="target.field">
       <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
       <dd>
-        {{ targetNumber(target.amount.value, target.amount.unit) }}
-        {{ targetUnits[target.amount.unit] ?? target.amount.unit }}
+        {{ format.quantity(target.amount, "recipeTarget") }}
       </dd>
       <dd v-if="target.range" class="range" :class="{ outside: target.range.outside }">
         {{
           i18n.t("recipe.messages.bjcp_range", {
             code: target.range.code,
-            range: `${targetNumber(target.range.min, target.amount.unit)}–${targetNumber(target.range.max, target.amount.unit)} ${targetUnits[target.amount.unit] ?? target.amount.unit}`,
+            range: format.range(
+              target.range.min,
+              target.range.max,
+              target.amount.unit,
+              "recipeTarget",
+            ),
           })
         }}
         <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
@@ -90,10 +80,16 @@ function targetNumber(value: number, unit: string) {
     <ha-list-base>
       <ha-list-item-base v-for="(item, index) in group.items" :key="index">
         <span slot="headline">{{ item.name }}</span>
-        <span v-if="item.amount" slot="end"
-          >{{ number.format(item.amount.value) }}
-          {{ ingredientUnitLabel(i18n, item.amount.unit) }}</span
-        >
+        <span v-if="item.amount" slot="end">{{
+          format.quantity(
+            item.amount,
+            group.field === "miscellaneous_additions" &&
+              "type" in item &&
+              item.type === "water agent"
+              ? "source"
+              : group.context,
+          )
+        }}</span>
       </ha-list-item-base>
     </ha-list-base>
   </section>

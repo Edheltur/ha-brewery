@@ -519,6 +519,45 @@ it.each([true, false])("renders recipe targets with style ranges present=%s", as
   expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
 });
 
+it("preserves imported water-agent quantities and still rounds other small doses", async () => {
+  const entry = {
+    ...stout,
+    recipe: {
+      ...stout.recipe,
+      beerjson: {
+        ...stout.recipe.beerjson,
+        ingredients: {
+          ...stout.recipe.beerjson.ingredients,
+          miscellaneous_additions: [
+            { name: "Addition A", type: "water agent", amount: { value: 0.14, unit: "g" } },
+            { name: "Addition B", type: "water agent", amount: { value: 120, unit: "mg" } },
+            { name: "Addition C", type: "water agent", amount: { value: 0.1234, unit: "ml" } },
+            { name: "Addition D", type: "spice", amount: { value: 0.14, unit: "g" } },
+          ],
+        },
+      },
+    },
+  };
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? [entry] : entry,
+  );
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const recipe = await vi.waitFor(() => {
+    const button = root.querySelector<HTMLElement>(".recipes ha-list-item-button");
+    expect(button).toBeTruthy();
+    return button!;
+  });
+  recipe.click();
+
+  await vi.waitFor(() => {
+    const rows = [...root.querySelectorAll("ha-list-item-base")];
+    const quantities = rows
+      .filter((row) => row.querySelector("[slot=headline]")?.textContent?.startsWith("Addition "))
+      .map((row) => row.querySelector("[slot=end]")?.textContent?.trim());
+    expect(quantities).toEqual(["0.14 g", "120 mg", "0.1234 mL", "0.1 g"]);
+  });
+});
+
 it("keeps the active recipe and its DOM when HA changes language", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
     type === "brewery/recipes/list" ? [stout] : stout,
