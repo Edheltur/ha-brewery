@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from ..domain.efsm import ProcessExecutor
 from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ class BrewJournal:
     ) -> None:
         self._store = store
         self._loader = loader
-        self._handlers = dict(handlers)
+        self._handlers = {"measurement": MeasurementHandler(), **handlers}
 
     def execute(
         self,
