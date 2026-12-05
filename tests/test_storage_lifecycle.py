@@ -1,13 +1,20 @@
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
-from custom_components.brewery.domain.storage.sqlite import DocumentStore
+from custom_components.brewery.documents.schema_loader import DocumentValidationError
+from custom_components.brewery.domain.storage import sqlite
+from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
+    open_document_store,
+)
 
 
 class StorageLifecycleTest(IsolatedAsyncioTestCase):
@@ -49,6 +56,29 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with self.assertRaises(sqlite3.OperationalError):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
+
+    async def test_invalid_migrated_document_blocks_setup(self) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        with open_document_store(path) as store:
+            store.insert("recipe", "id", {"name": "Legacy"})
+
+        def migrate(connection: sqlite3.Connection) -> None:
+            connection.execute("UPDATE documents SET payload = '{}'")
+
+        with (
+            patch.dict(sqlite._MIGRATIONS, {2: migrate}),
+            self.assertRaises(DocumentValidationError),
+        ):
+            await async_setup_entry(self.hass, self.entry)
+        self.assertFalse(hasattr(self.entry, "runtime_data"))
+
+        with closing(sqlite3.connect(path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+        with open_document_store(path) as store:
+            document = store.read("recipe", "id")
+            self.assertIsNotNone(document)
+            self.assertEqual(document.payload, {"name": "Legacy"})
 
     async def test_unload_drains_cancelled_callers_worker(self) -> None:
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
