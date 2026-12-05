@@ -25,10 +25,11 @@ const groups = {
 
 export type HaComponentGroup = keyof typeof groups;
 type Registration =
-  | { state: "loading"; completion: Promise<boolean> }
+  | { state: "loading"; completion: Promise<boolean>; hosts: Set<HTMLElement> }
   | { state: "ready" | "error" };
 
 const registrations = shallowReactive(new Map<HaComponentGroup, Registration>());
+const definitions = new Map<HaComponentGroup, Promise<unknown>>();
 const registrationTimeout = 5_000;
 
 type ButtonCard = CustomElementConstructor & { getConfigElement: () => Promise<HTMLElement> };
@@ -52,10 +53,12 @@ async function mountLoader(
   hass: HomeAssistant,
   selector: LoaderSelector,
   signal: AbortSignal,
-  host: ParentNode,
+  hosts: Set<HTMLElement>,
 ) {
   if (!(await ensure("selector", hass))) throw new Error("HA selector registration failed");
   if (signal.aborted) return;
+  const host = [...hosts].find((candidate) => candidate.isConnected);
+  if (!host) throw new Error("No connected HA context");
   const element = document.createElement("ha-selector");
   element.hass = hass;
   element.selector = selector;
@@ -63,22 +66,29 @@ async function mountLoader(
   element.inert = true;
   element.style.display = "none";
   signal.addEventListener("abort", () => element.remove(), { once: true });
-  host.append(element);
+  // The temporary selector needs the same HA context as a rendered control.
+  const root = host.getRootNode();
+  (root instanceof ShadowRoot ? root : host).append(element);
 }
 
-async function load(group: HaComponentGroup, hass: HomeAssistant, host?: ParentNode) {
+async function load(
+  group: HaComponentGroup,
+  hass: HomeAssistant,
+  hosts: Set<HTMLElement>,
+  defined: Promise<unknown>,
+) {
   const lifetime = new AbortController();
   const timeout = setTimeout(() => lifetime.abort(), registrationTimeout);
   try {
     const started =
       group === "selector"
         ? loadSelector(lifetime.signal)
-        : host && (group === "upload" || group === "radios")
+        : group === "upload" || group === "radios"
           ? mountLoader(
               hass,
               group === "upload" ? { file: {} } : { select: { options: [] } },
               lifetime.signal,
-              host,
+              hosts,
             )
           : undefined;
     const failure = new Promise<never>((_, reject) => {
@@ -89,35 +99,42 @@ async function load(group: HaComponentGroup, hass: HomeAssistant, host?: ParentN
       );
       void started?.catch(reject);
     });
-    await Promise.race([
-      Promise.all(groups[group].map((tag) => customElements.whenDefined(tag))),
-      failure,
-    ]);
+    await Promise.race([defined, failure]);
   } finally {
     clearTimeout(timeout);
     lifetime.abort();
   }
 }
 
-async function ensure(group: HaComponentGroup, hass: HomeAssistant, host?: ParentNode) {
+async function ensure(group: HaComponentGroup, hass: HomeAssistant, host?: HTMLElement) {
   const registration = registrations.get(group);
-  if (registration?.state === "loading") return registration.completion;
+  if (registration?.state === "loading") {
+    if (host) registration.hosts.add(host);
+    return registration.completion;
+  }
   if (groups[group].every((tag) => customElements.get(tag))) {
     registrations.set(group, { state: "ready" });
     return true;
   }
 
-  const completion = load(group, hass, host).then(
-    () => {
+  let defined = definitions.get(group);
+  if (!defined) {
+    defined = Promise.all(groups[group].map((tag) => customElements.whenDefined(tag))).then(() => {
       registrations.set(group, { state: "ready" });
-      return true;
-    },
+    });
+    definitions.set(group, defined);
+  }
+
+  const hosts = new Set(host ? [host] : []);
+  const completion = load(group, hass, hosts, defined).then(
+    () => true,
     () => {
+      if (registrations.get(group)?.state === "ready") return true;
       registrations.set(group, { state: "error" });
       return false;
     },
   );
-  registrations.set(group, { state: "loading", completion });
+  registrations.set(group, { state: "loading", completion, hosts });
   return completion;
 }
 
@@ -127,14 +144,11 @@ export function useHaComponents(
   getHost?: () => HTMLElement | null,
 ) {
   watch(
-    [required, () => Boolean(getHass()), () => getHost?.()],
-    ([groups, , host]) => {
+    [() => [...new Set(required())].sort().join(","), () => Boolean(getHass()), () => getHost?.()],
+    ([, , host]) => {
       const hass = getHass();
       if (!hass || (getHost && !host)) return;
-      // The temporary selector needs the same HA context as a rendered control.
-      const root = host?.getRootNode();
-      const container = root instanceof ShadowRoot ? root : (host ?? undefined);
-      for (const group of groups) void ensure(group, hass, container);
+      for (const group of new Set(required())) void ensure(group, hass, host ?? undefined);
     },
     { immediate: true },
   );

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
-import { effectScope } from "vue";
+import { effectScope, nextTick, shallowRef } from "vue";
 import type { HomeAssistant } from "./brewery-card";
 import { useHaComponents } from "./ha-components";
 
@@ -10,15 +10,19 @@ it("shares lazy loading and removes the temporary selector when registration tim
   vi.useFakeTimers();
   const scope = effectScope();
   const host = document.createElement("section");
-  document.body.append(host);
+  const initiator = document.createElement("section");
+  document.body.append(initiator, host);
   onTestFinished(() => {
     scope.stop();
+    initiator.remove();
     host.remove();
     vi.useRealTimers();
     delete window.loadCardHelpers;
   });
 
+  const root = Promise.withResolvers<void>();
   const getConfigElement = vi.fn(async () => {
+    await root.promise;
     customElements.define("ha-selector", class extends HTMLElement {});
     return document.createElement("div");
   });
@@ -32,14 +36,17 @@ it("shares lazy loading and removes the temporary selector when registration tim
   });
   window.loadCardHelpers = loadCardHelpers;
   const hass: HomeAssistant = { language: "en", callWS: vi.fn() };
-  const requireUpload = () =>
+  const required = shallowRef<readonly ["upload"]>(["upload"]);
+  const requireUpload = (container: HTMLElement) =>
     useHaComponents(
-      () => ["upload"],
+      () => required.value,
       () => hass,
-      () => host,
+      () => container,
     );
-  const [first, second] = scope.run(() => [requireUpload(), requireUpload()])!;
+  const [first, second] = scope.run(() => [requireUpload(initiator), requireUpload(host)])!;
 
+  initiator.remove();
+  root.resolve();
   expect(first.state.value).toBe("loading");
   await vi.advanceTimersByTimeAsync(0);
   expect(loadCardHelpers).toHaveBeenCalledOnce();
@@ -53,5 +60,14 @@ it("shares lazy loading and removes the temporary selector when registration tim
   await vi.advanceTimersByTimeAsync(5_000);
   expect(first.state.value).toBe("error");
   expect(second.state.value).toBe("error");
+  expect(host.querySelector("ha-selector")).toBeNull();
+
+  required.value = ["upload"];
+  await nextTick();
+  expect(second.state.value).toBe("error");
+
+  customElements.define("ha-file-upload", class extends HTMLElement {});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(second.state.value).toBe("ready");
   expect(host.querySelector("ha-selector")).toBeNull();
 });
