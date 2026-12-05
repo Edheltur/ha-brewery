@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
@@ -11,7 +12,12 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
-from custom_components.brewery.documents.schema_loader import DocumentValidationError
+from custom_components.brewery.backup import async_post_backup, async_pre_backup
+from custom_components.brewery.documents.batch_planning import BatchPlanning
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
 from custom_components.brewery.domain.storage import sqlite
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -165,6 +171,72 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             document = store.read("recipe", "id")
             self.assertIsNotNone(document)
             self.assertEqual(document.payload, {"name": "Legacy"})
+
+    async def test_backup_restores_started_batch_and_its_revision(self) -> None:
+        await async_setup_entry(self.hass, self.entry)
+        storage = self.entry.runtime_data
+        loader = DocumentLoader()
+        brew = json.loads((SCHEMAS / "brew.json").read_text(encoding="utf-8"))[
+            "examples"
+        ][0]
+        batch = loader.batch_payload({"id": "batch", "brew": brew})
+        initial = loader.batch_payload({"id": "batch", "brew": {**brew, "journal": []}})
+        await storage.async_run(lambda store: store.insert("batch", "batch", initial))
+        loop = asyncio.get_running_loop()
+        writing = asyncio.Event()
+        release = Event()
+
+        def save_journal(store: DocumentStore) -> None:
+            with store.transaction():
+                store.update("batch", "batch", batch, expected_revision=1)
+                loop.call_soon_threadsafe(writing.set)
+                if not release.wait(timeout=5):
+                    raise TimeoutError("Test did not release the storage worker")
+
+        write = asyncio.create_task(storage.async_run(save_journal))
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=5)
+            prepare = asyncio.create_task(async_pre_backup(self.hass))
+            await asyncio.sleep(0)
+            self.assertFalse(prepare.done())
+        finally:
+            release.set()
+
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        backup = self.root / "backup.sqlite3"
+        try:
+            await asyncio.wait_for(prepare, timeout=5)
+            await write
+            await async_unload_entry(self.hass, self.entry)
+            reload_entry = asyncio.create_task(async_setup_entry(self.hass, self.entry))
+            await asyncio.sleep(0)
+            self.assertFalse(reload_entry.done())
+            copyfile(path, backup)
+        finally:
+            await async_post_backup(self.hass)
+
+        self.assertTrue(await asyncio.wait_for(reload_entry, timeout=5))
+
+        def continue_batch(store: DocumentStore) -> int:
+            with store.transaction():
+                return store.update(
+                    "batch", "batch", batch, expected_revision=2
+                ).revision
+
+        self.assertEqual(await self.entry.runtime_data.async_run(continue_batch), 3)
+        await async_unload_entry(self.hass, self.entry)
+
+        backup.replace(path)
+        await async_setup_entry(self.hass, self.entry)
+        restored = self.entry.runtime_data
+        self.assertEqual(
+            await restored.async_run(
+                lambda store: BatchPlanning(store, loader).read("batch")
+            ),
+            StoredDocument(batch, revision=2),
+        )
+        self.assertEqual(await restored.async_run(continue_batch), 3)
+        await async_unload_entry(self.hass, self.entry)
 
     async def test_unload_drains_cancelled_callers_worker(self) -> None:
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
