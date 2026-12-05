@@ -2,6 +2,7 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+from copy import deepcopy
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -63,7 +64,7 @@ class BrewJournal:
             state = restore_stage(brew)
             executor = ProcessExecutor(brew["process"], self._handlers)
             execution = executor.execute(
-                state, batch, name, payload, occurred_at=occurred_at
+                state, deepcopy(batch), name, payload, occurred_at=occurred_at
             )
             fields = execution.action_result
             if fields is None:

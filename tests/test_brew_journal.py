@@ -52,6 +52,24 @@ class NoteHandler:
         return {"type": "note", "text": payload["text"]}
 
 
+class MutatingNoteHandler(NoteHandler):
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        brew = context["brew"]
+        assert "started_at" in brew
+        brew["process"]["stages"][0]["commands"][0]["name"] = "changed_command"
+        brew["journal"].clear()
+        return {"type": "note", "text": payload["text"]}
+
+
 class BrewJournalTest(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -142,6 +160,36 @@ class BrewJournalTest(TestCase):
         self.assertEqual(
             restore_stage(self._read_brew()), StageState("completed", _SECOND)
         )
+
+    def test_handler_mutations_do_not_change_saved_brew(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": MutatingNoteHandler()})
+            first = journal.execute(
+                self.batch_id, "start_mash", {}, expected_revision=1, occurred_at=_FIRST
+            )
+            previous = self._read_brew()
+            result = journal.execute(
+                self.batch_id,
+                "add_note",
+                {"text": "Mash stirred"},
+                expected_revision=first.revision,
+                occurred_at=_SECOND,
+            )
+            saved = store.read("batch", self.batch_id)
+
+        assert saved is not None
+        self.assertEqual(saved.revision, first.revision + 1)
+        self.assertEqual(result.revision, saved.revision)
+        brew = self._read_brew()
+        notes = brew["journal"]
+        self.assertEqual(len(notes), len(previous["journal"]) + 1)
+        self.assertEqual(
+            {**brew, "journal": notes[:-1]},
+            previous,
+        )
+        self.assertEqual(notes[-1]["type"], "note")
+        self.assertEqual(notes[-1]["text"], "Mash stirred")
+        self.assertEqual(restore_stage(brew), StageState("mashing", _FIRST))
 
     def test_rejected_commands_leave_document_unchanged(self) -> None:
         with open_document_store(self.path) as store:
