@@ -286,6 +286,173 @@ it("refreshes with updated hass and reloads the catalog on reconnect", async () 
   expect(updated).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the previous catalog on return and discards a refresh from the previous visit", async () => {
+  const stale = Promise.withResolvers<(typeof stout)[]>();
+  const fresh = Promise.withResolvers<(typeof stout)[]>();
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce([stout])
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const callWS = vi.fn(({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? list() : Promise.resolve(stout),
+  );
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+
+  const recipeButton = () => root.querySelector<HTMLButtonElement>(".recipes button");
+  await vi.waitFor(() => expect(recipeButton()).toBeTruthy());
+  root.querySelector("button")!.click(); // Refresh
+  expect(list).toHaveBeenCalledTimes(2);
+  recipeButton()!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
+  root.querySelector("button")!.click(); // Back
+  await nextTick();
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(recipeButton()?.textContent).toContain("Dry stout");
+
+  stale.resolve([]);
+  await stale.promise;
+  await nextTick();
+  expect(recipeButton()?.textContent).toContain("Dry stout");
+  expect(root.querySelector("section")?.getAttribute("aria-busy")).toBe("true");
+
+  fresh.resolve([]);
+  await vi.waitFor(() => expect(root.textContent).toContain("No recipes"));
+});
+
+it("discards a recipe response after leaving and reopening the same recipe", async () => {
+  const stale = Promise.withResolvers<typeof stout>();
+  const fresh = Promise.withResolvers<typeof stout>();
+  const get = vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+  const callWS = vi.fn(({ type }: { type: string }) =>
+    type === "brewery/recipes/get" ? get() : Promise.resolve([stout]),
+  );
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const open = async () => {
+    await vi.waitFor(() => expect(root.querySelector(".recipes button")).toBeTruthy());
+    root.querySelector<HTMLButtonElement>(".recipes button")!.click();
+  };
+
+  await open();
+  await nextTick();
+  expect(get).toHaveBeenCalledTimes(1);
+  root.querySelector("button")!.click(); // Back
+  await open();
+  await nextTick();
+  expect(get).toHaveBeenCalledTimes(2);
+
+  fresh.resolve(stout);
+  await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
+  stale.resolve({
+    ...stout,
+    recipe: { ...stout.recipe, beerjson: { ...stout.recipe.beerjson, name: "Old stout" } },
+  });
+  await stale.promise;
+  await nextTick();
+  expect(root.querySelector("h2")?.textContent).toBe("Dry stout");
+});
+
+it("ignores an older preview error after a new file has been previewed", async () => {
+  const translation = Promise.withResolvers<() => string>();
+  const localize = vi.fn(() => translation.promise);
+  const callWS = vi.fn(async ({ type, document }: { type: string; document?: string }) => {
+    if (type === "brewery/recipes/list") return [];
+    if (document === "old") {
+      throw {
+        code: "invalid_document",
+        translation_domain: "brewery",
+        translation_key: "invalid_document",
+      };
+    }
+    return [{ position: 0, name: "New preview" }];
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"], true, localize).shadowRoot!;
+  const input = await openImport(root);
+  chooseFile(input, "old");
+  await vi.waitFor(() => expect(localize).toHaveBeenCalledOnce());
+  chooseFile(input, "new");
+  await vi.waitFor(() => expect(root.textContent).toContain("New preview"));
+
+  translation.resolve(() => "Old preview error");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(root.querySelector("[role=alert]")).toBeNull();
+  expect(root.textContent).toContain("New preview");
+});
+
+it("locks an import while it is pending and leaves another card independently usable", async () => {
+  const submitted = Promise.withResolvers<typeof stout>();
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [stout];
+    if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
+    if (type === "brewery/recipes/import") return submitted.promise;
+    return stout;
+  });
+  const first = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  const second = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  const input = await openImport(first);
+  chooseFile(input, "example");
+  const confirm = () => first.querySelectorAll("button")[2];
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+
+  confirm().click();
+  confirm().click();
+  chooseFile(input, "another file");
+  await nextTick();
+  expect(confirm().disabled).toBe(true);
+  expect(first.querySelector("button")?.disabled).toBe(true);
+  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/preview")).toHaveLength(
+    1,
+  );
+  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/import")).toHaveLength(
+    1,
+  );
+  const secondFile = await openImport(second);
+  expect(secondFile.nextElementSibling).toBeNull();
+  expect(second.textContent).not.toContain("Dry stout");
+
+  submitted.resolve(stout);
+  await vi.waitFor(() => expect(first.textContent).toContain("Pale malt"));
+  expect(second.querySelector("input[type=file]")).toBe(secondFile);
+  expect(second.textContent).not.toContain("Pale malt");
+});
+
+it("retains the selected recipe for retry after a failed import", async () => {
+  const write = vi
+    .fn()
+    .mockRejectedValueOnce({
+      code: "invalid_document",
+      translation_domain: "brewery",
+      translation_key: "invalid_document",
+    })
+    .mockResolvedValueOnce(stout);
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [];
+    if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
+    if (type === "brewery/recipes/import") return write();
+    return stout;
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    true,
+    async () => () => "Import failed",
+  ).shadowRoot!;
+  chooseFile(await openImport(root), "example");
+  const confirm = () => root.querySelectorAll("button")[2];
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+
+  confirm().click();
+  await vi.waitFor(() =>
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("Import failed"),
+  );
+  expect(confirm().disabled).toBe(false);
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
+  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/import")).toEqual([
+    [{ type: "brewery/recipes/import", document: "example", position: 0 }],
+    [{ type: "brewery/recipes/import", document: "example", position: 0 }],
+  ]);
+});
+
 it("imports through HA file and radio elements registered after mounting", async () => {
   class FileUpload extends HTMLElement {
     value?: File;
@@ -385,9 +552,12 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   recipeButton.click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   const section = root.querySelector("section");
+  const ingredients = root.querySelector("section section");
+  expect(ingredients).not.toBeNull();
   card.hass = { language: "ru", callWS: callWS as HomeAssistant["callWS"] };
 
   await vi.waitFor(() => expect(root.textContent).toMatch(/3[,.]8\s+кг/));
   expect(root.querySelector("section")).toBe(section);
+  expect(root.querySelector("section section")).toBe(ingredients);
   expect(callWS).toHaveBeenCalledTimes(2);
 });
