@@ -6,6 +6,10 @@ from tempfile import TemporaryDirectory
 from custom_components.brewery.documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    DirectWaterCalculation,
+    InverseWaterCalculation,
+    WaterPlanOutdatedError,
+    WaterPlanStatus,
 )
 from custom_components.brewery.documents.recipe_catalog import (
     RecipeCatalog,
@@ -160,20 +164,148 @@ class BatchPlanningTest(unittest.TestCase):
             **_VOLUMES,
         )
 
-    def test_volume_change_invalidates_accepted_salts(self) -> None:
-        batch = json.loads((SCHEMAS / "batch.json").read_text())["examples"][0]
-        self.store.insert("batch", batch["id"], batch)
-        original = {field: batch["water_plan"][field]["value"] for field in _VOLUMES}
-        confirmed = self.planning.update_water_volumes(
-            batch["id"], expected_revision=1, **original
+    def test_direct_water_plan_weights_include_reserve(self) -> None:
+        recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        self.assertEqual(
+            self.planning.water_plan_status(batch.payload), WaterPlanStatus.MANUAL
         )
-        self.assertIn("salt_additions", confirmed.payload["water_plan"])
+
+        salt = "calcium_chloride_dihydrate"
+        calculation = DirectWaterCalculation({salt: 0.2})
+        preview = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=1
+        )
+        self.assertEqual(preview.mineralization.mash.masses_g, {salt: 3.7})
+        self.assertEqual(preview.mineralization.sparge.masses_g, {salt: 0.6})
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=preview.confirmation,
+            expected_revision=1,
+        )
+        with open_document_store(self.path) as reopened:
+            planning = BatchPlanning(reopened, self.loader)
+            self.assertEqual(planning.read(batch_id), accepted)
+            self.assertEqual(
+                planning.water_plan_status(accepted.payload), WaterPlanStatus.ACCEPTED
+            )
+        plan = accepted.payload["water_plan"]
+        self.assertEqual(plan["sparge_water_volume"], {"value": 0, "unit": "l"})
+        self.assertEqual(
+            plan["salt_additions"],
+            {
+                salt: {
+                    "mash": {"value": 3.7, "unit": "g"},
+                    "sparge": {"value": 0.6, "unit": "g"},
+                }
+            },
+        )
+
+        unchanged = self.planning.update_water_volumes(
+            batch_id, expected_revision=accepted.revision, **_VOLUMES
+        )
+        self.assertEqual(unchanged.payload["water_plan"], plan)
         changed = self.planning.update_water_volumes(
-            batch["id"],
-            expected_revision=confirmed.revision,
-            **{**original, "sparge_water_reserve_volume": 0},
+            batch_id,
+            expected_revision=unchanged.revision,
+            **{**_VOLUMES, "sparge_water_reserve_volume": 0},
         )
         self.assertNotIn("salt_additions", changed.payload["water_plan"])
+        self.assertNotIn("salt_additions_basis", changed.payload["water_plan"])
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.accept_water_plan(
+                batch_id,
+                calculation,
+                confirmation=preview.confirmation,
+                expected_revision=changed.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), changed)
+        zero_sparge = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=changed.revision
+        )
+        self.assertIsNone(zero_sparge.mineralization.sparge)
+
+    def test_inverse_plan_accepts_deviations_and_tracks_live_targets(self) -> None:
+        imported = self.catalog.import_new(self._beerjson(), 0)
+        recipe = imported.payload
+        recipe_id = recipe["id"]
+        recipe["target_ions"] = {
+            "unit": "ppb",
+            "values": {"sulfate": 50000, "chloride": 50000},
+        }
+        with self.store.transaction():
+            stored = self.store.update("recipe", recipe_id, recipe, expected_revision=1)
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        self.assertEqual(
+            self.planning.water_plan_status(batch.payload), WaterPlanStatus.REQUIRED
+        )
+
+        salt = "calcium_chloride_dihydrate"
+        calculation = InverseWaterCalculation((salt, "calcium_chloride_anhydrous"))
+        preview = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=1
+        )
+        self.assertEqual(set(preview.mineralization.doses_g_l), {salt})
+        self.assertEqual(preview.mineralization.mash.deviations_mg_l["sulfate"], -50)
+        self.assertAlmostEqual(
+            preview.mineralization.mash.deviations_mg_l["chloride"], 0, delta=0.15
+        )
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=preview.confirmation,
+            expected_revision=1,
+        )
+        moved = self.planning.reschedule(
+            batch_id, "2026-12-07T10:00:00Z", expected_revision=accepted.revision
+        )
+        recipe["target_ions"] = {
+            "unit": "mg/l",
+            "values": {"chloride": 50, "sulfate": 50},
+        }
+        with self.store.transaction():
+            equivalent = self.store.update(
+                "recipe", recipe_id, recipe, expected_revision=stored.revision
+            )
+        self.assertEqual(
+            self.planning.water_plan_status(moved.payload), WaterPlanStatus.ACCEPTED
+        )
+
+        recipe["target_ions"]["values"]["sulfate"] = 0
+        with self.store.transaction():
+            self.store.update(
+                "recipe", recipe_id, recipe, expected_revision=equivalent.revision
+            )
+        self.assertEqual(
+            self.planning.water_plan_status(moved.payload), WaterPlanStatus.OUTDATED
+        )
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.accept_water_plan(
+                batch_id,
+                calculation,
+                confirmation=preview.confirmation,
+                expected_revision=moved.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), moved)
+
+        empty = DirectWaterCalculation({})
+        empty_preview = self.planning.preview_water_plan(
+            batch_id, empty, expected_revision=moved.revision
+        )
+        accepted_empty = self.planning.accept_water_plan(
+            batch_id,
+            empty,
+            confirmation=empty_preview.confirmation,
+            expected_revision=moved.revision,
+        )
+        self.assertEqual(accepted_empty.payload["water_plan"]["salt_additions"], {})
+        self.assertEqual(
+            self.planning.water_plan_status(accepted_empty.payload),
+            WaterPlanStatus.ACCEPTED,
+        )
 
     def test_creation_rejects_bad_volumes_and_date(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]

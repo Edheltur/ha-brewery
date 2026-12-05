@@ -5,11 +5,13 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from ..quantities import Mass  # noqa: TID252
+
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
 
-    from ..quantities import Mass, Volume  # noqa: TID252
+    from ..quantities import Volume  # noqa: TID252
 
 _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
@@ -90,3 +92,45 @@ def calculate_mineralization(
         if targets is not None and ion in targets
     }
     return Mineralization(masses_g, concentrations, deviations)
+
+
+class MineralizationPlan(NamedTuple):
+    """Doses in g/L and profiles from the rounded masses for both vessels."""
+
+    mash: Mineralization | None
+    sparge: Mineralization | None
+    doses_g_l: dict[str, float]
+
+
+def calculate_mineralization_plan(
+    mash_volume: Volume,
+    sparge_preparation_volume: Volume,
+    doses: Mapping[str, float],
+    catalog: SaltCatalog,
+    targets: Ions | None = None,
+) -> MineralizationPlan:
+    """Apply the same doses per liter to each vessel and round by vessel."""
+    available = {salt["name"] for salt in catalog["salts"] if salt["ions"] is not None}
+    for name, dose in doses.items():
+        if name not in available:
+            raise ValueError(f"No ion contributions for salt form: {name}")
+        if not isfinite(dose) or dose < 0:
+            raise ValueError(
+                f"Expected a finite nonnegative dose for salt form: {name}"
+            )
+
+    def prepare(volume: Volume) -> Mineralization | None:
+        liters = volume.magnitude_in("l")
+        return calculate_mineralization(
+            volume,
+            {
+                name: Mass({"value": dose * liters, "unit": "g"})
+                for name, dose in doses.items()
+            },
+            catalog,
+            targets,
+        )
+
+    return MineralizationPlan(
+        prepare(mash_volume), prepare(sparge_preparation_volume), dict(doses)
+    )

@@ -2,18 +2,19 @@
 
 from collections.abc import Sequence
 from math import isfinite
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import daqp  # type: ignore[import-not-found]
 import numpy as np
 from numpy.typing import NDArray
 
-from ..quantities import Mass, Volume  # noqa: TID252
-from .mineralization import ION_NAMES, Mineralization, calculate_mineralization
+from .mineralization import ION_NAMES, MineralizationPlan, calculate_mineralization_plan
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
+
+    from ..quantities import Volume  # noqa: TID252
 
 _TARGET_SCALE_FLOOR = 10.0
 _SOLVER_TOLERANCE = 1e-10
@@ -22,14 +23,6 @@ _OPTIMALITY_TOLERANCE = 1e-8
 
 class SaltOptimizationError(RuntimeError):
     """DAQP did not return a usable optimum for the salt doses."""
-
-
-class MineralizationPlan(NamedTuple):
-    """Continuous doses in g/L and profiles from the rounded masses."""
-
-    mash: Mineralization | None
-    sparge: Mineralization | None
-    doses_g_l: dict[str, float]
 
 
 def suggest_mineralization(
@@ -42,18 +35,8 @@ def suggest_mineralization(
     """Fit one dose per salt and calculate both profiles from their weighed masses."""
     doses = _fit_salt_doses(targets, preferred_forms, catalog)
 
-    def prepare(volume: Volume) -> Mineralization | None:
-        liters = volume.magnitude_in("l")
-        if liters < 0:
-            raise ValueError("Preparation volume cannot be negative")
-        masses = {
-            name: Mass({"value": dose * liters, "unit": "g"})
-            for name, dose in doses.items()
-        }
-        return calculate_mineralization(volume, masses, catalog, targets)
-
-    return MineralizationPlan(
-        prepare(mash_volume), prepare(sparge_preparation_volume), doses
+    return calculate_mineralization_plan(
+        mash_volume, sparge_preparation_volume, doses, catalog, targets
     )
 
 
