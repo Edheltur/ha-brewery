@@ -1,0 +1,55 @@
+"""Record wort measurements without converting the original readings."""
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from datetime import datetime
+
+    from custom_components.brewery.domain.efsm import StageState
+    from custom_components.brewery.models.generated.batch import Batch
+    from custom_components.brewery.models.generated.process import Action
+
+
+class MeasurementHandler:
+    """Combine the process-defined measurement context with the submitted reading."""
+
+    def validate(self, action: Action) -> None:
+        """Check the handler is bound to a measurement action."""
+        if action["type"] != "measurement":
+            raise ValueError("Expected a measurement action")
+
+    def offer(
+        self, action: Action, state: StageState, context: object
+    ) -> Mapping[str, object]:
+        """Offer the context from the validated process snapshot."""
+        return action["parameters"]
+
+    def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
+        """Check for a recorded measurement matching the pinned action."""
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            return False
+        parameters: Mapping[str, object] = action["parameters"]
+        return any(
+            entry["type"] == "measurement"
+            and entry["stage"] == state.stage
+            and entry["metric"] == parameters["metric"]
+            and entry.get("checkpoint") == parameters.get("checkpoint")
+            for entry in brew["journal"]
+        )
+
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: object,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        """Build the entry for validation by the brew journal."""
+        if payload.keys() - {"value", "instrument", "temperature"}:
+            raise ValueError("Unexpected measurement payload fields")
+        return {"type": "measurement", **parameters, **payload}

@@ -9,6 +9,7 @@ from uuid import uuid4
 from ..domain.calculations.brew_context import build_brew_context
 from ..domain.efsm import ProcessExecutor
 from ..domain.efsm.journal import confirmed_operations, restore_stage
+from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
@@ -41,7 +42,7 @@ class BrewJournal:
     ) -> None:
         self._store = store
         self._loader = loader
-        self._handlers = dict(handlers)
+        self._handlers = {"measurement": MeasurementHandler(), **handlers}
 
     def _started_brew(self, batch: Batch) -> StartedBrew:
         brew = batch["brew"]

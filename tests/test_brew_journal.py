@@ -102,7 +102,10 @@ class BrewJournalTest(TestCase):
                     },
                     {
                         "name": "mashing",
-                        "commands": [{"name": "finish_mash", "to": "completed"}],
+                        "commands": [
+                            {"name": "finish_mash", "to": "completed"},
+                            {"name": "start_boil", "to": "boil"},
+                        ],
                     },
                     {"name": "completed"},
                 ],
@@ -112,6 +115,26 @@ class BrewJournalTest(TestCase):
             },
             "journal": [],
         }
+        catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+        stages = {stage["name"]: stage for stage in catalog["stages"]}
+        process = batch["brew"]["process"]
+        process["stages"][1]["commands"].extend(
+            command
+            for command in stages["mashing"]["commands"]
+            if command.get("type") == "measurement"
+        )
+        for name in ("boil", "cooling"):
+            process["stages"].append(
+                {
+                    "name": name,
+                    "commands": [
+                        command
+                        for command in stages[name]["commands"]
+                        if "to" in command or command.get("type") == "measurement"
+                    ],
+                }
+            )
+        process["stages"].append({"name": "transfer"})
         with open_document_store(self.path) as store:
             store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
 
@@ -426,3 +449,161 @@ class BrewJournalTest(TestCase):
             requests = [pool.submit(submit), pool.submit(submit)]
             self.assertCountEqual([request.result() for request in requests], [None, 2])
         self.assertEqual(len(self._read_brew()["journal"]), 1)
+
+    def test_measurements_keep_readings_and_process_context(self) -> None:
+        density = {
+            "value": {"value": 13.2, "unit": "brix"},
+            "instrument": "Рефрактометр",
+            "temperature": {"value": 21.3, "unit": "C"},
+        }
+        ph = {"value": {"value": 5.32, "unit": "pH"}}
+        volume = {"value": {"value": 25, "unit": "l"}}
+        temperature = {"value": {"value": 18.5, "unit": "C"}}
+        commands = (
+            ("start_mash", {}),
+            ("measure_ph", ph),
+            ("start_boil", {}),
+            ("measure_start_volume", volume),
+            ("measure_volume", volume),
+            ("measure_density", density),
+            ("measure_end_volume", volume),
+        )
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            for revision, (name, payload) in enumerate(commands, start=1):
+                journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+
+            view = journal.inspect_commands(self.batch_id)
+            self.assertIn(AvailableTransition("finish_boil", "cooling"), view.payload)
+            cooling = journal.execute(
+                self.batch_id,
+                "finish_boil",
+                {},
+                expected_revision=view.revision,
+                occurred_at=_FIRST,
+            )
+            journal.execute(
+                self.batch_id,
+                "measure_temperature",
+                temperature,
+                expected_revision=cooling.revision,
+                occurred_at=_FIRST,
+            )
+
+        entries = [
+            {key: value for key, value in entry.items() if key != "id"}
+            for entry in self._read_brew()["journal"]
+            if entry["type"] == "measurement"
+        ]
+        recorded = {"type": "measurement", "occurred_at": _FIRST.isoformat()}
+        self.assertEqual(
+            entries,
+            [
+                {**recorded, "stage": "mashing", "metric": "ph", **ph},
+                {
+                    **recorded,
+                    "stage": "boil",
+                    "metric": "volume",
+                    "checkpoint": "start",
+                    **volume,
+                },
+                {**recorded, "stage": "boil", "metric": "volume", **volume},
+                {**recorded, "stage": "boil", "metric": "density", **density},
+                {
+                    **recorded,
+                    "stage": "boil",
+                    "metric": "volume",
+                    "checkpoint": "end",
+                    **volume,
+                },
+                {
+                    **recorded,
+                    "stage": "cooling",
+                    "metric": "temperature",
+                    **temperature,
+                },
+            ],
+        )
+
+    def test_rejected_measurements_do_not_prevent_finishing_cooling(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            volume = {"value": {"value": 25, "unit": "l"}}
+            for revision, (name, payload) in enumerate(
+                (
+                    ("start_mash", {}),
+                    ("start_boil", {}),
+                    ("measure_start_volume", volume),
+                    ("measure_volume", volume),
+                ),
+                start=1,
+            ):
+                journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+
+            self.assertIn(
+                AvailableTransition("finish_boil", "cooling", ("measure_end_volume",)),
+                journal.inspect_commands(self.batch_id).payload,
+            )
+            before = store.read("batch", self.batch_id)
+            with self.assertRaises(StageExitConfirmationRequired) as raised:
+                journal.execute(
+                    self.batch_id,
+                    "finish_boil",
+                    {},
+                    expected_revision=5,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(raised.exception.actions, ("measure_end_volume",))
+            self.assertEqual(store.read("batch", self.batch_id), before)
+            cooling = journal.execute(
+                self.batch_id,
+                "finish_boil",
+                {},
+                expected_revision=5,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+            self.assertIn(
+                AvailableTransition("finish_cooling", "transfer"),
+                journal.inspect_commands(self.batch_id).payload,
+            )
+            before = store.read("batch", self.batch_id)
+            with self.assertRaises(DocumentValidationError):
+                journal.execute(
+                    self.batch_id,
+                    "measure_temperature",
+                    {"value": {"value": 18, "unit": "l"}},
+                    expected_revision=cooling.revision,
+                    occurred_at=_SECOND,
+                )
+            with self.assertRaisesRegex(ValueError, "Unexpected measurement payload"):
+                journal.execute(
+                    self.batch_id,
+                    "measure_temperature",
+                    {"value": {"value": 18, "unit": "C"}, "metric": "volume"},
+                    expected_revision=cooling.revision,
+                    occurred_at=_SECOND,
+                )
+            self.assertEqual(store.read("batch", self.batch_id), before)
+            journal.execute(
+                self.batch_id,
+                "finish_cooling",
+                {},
+                expected_revision=cooling.revision,
+                occurred_at=_FIRST,
+            )
+        self.assertEqual(
+            restore_stage(self._read_brew()), StageState("transfer", _FIRST)
+        )
