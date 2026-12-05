@@ -5,13 +5,13 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from ..quantities import Mass  # noqa: TID252
-
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
 
-    from ..quantities import Volume  # noqa: TID252
+    from ..quantities import Mass, Volume  # noqa: TID252
 
 _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
@@ -42,7 +42,20 @@ def calculate_mineralization(
     targets: Ions | None = None,
 ) -> Mineralization | None:
     """Calculate using rounded masses by salt form and the full preparation volume."""
-    liters = volume.magnitude_in("l")
+    return _calculate_mineralization(
+        volume.magnitude_in("l"),
+        ((name, mass.decimal_magnitude_in("g")) for name, mass in masses.items()),
+        catalog,
+        targets,
+    )
+
+
+def _calculate_mineralization(
+    liters: float,
+    decimal_masses_g: Iterable[tuple[str, Decimal]],
+    catalog: SaltCatalog,
+    targets: Ions | None,
+) -> Mineralization | None:
     if liters < 0:
         raise ValueError("Preparation volume cannot be negative")
     if liters == 0:
@@ -52,8 +65,7 @@ def calculate_mineralization(
     masses_g: dict[str, float] = {}
     contributions: list[tuple[Ions, float]] = []
     dosing = Context(rounding=ROUND_HALF_UP)
-    for name, mass in masses.items():
-        decimal_grams = mass.decimal_magnitude_in("g")
+    for name, decimal_grams in decimal_masses_g:
         if decimal_grams < 0:
             raise ValueError(f"Salt mass cannot be negative: {name}")
         # A mass already expressed in whole hundredths needs no quantization.
@@ -119,14 +131,18 @@ def calculate_mineralization_plan(
                 f"Expected a finite nonnegative dose for salt form: {name}"
             )
 
+    # Two float inputs can each have up to 17 significant decimal digits.
+    product = Context(prec=34)
+
     def prepare(volume: Volume) -> Mineralization | None:
         liters = volume.magnitude_in("l")
-        return calculate_mineralization(
-            volume,
-            {
-                name: Mass({"value": dose * liters, "unit": "g"})
+        decimal_liters = Decimal(str(liters))
+        return _calculate_mineralization(
+            liters,
+            (
+                (name, product.multiply(Decimal(str(float(dose))), decimal_liters))
                 for name, dose in doses.items()
-            },
+            ),
             catalog,
             targets,
         )
