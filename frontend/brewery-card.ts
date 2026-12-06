@@ -2,6 +2,7 @@ import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
+import { stylesheetUrl } from "./stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
 
@@ -12,11 +13,10 @@ declare global {
 }
 
 const cardType = "brewery-card";
-const stylesheet = "brewery-card.css";
 let stylesheetRequest: Promise<CSSStyleSheet | undefined> | undefined;
 
 function loadStylesheet() {
-  return (stylesheetRequest ??= fetch(new URL(stylesheet, import.meta.url))
+  return (stylesheetRequest ??= fetch(stylesheetUrl(import.meta.url))
     .then(async (response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const sheet = new CSSStyleSheet();
