@@ -15,6 +15,7 @@ export type HaSelectorConfig =
 
 const groups = {
   lists: ["ha-list-base", "ha-list-item-base", "ha-list-item-button"],
+  dropdown: ["ha-dropdown", "ha-dropdown-item"],
   selector: ["ha-selector"],
   text: ["ha-selector-text"],
   boolean: ["ha-selector-boolean"],

@@ -35,6 +35,10 @@ declare module "vue" {
       variant?: "brand";
       onClick?: (event: MouseEvent) => void;
     }>;
+    "ha-dropdown": Element<{
+      onWaSelect?: (event: CustomEvent<{ item: { value: string } }>) => void;
+    }>;
+    "ha-dropdown-item": Element<{ value: string; selected: boolean; disabled: boolean }>;
     "ha-alert": Element<{ alertType: "error" }>;
     "ha-spinner": Element<unknown>;
     "ha-list-base": Element<unknown>;

@@ -17,6 +17,7 @@ const props = defineProps<{
   hass: HomeAssistant;
   i18n: BreweryLocalization;
   pending?: boolean;
+  compact?: boolean;
   errors?: Readonly<Record<string, string>>;
 }>();
 const emit = defineEmits<{ confirm: [values: FormValues]; cancel: [] }>();
@@ -137,6 +138,7 @@ function confirm() {
 <template>
   <form
     v-if="i18n.status !== 'initial'"
+    :class="{ compact }"
     :aria-busy="
       validDefinition &&
       (components === 'loading' || i18n.status === 'switching' || pending === true)
@@ -146,7 +148,13 @@ function confirm() {
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
       <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
-      <div v-for="row in rows" :key="row.field.name" :inert="pending ?? false" class="field">
+      <div
+        v-for="row in rows"
+        :key="row.field.name"
+        :inert="pending ?? false"
+        class="field"
+        :class="{ 'number-field': compact && row.control === 'number' }"
+      >
         <template v-if="row.control !== 'selector'">
           <label :for="`${id}-${row.field.name}`"
             >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
@@ -193,7 +201,7 @@ function confirm() {
             stateOf(row.group) === 'ready' && selectorChanged(row.field, $event.detail.value)
           "
         />
-        <div :id="`${id}-${row.field.name}-help`">
+        <div :id="`${id}-${row.field.name}-help`" class="field-help">
           <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
           <div v-if="errorMessage(row.field.name)" class="error" role="alert">
             {{ errorMessage(row.field.name) }}
@@ -260,5 +268,38 @@ input[aria-invalid="true"] {
 }
 button:disabled {
   color: var(--disabled-text-color);
+}
+.compact {
+  container-type: inline-size;
+}
+.number-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(8.5rem, 100%);
+  align-items: center;
+  column-gap: 8px;
+  margin-bottom: 4px;
+}
+.number-field label {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.number-field .input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem;
+}
+.number-field .field-help {
+  grid-column: 1 / -1;
+}
+@container (width < 15rem) {
+  .number-field {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .number-field .input {
+    grid-template-columns: minmax(0, 5.5rem) minmax(0, max-content);
+  }
+  .number-field .input span {
+    overflow-wrap: anywhere;
+  }
 }
 </style>

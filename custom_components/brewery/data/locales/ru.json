@@ -596,6 +596,14 @@
         "title": "Гидрокарбонат"
       }
     },
+    "concentration_labels": {
+      "calcium": "Кальций Ca²⁺",
+      "magnesium": "Магний Mg²⁺",
+      "sodium": "Натрий Na⁺",
+      "chloride": "Хлорид Cl⁻",
+      "sulfate": "Сульфат SO₄²⁻",
+      "bicarbonate": "Гидрокарбонат HCO₃⁻"
+    },
     "vessels": {
       "mash": {
         "title": "Заторная вода"
@@ -614,6 +622,7 @@
     },
     "fields": {
       "profile": "Профиль воды",
+      "concentration_unit": "мг/л",
       "target": "Цель",
       "actual": "Факт",
       "deviation": "Отклонение",
