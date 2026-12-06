@@ -22,7 +22,7 @@ type BreweryConfigEntry = ConfigEntry[BreweryStorage]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the card assets and recipe catalog commands."""
-    await async_register_card(hass)
+    await async_register_card(hass, DOMAIN)
     await async_register_commands(hass)
     return True
 
