@@ -23,6 +23,10 @@ from custom_components.brewery.domain.efsm import (
 )
 from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.efsm.sparge import SpargeProgress, sparge_progress
+from custom_components.brewery.domain.efsm.transfer import (
+    current_residual_l,
+    transferred_volume_l,
+)
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     RevisionConflictError,
@@ -137,7 +141,7 @@ class BrewJournalTest(TestCase):
                     ],
                 }
             )
-        process["stages"].append({"name": "transfer"})
+        process["stages"].append(stages["transfer"])
         process["stages"].append({"name": "pre_boil"})
         with open_document_store(self.path) as store:
             store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
@@ -611,6 +615,88 @@ class BrewJournalTest(TestCase):
         self.assertEqual(
             restore_stage(self._read_brew()), StageState("transfer", _FIRST)
         )
+
+    def test_transfers_and_current_residual_follow_the_journal(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            revision = 1
+
+            def execute(
+                name: str,
+                payload: Mapping[str, object],
+                occurred_at: datetime = _FIRST,
+            ) -> StartedBrew:
+                nonlocal revision
+                accepted = journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=occurred_at,
+                    confirm_skips=name == "finish_boil",
+                )
+                revision = accepted.revision
+                brew = accepted.payload["brew"]
+                assert "started_at" in brew
+                return brew
+
+            def assert_exit_warnings(*actions: str) -> None:
+                self.assertIn(
+                    AvailableTransition("finish_brew", "completed", actions),
+                    journal.inspect_commands(self.batch_id).payload,
+                )
+
+            for command in (
+                "start_mash",
+                "start_boil",
+                "finish_boil",
+                "finish_cooling",
+            ):
+                execute(command, {})
+            assert_exit_warnings("record_transfer", "measure_residual")
+
+            before = store.read("batch", self.batch_id)
+            for invalid in (
+                {"volume": {"value": 0, "unit": "l"}},
+                {"volume": {"value": 14, "unit": "l"}, "fermentation_device_id": ""},
+            ):
+                with self.assertRaises(DocumentValidationError):
+                    execute("record_transfer", invalid)
+                self.assertEqual(store.read("batch", self.batch_id), before)
+
+            volume = {"volume": {"value": 14, "unit": "l"}}
+            execute(
+                "record_transfer", {**volume, "fermentation_device_id": "fermenter"}
+            )
+            execute("measure_residual", {"value": {"value": 1.5, "unit": "l"}})
+            brew = execute("record_transfer", volume, _SECOND)
+            self.assertEqual(transferred_volume_l(brew), 28)
+            self.assertEqual(current_residual_l(brew), 1.5)
+            self.assertEqual(brew["journal"][-1]["occurred_at"], _SECOND.isoformat())
+            self.assertEqual(
+                [
+                    entry.get("fermentation_device_id")
+                    for entry in brew["journal"]
+                    if entry["type"] == "transfer"
+                ],
+                ["fermenter", None],
+            )
+            assert_exit_warnings()
+
+            brew = execute("record_transfer", volume)
+            self.assertIsNone(current_residual_l(brew))
+            assert_exit_warnings("measure_residual")
+
+            brew = execute(
+                "measure_residual", {"value": {"value": 1, "unit": "l"}}, _SECOND
+            )
+            self.assertIsNone(current_residual_l(brew))
+            assert_exit_warnings("measure_residual")
+
+            brew = execute("measure_residual", {"value": {"value": 0, "unit": "l"}})
+            self.assertEqual(current_residual_l(brew), 0)
+            assert_exit_warnings()
+            execute("finish_brew", {})
 
     def _start_lautering(
         self, store: DocumentStore, plan_l: float | None

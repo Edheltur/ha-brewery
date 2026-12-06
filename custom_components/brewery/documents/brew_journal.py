@@ -12,6 +12,7 @@ from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditio
 from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.sparge import SpargeWaterHandler
+from ..domain.efsm.transfer import TransferHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ class BrewJournal:
             "recipe_addition": RecipeAdditionHandler(),
             "measurement": MeasurementHandler(),
             "portioned_addition": SpargeWaterHandler(),
+            "transfer": TransferHandler(),
             **handlers,
         }
 
