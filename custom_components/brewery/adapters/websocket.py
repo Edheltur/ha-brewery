@@ -1,9 +1,9 @@
-"""Expose the recipe catalog through Home Assistant WebSocket commands."""
+"""Expose the recipe catalog and batch planning through Home Assistant WebSocket commands."""
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
 import json
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -11,9 +11,16 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.util.hass_dict import HassKey
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
+from ..documents.batch_planning import (
+    BatchStartedError,
+    WaterPlanOutdatedError,
+    WaterPlanRequiredError,
+    WaterVolumesRequiredError,
+)
 from ..documents.beerjson_import import load_recipes
-from ..documents.recipe_catalog import RecipeCatalog
+from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import (
     concentrations_mg_l,
     recipe_targets_mg_l,
@@ -21,7 +28,10 @@ from ..documents.recipe_water import (
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
+from ..domain.calculations.salt_optimization import SaltOptimizationError
+from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.storage.sqlite import RevisionConflictError
+from .planning import BatchNotFoundError, run_planning_command
 
 if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
@@ -293,11 +303,94 @@ async def _async_get(
     connection.send_result(msg["id"], result)
 
 
+_PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
+    BatchNotFoundError: ("batch_not_found", "Batch was not found"),
+    BatchStartedError: ("batch_started", "The brew has already started"),
+    RecipeNotFoundError: ("recipe_not_found", "Recipe was not found"),
+    RevisionConflictError: (
+        "planning_conflict",
+        "The batch or recipe has changed. Reload the plan.",
+    ),
+    UnsupportedMashError: (
+        "unsupported_mash",
+        "The recipe contains an unsupported mash step",
+    ),
+    WaterVolumesRequiredError: (
+        "water_volumes_required",
+        "Enter all three water volumes",
+    ),
+    WaterPlanRequiredError: (
+        "water_plan_required",
+        "Accept a water plan before starting",
+    ),
+    WaterPlanOutdatedError: (
+        "water_plan_outdated",
+        "Recalculate and accept the current water plan",
+    ),
+    SaltOptimizationError: (
+        "salt_optimization_failed",
+        "Could not calculate the salt doses",
+    ),
+}
+
+
+@websocket_api.async_response
+async def _async_planning(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := hass.data.get(STORAGE)) is None:
+        _send_error(
+            connection,
+            msg["id"],
+            "planning_unavailable",
+            "Batch planning is unavailable",
+        )
+        return
+    time_zone = hass.config.time_zone
+    try:
+        result = await storage.async_run(
+            lambda store: run_planning_command(store, _loader(), msg, time_zone)
+        )
+    except tuple(_PLANNING_ERRORS) as error:
+        _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
+        return
+    except DocumentValidationError as error:
+        _send_error(
+            connection,
+            msg["id"],
+            "invalid_planning_field",
+            "Invalid planning field at {path}",
+            {"path": error.path},
+        )
+        return
+    except ValueError, OverflowError:
+        _send_error(
+            connection,
+            msg["id"],
+            "invalid_planning",
+            "Check the planned date, water volumes, salt inputs or recipe preparation data",
+        )
+        return
+    connection.send_result(msg["id"], result)
+
+
+_admin_planning = websocket_api.require_admin(_async_planning)
+
+
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
+    calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
+
+    def validate_calculation(value: object) -> object:
+        if not calculation.is_valid(value):
+            raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
+        return value
+
     fields = {
         ("type", "string"): str,
         ("type", "integer"): int,
+        ("type", "number"): probatio.Any(int, float),
+        ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
     }
     schemas: dict[str, VolDictType] = {}
@@ -320,7 +413,7 @@ def _command_schemas() -> dict[str, VolDictType]:
 
 
 async def async_register_commands(hass: HomeAssistant) -> None:
-    """Register catalog handlers with request validators from the shared contract."""
+    """Register handlers with request validators from the shared contract."""
     handlers = {
         "brewery/recipes/preview": _async_preview,
         "brewery/recipes/import": _async_import,
@@ -328,11 +421,20 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/set_water_targets": _async_set_water_targets,
         "brewery/recipes/list": _async_list,
         "brewery/recipes/get": _async_get,
+        "brewery/batches/create_form": _async_planning,
+        "brewery/batches/get": _async_planning,
+        "brewery/batches/create": _admin_planning,
+        "brewery/batches/reschedule": _admin_planning,
+        "brewery/batches/set_water_volumes": _admin_planning,
+        "brewery/batches/preview_water_plan": _async_planning,
+        "brewery/batches/accept_water_plan": _admin_planning,
+        "brewery/batches/start": _admin_planning,
     }
     schemas = await hass.async_add_executor_job(_command_schemas)
     if schemas.keys() != handlers.keys():
         raise ValueError("WebSocket handlers and command schemas must match")
+    # HA attaches command metadata to each registered callable.
     for command, handler in handlers.items():
         websocket_api.async_register_command(
-            hass, websocket_api.websocket_command(schemas[command])(handler)
+            hass, websocket_api.websocket_command(schemas[command])(partial(handler))
         )

@@ -21,6 +21,39 @@
     },
     "recipe_not_found": {
       "message": "Рецепт не найден"
+    },
+    "batch_not_found": {
+      "message": "Партия не найдена"
+    },
+    "batch_started": {
+      "message": "Варка уже началась"
+    },
+    "planning_conflict": {
+      "message": "Партия или рецепт изменились. Обновите план."
+    },
+    "unsupported_mash": {
+      "message": "Рецепт содержит неподдерживаемый этап затирания"
+    },
+    "water_volumes_required": {
+      "message": "Введите все три объёма воды"
+    },
+    "water_plan_required": {
+      "message": "Примите план водоподготовки перед стартом"
+    },
+    "water_plan_outdated": {
+      "message": "Пересчитайте и примите актуальный план водоподготовки"
+    },
+    "salt_optimization_failed": {
+      "message": "Не удалось рассчитать дозировки солей"
+    },
+    "invalid_planning": {
+      "message": "Проверьте дату, объёмы воды, данные о солях или подготовке зерна"
+    },
+    "planning_unavailable": {
+      "message": "Планирование партий недоступно"
+    },
+    "invalid_planning_field": {
+      "message": "Некорректное поле плана: {path}"
     }
   }
 }

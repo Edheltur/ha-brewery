@@ -44,10 +44,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             remote=None,
         )
 
-    async def _command(self, command: str, **fields: object) -> dict:
+    async def _command(
+        self, command: str, *, namespace: str = "recipes", **fields: object
+    ) -> dict:
         msg_id = self.client.last_id + 1
         self.client.async_handle(
-            {"id": msg_id, "type": f"brewery/recipes/{command}", **fields}
+            {"id": msg_id, "type": f"brewery/{namespace}/{command}", **fields}
         )
         reply = await asyncio.wait_for(self.replies.get(), timeout=5)
         response = reply if isinstance(reply, dict) else json.loads(reply)
@@ -336,3 +338,186 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 response = await self._command(command, **fields)
                 self.assertEqual(response["error"]["code"], "invalid_format")
         self.assertEqual((await self._command("list"))["result"], [])
+
+    async def _batch_command(self, command: str, **fields: object) -> dict:
+        return await self._command(command, namespace="batches", **fields)
+
+    async def _import_plannable_recipe(self) -> str:
+        recipe = {
+            name: value for name, value in self.original.items() if name != "mash"
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        return imported["result"]["recipe"]["id"]
+
+    async def test_batch_form_reads_lowercase_utc_suffix(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        planned_at = "2026-12-07T10:00:00z"
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at=planned_at,
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=2,
+            )
+        )["result"]
+        response = await self._batch_command("get", batch_id=created["batch"]["id"])
+        self.assertTrue(response["success"], response)
+        current = response["result"]
+
+        self.assertEqual(
+            current["edit_form"]["data"]["planned_at"], "2026-12-07T10:00:00"
+        )
+        self.assertEqual(current["batch"]["brew"]["planned_at"], planned_at)
+
+    async def test_batch_forms_edits_and_concurrent_start(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        volumes = {
+            "mash_water_volume": 10.1,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
+        creation = {
+            "recipe_id": recipe_id,
+            "planned_at": "2026-12-07T10:00:00Z",
+            **volumes,
+        }
+        self.client = self._connect(admin=False)
+        form = (await self._batch_command("create_form", recipe_id=recipe_id))["result"]
+        self.assertEqual(form["data"], {"sparge_water_reserve_volume": 2})
+        self.assertEqual(
+            {field["name"] for field in form["schema"]}, {*volumes, "planned_at"}
+        )
+        denied = await self._batch_command("create", **creation)
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+
+        self.client = self._connect(admin=True)
+        incomplete = {
+            field: value
+            for field, value in creation.items()
+            if field != "sparge_water_volume"
+        }
+        invalid = await self._batch_command("create", **incomplete)
+        self.assertEqual(invalid["error"]["code"], "invalid_format")
+        created = (await self._batch_command("create", **creation))["result"]
+        batch_id = created["batch"]["id"]
+        moved = (
+            await self._batch_command(
+                "reschedule",
+                batch_id=batch_id,
+                expected_revision=created["revision"],
+                planned_at="2026-12-08T10:00:00Z",
+            )
+        )["result"]
+        edited = (
+            await self._batch_command(
+                "set_water_volumes",
+                batch_id=batch_id,
+                expected_revision=moved["revision"],
+                **{**volumes, "mash_water_volume": 14.5},
+            )
+        )["result"]
+        current = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(current["batch"], edited["batch"])
+        self.assertEqual(
+            current["edit_form"]["data"],
+            {
+                **volumes,
+                "mash_water_volume": 14.5,
+                "planned_at": "2026-12-08T10:00:00",
+            },
+        )
+
+        request = {
+            "id": 1,
+            "type": "brewery/batches/start",
+            "batch_id": batch_id,
+            "expected_revision": current["revision"],
+            "expected_recipe_revision": current["recipe_revision"],
+        }
+        first = self._connect(admin=True)
+        first_replies = self.replies
+        second = self.client = self._connect(admin=True)
+        second_replies = self.replies
+        first.async_handle(dict(request))
+        second.async_handle(dict(request))
+        replies = await asyncio.wait_for(
+            asyncio.gather(first_replies.get(), second_replies.get()), timeout=5
+        )
+        responses = [
+            reply if isinstance(reply, dict) else json.loads(reply) for reply in replies
+        ]
+        [success] = [reply["result"] for reply in responses if reply["success"]]
+        [failure] = [reply["error"] for reply in responses if not reply["success"]]
+        self.assertEqual(failure["code"], "planning_conflict")
+        self.assertEqual(failure["translation_key"], "planning_conflict")
+        self.assertEqual(success["revision"], current["revision"] + 1)
+        self.assertEqual(success["batch"]["brew"]["journal"], [])
+        self.assertIn("started_at", success["batch"]["brew"])
+        self.assertEqual(
+            (await self._batch_command("get", batch_id=batch_id))["result"], success
+        )
+
+    async def test_batch_water_plan_preview_and_accept(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        targets = await self._command(
+            "set_water_targets",
+            recipe_id=recipe_id,
+            expected_revision=1,
+            values={"chloride": 50},
+        )
+        salt = "calcium_chloride_dihydrate"
+        for calculation in ({"doses_g_l": {salt: 0.05}}, {"preferred_forms": [salt]}):
+            with self.subTest(calculation=calculation):
+                created = (
+                    await self._batch_command(
+                        "create",
+                        recipe_id=recipe_id,
+                        planned_at="2026-12-07T10:00:00Z",
+                        mash_water_volume=10.1,
+                        sparge_water_volume=8.2,
+                        sparge_water_reserve_volume=2.1,
+                    )
+                )["result"]
+                batch_id = created["batch"]["id"]
+                fields = {
+                    "batch_id": batch_id,
+                    "expected_revision": created["revision"],
+                }
+                refused = await self._batch_command(
+                    "start",
+                    **fields,
+                    expected_recipe_revision=targets["result"]["revision"],
+                )
+                self.assertEqual(refused["error"]["code"], "water_plan_required")
+                preview = (
+                    await self._batch_command(
+                        "preview_water_plan",
+                        **fields,
+                        calculation=calculation,
+                    )
+                )["result"]
+                self.assertGreater(preview["mash"]["masses_g"][salt], 0)
+                rejected = await self._batch_command(
+                    "accept_water_plan",
+                    **fields,
+                    calculation=calculation,
+                    confirmation="different",
+                )
+                self.assertEqual(rejected["error"]["code"], "water_plan_outdated")
+                accepted = (
+                    await self._batch_command(
+                        "accept_water_plan",
+                        **fields,
+                        calculation=calculation,
+                        confirmation=preview["confirmation"],
+                    )
+                )["result"]
+                current = (await self._batch_command("get", batch_id=batch_id))[
+                    "result"
+                ]
+                self.assertEqual(accepted["revision"], created["revision"] + 1)
+                self.assertEqual(current["water_plan_status"], "accepted")
