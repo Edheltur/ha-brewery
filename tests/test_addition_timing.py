@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
-from custom_components.brewery.domain.calculations.addition_timing import (
+from custom_components.brewery.domain.efsm.addition_timing import (
     build_action_time_plan,
 )
 from custom_components.brewery.models.generated.brew import StartedBrew

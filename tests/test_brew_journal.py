@@ -764,3 +764,213 @@ class BrewJournalTest(TestCase):
             _, offer, warnings = self._sparge_offer(journal)
             self.assertEqual(offer, {"volume": {"value": (2 + 2e-9) - 2, "unit": "l"}})
             self.assertEqual(warnings, ("add_sparge_water",))
+
+    def _ingredient_journal(self, store: DocumentStore) -> BrewJournal:
+        current = store.read("batch", self.batch_id)
+        assert current is not None
+        batch = current.payload
+        brew = batch["brew"]
+        catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+        mashing = next(
+            stage for stage in catalog["stages"] if stage["name"] == "mashing"
+        )
+        brew["process"]["stages"][1]["commands"].extend(
+            command
+            for command in mashing["commands"]
+            if command.get("type") in {"recipe_addition", "acid_addition"}
+        )
+        ingredients = brew["recipe"]["beerjson"]["ingredients"]
+        ingredients["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 30},
+                "timing": {"use": phase, "time": {"unit": "min", "value": minute}},
+            }
+            for phase, minute in [
+                ("add_to_mash", 20),
+                ("add_to_mash", 10),
+                ("add_to_boil", 5),
+            ]
+        ]
+        ingredients["miscellaneous_additions"] = [
+            {
+                "name": name,
+                "type": kind,
+                "amount": {"unit": "g", "value": 4},
+                "timing": {"use": "add_to_mash", "time": {"unit": "min", "value": 0}},
+            }
+            for name, kind in [("Citric acid", "water agent"), ("Coriander", "spice")]
+        ]
+        with store.transaction():
+            updated = store.update(
+                "batch",
+                self.batch_id,
+                self.loader.batch_payload(batch),
+                expected_revision=current.revision,
+            )
+        journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+        journal.execute(
+            self.batch_id,
+            "start_mash",
+            {},
+            expected_revision=updated.revision,
+            occurred_at=_FIRST,
+        )
+        return journal
+
+    def test_confirm_recipe_positions_in_plan_order_without_renumbering(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._ingredient_journal(store)
+            view = journal.inspect_commands(self.batch_id)
+            offers = {
+                item.name: item.command.parameters["recipe_addition_indices"]
+                for item in view.payload
+                if isinstance(item, ActionAvailability)
+                and item.command is not None
+                and item.command.action_type == "recipe_addition"
+            }
+            self.assertEqual(
+                offers, {"add_malt": (0,), "add_hop": (1, 0), "add_spice": (1,)}
+            )
+            hop = journal.execute(
+                self.batch_id,
+                "add_hop",
+                {"recipe_addition_index": 1},
+                expected_revision=view.revision,
+                occurred_at=_FIRST,
+            )
+            for command, index in [
+                ("add_hop", 1),
+                ("add_hop", 2),
+                ("add_hop", -1),
+                ("add_hop", True),
+                ("add_spice", 0),
+            ]:
+                with (
+                    self.subTest(command=command, index=index),
+                    self.assertRaises(ValueError),
+                ):
+                    journal.execute(
+                        self.batch_id,
+                        command,
+                        {"recipe_addition_index": index},
+                        expected_revision=hop.revision,
+                        occurred_at=_FIRST,
+                    )
+            pending = journal.inspect_commands(self.batch_id)
+            self.assertEqual(pending.revision, hop.revision)
+            self.assertIn(
+                AvailableTransition(
+                    "finish_mash", "completed", ("add_malt", "add_hop", "add_spice")
+                ),
+                pending.payload,
+            )
+            revision = hop.revision
+            for command, index in [("add_hop", 0), ("add_spice", 1), ("add_malt", 0)]:
+                result = journal.execute(
+                    self.batch_id,
+                    command,
+                    {"recipe_addition_index": index},
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+                self.assertEqual(result.revision, revision + 1)
+                revision = result.revision
+
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            view = journal.inspect_commands(self.batch_id)
+            self.assertIn(AvailableTransition("finish_mash", "completed"), view.payload)
+            self.assertFalse(
+                any(
+                    isinstance(item, ActionAvailability)
+                    and item.name in offers
+                    and item.command is not None
+                    for item in view.payload
+                )
+            )
+        entries = [
+            (
+                entry["ingredient_kind"],
+                entry["recipe_addition_index"],
+                entry["occurred_at"],
+            )
+            for entry in self._read_brew()["journal"]
+            if entry["type"] == "ingredient_added" and "recipe_addition_index" in entry
+        ]
+        self.assertEqual(
+            entries,
+            [
+                (kind, index, _FIRST.isoformat())
+                for kind, index in [
+                    ("hop", 1),
+                    ("hop", 0),
+                    ("miscellaneous", 1),
+                    ("malt", 0),
+                ]
+            ],
+        )
+
+    def test_acid_records_actual_dose_and_optional_recipe_link(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._ingredient_journal(store)
+            revision = journal.inspect_commands(self.batch_id).revision
+            doses = [
+                {
+                    "ingredient": "citric_acid",
+                    "amount": {"value": 105.5, "unit": "mg"},
+                    "recipe_addition_index": 0,
+                },
+                {
+                    "ingredient": "lactic_acid_80_percent",
+                    "amount": {"value": 3.2, "unit": "ml"},
+                },
+            ]
+            for payload in [
+                {**doses[0], "recipe_addition_index": 2},
+                {**doses[0], "amount": {"value": 105.5, "unit": "ml"}},
+            ]:
+                with self.subTest(payload=payload), self.assertRaises(ValueError):
+                    journal.execute(
+                        self.batch_id,
+                        "add_acid",
+                        payload,
+                        expected_revision=revision,
+                        occurred_at=_FIRST,
+                    )
+            for payload in doses:
+                recorded = journal.execute(
+                    self.batch_id,
+                    "add_acid",
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+                revision = recorded.revision
+            with self.assertRaises(ValueError):
+                journal.execute(
+                    self.batch_id,
+                    "add_acid",
+                    doses[0],
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+        entries = [
+            {key: value for key, value in entry.items() if key != "id"}
+            for entry in self._read_brew()["journal"]
+            if entry["type"] == "ingredient_added"
+        ]
+        self.assertEqual(
+            entries,
+            [
+                {
+                    "type": "ingredient_added",
+                    "ingredient_kind": "acid",
+                    "stage": "mashing",
+                    "occurred_at": _FIRST.isoformat(),
+                    **dose,
+                }
+                for dose in doses
+            ],
+        )
