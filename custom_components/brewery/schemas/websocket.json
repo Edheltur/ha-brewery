@@ -285,6 +285,18 @@
       "required": ["position", "name"],
       "additionalProperties": false
     },
+    "RecipeBjcpStyle": {
+      "title": "RecipeBjcpStyle",
+      "type": "object",
+      "properties": {
+        "edition": { "type": "integer", "minimum": 1 },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "official_url": { "type": "string", "format": "uri" }
+      },
+      "required": ["edition", "code", "name"],
+      "additionalProperties": false
+    },
     "RecipeStyleRange": {
       "title": "RecipeStyleRange",
       "type": "object",
@@ -340,6 +352,7 @@
           "minimum": 1
         },
         "water": { "$ref": "#/$defs/RecipeWaterOptions" },
+        "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "style_ranges": {
           "type": "array",
           "items": { "$ref": "#/$defs/RecipeStyleRange" }

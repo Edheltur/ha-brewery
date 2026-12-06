@@ -14,6 +14,11 @@ type CardElement = HTMLElement & { hass: HomeAssistant };
 
 const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
 
+class ExpansionPanel extends HTMLElement {
+  header = "";
+  expanded = false;
+}
+
 class HaButton extends HTMLElement {
   disabled = false;
 }
@@ -21,6 +26,7 @@ class HaButton extends HTMLElement {
 beforeAll(() => {
   vi.stubGlobal("fetch", fetchStylesheet);
   customElements.define("ha-button", HaButton);
+  customElements.define("ha-expansion-panel", ExpansionPanel);
   customElements.define("ha-file-upload", FileUpload);
   customElements.define(
     "ha-radio-group",
@@ -493,41 +499,80 @@ it("retains the selected recipe for retry after a failed import", async () => {
   ]);
 });
 
-it.each([true, false])("renders recipe targets with style ranges present=%s", async (hasRange) => {
-  const entry = {
-    ...stout,
-    recipe: {
-      ...stout.recipe,
-      beerjson: {
-        ...stout.recipe.beerjson,
-        color_estimate: { value: 10.04, unit: "EBC" },
-        original_gravity: { value: 1.0404, unit: "sg" },
-        ibu_estimate: { value: { value: 15.4, unit: "IBUs" } },
-        alcohol_by_volume: { value: 4.25, unit: "%" },
-      },
-    },
-  };
-  const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list"
-      ? [entry]
-      : {
-          ...entry,
-          style_ranges: hasRange
-            ? [{ metric: "color", code: "1A", min: 3.94, max: 5.91, outside: true }]
-            : undefined,
+it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as const)(
+  "renders a BJCP style %s",
+  async (scenario) => {
+    const hasRange = scenario === "matched";
+    const linked = hasRange || scenario === "without ranges";
+    const confirmed = linked || scenario === "without URL";
+    const url = "https://www.bjcp.org/style/2021/18/18A/";
+    const entry = {
+      ...stout,
+      recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          style:
+            scenario === "missing"
+              ? undefined
+              : {
+                  name: "Blonde Ale",
+                  style_guide: "BJCP 2021",
+                  category_number: 18,
+                  style_letter: "A",
+                  url: "javascript:alert(1)",
+                },
+          color_estimate: { value: 10.04, unit: "SRM" },
+          original_gravity: { value: 1.0404, unit: "sg" },
+          ibu_estimate: { value: { value: 15.4, unit: "IBUs" } },
+          alcohol_by_volume: { value: 4.25, unit: "%" },
         },
-  );
-  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
-  root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
-  await vi.waitFor(() => expect(root.textContent).toContain("10 EBC"));
+      },
+    };
+    const callWS = vi.fn(async ({ type }: { type: string }) =>
+      type === "brewery/recipes/list"
+        ? [entry]
+        : {
+            ...entry,
+            bjcp_style: confirmed
+              ? {
+                  edition: 2021,
+                  code: "18A",
+                  name: "Blonde Ale",
+                  official_url: linked ? url : undefined,
+                }
+              : undefined,
+            style_ranges: hasRange
+              ? [{ metric: "color", code: "18A", min: 3, max: 6, outside: true }]
+              : undefined,
+          },
+    );
+    const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+    const root = card.shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
+    await vi.waitFor(() => expect(root.textContent).toContain("10 SRM"));
 
-  for (const text of ["Pale malt", "1.04 SG", "15 IBU", "4.3 %"]) {
-    expect(root.textContent).toContain(text);
-  }
-  expect(root.textContent?.includes("BJCP 1A · 3.9–5.9 EBC")).toBe(hasRange);
-  expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
-});
+    for (const text of ["Pale malt", "1.04 SG", "15 IBU", "4.3 %"]) {
+      expect(root.textContent).toContain(text);
+    }
+    expect(root.textContent?.includes("3–6 SRM")).toBe(hasRange);
+    expect(root.textContent?.match(/BJCP 18A/g) ?? []).toHaveLength(scenario === "missing" ? 0 : 1);
+    expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
+    const link = root.querySelector(".recipe-style a");
+    if (linked) {
+      expect(link?.getAttribute("href")).toBe(url);
+      expect(link?.getAttribute("target")).toBe("_blank");
+      expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+      card.hass = { ...card.hass, language: "ru" };
+      await vi.waitFor(() =>
+        expect(root.querySelector(".recipe-style")?.textContent).toContain("(Blonde Ale)"),
+      );
+    } else {
+      expect(link).toBeNull();
+    }
+  },
+);
 
 it("preserves imported water-agent quantities and still rounds other small doses", async () => {
   const entry = {
@@ -648,15 +693,18 @@ function mountShopping(state = "0") {
       expect(root.querySelector(".recipes ha-list-item-button")).not.toBeNull(),
     );
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-    await vi.waitFor(() => expect(root.querySelector("details summary")).not.toBeNull());
-    const purchases = root.querySelector("details")!;
-    purchases.open = true;
+    await vi.waitFor(() =>
+      expect(root.querySelector("ha-expansion-panel")?.header).toBe("Shopping list"),
+    );
+    const purchases = root.querySelector("ha-expansion-panel")!;
+    expect(purchases.expanded).toBe(false);
+    purchases.expanded = true;
     return purchases;
   };
   return { root, openRecipe, addItem, callWS, setState };
 }
 
-function editPurchase(purchases: HTMLDetailsElement, quantity: string) {
+function editPurchase(purchases: HTMLElement, quantity: string) {
   const malt = purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!;
   malt.value = quantity;
   malt.dispatchEvent(new Event("input"));
@@ -664,7 +712,8 @@ function editPurchase(purchases: HTMLDetailsElement, quantity: string) {
 
 it("sends edited purchases and retries only failed rows on explicit request", async () => {
   const { root, openRecipe, addItem, callWS } = mountShopping();
-  addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+  const firstItem = Promise.withResolvers<void>();
+  addItem.mockReturnValueOnce(firstItem.promise).mockRejectedValueOnce(new Error("Unavailable"));
   const purchases = await openRecipe();
   expect(purchases.textContent).not.toContain("Dextrose");
   expect(purchases.textContent).not.toContain("Lactobacillus");
@@ -676,7 +725,19 @@ it("sends edited purchases and retries only failed rows on explicit request", as
 
   const send = purchases.querySelector("ha-button")!;
   send.click();
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(1));
+  purchases.expanded = false;
+  await nextTick();
+  purchases.expanded = true;
+  await nextTick();
+  expect(send.disabled).toBe(true);
+  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("2");
+  expect(purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].checked).toBe(
+    false,
+  );
+  expect(addItem).toHaveBeenCalledTimes(1);
   send.click();
+  firstItem.resolve();
   await vi.waitFor(() =>
     expect(purchases.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1"),
   );
@@ -746,6 +807,17 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
 it("copies a chosen profile into editable targets and saves zero separately from an empty field", async () => {
   const recipe = {
     ...stout,
+    recipe: {
+      ...stout.recipe,
+      beerjson: {
+        ...stout.recipe.beerjson,
+        ingredients: {
+          fermentable_additions: [
+            { ...stout.recipe.beerjson.ingredients.fermentable_additions[0], type: "grain" },
+          ],
+        },
+      },
+    },
     water: {
       targets: { magnesium: 10 },
       author: [
@@ -794,8 +866,9 @@ it("copies a chosen profile into editable targets and saves zero separately from
   );
   await vi.waitFor(() => expect(root.querySelector("ha-dropdown")).not.toBeNull());
   const dropdown = root.querySelector("ha-dropdown")!;
-  const editor = dropdown.closest("details")!;
-  editor.open = true;
+  const editor = dropdown.closest("ha-expansion-panel")!;
+  expect(editor.expanded).toBe(false);
+  editor.expanded = true;
   const apply = editor.querySelector("ha-button")!;
   const choose = async (label: string) => {
     const item = Array.from(dropdown.querySelectorAll("ha-dropdown-item")).find((option) =>
@@ -841,6 +914,16 @@ it("copies a chosen profile into editable targets and saves zero separately from
     field.value = value;
     field.dispatchEvent(new Event("input"));
   }
+  const purchases = [...root.querySelectorAll("ha-expansion-panel")].find(
+    (panel) => panel !== editor,
+  );
+  editor.expanded = false;
+  await nextTick();
+  editor.expanded = true;
+  await nextTick();
+  expect(purchases?.expanded).toBe(false);
+  expect(dropdown.querySelector("button")?.textContent).toBe("Светлое охмелённое");
+  expect(ion("sulfate").value).toBe("120,5");
   editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenLastCalledWith({

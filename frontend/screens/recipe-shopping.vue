@@ -112,8 +112,7 @@ async function send() {
 </script>
 
 <template>
-  <details v-if="rows.length">
-    <summary>{{ i18n.t("ui.shopping.title") }}</summary>
+  <ha-expansion-panel v-if="rows.length" :header="i18n.t('ui.shopping.title') ?? ''">
     <div v-for="(row, index) in rows" :key="index" class="row">
       <label>
         <input v-model="row.selected" type="checkbox" :disabled="sending" />
@@ -137,15 +136,12 @@ async function send() {
     <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
     <p v-if="result?.failed" role="alert">{{ i18n.t("ui.shopping.failed", result) }}</p>
     <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>
-details {
+ha-expansion-panel {
   margin-block: 16px;
-}
-summary {
-  cursor: pointer;
 }
 .row {
   display: grid;

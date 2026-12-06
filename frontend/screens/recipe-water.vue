@@ -127,8 +127,10 @@ async function save(values: FormValues) {
 </script>
 
 <template>
-  <details v-if="hass?.user?.is_admin">
-    <summary>{{ i18n.t("recipe.fields.target_ions") }}</summary>
+  <ha-expansion-panel
+    v-if="hass?.user?.is_admin"
+    :header="i18n.t('recipe.fields.target_ions') ?? ''"
+  >
     <div class="profile">
       <span :id="`${id}-label`">{{ i18n.t("water.fields.profile") }}</span>
       <ha-dropdown
@@ -192,7 +194,7 @@ async function save(values: FormValues) {
       @confirm="save"
       @cancel="reset(water.targets)"
     />
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>

@@ -92,6 +92,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         read = await self._command("get", recipe_id=imported["recipe"]["id"])
         self.assertEqual(read["result"]["recipe"], imported["recipe"])
         self.assertEqual(read["result"]["revision"], imported["revision"])
+        self.assertNotIn("bjcp_style", read["result"])
         water = read["result"]["water"]
         self.assertEqual(water["targets"], {})
         self.assertEqual(water["author"], [])
@@ -131,6 +132,85 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             },
             read["result"]["style_ranges"],
         )
+
+    async def test_confirmed_style_does_not_depend_on_ranges(self) -> None:
+        targets = {
+            "original_gravity",
+            "final_gravity",
+            "ibu_estimate",
+            "color_estimate",
+            "alcohol_by_volume",
+        }
+        base = {
+            key: value for key, value in self.original.items() if key not in targets
+        }
+        for name, category, letter, guide, expected_url in (
+            ("Blonde Ale", 18, "A", "BJCP 2021", "18/18A/"),
+            (
+                "Specialty IPA: Black IPA",
+                21,
+                "B",
+                "BJCP 2021",
+                "21/21B/specialty-ipa-black-ipa/",
+            ),
+            (
+                "Specialty IPA: Belgian IPA",
+                21,
+                "B",
+                "BJCP 2021",
+                "21/21B/specialty-ipa-belgian-ipa/",
+            ),
+            ("Italian Grape Ale", 0, "", "BJCP 2021", ""),
+            ("Unlisted variant", 21, "B", "BJCP 2021", None),
+            ("Blonde Ale", 18, "A", "BJCP 2015", None),
+        ):
+            with self.subTest(name=name, guide=guide):
+                recipe = {
+                    **base,
+                    "name": name,
+                    "style": {
+                        "name": name,
+                        "category": "Beer",
+                        **(
+                            {"category_number": category, "style_letter": letter}
+                            if letter
+                            else {}
+                        ),
+                        "style_guide": guide,
+                        "type": "beer",
+                    },
+                }
+                imported = (
+                    await self._command(
+                        "import", document=self._document(recipe), position=0
+                    )
+                )["result"]
+                self.assertNotIn("bjcp_style", imported)
+                read = (await self._command("get", recipe_id=imported["recipe"]["id"]))[
+                    "result"
+                ]
+                self.assertNotIn("style_ranges", read)
+                if expected_url is None:
+                    self.assertNotIn("bjcp_style", read)
+                elif not expected_url:
+                    self.assertEqual(
+                        read["bjcp_style"],
+                        {
+                            "name": name,
+                            "edition": 2021,
+                            "code": "X3",
+                        },
+                    )
+                else:
+                    self.assertEqual(
+                        read["bjcp_style"],
+                        {
+                            "name": name,
+                            "edition": 2021,
+                            "code": f"{category}{letter}",
+                            "official_url": f"https://www.bjcp.org/style/2021/{expected_url}",
+                        },
+                    )
 
     async def test_water_targets_survive_reimport_and_distinguish_zero_from_clear(
         self,

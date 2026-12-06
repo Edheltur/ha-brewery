@@ -18,6 +18,7 @@ export interface LocalizationState<Messages> {
   readonly status: "initial" | "switching" | "ready";
   readonly t: Translate<FixedMessageKeys<Messages>>;
   readonly translateDynamic: Translate<string>;
+  readonly translateOptional: Translate<string>;
 }
 
 function findMessage(catalog: Catalog, key: string): string | undefined {
@@ -37,6 +38,7 @@ export function createLocalization<Messages>(
     status: "initial",
     t: () => undefined,
     translateDynamic: () => undefined,
+    translateOptional: () => undefined,
   });
   const resources = new Map<string, Promise<Catalog | undefined>>();
   const formatters = new Map<string, IntlMessageFormat | undefined>();
@@ -75,7 +77,7 @@ export function createLocalization<Messages>(
     const catalogs = await Promise.all(locales.map(load));
     if (id !== request) return;
 
-    const translate: Translate<string> = (key, values) => {
+    const translate = (key: string, values?: MessageValues, optional = false) => {
       for (const [index, catalog] of catalogs.entries()) {
         const message = catalog && findMessage(catalog, key);
         if (!message) continue;
@@ -97,6 +99,7 @@ export function createLocalization<Messages>(
         }
       }
 
+      if (optional) return undefined;
       const missingKey = `${locales.join(",")}:${key}`;
       if (!missing.has(missingKey)) {
         missing.add(missingKey);
@@ -104,7 +107,12 @@ export function createLocalization<Messages>(
       }
       return key;
     };
-    state.set({ status: "ready", t: translate, translateDynamic: translate });
+    state.set({
+      status: "ready",
+      t: translate,
+      translateDynamic: translate,
+      translateOptional: (key, values) => translate(key, values, true),
+    });
   }
 
   return { state: readonlyType<LocalizationState<Messages>>(state), setLocale };

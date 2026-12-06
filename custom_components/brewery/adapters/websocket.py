@@ -37,10 +37,11 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.bjcp import BjcpCatalog
+    from ..models.generated.bjcp import BjcpCatalog, Style
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
+        RecipeBjcpStyle,
         RecipePreview,
         RecipeResult,
         RecipeWaterOptions,
@@ -69,18 +70,13 @@ def _water_profiles() -> WaterProfileCatalog:
     return _loader().water_profiles(path.read_text(encoding="utf-8"))
 
 
-def _water_options(recipe: Recipe) -> RecipeWaterOptions:
+def _water_options(
+    recipe: Recipe, match: Style | None, edition: int | None
+) -> RecipeWaterOptions:
     beerjson = recipe["beerjson"]
     profiles = _water_profiles()
-    style = beerjson.get("style")
-    bjcp = _bjcp_catalog() if style is not None else None
-    match = (
-        find_bjcp_style(bjcp, style)
-        if style is not None
-        and bjcp is not None
-        and bjcp["edition"] == profiles["bjcp_edition"]
-        else None
-    )
+    if edition != profiles["bjcp_edition"]:
+        match = None
     catalog: list[WaterProfileOption] = []
     for profile in profiles["profiles"]:
         ions = profile["ions"]
@@ -115,10 +111,26 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     if document is None:
         return None
     result = _recipe_result(document)
-    result["water"] = _water_options(document.payload)
     beerjson = document.payload["beerjson"]
-    if "style" in beerjson:
-        ranges = recipe_style_ranges(beerjson, _bjcp_catalog())
+    style = beerjson.get("style")
+    match = None
+    edition = None
+    if style is not None:
+        bjcp = _bjcp_catalog()
+        edition = bjcp["edition"]
+        match = find_bjcp_style(bjcp, style)
+        if match is not None:
+            confirmed: RecipeBjcpStyle = {
+                "edition": edition,
+                "code": match["code"],
+                "name": match["name"],
+            }
+            if "official_url" in match:
+                confirmed["official_url"] = match["official_url"]
+            result["bjcp_style"] = confirmed
+    result["water"] = _water_options(document.payload, match, edition)
+    if match is not None:
+        ranges = recipe_style_ranges(beerjson, match)
         if ranges:
             result["style_ranges"] = [
                 {

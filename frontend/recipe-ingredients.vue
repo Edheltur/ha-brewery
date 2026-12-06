@@ -6,11 +6,40 @@ import type { BreweryLocalization } from "./localization";
 
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
+  bjcpStyle?: RecipeResult["bjcp_style"];
   styleRanges?: RecipeResult["style_ranges"];
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
 }>();
+const styleName = computed(() => {
+  const style = props.bjcpStyle;
+  if (!style) return props.recipe.style?.name;
+  const nameKey = style.name
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  const translation = props.i18n.translateOptional(
+    `bjcp.styles.${style.edition}.${style.code.toLowerCase()}.${nameKey}.title`,
+  );
+  return translation && translation !== style.name
+    ? props.i18n.t("recipe.messages.bjcp_style_with_original", {
+        translation,
+        original: style.name,
+      })
+    : style.name;
+});
+const styleCode = computed(() => {
+  if (props.bjcpStyle) return props.bjcpStyle.code;
+  const style = props.recipe.style;
+  const letter = style?.style_letter?.trim();
+  if (style && /\bbjcp\b/i.test(style.style_guide) && style.category_number != null && letter) {
+    return `${style.category_number}${letter.toUpperCase()}`;
+  }
+  return undefined;
+});
 const targets = computed(() => {
   const recipe = props.recipe;
   const values = [
@@ -51,7 +80,18 @@ const format = computed(() =>
 
 <template>
   <h2>{{ recipe.name }}</h2>
-  <p v-if="recipe.style">{{ recipe.style.name }}</p>
+  <p v-if="styleName" class="recipe-style">
+    <span>{{ styleName }}</span>
+    <a
+      v-if="bjcpStyle?.official_url"
+      :href="bjcpStyle.official_url"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      BJCP {{ styleCode }}
+    </a>
+    <span v-else-if="styleCode">BJCP {{ styleCode }}</span>
+  </p>
   <dl v-if="targets.length" class="targets">
     <div v-for="target in targets" :key="target.field">
       <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
@@ -59,17 +99,7 @@ const format = computed(() =>
         {{ format.quantity(target.amount, "recipeTarget") }}
       </dd>
       <dd v-if="target.range" class="range" :class="{ outside: target.range.outside }">
-        {{
-          i18n.t("recipe.messages.bjcp_range", {
-            code: target.range.code,
-            range: format.range(
-              target.range.min,
-              target.range.max,
-              target.amount.unit,
-              "recipeTarget",
-            ),
-          })
-        }}
+        {{ format.range(target.range.min, target.range.max, target.amount.unit, "recipeTarget") }}
         <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
       </dd>
     </div>
@@ -96,6 +126,14 @@ const format = computed(() =>
 </template>
 
 <style scoped>
+.recipe-style {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.recipe-style > :last-child:not(:first-child) {
+  color: var(--secondary-text-color, inherit);
+}
 .targets {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
