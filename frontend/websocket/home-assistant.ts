@@ -2,6 +2,7 @@ import type { Commands } from "./models.jsonschema";
 
 export interface HomeAssistant {
   language: string;
+  config?: { time_zone: string };
   states?: Readonly<Record<string, { state: string }>>;
   user?: { is_admin: boolean };
   locale?: { number_format: string };

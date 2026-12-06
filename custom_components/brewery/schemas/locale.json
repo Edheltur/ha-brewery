@@ -723,6 +723,61 @@
           "required": ["title", "malt", "hop", "yeast", "send", "sending", "unavailable", "added", "failed"],
           "maxProperties": 9
         },
+        "planning": {
+          "type": "object",
+          "properties": {
+            "title": {"type": "string"},
+            "create": {"type": "string"},
+            "open_recent": {"type": "string"},
+            "invalid_date": {"type": "string"},
+            "conflict": {"type": "string"},
+            "outdated": {"type": "string"},
+            "unknown": {"type": "string"},
+            "no_salts": {"type": "string"},
+            "available_salts": {"type": "string"},
+            "reschedule": {"type": "string"},
+            "edit_volumes": {"type": "string"},
+            "enter_doses": {"type": "string"},
+            "start": {"type": "string"},
+            "started": {"type": "string"},
+            "status": {
+              "type": "object",
+              "properties": {
+                "volumes_required": {"type": "string"},
+                "manual": {"type": "string"},
+                "required": {"type": "string"},
+                "outdated": {"type": "string"},
+                "accepted": {"type": "string"}
+              },
+              "required": [
+                "volumes_required",
+                "manual",
+                "required",
+                "outdated",
+                "accepted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "title",
+            "create",
+            "open_recent",
+            "invalid_date",
+            "conflict",
+            "outdated",
+            "unknown",
+            "no_salts",
+            "available_salts",
+            "reschedule",
+            "edit_volumes",
+            "enter_doses",
+            "start",
+            "started",
+            "status"
+          ],
+          "additionalProperties": false
+        },
         "catalog": {
           "type": "object",
           "properties": {
@@ -778,7 +833,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields", "card", "catalog", "form", "shopping"],
+      "required": ["actions", "states", "fields", "card", "catalog", "form", "shopping", "planning"],
       "additionalProperties": false
     }
   },

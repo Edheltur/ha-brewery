@@ -816,3 +816,166 @@ it("copies a chosen profile into editable targets and saves zero separately from
   expect(ion("chloride").value).toBe("");
   expect(ion("calcium").value).toBe("0");
 });
+
+it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
+  const planned = { id: "batch-1", brew: { recipe_id: "stout" } };
+  const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];
+  const schema = [
+    {
+      name: "planned_at",
+      label_key: "brew.fields.planned_at",
+      required: true,
+      selector: { datetime: {} },
+    },
+    ...names.map((name) => ({
+      name,
+      label_key: `batch.fields.${name}`,
+      required: true,
+      selector: { number: { mode: "box", min: 0, step: "any" } },
+    })),
+  ];
+  let revision = 1;
+  let recipeRevision = 1;
+  let status = "required";
+  let date = "2026-12-09T14:00:00";
+  const callWS = vi.fn(async (request: { type: string }) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/create_form":
+        return { schema, data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 } };
+      case "brewery/batches/create":
+        return { batch: planned, revision };
+      case "brewery/batches/get":
+        return {
+          batch: planned,
+          revision,
+          recipe_revision: recipeRevision,
+          water_plan_status: status,
+          edit_form: {
+            schema,
+            data: {
+              planned_at: date,
+              mash_water_volume: 18.5,
+              sparge_water_volume: 0,
+              sparge_water_reserve_volume: 2,
+            },
+          },
+        };
+      case "brewery/batches/reschedule":
+        date = "2026-12-10T12:15:00";
+        return { batch: planned, revision: ++revision };
+      case "brewery/batches/preview_water_plan":
+        return { confirmation: "preview", mash: null, sparge: null };
+      case "brewery/batches/accept_water_plan":
+        status = "accepted";
+        return { batch: planned, revision: ++revision };
+      case "brewery/batches/start":
+        if (recipeRevision === 1) {
+          status = "outdated";
+          recipeRevision++;
+          throw { code: "planning_conflict" };
+        }
+        return {
+          batch: { ...planned, brew: { started_at: "2026-12-10T10:15:00Z" } },
+          revision: ++revision,
+        };
+      default:
+        throw new Error(request.type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+  };
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+      (element) => element.textContent?.trim() === label,
+    );
+  const click = async (label: string) => {
+    await vi.waitFor(() => expect(button(label)).toBeDefined());
+    button(label)!.click();
+    await nextTick();
+  };
+  const input = (field: string) => root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
+  const enter = (field: string, value: string) => {
+    const element = input(field);
+    element.value = value;
+    element.dispatchEvent(new Event("input"));
+  };
+  const confirm = async () => {
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await nextTick();
+  };
+  const calculateAndAccept = async () => {
+    await click("Enter salt dosages");
+    enter("calcium_chloride_dihydrate", "0,2");
+    await confirm();
+    await click("Accept salt dosages");
+    await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
+  };
+
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+  await click("Plan a batch");
+  await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe("20"));
+  expect(input("sparge_water_volume").value).toBe("");
+  expect(input("sparge_water_reserve_volume").value).toBe("2");
+  enter("planned_at", "2026-12-09T14:00");
+  enter("mash_water_volume", "18,5");
+  await confirm();
+  expect(callWS.mock.calls.some(([request]) => request.type === "brewery/batches/create")).toBe(
+    false,
+  );
+  enter("sparge_water_volume", "0");
+  await confirm();
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/create",
+    recipe_id: "stout",
+    planned_at: "2026-12-09T14:00:00+02:00",
+    mash_water_volume: 18.5,
+    sparge_water_volume: 0,
+    sparge_water_reserve_volume: 2,
+  });
+
+  await click("Reschedule");
+  expect(root.querySelectorAll("form input")).toHaveLength(1);
+  enter("planned_at", "2026-12-10T12:15");
+  await confirm();
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/reschedule",
+    batch_id: "batch-1",
+    expected_revision: 1,
+    planned_at: "2026-12-10T12:15:00+02:00",
+  });
+  await calculateAndAccept();
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/accept_water_plan",
+    batch_id: "batch-1",
+    expected_revision: 2,
+    confirmation: "preview",
+    calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.2 } },
+  });
+
+  await click("Start brew");
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
+  expect(root.textContent).toContain("The water plan is out of date.");
+  expect((button("Start brew") as HTMLButtonElement).disabled).toBe(true);
+  expect(root.textContent).not.toContain("Brew started");
+
+  await calculateAndAccept();
+  await click("Start brew");
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/start",
+    batch_id: "batch-1",
+    expected_revision: 4,
+    expected_recipe_revision: 2,
+  });
+});
