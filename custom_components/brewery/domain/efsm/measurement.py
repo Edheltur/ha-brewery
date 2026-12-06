@@ -2,6 +2,8 @@
 
 from typing import TYPE_CHECKING
 
+from custom_components.brewery.domain.efsm.transfer import current_residual_l
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import datetime
@@ -31,6 +33,12 @@ class MeasurementHandler:
         if "recipe_id" in brew:
             return False
         parameters: Mapping[str, object] = action["parameters"]
+        if (
+            state.stage == "transfer"
+            and parameters["metric"] == "volume"
+            and parameters.get("checkpoint") == "end"
+        ):
+            return current_residual_l(brew) is not None
         return any(
             entry["type"] == "measurement"
             and entry["stage"] == state.stage
