@@ -30,25 +30,28 @@ export function connectNavigationHistory(
     if (location.href === url && !state?.dialog && value?.owner === owner) return value;
   }
 
-  const key = navigation.state.get().key;
+  const previous = disconnected?.url === url ? disconnected.position : undefined;
+  function matchesPrevious(candidate: Position | undefined) {
+    return (
+      candidate &&
+      previous &&
+      candidate.key === navigation.state.get().key &&
+      candidate.key === previous.key &&
+      candidate.chain === previous.chain &&
+      candidate.base === previous.base
+    );
+  }
+
   let beneathDialog =
-    history.state?.dialog && disconnected?.url === url && disconnected.position.key === key
-      ? disconnected.position
-      : undefined;
-  let current = position(history.state);
-  if (current?.key !== navigation.state.get().key) current = undefined;
+    history.state?.dialog && previous?.key === navigation.state.get().key ? previous : undefined;
+  const direct = position(history.state);
+  let current = matchesPrevious(direct) ? direct : undefined;
 
   const onPop = (event: PopStateEvent) => {
     traversing = false;
     const target = position(event.state);
     if (beneathDialog && !event.state?.dialog) {
-      if (
-        target?.key === beneathDialog.key &&
-        target.key === navigation.state.get().key &&
-        target.chain === beneathDialog.chain &&
-        target.base === beneathDialog.base
-      )
-        current = target;
+      if (matchesPrevious(target)) current = target;
       beneathDialog = undefined;
     }
     if (!target || !current || target.chain !== current.chain || target.key === current.key) {

@@ -161,3 +161,36 @@ it("does not rebind beneath a dialog to an older chain for the same key", ({ onT
   pop(old(recipe));
   expect(navigation.state.get().screen.name).toBe("planning");
 });
+
+it("does not reconnect directly to an older chain for the same recipe key", ({
+  onTestFinished,
+}) => {
+  const { navigation, connect, adapter, pop, go } = setup(onTestFinished);
+  const replace = vi.spyOn(history, "replaceState");
+  navigation.push({ name: "recipe", id: "stout" });
+  const oldCatalog = replace.mock.calls[0][0];
+  const oldRecipe = history.state;
+  navigation.openPlanning("stout");
+
+  adapter.disconnect();
+  navigation.back();
+  const secondChain = connect();
+  onTestFinished(secondChain.disconnect);
+  replace.mockClear();
+  navigation.openPlanning("stout");
+  const currentRecipe = replace.mock.calls[0][0];
+  const marker = "ha-brewery/navigation";
+  expect(currentRecipe[marker].key).toBe(oldRecipe[marker].key);
+  expect(currentRecipe[marker].chain).not.toBe(oldRecipe[marker].chain);
+
+  pop(currentRecipe);
+  expect(navigation.state.get().screen.name).toBe("recipe");
+  secondChain.disconnect();
+  pop(oldRecipe);
+  const reconnected = connect();
+  onTestFinished(reconnected.disconnect);
+  pop(oldCatalog);
+  expect(navigation.state.get().screen.name).toBe("recipe");
+  pop({ from: "/another-view" });
+  expect(go).not.toHaveBeenCalled();
+});
