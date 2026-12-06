@@ -96,6 +96,7 @@ async function importSelected() {
       state.value = allowed.value ? { phase: "ready", draft, failure } : { phase: "empty" };
   }
 }
+defineExpose({ pending });
 </script>
 
 <template>

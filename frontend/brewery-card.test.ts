@@ -9,7 +9,10 @@ class FileUpload extends HTMLElement {
   disabled = false;
 }
 
-type CardElement = HTMLElement & { hass: HomeAssistant };
+type CardElement = HTMLElement & {
+  hass: HomeAssistant;
+  setConfig(config: { navigation_history?: boolean }): void;
+};
 
 const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
 
@@ -1056,7 +1059,7 @@ async function openBatchCreation(create: () => Promise<unknown>) {
     .click();
   const confirm = () => root.querySelector<HTMLButtonElement>("form button[type=submit]")!;
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
-  return { root, confirm };
+  return { card, root, confirm, callWS };
 }
 
 it("blocks ordinary confirmation after losing the create response and requires a deliberate retry", async () => {
@@ -1098,4 +1101,88 @@ it("keeps ordinary confirmation available after a confirmed create rejection", a
   expect(confirm().disabled).toBe(false);
   confirm().click();
   await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+});
+
+it("keeps the active plan and its create warning across detach and reattach", async () => {
+  const submitted = Promise.withResolvers<never>();
+  const create = vi.fn(() => submitted.promise);
+  const { card, root, confirm, callWS } = await openBatchCreation(create);
+
+  confirm().click();
+  card.remove();
+  document.body.append(card);
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(true));
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
+    2,
+  );
+  submitted.reject({ code: 3, message: "Connection lost" });
+
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  expect(confirm().disabled).toBe(true);
+  card.remove();
+  document.body.append(card);
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  expect(confirm().disabled).toBe(true);
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("uses the saved ID after create completes while the card is detached", async () => {
+  const submitted = Promise.withResolvers<{ batch: { id: string } }>();
+  const create = vi.fn(() => submitted.promise);
+  const { card, root, confirm, callWS } = await openBatchCreation(create);
+
+  confirm().click();
+  card.remove();
+  submitted.resolve({ batch: { id: "batch-1" } });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(callWS.mock.calls.some(([r]) => r.type === "brewery/batches/get")).toBe(false);
+  document.body.append(card);
+
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: "batch-1" });
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
+    1,
+  );
+  root.querySelector("ha-button")!.click(); // Back
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/recipes/get")).toHaveLength(2);
+});
+
+it("opts into history only for true and releases it on disable", async ({ onTestFinished }) => {
+  const original = history.state;
+  const push = vi.spyOn(history, "pushState").mockImplementation(() => {});
+  const replace = vi.spyOn(history, "replaceState");
+  const add = vi.spyOn(window, "addEventListener");
+  const remove = vi.spyOn(window, "removeEventListener");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    history.replaceState(original, "");
+  });
+
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? [stout] : stout,
+  );
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  const root = card.shadowRoot!;
+  const open = async () => {
+    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  };
+
+  await open();
+  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(add.mock.calls.some(([event]) => event === "popstate")).toBe(false);
+  root.querySelector("ha-button")!.click();
+  card.setConfig({ navigation_history: true });
+  card.setConfig({ navigation_history: true });
+  await open();
+  expect(push).toHaveBeenCalledOnce();
+  expect(add.mock.calls.filter(([event]) => event === "popstate")).toHaveLength(1);
+  card.setConfig({ navigation_history: false });
+  expect(remove.mock.calls.filter(([event]) => event === "popstate")).toHaveLength(1);
+  root.querySelector("ha-button")!.click();
+  await open();
+  expect(push).toHaveBeenCalledOnce();
 });

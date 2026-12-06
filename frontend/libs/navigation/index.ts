@@ -1,41 +1,53 @@
 import { atom, readonlyType } from "nanostores";
 
-type NavigationState<Screen> = {
+type Entry<Screen> = {
+  readonly key: number;
   readonly screen: Readonly<Screen>;
-  readonly canBack: boolean;
-  readonly canForward: boolean;
 };
 
-function snapshot<Screen>(stack: readonly Screen[], cursor: number) {
+function snapshot<Screen>(entries: readonly Entry<Screen>[], cursor: number) {
+  const { key, screen } = entries[cursor];
   return {
-    stack,
+    entries,
     cursor,
-    screen: stack[cursor],
+    key,
+    screen,
     canBack: cursor > 0,
-    canForward: cursor < stack.length - 1,
-  };
+    canForward: cursor < entries.length - 1,
+  } as const;
 }
 
 export function createNavigation<Screen extends object>(initialScreen: Screen) {
-  const state = atom(snapshot([initialScreen], 0));
+  let nextKey = 1;
+  const state = atom(snapshot([{ key: 0, screen: initialScreen }] as Entry<Screen>[], 0));
+
+  function moveTo(key: number) {
+    const { entries, cursor } = state.get();
+    const target = entries.findIndex((entry) => entry.key === key);
+    if (target !== -1 && target !== cursor) state.set(snapshot(entries, target));
+    return state.get().key === key;
+  }
 
   return {
-    state: readonlyType<NavigationState<Screen>>(state),
-    push(screen: Screen) {
-      const { stack, cursor } = state.get();
-      state.set(snapshot([...stack.slice(0, cursor + 1), screen], cursor + 1));
+    state: readonlyType(state),
+    push(screen: Screen, reuseNext = false) {
+      const { entries, cursor } = state.get();
+      const entry = { key: (reuseNext && entries[cursor + 1]?.key) || nextKey++, screen };
+      state.set(snapshot([...entries.slice(0, cursor + 1), entry], cursor + 1));
     },
-    replace(screen: Screen) {
-      const { stack, cursor } = state.get();
-      state.set(snapshot(stack.with(cursor, screen), cursor));
+    replace(screen: Screen, key = state.get().key) {
+      const { entries, cursor } = state.get();
+      const index = entries.findIndex((entry) => entry.key === key);
+      if (index !== -1) state.set(snapshot(entries.with(index, { key, screen }), cursor));
     },
+    moveTo,
     back() {
-      const { stack, cursor, canBack } = state.get();
-      if (canBack) state.set(snapshot(stack, cursor - 1));
+      const { entries, cursor, canBack } = state.get();
+      if (canBack) moveTo(entries[cursor - 1].key);
     },
     forward() {
-      const { stack, cursor, canForward } = state.get();
-      if (canForward) state.set(snapshot(stack, cursor + 1));
+      const { entries, cursor, canForward } = state.get();
+      if (canForward) moveTo(entries[cursor + 1].key);
     },
   };
 }
