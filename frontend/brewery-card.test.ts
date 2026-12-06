@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import "./brewery-card";
+import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
 
 class FileUpload extends HTMLElement {
@@ -71,6 +72,13 @@ it("lists Brewery in the Lovelace card picker", () => {
       type: "brewery-card",
       name: "Brewery",
     }),
+  );
+});
+
+it("resolves versioned CSS beside the entry module", () => {
+  const entry = "https://ha.example/brewery/frontend/brewery-card.js?other=1&v=0.2.0-rc.1%2Bbuild";
+  expect(stylesheetUrl(entry).href).toBe(
+    "https://ha.example/brewery/frontend/brewery-card.css?v=0.2.0-rc.1%2Bbuild",
   );
 });
 
