@@ -10,6 +10,7 @@ from ..domain.calculations.brew_context import build_brew_context
 from ..domain.efsm import ProcessExecutor
 from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.measurement import MeasurementHandler
+from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
@@ -42,7 +43,13 @@ class BrewJournal:
     ) -> None:
         self._store = store
         self._loader = loader
-        self._handlers = {"measurement": MeasurementHandler(), **handlers}
+        self._handlers: dict[
+            str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
+        ] = {
+            "measurement": MeasurementHandler(),
+            "portioned_addition": SpargeWaterHandler(),
+            **handlers,
+        }
 
     def _started_brew(self, batch: Batch) -> StartedBrew:
         brew = batch["brew"]

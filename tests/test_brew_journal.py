@@ -22,6 +22,7 @@ from custom_components.brewery.domain.efsm import (
     StageState,
 )
 from custom_components.brewery.domain.efsm.journal import restore_stage
+from custom_components.brewery.domain.efsm.sparge import SpargeProgress, sparge_progress
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     RevisionConflictError,
@@ -104,6 +105,7 @@ class BrewJournalTest(TestCase):
                         "name": "mashing",
                         "commands": [
                             {"name": "finish_mash", "to": "completed"},
+                            {"name": "start_lautering", "to": "lautering"},
                             {"name": "start_boil", "to": "boil"},
                         ],
                     },
@@ -123,18 +125,20 @@ class BrewJournalTest(TestCase):
             for command in stages["mashing"]["commands"]
             if command.get("type") == "measurement"
         )
-        for name in ("boil", "cooling"):
+        for name in ("lautering", "boil", "cooling"):
             process["stages"].append(
                 {
                     "name": name,
                     "commands": [
                         command
                         for command in stages[name]["commands"]
-                        if "to" in command or command.get("type") == "measurement"
+                        if "to" in command
+                        or command.get("type") in {"measurement", "portioned_addition"}
                     ],
                 }
             )
         process["stages"].append({"name": "transfer"})
+        process["stages"].append({"name": "pre_boil"})
         with open_document_store(self.path) as store:
             store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
 
@@ -607,3 +611,156 @@ class BrewJournalTest(TestCase):
         self.assertEqual(
             restore_stage(self._read_brew()), StageState("transfer", _FIRST)
         )
+
+    def _start_lautering(
+        self, store: DocumentStore, plan_l: float | None
+    ) -> BrewJournal:
+        current = store.read("batch", self.batch_id)
+        assert current is not None
+        batch = self.loader.batch_payload(current.payload)
+        plan = batch["water_plan"]
+        if plan_l is None:
+            del plan["sparge_water_volume"]
+        else:
+            plan["sparge_water_volume"] = {"value": plan_l, "unit": "l"}
+        with store.transaction():
+            stored = store.update(
+                "batch", self.batch_id, batch, expected_revision=current.revision
+            )
+        journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+        revision = stored.revision
+        for command in ("start_mash", "start_lautering"):
+            result = journal.execute(
+                self.batch_id,
+                command,
+                {},
+                expected_revision=revision,
+                occurred_at=_FIRST,
+            )
+            revision = result.revision
+        return journal
+
+    def _sparge_offer(
+        self, journal: BrewJournal
+    ) -> tuple[int, Mapping[str, object] | None, tuple[str, ...]]:
+        inspected = journal.inspect_commands(self.batch_id)
+        action = next(
+            item
+            for item in inspected.payload
+            if isinstance(item, ActionAvailability) and item.name == "add_sparge_water"
+        )
+        exit_command = next(
+            item
+            for item in inspected.payload
+            if isinstance(item, AvailableTransition) and item.name == "finish_lautering"
+        )
+        return (
+            inspected.revision,
+            action.command.parameters if action.command else None,
+            exit_command.skipped_actions,
+        )
+
+    def test_sparge_portions_fill_plan_and_keep_progress(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._start_lautering(store, 5.5)
+            for portion in (2, 2, 1.5):
+                revision, offer, warnings = self._sparge_offer(journal)
+                volume = {"value": portion, "unit": "l"}
+                self.assertEqual(offer, {"volume": volume})
+                self.assertEqual(warnings, ("add_sparge_water",))
+                result = journal.execute(
+                    self.batch_id,
+                    "add_sparge_water",
+                    {},
+                    expected_revision=revision,
+                    occurred_at=_SECOND,
+                )
+                brew = result.payload["brew"]
+                assert "started_at" in brew
+                entry = brew["journal"][-1]
+                assert entry["type"] == "sparge_water_added"
+                self.assertEqual(entry["volume"], volume)
+                self.assertEqual(entry["occurred_at"], _SECOND.isoformat())
+                self.assertEqual(restore_stage(brew), StageState("lautering", _FIRST))
+                self.assertEqual(result.revision, revision + 1)
+
+            self.assertEqual(self._sparge_offer(journal), (result.revision, None, ()))
+            self.assertEqual(sparge_progress(result.payload), SpargeProgress(5.5, 5.5))
+            with self.assertRaises(CommandUnavailable):
+                journal.execute(
+                    self.batch_id,
+                    "add_sparge_water",
+                    {},
+                    expected_revision=result.revision,
+                    occurred_at=_SECOND,
+                )
+
+    def test_unknown_sparge_plan_accepts_only_manual_volume(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._start_lautering(store, None)
+            revision, offer, warnings = self._sparge_offer(journal)
+            self.assertEqual(offer, {"manual": True})
+            self.assertEqual(warnings, ("add_sparge_water",))
+            for invalid in ({}, {"volume": {"value": 0, "unit": "ml"}}):
+                with self.assertRaises(ValueError):
+                    journal.execute(
+                        self.batch_id,
+                        "add_sparge_water",
+                        invalid,
+                        expected_revision=revision,
+                        occurred_at=_SECOND,
+                    )
+            volume = {"value": 1250, "unit": "ml"}
+            result = journal.execute(
+                self.batch_id,
+                "add_sparge_water",
+                {"volume": volume},
+                expected_revision=revision,
+                occurred_at=_SECOND,
+            )
+            brew = result.payload["brew"]
+            assert "started_at" in brew
+            entry = brew["journal"][-1]
+            assert entry["type"] == "sparge_water_added"
+            self.assertEqual(entry["volume"], volume)
+            self.assertIsNone(sparge_progress(result.payload))
+
+    def test_zero_sparge_plan_hides_offer_and_progress_despite_reserve(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._start_lautering(store, 0)
+            revision, offer, warnings = self._sparge_offer(journal)
+            self.assertIsNone(offer)
+            self.assertEqual(warnings, ())
+            result = journal.execute(
+                self.batch_id,
+                "finish_lautering",
+                {},
+                expected_revision=revision,
+                occurred_at=_SECOND,
+            )
+            self.assertIsNone(sparge_progress(result.payload))
+
+    def test_sparge_uses_absolute_remainder_tolerance(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._start_lautering(store, 2 + 5e-10)
+            revision, _, _ = self._sparge_offer(journal)
+            result = journal.execute(
+                self.batch_id,
+                "add_sparge_water",
+                {},
+                expected_revision=revision,
+                occurred_at=_SECOND,
+            )
+            self.assertEqual(self._sparge_offer(journal), (result.revision, None, ()))
+            batch = result.payload
+            batch["water_plan"]["sparge_water_volume"] = {
+                "value": 2 + 2e-9,
+                "unit": "l",
+            }
+            with store.transaction():
+                store.update(
+                    "batch", self.batch_id, batch, expected_revision=result.revision
+                )
+            _, offer, warnings = self._sparge_offer(journal)
+            self.assertEqual(offer, {"volume": {"value": (2 + 2e-9) - 2, "unit": "l"}})
+            self.assertEqual(warnings, ("add_sparge_water",))
