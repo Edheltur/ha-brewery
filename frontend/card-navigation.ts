@@ -21,16 +21,22 @@ const createRejections = new Set([
 export function createCardNavigation() {
   const navigation = createNavigation<Screen>({ name: "catalog" });
 
-  const creations = new Map<number, BatchCreation>();
+  const creations = new Map<number, Creation>();
   navigation.state.listen(({ entries }, previous) => {
     if (entries === previous?.entries) return;
-    for (const key of creations.keys()) {
-      if (!entries.some((entry) => entry.key === key)) creations.delete(key);
+    for (const [key, creation] of creations) {
+      if (!creation.operation.state.get() && !entries.some((entry) => entry.key === key))
+        creations.delete(key);
     }
   });
 
-  function createOperation(key: number, screen: Planning) {
+  function createOperation(target: { key: number }, screen: Planning) {
     const state = atom<Attempt | undefined>(undefined);
+    function clear() {
+      state.set(undefined);
+      if (!navigation.state.get().entries.some((entry) => entry.key === target.key))
+        creations.delete(target.key);
+    }
     return {
       state: readonlyType(state),
       async create(client: HomeAssistant, request: CreateRequest, repeat = false) {
@@ -53,19 +59,23 @@ export function createCardNavigation() {
             typeof error.code === "string" &&
             createRejections.has(error.code)
           ) {
-            state.set(undefined);
+            clear();
             throw error;
           }
           state.set({ request: original, phase: "uncertain" });
           return;
         }
-        navigation.replace({ ...screen, batchId }, key);
-        state.set(undefined);
+        navigation.replace({ ...screen, batchId }, target.key);
+        clear();
       },
     };
   }
 
-  type BatchCreation = ReturnType<typeof createOperation>;
+  type Creation = {
+    target: { key: number };
+    recipeId: string;
+    operation: ReturnType<typeof createOperation>;
+  };
 
   return {
     ...navigation,
@@ -77,12 +87,33 @@ export function createCardNavigation() {
       navigation.push({ name: "planning", recipeId, batchId }, reuseNext);
     },
     creation(key: number, screen: Planning) {
-      let creation = creations.get(key);
-      if (!creation) {
-        creation = createOperation(key, screen);
-        creations.set(key, creation);
+      const existing = creations.get(key);
+      if (existing) return existing.operation;
+      if (!screen.batchId) {
+        const entries = navigation.state.get().entries;
+        for (const creation of creations.values()) {
+          if (
+            creation.recipeId === screen.recipeId &&
+            creation.operation.state.get() &&
+            !entries.some((entry) => entry.key === creation.target.key)
+          ) {
+            // The same attempt now belongs to the reopened plan.
+            creations.delete(creation.target.key);
+            creation.target.key = key;
+            creations.set(key, creation);
+            return creation.operation;
+          }
+        }
       }
-      return creation;
+
+      const target = { key };
+      const creation: Creation = {
+        target,
+        recipeId: screen.recipeId,
+        operation: createOperation(target, screen),
+      };
+      creations.set(key, creation);
+      return creation.operation;
     },
   };
 }

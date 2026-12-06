@@ -53,6 +53,7 @@ provideRecipeScreenUi(() => props.hass);
   />
   <RecipeDetails
     v-else-if="screen.name === 'recipe'"
+    ref="active"
     :id="screen.id"
     :recent-batch="recentBatch"
     :key="current.key"

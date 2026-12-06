@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError } from "../websocket/home-assistant";
 import RecipeIngredients from "../recipe-ingredients.vue";
@@ -24,6 +24,8 @@ type Load =
 
 const sending = ref(false);
 const savingWater = ref(false);
+const pending = computed(() => sending.value || savingWater.value);
+defineExpose({ pending });
 const load = shallowRef<Load>({ phase: "idle" });
 
 watch(
@@ -73,7 +75,7 @@ function waterSaved(result: RecipeResult) {
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"
-    :back-disabled="sending || savingWater"
+    :back-disabled="pending"
     @back="emit('back')"
   >
     <RecipeIngredients

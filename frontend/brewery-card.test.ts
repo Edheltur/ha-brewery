@@ -646,7 +646,7 @@ function mountShopping(state = "0") {
     purchases.open = true;
     return purchases;
   };
-  return { root, openRecipe, addItem, callWS, setState };
+  return { card, root, openRecipe, addItem, callWS, setState };
 }
 
 function editPurchase(purchases: HTMLDetailsElement, quantity: string) {
@@ -1010,6 +1010,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 });
 
+async function openPlanFromCatalog(root: ShadowRoot) {
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+  const plan = () =>
+    [...root.querySelectorAll("ha-button")].find((item) =>
+      item.textContent?.includes("Plan a batch"),
+    );
+  await vi.waitFor(() => expect(plan()).toBeTruthy());
+  plan()!.click();
+}
+
 async function openBatchCreation(create: () => Promise<unknown>) {
   const callWS = vi.fn(async (request: { type: string }) => {
     switch (request.type) {
@@ -1045,18 +1056,7 @@ async function openBatchCreation(create: () => Promise<unknown>) {
       key === "component.brewery.exceptions.invalid_planning.message" ? "Invalid plan" : undefined,
   };
   const root = card.shadowRoot!;
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
-  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-  await vi.waitFor(() =>
-    expect(
-      [...root.querySelectorAll("ha-button")].some((item) =>
-        item.textContent?.includes("Plan a batch"),
-      ),
-    ).toBe(true),
-  );
-  [...root.querySelectorAll<HTMLElement>("ha-button")]
-    .find((item) => item.textContent?.includes("Plan a batch"))!
-    .click();
+  await openPlanFromCatalog(root);
   const confirm = () => root.querySelector<HTMLButtonElement>("form button[type=submit]")!;
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
@@ -1185,4 +1185,74 @@ it("opts into history only for true and releases it on disable", async ({ onTest
   root.querySelector("ha-button")!.click();
   await open();
   expect(push).toHaveBeenCalledOnce();
+});
+
+it("preserves the original uncertain create after returning through the catalog", async () => {
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 3, message: "Connection lost" })
+    .mockResolvedValueOnce({ batch: { id: "batch-1" } });
+  const { root, confirm, callWS } = await openBatchCreation(create);
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+
+  root.querySelector("ha-button")!.click(); // Back to recipe
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  root.querySelector("ha-button")!.click(); // Back to catalog
+  await openPlanFromCatalog(root);
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  expect(confirm().disabled).toBe(true);
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await nextTick();
+  expect(create).toHaveBeenCalledOnce();
+
+  [...root.querySelectorAll("button")]
+    .find((button) => button.textContent?.trim() === "Create again despite duplicate risk")!
+    .click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  const writes = callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/create");
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+});
+
+it("corrects a system Back during a shopping submission and allows Back after it settles", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  let catalog: unknown;
+  const push = vi.spyOn(history, "pushState").mockImplementation((state) => {
+    catalog = history.state;
+    history.replaceState(state, "");
+  });
+  const go = vi.spyOn(history, "go").mockImplementation(() => {});
+  onTestFinished(() => {
+    push.mockRestore();
+    go.mockRestore();
+    history.replaceState(original, "");
+  });
+
+  const submitted = Promise.withResolvers<void>();
+  const { card, root, addItem, openRecipe } = mountShopping();
+  card.setConfig({ navigation_history: true });
+  addItem.mockReturnValue(submitted.promise);
+  const purchases = await openRecipe();
+  const recipe = history.state;
+  const pop = (state: unknown) => {
+    history.replaceState(state, "");
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  };
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalled());
+
+  pop(catalog);
+  expect(go).toHaveBeenCalledExactlyOnceWith(1);
+  pop(recipe);
+  await nextTick();
+  expect(root.querySelector("h2")?.textContent).toBe("Dry stout");
+
+  submitted.resolve();
+  await vi.waitFor(() => expect(root.querySelector("ha-button")?.disabled).toBe(false));
+  pop(catalog);
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  expect(go).toHaveBeenCalledOnce();
 });

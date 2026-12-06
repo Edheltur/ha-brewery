@@ -13,7 +13,8 @@ function setup(cleanup: (fn: () => void) => void) {
   });
   const back = vi.spyOn(history, "back").mockImplementation(() => {});
   const go = vi.spyOn(history, "go").mockImplementation(() => {});
-  const connect = () => connectNavigationHistory(document, navigation, "test")!;
+  const binding = { owner: "test" };
+  const connect = () => connectNavigationHistory(document, navigation, binding)!;
   const adapter = connect();
   cleanup(() => {
     adapter.disconnect();
@@ -88,7 +89,7 @@ it("releases ownership and reconnects to the same entry without pushing again", 
 }) => {
   const { navigation, connect, adapter, push, pop } = setup(onTestFinished);
   const competing = createCardNavigation();
-  expect(connectNavigationHistory(document, competing, "second")).toBeUndefined();
+  expect(connectNavigationHistory(document, competing, { owner: "second" })).toBeUndefined();
   navigation.push({ name: "recipe", id: "stout" });
   const recipe = history.state;
   navigation.openPlanning("stout");
@@ -119,4 +120,44 @@ it("does not restore an older chain after enabling history again at the same mem
   pop(oldRecipe);
   expect(navigation.state.get().screen.name).toBe("import");
   expect(history.state).not.toEqual(newRoot);
+});
+
+it("reconnects beneath an HA dialog and resumes browser Back after the dialog closes", ({
+  onTestFinished,
+}) => {
+  const { navigation, connect, adapter, go, pop } = setup(onTestFinished);
+  navigation.push({ name: "recipe", id: "stout" });
+  const recipe = history.state;
+  navigation.openPlanning("stout");
+  const plan = history.state;
+
+  pop({ dialog: "more-info" });
+  adapter.disconnect();
+  const reconnected = connect();
+  onTestFinished(reconnected.disconnect);
+  pop(plan);
+  expect(navigation.state.get().screen.name).toBe("planning");
+  expect(go).not.toHaveBeenCalled();
+  pop(recipe);
+  expect(navigation.state.get().screen.name).toBe("recipe");
+});
+
+it("does not rebind beneath a dialog to an older chain for the same key", ({ onTestFinished }) => {
+  const { navigation, connect, adapter, pop } = setup(onTestFinished);
+  navigation.push({ name: "recipe", id: "stout" });
+  const recipe = history.state;
+  navigation.openPlanning("stout");
+  const plan = history.state;
+
+  pop({ dialog: "more-info" });
+  adapter.disconnect();
+  const reconnected = connect();
+  onTestFinished(reconnected.disconnect);
+  const marker = "ha-brewery/navigation";
+  const old = (state: typeof plan) => ({
+    [marker]: { ...state[marker], chain: state[marker].chain - 1 },
+  });
+  pop(old(plan));
+  pop(old(recipe));
+  expect(navigation.state.get().screen.name).toBe("planning");
 });

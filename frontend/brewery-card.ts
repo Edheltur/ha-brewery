@@ -1,7 +1,7 @@
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
-import { connectNavigationHistory } from "./navigation-history";
+import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
 
@@ -37,19 +37,17 @@ class BreweryCard extends HTMLElement {
   #hass = shallowRef<HomeAssistant>();
   #navigation = createCardNavigation();
   #historyEnabled = false;
-  #historyOwner?: string;
+  #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
 
   #syncHistory() {
     if (this.#historyEnabled && this.#app) {
-      this.#historyOwner ??= crypto.getRandomValues(new Uint32Array(4)).join("-");
-      if (this.#historyOwner) {
-        this.#history ??= connectNavigationHistory(
-          this.ownerDocument,
-          this.#navigation,
-          this.#historyOwner,
-        );
-      }
+      this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
+      this.#history ??= connectNavigationHistory(
+        this.ownerDocument,
+        this.#navigation,
+        this.#historyBinding,
+      );
     } else {
       this.#history?.disconnect();
       this.#history = undefined;
