@@ -817,23 +817,23 @@ it("copies a chosen profile into editable targets and saves zero separately from
   expect(ion("calcium").value).toBe("0");
 });
 
+const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];
+const planningSchema = [
+  {
+    name: "planned_at",
+    label_key: "brew.fields.planned_at",
+    required: true,
+    selector: { datetime: {} },
+  },
+  ...names.map((name) => ({
+    name,
+    label_key: `batch.fields.${name}`,
+    required: true,
+    selector: { number: { mode: "box", min: 0, step: "any" } },
+  })),
+];
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
   const planned = { id: "batch-1", brew: { recipe_id: "stout" } };
-  const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];
-  const schema = [
-    {
-      name: "planned_at",
-      label_key: "brew.fields.planned_at",
-      required: true,
-      selector: { datetime: {} },
-    },
-    ...names.map((name) => ({
-      name,
-      label_key: `batch.fields.${name}`,
-      required: true,
-      selector: { number: { mode: "box", min: 0, step: "any" } },
-    })),
-  ];
   let revision = 1;
   let recipeRevision = 1;
   let status = "required";
@@ -845,7 +845,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       case "brewery/recipes/get":
         return stout;
       case "brewery/batches/create_form":
-        return { schema, data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 } };
+        return {
+          schema: planningSchema,
+          data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 },
+        };
       case "brewery/batches/create":
         return { batch: planned, revision };
       case "brewery/batches/get":
@@ -855,7 +858,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           recipe_revision: recipeRevision,
           water_plan_status: status,
           edit_form: {
-            schema,
+            schema: planningSchema,
             data: {
               planned_at: date,
               mash_water_volume: 18.5,
@@ -868,7 +871,19 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         date = "2026-12-10T12:15:00";
         return { batch: planned, revision: ++revision };
       case "brewery/batches/preview_water_plan":
-        return { confirmation: "preview", mash: null, sparge: null };
+        return {
+          confirmation: "preview",
+          mash: {
+            masses_g: { calcium_chloride_dihydrate: 3.7 },
+            concentrations_mg_l: { calcium: 54.123, magnesium: 0, chloride: 96 },
+            deviations_mg_l: { calcium: 0, chloride: -4 },
+          },
+          sparge: {
+            masses_g: { calcium_chloride_dihydrate: 0.4 },
+            concentrations_mg_l: { calcium: 54.125 },
+            deviations_mg_l: { calcium: 0.002 },
+          },
+        };
       case "brewery/batches/accept_water_plan":
         status = "accepted";
         return { batch: planned, revision: ++revision };
@@ -917,6 +932,18 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     await click("Enter salt dosages");
     enter("calcium_chloride_dihydrate", "0,2");
     await confirm();
+    await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
+    const [mash, sparge] = root.querySelectorAll("table");
+    const rows = (table: HTMLTableElement) =>
+      Array.from(table.querySelectorAll("tbody tr"), (row) =>
+        Array.from(row.children, (cell) => cell.textContent?.trim()),
+      );
+    expect(rows(mash!)).toEqual([
+      ["Calcium", "54.123 mg/l", "0 mg/l"],
+      ["Magnesium", "0 mg/l", "No target"],
+      ["Chloride", "96 mg/l", "-4 mg/l"],
+    ]);
+    expect(rows(sparge!)).toEqual([["Calcium", "54.125 mg/l", "0.002 mg/l"]]);
     await click("Accept salt dosages");
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
   };
@@ -978,4 +1005,97 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expected_revision: 4,
     expected_recipe_revision: 2,
   });
+});
+
+async function openBatchCreation(create: () => Promise<unknown>) {
+  const callWS = vi.fn(async (request: { type: string }) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/create_form":
+        return {
+          schema: planningSchema,
+          data: {
+            planned_at: "2026-12-09T14:00:00",
+            mash_water_volume: 20,
+            sparge_water_volume: 0,
+            sparge_water_reserve_volume: 2,
+          },
+        };
+      case "brewery/batches/create":
+        return create();
+      case "brewery/batches/get":
+        return { batch: { id: "batch-1" }, revision: 1 };
+      default:
+        throw new Error(request.type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+    loadBackendTranslation: async () => (key) =>
+      key === "component.brewery.exceptions.invalid_planning.message" ? "Invalid plan" : undefined,
+  };
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+  await vi.waitFor(() =>
+    expect(
+      [...root.querySelectorAll("ha-button")].some((item) =>
+        item.textContent?.includes("Plan a batch"),
+      ),
+    ).toBe(true),
+  );
+  [...root.querySelectorAll<HTMLElement>("ha-button")]
+    .find((item) => item.textContent?.includes("Plan a batch"))!
+    .click();
+  const confirm = () => root.querySelector<HTMLButtonElement>("form button[type=submit]")!;
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+  return { root, confirm };
+}
+
+it("blocks ordinary confirmation after losing the create response and requires a deliberate retry", async () => {
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 3, message: "Connection lost" })
+    .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
+  const { root, confirm } = await openBatchCreation(create);
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  expect(confirm().disabled).toBe(true);
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await nextTick();
+  expect(create).toHaveBeenCalledTimes(1);
+
+  const repeat = [...root.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Create again despite duplicate risk",
+  )!;
+  repeat.click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(root.textContent).not.toContain("The batch may have been saved."));
+});
+
+it("keeps ordinary confirmation available after a confirmed create rejection", async () => {
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce({
+      code: "invalid_planning",
+      message: "Check the plan",
+      translation_domain: "brewery",
+      translation_key: "invalid_planning",
+    })
+    .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
+  const { root, confirm } = await openBatchCreation(create);
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Invalid plan"));
+  expect(root.textContent).not.toContain("Create again despite duplicate risk");
+  expect(create).toHaveBeenCalledOnce();
+  expect(confirm().disabled).toBe(false);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 });

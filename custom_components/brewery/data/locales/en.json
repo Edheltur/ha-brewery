@@ -671,6 +671,10 @@
   },
   "ui": {
     "planning": {
+      "create_uncertain": "Home Assistant did not confirm the result. The batch may have been saved. Creating it again may produce a duplicate.",
+      "repeat_create": "Create again despite duplicate risk",
+      "ion": "Ion",
+      "no_ion_target": "No target",
       "title": "Batch plan",
       "create": "Plan a batch",
       "open_recent": "Open last planned batch",

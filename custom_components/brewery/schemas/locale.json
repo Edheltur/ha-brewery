@@ -726,6 +726,10 @@
         "planning": {
           "type": "object",
           "properties": {
+            "create_uncertain": {"type": "string"},
+            "repeat_create": {"type": "string"},
+            "ion": {"type": "string"},
+            "no_ion_target": {"type": "string"},
             "title": {"type": "string"},
             "create": {"type": "string"},
             "open_recent": {"type": "string"},
@@ -760,6 +764,10 @@
             }
           },
           "required": [
+            "create_uncertain",
+            "repeat_create",
+            "ion",
+            "no_ion_target",
             "title",
             "create",
             "open_recent",

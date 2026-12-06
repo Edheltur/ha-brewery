@@ -13,6 +13,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_water_plan"]["request"]["calculation"];
 type Preview = Commands["brewery/batches/preview_water_plan"]["result"];
+type CreateRequest = Commands["brewery/batches/create"]["request"];
 
 const props = defineProps<{ recipeId: string; batchId?: string; canBack: boolean }>();
 const emit = defineEmits<{ back: []; created: [id: string] }>();
@@ -20,6 +21,7 @@ const { hass, i18n } = useRecipeScreenUi();
 const id = ref(props.batchId);
 const batch = shallowRef<Batch>();
 const createForm = shallowRef<FormDefinition>();
+const uncertainCreate = shallowRef<CreateRequest>();
 const entry = ref<"date" | "volumes" | "direct" | "inverse">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const pending = ref(false);
@@ -60,6 +62,14 @@ const masses = computed(() => {
 const formatter = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value?.locale?.number_format),
 );
+
+function ionRows(vessel: NonNullable<Preview["mash"]>) {
+  return Object.entries(vessel.concentrations_mg_l).map(([ion, concentration]) => ({
+    ion,
+    concentration,
+    deviation: vessel.deviations_mg_l[ion],
+  }));
+}
 
 const form = computed<FormDefinition | undefined>(() => {
   if (!id.value) return createForm.value;
@@ -178,6 +188,40 @@ function waterVolumes(values: FormValues) {
   }
 }
 
+// These responses reject the command before a batch is committed.
+const createRejections = new Set([
+  "unauthorized",
+  "invalid_format",
+  "planning_unavailable",
+  "recipe_not_found",
+  "unsupported_mash",
+  "invalid_planning_field",
+  "invalid_planning",
+]);
+
+async function create(client: HomeAssistant, request: CreateRequest) {
+  try {
+    const result = await callBreweryWS(client, { type: "brewery/batches/create", ...request });
+    id.value = result.batch.id;
+  } catch (error) {
+    const errorCode = code(error);
+    if (typeof errorCode === "string" && createRejections.has(errorCode)) throw error;
+    uncertainCreate.value = request;
+    return;
+  }
+  uncertainCreate.value = undefined;
+  emit("created", id.value);
+  await read(client);
+}
+
+function repeatCreate() {
+  const request = uncertainCreate.value;
+  if (!request || id.value || reloadRequired.value) return;
+  void run(async (client) => {
+    if (client.user?.is_admin) await create(client, request);
+  });
+}
+
 function submit(values: FormValues) {
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
@@ -186,14 +230,9 @@ function submit(values: FormValues) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
-      const result = await callBreweryWS(client, {
-        type: "brewery/batches/create",
-        recipe_id: props.recipeId,
-        planned_at,
-        ...water,
-      });
-      id.value = result.batch.id;
-      emit("created", id.value);
+      if (uncertainCreate.value) return;
+      await create(client, { recipe_id: props.recipeId, planned_at, ...water });
+      return;
     } else if (current && entry.value === "date") {
       const planned_at = date(values, client);
       if (!planned_at) return;
@@ -285,13 +324,19 @@ function start() {
       <p v-if="form && (!id || entry === 'date') && hass?.config?.time_zone">
         {{ i18n.t("brew.fields.planned_at") }} · {{ hass.config.time_zone }}
       </p>
+      <div v-if="uncertainCreate">
+        <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
+        <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">
+          {{ i18n.t("ui.planning.repeat_create") }}
+        </button>
+      </div>
       <BreweryForm
         v-if="form && hass?.user?.is_admin"
         :key="entry ?? 'create'"
         :definition="form"
         :hass="hass"
         :i18n="i18n"
-        :pending="pending"
+        :pending="pending || Boolean(uncertainCreate)"
         @confirm="submit"
         @cancel="entry ? (entry = undefined) : emit('back')"
       />
@@ -327,6 +372,32 @@ function start() {
               </li>
             </ul>
             <p v-else>{{ i18n.t("ui.planning.no_salts") }}</p>
+            <table v-if="quote?.preview[vessel]">
+              <thead>
+                <tr>
+                  <th scope="col">{{ i18n.t("ui.planning.ion") }}</th>
+                  <th scope="col">{{ i18n.t("water.fields.actual") }}</th>
+                  <th scope="col">{{ i18n.t("water.fields.deviation") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in ionRows(quote.preview[vessel])" :key="row.ion">
+                  <th scope="row">
+                    {{ i18n.translateDynamic(`water.ions.${row.ion}.title`) ?? row.ion }}
+                  </th>
+                  <td>
+                    {{ formatter.quantity({ value: row.concentration, unit: "mg/l" }, "source") }}
+                  </td>
+                  <td>
+                    {{
+                      row.deviation === undefined
+                        ? i18n.t("ui.planning.no_ion_target")
+                        : formatter.quantity({ value: row.deviation, unit: "mg/l" }, "source")
+                    }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </template>
         <template v-if="quote">
@@ -368,6 +439,15 @@ function start() {
 </template>
 
 <style scoped>
+table {
+  border-collapse: collapse;
+  margin-block: 12px;
+}
+th,
+td {
+  padding: 4px 8px;
+  text-align: start;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
