@@ -670,6 +670,33 @@
     }
   },
   "ui": {
+    "planning": {
+      "create_uncertain": "Home Assistant did not confirm the result. The batch may have been saved. Creating it again may produce a duplicate.",
+      "repeat_create": "Create again despite duplicate risk",
+      "ion": "Ion",
+      "no_ion_target": "No target",
+      "title": "Batch plan",
+      "create": "Plan a batch",
+      "open_recent": "Open last planned batch",
+      "invalid_date": "Choose a valid, unambiguous date and time in Home Assistant’s time zone.",
+      "conflict": "The batch or recipe changed. Review the current plan before trying again.",
+      "outdated": "The water plan is out of date. Recalculate and accept it before starting.",
+      "unknown": "Unknown",
+      "no_salts": "No salt additions",
+      "available_salts": "Available salt forms",
+      "reschedule": "Reschedule",
+      "edit_volumes": "Edit water volumes",
+      "enter_doses": "Enter salt dosages",
+      "start": "Start brew",
+      "started": "Brew started",
+      "status": {
+        "volumes_required": "Enter all three water volumes.",
+        "manual": "The brew can start without a salt plan.",
+        "required": "Calculate and accept a water plan.",
+        "outdated": "The water plan is out of date. Recalculate and accept it before starting.",
+        "accepted": "Water plan accepted."
+      }
+    },
     "form": {
       "vienna_malt": "Vienna malt",
       "munich_malt": "Munich malt",

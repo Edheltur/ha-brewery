@@ -12,8 +12,9 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   id: string;
   canBack: boolean;
+  recentBatch?: string;
 }>();
-const emit = defineEmits<{ back: [] }>();
+const emit = defineEmits<{ back: []; plan: [batchId?: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 
 type Load =
@@ -83,6 +84,14 @@ function waterSaved(result: RecipeResult) {
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
     />
+    <div v-if="load.phase === 'ready'" class="planning-actions">
+      <ha-button v-if="hass?.user?.is_admin" @click="emit('plan')">
+        {{ i18n.t("ui.planning.create") }}
+      </ha-button>
+      <ha-button v-if="recentBatch" @click="emit('plan', recentBatch)">
+        {{ i18n.t("ui.planning.open_recent") }}
+      </ha-button>
+    </div>
     <RecipeWater
       v-if="load.phase === 'ready' && load.recipe.water"
       :key="id"
@@ -104,3 +113,12 @@ function waterSaved(result: RecipeResult) {
     </template>
   </RecipeScreen>
 </template>
+
+<style scoped>
+.planning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 12px;
+}
+</style>
