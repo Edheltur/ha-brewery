@@ -60,10 +60,8 @@ def _convert_boundary(value: float, unit: str) -> float:
             return value
 
 
-def recipe_style_ranges(recipe: RecipeType, catalog: BjcpCatalog) -> list[StyleRange]:
-    """Return comparable ranges for targets present in the recipe."""
-    style = recipe.get("style")
-    match = find_bjcp_style(catalog, style) if style is not None else None
+def recipe_style_ranges(recipe: RecipeType, match: Style | None) -> list[StyleRange]:
+    """Return comparable ranges for targets and the matched style."""
     if match is None:
         return []
 

@@ -477,9 +477,8 @@
     "messages": {
       "invalid_format": "Ошибка формата BeerJSON по пути {path}.",
       "incomplete_recipe": "Рецепт заполнен не полностью.",
-      "bjcp_range": "BJCP {code} · {range}",
       "bjcp_outside_range": "За пределами диапазона стиля",
-      "bjcp_style_with_original": "{code} · {translation} ({original})"
+      "bjcp_style_with_original": "{translation} ({original})"
     }
   },
   "batch": {

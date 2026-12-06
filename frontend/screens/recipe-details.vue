@@ -69,7 +69,7 @@ function waterSaved(result: RecipeResult) {
 
 <template>
   <RecipeScreen
-    :requires="['lists']"
+    :requires="['lists', 'expansion']"
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
     :can-back="canBack"
@@ -79,6 +79,7 @@ function waterSaved(result: RecipeResult) {
     <RecipeIngredients
       v-if="load.phase === 'ready' && hass"
       :recipe="load.recipe.recipe.beerjson"
+      :bjcp-style="load.recipe.bjcp_style"
       :style-ranges="load.recipe.style_ranges"
       :language="hass.language"
       :number-format="hass.locale?.number_format"

@@ -472,20 +472,15 @@
               "description": "Параметр path — путь ошибки в BeerJSON; необработанный текст исключения не подставляется."
             },
             "incomplete_recipe": { "$ref": "#/$defs/message" },
-            "bjcp_range": {
-              "$ref": "#/$defs/message",
-              "description": "Параметры code, range — код стиля и отформатированный диапазон."
-            },
             "bjcp_outside_range": { "$ref": "#/$defs/message" },
             "bjcp_style_with_original": {
               "$ref": "#/$defs/message",
-              "description": "Параметры code, translation, original — код, перевод и исходное имя."
+              "description": "Параметры translation, original — перевод и исходное имя."
             }
           },
           "required": [
             "invalid_format",
             "incomplete_recipe",
-            "bjcp_range",
             "bjcp_outside_range",
             "bjcp_style_with_original"
           ],

@@ -14,6 +14,7 @@ export type HaSelectorConfig =
     };
 
 const groups = {
+  expansion: ["ha-expansion-panel"],
   lists: ["ha-list-base", "ha-list-item-base", "ha-list-item-button"],
   dropdown: ["ha-dropdown", "ha-dropdown-item"],
   selector: ["ha-selector"],

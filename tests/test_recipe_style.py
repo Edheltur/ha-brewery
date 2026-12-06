@@ -3,6 +3,7 @@ from unittest import TestCase
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.recipe_style import (
+    find_bjcp_style,
     recipe_style_ranges,
 )
 from scripts.catalog_validation.schemas import SCHEMAS
@@ -46,9 +47,10 @@ class RecipeStyleTest(TestCase):
                 }
             )
         )
+        beerjson = recipe["beerjson"]
+        match = find_bjcp_style(self.catalog, beerjson["style"])
         return {
-            result.metric: result
-            for result in recipe_style_ranges(recipe["beerjson"], self.catalog)
+            result.metric: result for result in recipe_style_ranges(beerjson, match)
         }
 
     def test_native_boundaries_and_targets(self) -> None:
