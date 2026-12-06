@@ -32,6 +32,8 @@ beforeAll(() => {
   for (const tag of [
     "ha-alert",
     "ha-spinner",
+    "ha-dropdown",
+    "ha-dropdown-item",
     "ha-list-base",
     "ha-list-item-base",
     "ha-list-item-button",
@@ -740,7 +742,7 @@ it("copies a chosen profile into editable targets and saves zero separately from
       targets: { magnesium: 10 },
       author: [
         { name: "Mash water", values: { sulfate: 70 } },
-        { name: "Sparge water", values: { sulfate: 40 } },
+        { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 } },
       ],
       catalog: [
         {
@@ -770,25 +772,52 @@ it("copies a chosen profile into editable targets and saves zero separately from
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   const root = card.shadowRoot!;
   await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
-  await vi.waitFor(() => expect(root.querySelector("select")).not.toBeNull());
-  const editor = root.querySelector("select")!.closest("details")!;
+  await vi.waitFor(() =>
+    expect(root.querySelector('label[for$="-calcium"]')?.textContent).toBe("Calcium Ca²⁺"),
+  );
+  card.hass = {
+    language: "ru",
+    locale: { number_format: "decimal_comma" },
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+  };
+  await vi.waitFor(() =>
+    expect(root.querySelector("ha-dropdown")?.textContent).toContain("Подходит стилю"),
+  );
+  await vi.waitFor(() => expect(root.querySelector("ha-dropdown")).not.toBeNull());
+  const dropdown = root.querySelector("ha-dropdown")!;
+  const editor = dropdown.closest("details")!;
   editor.open = true;
-  const select = editor.querySelector("select")!;
-  expect(select.textContent).toContain("Matches style");
-  const apply = editor.querySelector<HTMLElement>("ha-button")!;
+  const apply = editor.querySelector("ha-button")!;
   const choose = async (label: string) => {
-    select.value = Array.from(select.querySelectorAll("option")).find((option) =>
+    const item = Array.from(dropdown.querySelectorAll("ha-dropdown-item")).find((option) =>
       option.textContent!.includes(label),
-    )!.value;
-    select.dispatchEvent(new Event("change"));
+    )!;
+    dropdown.dispatchEvent(new CustomEvent("wa-select", { detail: { item } }));
     await nextTick();
-    apply.click();
-    await nextTick();
+    return item;
   };
   const ion = (name: string) => editor.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
-  await choose("Sparge water");
-  expect(ion("sulfate").value).toBe("40");
-  await choose("Matches style");
+  expect(dropdown.querySelectorAll("h4")).toHaveLength(2);
+  expect(editor.querySelectorAll("form input")).toHaveLength(6);
+
+  const sparge = await choose("Sparge water");
+  expect(sparge.querySelector(".composition")?.textContent).toContain("SO₄²⁻ 40,5");
+  expect(sparge.querySelector(".composition")?.textContent).toContain("Na⁺ 0");
+  expect(sparge.querySelector(".composition")?.textContent).not.toContain("Mg²⁺");
+  expect(sparge.textContent?.match(/мг\/л/g)).toHaveLength(1);
+  expect(dropdown.querySelector("button")?.textContent?.trim()).toBe("Sparge water");
+  expect(ion("calcium").labels?.[0].textContent).toBe("Кальций Ca²⁺");
+  expect(ion("sulfate").value).toBe("");
+  expect(ion("magnesium").value).toBe("10");
+  apply.click();
+  await nextTick();
+  expect(ion("sulfate").value).toBe("40.5");
+  expect(ion("sodium").value).toBe("0");
+  await choose("Подходит стилю");
+  expect(ion("sulfate").value).toBe("40.5");
+  apply.click();
+  await nextTick();
   expect(ion("sulfate").value).toBe("150");
   expect(ion("magnesium").value).toBe("");
   expect(callWS.mock.calls.some(([message]) => message.type.endsWith("/set_water_targets"))).toBe(

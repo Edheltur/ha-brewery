@@ -596,6 +596,14 @@
         "title": "Bicarbonate"
       }
     },
+    "concentration_labels": {
+      "calcium": "Calcium Ca²⁺",
+      "magnesium": "Magnesium Mg²⁺",
+      "sodium": "Sodium Na⁺",
+      "chloride": "Chloride Cl⁻",
+      "sulfate": "Sulfate SO₄²⁻",
+      "bicarbonate": "Bicarbonate HCO₃⁻"
+    },
     "vessels": {
       "mash": {
         "title": "Mash water"
@@ -614,6 +622,7 @@
     },
     "fields": {
       "profile": "Water profile",
+      "concentration_unit": "mg/l",
       "target": "Target",
       "actual": "Actual",
       "deviation": "Deviation",

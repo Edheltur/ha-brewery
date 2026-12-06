@@ -599,6 +599,11 @@
           "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"],
           "maxProperties": 6
         },
+        "concentration_labels": {
+          "$ref": "#/$defs/message_map",
+          "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"],
+          "maxProperties": 6
+        },
         "vessels": {
           "description": "Ёмкости из BrewContext и плана воды.",
           "$ref": "#/$defs/title_map",
@@ -616,6 +621,7 @@
           "$ref": "#/$defs/message_map",
           "required": [
             "profile",
+            "concentration_unit",
             "target",
             "actual",
             "deviation",
@@ -627,7 +633,7 @@
             "sparge_water_volume",
             "sparge_water_reserve_volume"
           ],
-          "maxProperties": 11
+          "maxProperties": 12
         },
         "actions": {
           "description": "Применение профиля и принятие расчёта.",
@@ -648,7 +654,7 @@
           "maxProperties": 4
         }
       },
-      "required": ["title", "profiles", "ions", "vessels", "modes", "fields", "actions", "messages"],
+      "required": ["title", "profiles", "ions", "concentration_labels", "vessels", "modes", "fields", "actions", "messages"],
       "additionalProperties": false
     },
     "tasks": {
