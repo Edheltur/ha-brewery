@@ -1,0 +1,42 @@
+import type { HomeAssistant } from "./websocket/home-assistant";
+
+export function formatDateTime(
+  timestamp: string,
+  hass: Pick<HomeAssistant, "language" | "config" | "locale">,
+  now = new Date(),
+): string | undefined {
+  const instant = new Date(timestamp);
+  if (!Number.isFinite(instant.getTime())) return undefined;
+
+  const timeZone = hass.config?.time_zone ?? "UTC";
+  const calendar = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  // Project each local calendar date onto UTC before subtracting, so DST cannot skew the count.
+  const day = (date: Date) => Date.parse(calendar.format(date) + "T00:00:00Z");
+  const nearby = Math.abs(day(instant) - day(now)) < 14 * 86_400_000;
+
+  const timeFormat = hass.locale?.time_format;
+  const hour12 =
+    timeFormat === "system"
+      ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
+      : timeFormat === "12"
+        ? true
+        : timeFormat === "24"
+          ? false
+          : undefined;
+
+  return new Intl.DateTimeFormat(hass.language, {
+    timeZone,
+    weekday: nearby ? "long" : undefined,
+    year: nearby ? undefined : "numeric",
+    month: "long",
+    day: "numeric",
+    hour: hour12 === false ? "2-digit" : "numeric",
+    minute: "2-digit",
+    hourCycle: hour12 === undefined ? undefined : hour12 ? "h12" : "h23",
+  }).format(instant);
+}

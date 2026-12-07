@@ -5,7 +5,7 @@ export interface HomeAssistant {
   config?: { time_zone: string };
   states?: Readonly<Record<string, { state: string }>>;
   user?: { is_admin: boolean };
-  locale?: { number_format: string };
+  locale?: { number_format: string; time_format?: "12" | "24" | "language" | "system" };
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
   loadBackendTranslation?(
     category: "exceptions",
