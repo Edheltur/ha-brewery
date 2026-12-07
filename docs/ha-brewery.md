@@ -157,7 +157,7 @@ flowchart TD
     s_boil -->|Закончить кипячение| s_cooling
     s_boil -->|Отменить варку| end_boil_1[" "]
     style end_boil_1 fill:none,stroke:none
-    a_cooling["Измерить температуру сусла<br/>Измерить объём<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
+    a_cooling["Измерить температуру сусла<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
     s_cooling -.- a_cooling
     s_cooling -->|Закончить охлаждение| s_transfer
     s_cooling -->|Отменить варку| end_cooling_1[" "]
