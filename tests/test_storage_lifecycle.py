@@ -129,8 +129,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with patch.dict(
             sqlite._MIGRATIONS,
             {
-                2: partial(restore_id, kind="recipe"),
-                3: partial(restore_id, kind="batch"),
+                3: partial(restore_id, kind="recipe"),
+                4: partial(restore_id, kind="batch"),
             },
         ):
             for opening in ("migration", "reopen"):
@@ -141,13 +141,31 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                     self.assertTrue(await async_unload_entry(self.hass, self.entry))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (4,))
 
-        backup = path.with_suffix(".sqlite3.v1.bak")
+        backup = path.with_suffix(".sqlite3.v2.bak")
         self.assertTrue(backup.is_file())
         with closing(sqlite3.connect(backup)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(read_documents(DocumentStore(connection)), legacy)
+
+    async def test_incompatible_volume_format_blocks_setup(self) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        with open_document_store(path) as store:
+            store.insert("recipe", "id", {"name": "Legacy"})
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version = 1")
+        before = path.read_bytes()
+
+        with (
+            patch.dict(sqlite._MIGRATIONS, {1: lambda connection: None}),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 1"),
+        ):
+            await async_setup_entry(self.hass, self.entry)
+        self.assertFalse(hasattr(self.entry, "runtime_data"))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(path.with_suffix(".sqlite3.v1.bak").exists())
 
     async def test_invalid_migrated_document_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
@@ -159,14 +177,14 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             connection.execute("UPDATE documents SET payload = '{}'")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {2: migrate}),
+            patch.dict(sqlite._MIGRATIONS, {3: migrate}),
             self.assertRaises(DocumentValidationError),
         ):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
         with open_document_store(path) as store:
             document = store.read("recipe", "id")
             self.assertIsNotNone(document)

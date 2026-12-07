@@ -182,18 +182,16 @@ def _migrate(
     version = _read_version(connection)
     if version == target:
         return
-    if version < 0 or version > target:
-        raise StorageFormatError(f"Unsupported storage format version {version}")
+    _check_version(version)
 
     with _write_transaction(connection):
         # A concurrent opener may have upgraded the database while we waited.
         version = _read_version(connection)
         if version == target:
             return
-        if version != 0 and version not in _MIGRATIONS:
-            raise StorageFormatError(f"Unsupported storage format version {version}")
+        _check_version(version)
 
-        steps = range(version + 1, target + 1)
+        steps = range(max(version + 1, _FIRST_SUPPORTED_VERSION), target + 1)
         for step in steps:
             if step not in _MIGRATIONS:
                 raise StorageFormatError(f"Missing storage migration to version {step}")
@@ -214,6 +212,18 @@ def _migrate(
             validate_document(document_type, payload)
 
         connection.execute(f"PRAGMA user_version = {target}")
+
+
+def _check_version(version: int) -> None:
+    if version == 0:
+        return
+    if 0 < version < _FIRST_SUPPORTED_VERSION:
+        raise StorageFormatError(
+            f"Incompatible storage format version {version}; "
+            f"start with an empty database in format {_FIRST_SUPPORTED_VERSION} or newer"
+        )
+    if version not in _MIGRATIONS:
+        raise StorageFormatError(f"Unsupported storage format version {version}")
 
 
 def _backup_before_migration(path: Path, version: int) -> None:
@@ -266,4 +276,5 @@ def _initialize(connection: sqlite3.Connection) -> None:
     )
 
 
-_MIGRATIONS: dict[int, _Migration] = {1: _initialize}
+_FIRST_SUPPORTED_VERSION = 2
+_MIGRATIONS: dict[int, _Migration] = {_FIRST_SUPPORTED_VERSION: _initialize}

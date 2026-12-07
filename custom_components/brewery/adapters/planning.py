@@ -13,8 +13,11 @@ from ..documents.batch_planning import (
 )
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..domain.calculations.water_volumes import WaterVolumeDefaults
-from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError
+from ..domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+)
 
 if TYPE_CHECKING:
     from ..documents.batch_planning import WaterCalculation
@@ -141,9 +144,15 @@ def _get(
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["edit_form"] = _form(
                 (
-                    Volume(mash).magnitude_in("l") if mash is not None else None,
-                    Volume(sparge).magnitude_in("l") if sparge is not None else None,
-                    Volume(reserve).magnitude_in("l") if reserve is not None else None,
+                    TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C)
+                    if mash is not None
+                    else None,
+                    TemperedVolume(sparge).liters_at(REFERENCE_TEMPERATURE_C)
+                    if sparge is not None
+                    else None,
+                    TemperedVolume(reserve).liters_at(REFERENCE_TEMPERATURE_C)
+                    if reserve is not None
+                    else None,
                 ),
                 planned_at.isoformat(timespec="seconds")[:19],
             )

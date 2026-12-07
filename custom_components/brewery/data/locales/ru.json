@@ -134,6 +134,9 @@
           "measure_temperature": {
             "title": "Измерить температуру сусла"
           },
+          "measure_volume": {
+            "title": "Измерить объём сусла"
+          },
           "add_hop": {
             "title": "Внести хмель"
           },

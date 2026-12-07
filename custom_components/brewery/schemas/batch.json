@@ -245,28 +245,13 @@
       "description": "План подготовки воды конкретной партии. При старте варки закрепляется вместе со снимками рецепта и процесса.",
       "properties": {
         "mash_water_volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "minimum": 0
-            }
-          }
+          "$ref": "tempered_volume.json"
         },
         "sparge_water_volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "minimum": 0
-            }
-          }
+          "$ref": "tempered_volume.json"
         },
         "sparge_water_reserve_volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "minimum": 0
-            }
-          }
+          "$ref": "tempered_volume.json"
         },
         "salt_additions_basis": {
           "type": "string",
@@ -340,16 +325,16 @@
       ],
       "water_plan": {
         "mash_water_volume": {
-          "value": 20,
-          "unit": "l"
+          "volume": {"value": 20, "unit": "l"},
+          "temperature": {"value": 20, "unit": "C"}
         },
         "sparge_water_volume": {
-          "value": 9,
-          "unit": "l"
+          "volume": {"value": 9, "unit": "l"},
+          "temperature": {"value": 20, "unit": "C"}
         },
         "sparge_water_reserve_volume": {
-          "value": 2,
-          "unit": "l"
+          "volume": {"value": 2, "unit": "l"},
+          "temperature": {"value": 20, "unit": "C"}
         },
         "salt_additions": {
           "calcium_chloride_dihydrate": {

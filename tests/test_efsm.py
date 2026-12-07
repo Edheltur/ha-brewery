@@ -52,7 +52,7 @@ class AddWater:
             raise ValueError("Expected a positive portion")
 
     def offer(
-        self, action: Action, state: StageState, context: int
+        self, action: Action, state: StageState, context: int, *, observed_at: datetime
     ) -> Mapping[str, object] | None:
         if action["type"] != "portioned_addition" or context <= 0:
             return None
@@ -89,7 +89,7 @@ class TestProcessExecutor(TestCase):
         self.state = self.executor.initial_state(START)
 
     def test_preview_and_internal_command(self) -> None:
-        commands = self.executor.available_commands(self.state, 1)
+        commands = self.executor.available_commands(self.state, 1, observed_at=LATER)
         self.assertEqual(
             commands,
             (
@@ -114,7 +114,9 @@ class TestProcessExecutor(TestCase):
             "add_sparge_water",
             [
                 command.name
-                for command in self.executor.available_commands(self.state, 0)
+                for command in self.executor.available_commands(
+                    self.state, 0, observed_at=LATER
+                )
             ],
         )
         for name in ("add_sparge_water", "unknown"):
@@ -150,7 +152,7 @@ class TestProcessExecutor(TestCase):
             Execution(StageState("transfer", LATER)),
         )
         restored = StageState("completed", LATER)
-        self.assertEqual(first.available_commands(restored, 2), ())
+        self.assertEqual(first.available_commands(restored, 2, observed_at=LATER), ())
         with self.assertRaises(CommandUnavailable):
             first.execute(restored, 2, "cancel", None, occurred_at=LATER)
         self.assertEqual(self.handler.executions, [])
@@ -190,7 +192,9 @@ class TestProcessExecutor(TestCase):
                 self.subTest(facts=facts),
                 self.assertRaisesRegex(InvalidProcess, "boolean fact"),
             ):
-                executor.available_commands(self.state, 1, facts=facts)
+                executor.available_commands(
+                    self.state, 1, observed_at=LATER, facts=facts
+                )
             with self.assertRaises(InvalidProcess):
                 executor.execute(
                     self.state, 1, "add_sparge_water", 1, occurred_at=LATER, facts=facts
@@ -216,12 +220,14 @@ class TestProcessExecutor(TestCase):
                 )
 
     def test_preview_parameters_do_not_alias_snapshot(self) -> None:
-        action, *_ = self.executor.available_commands(self.state, 10)
+        action, *_ = self.executor.available_commands(self.state, 10, observed_at=LATER)
         self.assertIsInstance(action, AvailableAction)
         portion = action.parameters["portion"]
         portion["value"] = 9
 
-        next_action, *_ = self.executor.available_commands(self.state, 10)
+        next_action, *_ = self.executor.available_commands(
+            self.state, 10, observed_at=LATER
+        )
         self.assertEqual(next_action.parameters["portion"], {"value": 2, "unit": "l"})
         self.assertEqual(
             self.executor.execute(self.state, 10, action.name, 2, occurred_at=LATER),
@@ -236,7 +242,12 @@ class TestProcessExecutor(TestCase):
             snapshot, {"portioned_addition": self.handler}
         )
         self.assertEqual(
-            [command.name for command in executor.available_commands(self.state, 2)],
+            [
+                command.name
+                for command in executor.available_commands(
+                    self.state, 2, observed_at=LATER
+                )
+            ],
             ["finish", "cancel", "add_sparge_water"],
         )
         self.assertEqual(
@@ -245,7 +256,9 @@ class TestProcessExecutor(TestCase):
         )
         cancelled = executor.execute(self.state, 2, "cancel", None, occurred_at=LATER)
         self.assertEqual(cancelled, Execution(StageState("cancelled", LATER)))
-        self.assertEqual(executor.available_commands(cancelled.state, 2), ())
+        self.assertEqual(
+            executor.available_commands(cancelled.state, 2, observed_at=LATER), ()
+        )
         self.assertEqual(self.handler.executions, [("add_sparge_water", 2, LATER)])
 
     def test_common_commands_are_validated_without_working_stages(self) -> None:
@@ -299,6 +312,6 @@ class TestProcessExecutor(TestCase):
     def test_unknown_current_stage(self) -> None:
         state = StageState("missing", START)
         with self.assertRaisesRegex(InvalidProcess, "Unknown current stage"):
-            self.executor.available_commands(state, 2)
+            self.executor.available_commands(state, 2, observed_at=LATER)
         with self.assertRaisesRegex(InvalidProcess, "Unknown current stage"):
             self.executor.execute(state, 2, "finish", None, occurred_at=LATER)

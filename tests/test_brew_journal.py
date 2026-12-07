@@ -22,7 +22,7 @@ from custom_components.brewery.domain.efsm import (
     StageState,
 )
 from custom_components.brewery.domain.efsm.journal import restore_stage
-from custom_components.brewery.domain.efsm.sparge import SpargeProgress, sparge_progress
+from custom_components.brewery.domain.efsm.sparge import sparge_progress
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     transferred_volume_l,
@@ -35,6 +35,9 @@ from custom_components.brewery.domain.storage.sqlite import (
 from custom_components.brewery.models.generated.batch import Batch
 from custom_components.brewery.models.generated.brew import StartedBrew
 from custom_components.brewery.models.generated.process import Action
+from custom_components.brewery.models.generated.tempered_volume import (
+    TemperedVolumeType,
+)
 from scripts.catalog_validation.schemas import SCHEMAS
 
 _START = datetime(2026, 12, 5, 10, tzinfo=UTC)
@@ -42,12 +45,24 @@ _FIRST = _START + timedelta(minutes=10)
 _SECOND = _START + timedelta(minutes=5)
 
 
+def _tempered(liters: float, celsius: float) -> TemperedVolumeType:
+    return {
+        "volume": {"value": liters, "unit": "l"},
+        "temperature": {"value": celsius, "unit": "C"},
+    }
+
+
 class NoteHandler:
     def validate(self, action: Action) -> None:
         pass
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         return {}
 
@@ -496,12 +511,97 @@ class BrewJournalTest(TestCase):
                 expected_revision=view.revision,
                 occurred_at=_FIRST,
             )
-            journal.execute(
+
+            def cooling_volume_offer(
+                observed_at: datetime = _FIRST,
+            ) -> Mapping[str, object]:
+                offered = next(
+                    item.command
+                    for item in journal.inspect_commands(
+                        self.batch_id, observed_at=observed_at
+                    ).payload
+                    if isinstance(item, ActionAvailability)
+                    and item.name == "measure_volume"
+                )
+                assert offered is not None
+                return offered.parameters
+
+            self.assertEqual(
+                cooling_volume_offer()["default_temperature"],
+                {"value": 20, "unit": "C"},
+            )
+            after_temperature = journal.execute(
                 self.batch_id,
                 "measure_temperature",
                 temperature,
                 expected_revision=cooling.revision,
                 occurred_at=_FIRST,
+            )
+            self.assertEqual(
+                cooling_volume_offer()["default_temperature"], temperature["value"]
+            )
+            cooling_volume = {
+                "value": {
+                    "volume": {"value": 25000.125, "unit": "ml"},
+                    "temperature": {"value": 64.4, "unit": "F"},
+                }
+            }
+            after_volume = journal.execute(
+                self.batch_id,
+                "measure_volume",
+                cooling_volume,
+                expected_revision=after_temperature.revision,
+                occurred_at=_FIRST,
+            )
+            self.assertEqual(
+                cooling_volume_offer()["default_temperature"],
+                cooling_volume["value"]["temperature"],
+            )
+
+            future = _FIRST + timedelta(minutes=10)
+            future_temperature = {"value": {"value": 18, "unit": "C"}}
+            after_future = journal.execute(
+                self.batch_id,
+                "measure_temperature",
+                future_temperature,
+                expected_revision=after_volume.revision,
+                occurred_at=future,
+            )
+            observed_at = _FIRST + timedelta(minutes=5)
+            self.assertEqual(
+                cooling_volume_offer(observed_at)["default_temperature"],
+                cooling_volume["value"]["temperature"],
+            )
+            self.assertEqual(
+                cooling_volume_offer(future)["default_temperature"],
+                future_temperature["value"],
+            )
+            self.assertEqual(
+                cooling_volume_offer(_SECOND)["default_temperature"],
+                {"value": 20, "unit": "C"},
+            )
+            journal.execute(
+                self.batch_id,
+                "finish_cooling",
+                {},
+                expected_revision=after_future.revision,
+                occurred_at=observed_at,
+            )
+            transfer_offers = {
+                item.name: item.command.parameters["default_temperature"]
+                for item in journal.inspect_commands(
+                    self.batch_id, observed_at=observed_at
+                ).payload
+                if isinstance(item, ActionAvailability)
+                and item.command is not None
+                and item.name in {"record_transfer", "measure_residual"}
+            }
+            self.assertEqual(
+                transfer_offers,
+                dict.fromkeys(
+                    ("record_transfer", "measure_residual"),
+                    cooling_volume["value"]["temperature"],
+                ),
             )
 
         entries = [
@@ -509,6 +609,7 @@ class BrewJournalTest(TestCase):
             for entry in self._read_brew()["journal"]
             if entry["type"] == "measurement"
         ]
+        volume = {"value": _tempered(volume["value"]["value"], 100)}
         recorded = {"type": "measurement", "occurred_at": _FIRST.isoformat()}
         self.assertEqual(
             entries,
@@ -535,6 +636,19 @@ class BrewJournalTest(TestCase):
                     "stage": "cooling",
                     "metric": "temperature",
                     **temperature,
+                },
+                {
+                    **recorded,
+                    "stage": "cooling",
+                    "metric": "volume",
+                    **cooling_volume,
+                },
+                {
+                    **recorded,
+                    "occurred_at": future.isoformat(),
+                    "stage": "cooling",
+                    "metric": "temperature",
+                    **future_temperature,
                 },
             ],
         )
@@ -657,20 +771,20 @@ class BrewJournalTest(TestCase):
 
             before = store.read("batch", self.batch_id)
             for invalid in (
-                {"volume": {"value": 0, "unit": "l"}},
-                {"volume": {"value": 14, "unit": "l"}, "fermentation_device_id": ""},
+                {"volume": _tempered(0, 20)},
+                {"volume": _tempered(14, 20), "fermentation_device_id": ""},
             ):
                 with self.assertRaises(DocumentValidationError):
                     execute("record_transfer", invalid)
                 self.assertEqual(store.read("batch", self.batch_id), before)
 
-            volume = {"volume": {"value": 14, "unit": "l"}}
+            volume = {"volume": _tempered(14, 20)}
             execute(
                 "record_transfer", {**volume, "fermentation_device_id": "fermenter"}
             )
-            execute("measure_residual", {"value": {"value": 1.5, "unit": "l"}})
-            brew = execute("record_transfer", volume, _SECOND)
-            self.assertEqual(transferred_volume_l(brew), 28)
+            execute("measure_residual", {"value": _tempered(1.5, 20)})
+            brew = execute("record_transfer", {"volume": _tempered(14, 40)}, _SECOND)
+            self.assertAlmostEqual(transferred_volume_l(brew), 27.91599, places=5)
             self.assertEqual(current_residual_l(brew), 1.5)
             self.assertEqual(brew["journal"][-1]["occurred_at"], _SECOND.isoformat())
             self.assertEqual(
@@ -687,13 +801,11 @@ class BrewJournalTest(TestCase):
             self.assertIsNone(current_residual_l(brew))
             assert_exit_warnings("measure_residual")
 
-            brew = execute(
-                "measure_residual", {"value": {"value": 1, "unit": "l"}}, _SECOND
-            )
+            brew = execute("measure_residual", {"value": _tempered(1, 20)}, _SECOND)
             self.assertIsNone(current_residual_l(brew))
             assert_exit_warnings("measure_residual")
 
-            brew = execute("measure_residual", {"value": {"value": 0, "unit": "l"}})
+            brew = execute("measure_residual", {"value": _tempered(0, 20)})
             self.assertEqual(current_residual_l(brew), 0)
             assert_exit_warnings()
             execute("finish_brew", {})
@@ -708,7 +820,7 @@ class BrewJournalTest(TestCase):
         if plan_l is None:
             del plan["sparge_water_volume"]
         else:
-            plan["sparge_water_volume"] = {"value": plan_l, "unit": "l"}
+            plan["sparge_water_volume"] = _tempered(plan_l, 20)
         with store.transaction():
             stored = store.update(
                 "batch", self.batch_id, batch, expected_revision=current.revision
@@ -749,10 +861,13 @@ class BrewJournalTest(TestCase):
     def test_sparge_portions_fill_plan_and_keep_progress(self) -> None:
         with open_document_store(self.path) as store:
             journal = self._start_lautering(store, 5.5)
-            for portion in (2, 2, 1.5):
+            for index, portion in enumerate((2, 2, 1.65), start=1):
                 revision, offer, warnings = self._sparge_offer(journal)
-                volume = {"value": portion, "unit": "l"}
-                self.assertEqual(offer, {"volume": volume})
+                assert offer is not None
+                volume = offer["volume"]
+                assert isinstance(volume, dict)
+                self.assertEqual(round(volume["volume"]["value"], 2), portion)
+                self.assertEqual(volume["temperature"], {"value": 80, "unit": "C"})
                 self.assertEqual(warnings, ("add_sparge_water",))
                 result = journal.execute(
                     self.batch_id,
@@ -769,9 +884,16 @@ class BrewJournalTest(TestCase):
                 self.assertEqual(entry["occurred_at"], _SECOND.isoformat())
                 self.assertEqual(restore_stage(brew), StageState("lautering", _FIRST))
                 self.assertEqual(result.revision, revision + 1)
+                if index == 2:
+                    progress = sparge_progress(result.payload)
+                    assert progress is not None
+                    self.assertAlmostEqual(progress.added_l, 3.89421, places=5)
 
             self.assertEqual(self._sparge_offer(journal), (result.revision, None, ()))
-            self.assertEqual(sparge_progress(result.payload), SpargeProgress(5.5, 5.5))
+            progress = sparge_progress(result.payload)
+            assert progress is not None
+            self.assertAlmostEqual(progress.added_l, 5.5)
+            self.assertEqual(progress.remaining_l, 0)
             with self.assertRaises(CommandUnavailable):
                 journal.execute(
                     self.batch_id,
@@ -781,11 +903,33 @@ class BrewJournalTest(TestCase):
                     occurred_at=_SECOND,
                 )
 
+        with open_document_store(self.path) as store:
+            saved = store.read("batch", self.batch_id)
+            assert saved is not None
+            reloaded = self.loader.batch_payload(saved.payload)
+            self.assertEqual(reloaded, result.payload)
+            self.assertEqual(sparge_progress(reloaded), progress)
+
+            reloaded["water_plan"]["sparge_water_volume"] = _tempered(5, 20)
+            with store.transaction():
+                overrun = store.update(
+                    "batch", self.batch_id, reloaded, expected_revision=saved.revision
+                )
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            self.assertEqual(self._sparge_offer(journal), (overrun.revision, None, ()))
+            actual = sparge_progress(reloaded)
+            assert actual is not None
+            self.assertEqual(actual.added_l, progress.added_l)
+            self.assertEqual(actual.remaining_l, 0)
+
     def test_unknown_sparge_plan_accepts_only_manual_volume(self) -> None:
         with open_document_store(self.path) as store:
             journal = self._start_lautering(store, None)
             revision, offer, warnings = self._sparge_offer(journal)
-            self.assertEqual(offer, {"manual": True})
+            self.assertEqual(
+                offer,
+                {"manual": True, "default_temperature": {"value": 80, "unit": "C"}},
+            )
             self.assertEqual(warnings, ("add_sparge_water",))
             for invalid in ({}, {"volume": {"value": 0, "unit": "ml"}}):
                 with self.assertRaises(ValueError):
@@ -796,7 +940,10 @@ class BrewJournalTest(TestCase):
                         expected_revision=revision,
                         occurred_at=_SECOND,
                     )
-            volume = {"value": 1250, "unit": "ml"}
+            volume = {
+                "volume": {"value": 1250.125, "unit": "ml"},
+                "temperature": {"value": 176, "unit": "F"},
+            }
             result = journal.execute(
                 self.batch_id,
                 "add_sparge_water",
@@ -828,7 +975,8 @@ class BrewJournalTest(TestCase):
 
     def test_sparge_uses_absolute_remainder_tolerance(self) -> None:
         with open_document_store(self.path) as store:
-            journal = self._start_lautering(store, 2 + 5e-10)
+            portion_at_20 = 2 * (0.97183 / 0.99823)
+            journal = self._start_lautering(store, portion_at_20 + 5e-10)
             revision, _, _ = self._sparge_offer(journal)
             result = journal.execute(
                 self.batch_id,
@@ -839,16 +987,19 @@ class BrewJournalTest(TestCase):
             )
             self.assertEqual(self._sparge_offer(journal), (result.revision, None, ()))
             batch = result.payload
-            batch["water_plan"]["sparge_water_volume"] = {
-                "value": 2 + 2e-9,
-                "unit": "l",
-            }
+            batch["water_plan"]["sparge_water_volume"] = _tempered(
+                portion_at_20 + 2e-9, 20
+            )
             with store.transaction():
                 store.update(
                     "batch", self.batch_id, batch, expected_revision=result.revision
                 )
             _, offer, warnings = self._sparge_offer(journal)
-            self.assertEqual(offer, {"volume": {"value": (2 + 2e-9) - 2, "unit": "l"}})
+            assert offer is not None
+            volume = offer["volume"]
+            assert isinstance(volume, dict)
+            self.assertGreater(volume["volume"]["value"], 0)
+            self.assertEqual(round(volume["volume"]["value"], 2), 0)
             self.assertEqual(warnings, ("add_sparge_water",))
 
     def _ingredient_journal(self, store: DocumentStore) -> BrewJournal:

@@ -265,7 +265,13 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(moved.payload["clarifications"], batch["clarifications"])
         self.assertEqual(
             moved.payload["water_plan"],
-            {key: {"value": value, "unit": "l"} for key, value in _VOLUMES.items()},
+            {
+                key: {
+                    "volume": {"value": value, "unit": "l"},
+                    "temperature": {"value": 20, "unit": "C"},
+                }
+                for key, value in _VOLUMES.items()
+            },
         )
         with self.assertRaises(RevisionConflictError):
             self.planning.update_water_volumes(
@@ -281,7 +287,7 @@ class BatchPlanningTest(unittest.TestCase):
                 BatchPlanning(reopened, self.loader).read(batch["id"]), updated
             )
         self.assertEqual(
-            updated.payload["water_plan"]["mash_water_volume"]["value"], 21
+            updated.payload["water_plan"]["mash_water_volume"]["volume"]["value"], 21
         )
 
     def test_reimport_invalidates_milling_only_when_indexed_grains_change(self) -> None:
@@ -367,7 +373,13 @@ class BatchPlanningTest(unittest.TestCase):
                 planning.water_plan_status(accepted.payload), WaterPlanStatus.ACCEPTED
             )
         plan = accepted.payload["water_plan"]
-        self.assertEqual(plan["sparge_water_volume"], {"value": 0, "unit": "l"})
+        self.assertEqual(
+            plan["sparge_water_volume"],
+            {
+                "volume": {"value": 0, "unit": "l"},
+                "temperature": {"value": 20, "unit": "C"},
+            },
+        )
         self.assertEqual(
             plan["salt_additions"],
             {
@@ -427,7 +439,13 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(
             plan["salt_additions"][salt]["sparge"], {"value": 0.52, "unit": "g"}
         )
-        self.assertEqual(plan["sparge_water_volume"], {"value": 8.2, "unit": "l"})
+        self.assertEqual(
+            plan["sparge_water_volume"],
+            {
+                "volume": {"value": 8.2, "unit": "l"},
+                "temperature": {"value": 20, "unit": "C"},
+            },
+        )
 
     def test_inverse_plan_accepts_deviations_and_tracks_live_targets(self) -> None:
         imported = self.catalog.import_new(self._beerjson(), 0)
@@ -557,7 +575,13 @@ class BatchPlanningTest(unittest.TestCase):
         )
         self.assertEqual(
             relinked.payload["water_plan"],
-            {key: {"value": value, "unit": "l"} for key, value in _VOLUMES.items()},
+            {
+                key: {
+                    "volume": {"value": value, "unit": "l"},
+                    "temperature": {"value": 20, "unit": "C"},
+                }
+                for key, value in _VOLUMES.items()
+            },
         )
         self.catalog.delete(first, expected_revision=1)
         with self.assertRaises(RecipeInUseError):

@@ -86,8 +86,14 @@ class BrewContextTest(unittest.TestCase):
         self.assertEqual(water, {"salt_additions": [], "has_salt_additions": False})
 
         plan = {
-            "sparge_water_volume": {"value": 8.2, "unit": "l"},
-            "sparge_water_reserve_volume": {"value": 2.1, "unit": "l"},
+            "sparge_water_volume": {
+                "volume": {"value": 8.2, "unit": "l"},
+                "temperature": {"value": 20, "unit": "C"},
+            },
+            "sparge_water_reserve_volume": {
+                "volume": {"value": 2.1, "unit": "l"},
+                "temperature": {"value": 20, "unit": "C"},
+            },
             "salt_additions": {
                 "calcium_chloride_anhydrous": {
                     "mash": {"value": 1, "unit": "g"},

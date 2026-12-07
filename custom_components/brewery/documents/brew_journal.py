@@ -3,6 +3,7 @@
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -17,7 +18,6 @@ from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import datetime
 
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
@@ -63,9 +63,11 @@ class BrewJournal:
         return brew
 
     def inspect_commands(
-        self, batch_id: str
+        self, batch_id: str, *, observed_at: datetime | None = None
     ) -> StoredDocument[tuple[CommandAvailability, ...]]:
         """Report command availability and the revision it was computed from."""
+        if observed_at is None:
+            observed_at = datetime.now(UTC)
         current = self._store.read(_BATCH, batch_id)
         if current is None:
             raise BrewNotStartedError(batch_id)
@@ -76,6 +78,7 @@ class BrewJournal:
         commands = executor.inspect_commands(
             state,
             batch,
+            observed_at=observed_at,
             facts=build_brew_context(batch),
             confirmed=confirmed_operations(brew, state.stage),
         )

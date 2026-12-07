@@ -48,7 +48,12 @@ class RecipeAdditionHandler:
         )
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object] | None:
         """Expose source indices in plan order."""
         if action["type"] == "recipe_addition" and (
@@ -97,7 +102,12 @@ class AcidAdditionHandler:
             raise ValueError("Expected an acid addition action")
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         """Offer a manual dose."""
         return {}

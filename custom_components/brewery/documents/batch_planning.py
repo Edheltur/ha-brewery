@@ -21,6 +21,11 @@ from ..domain.calculations.water_volumes import liters, water_volume_defaults
 from ..domain.efsm import InvalidProcess
 from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
+from ..domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+    with_temperature,
+)
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
 
@@ -99,9 +104,9 @@ def _volumes(plan: WaterPlan) -> tuple[float, float, float]:
     except KeyError as error:
         raise WaterVolumesRequiredError from error
     return (
-        Volume(mash).magnitude_in("l") + 0.0,
-        Volume(sparge).magnitude_in("l") + 0.0,
-        Volume(reserve).magnitude_in("l") + 0.0,
+        TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C) + 0.0,
+        TemperedVolume(sparge).liters_at(REFERENCE_TEMPERATURE_C) + 0.0,
+        TemperedVolume(reserve).liters_at(REFERENCE_TEMPERATURE_C) + 0.0,
     )
 
 
@@ -124,9 +129,13 @@ def _salt_additions(plan: MineralizationPlan) -> dict[str, SaltAdditions]:
 
 def _water_plan(mash: float, sparge: float, reserve: float) -> WaterPlan:
     return {
-        "mash_water_volume": liters(mash),
-        "sparge_water_volume": liters(sparge),
-        "sparge_water_reserve_volume": liters(reserve),
+        "mash_water_volume": with_temperature(liters(mash), REFERENCE_TEMPERATURE_C),
+        "sparge_water_volume": with_temperature(
+            liters(sparge), REFERENCE_TEMPERATURE_C
+        ),
+        "sparge_water_reserve_volume": with_temperature(
+            liters(reserve), REFERENCE_TEMPERATURE_C
+        ),
     }
 
 

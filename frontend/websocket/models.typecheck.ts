@@ -56,6 +56,8 @@ export async function checkBatchPlanningCommands(hass: HomeAssistant) {
     type: "brewery/batches/get",
     batch_id: "stout",
   });
+  const mash = result.batch.water_plan?.mash_water_volume;
+  const mashTemperature: number | undefined = mash?.temperature.value;
   const parameters = { batch_id: result.batch.id, expected_revision: result.revision };
   if (result.recipe_revision !== undefined) {
     await callBreweryWS(hass, {
@@ -73,5 +75,5 @@ export async function checkBatchPlanningCommands(hass: HomeAssistant) {
     mash_water_volume: 10,
     sparge_water_volume: 0,
   });
-  return { ids, schema: form.schema, edit: result.edit_form?.data };
+  return { ids, schema: form.schema, edit: result.edit_form?.data, mashTemperature };
 }

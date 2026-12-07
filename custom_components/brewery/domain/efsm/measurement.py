@@ -2,7 +2,10 @@
 
 from typing import TYPE_CHECKING
 
-from custom_components.brewery.domain.efsm.transfer import current_residual_l
+from custom_components.brewery.domain.efsm.transfer import (
+    current_residual_l,
+    wort_temperature_default,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -11,6 +14,9 @@ if TYPE_CHECKING:
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
+
+
+_BOIL_TEMPERATURE_C = 100
 
 
 class MeasurementHandler:
@@ -22,10 +28,23 @@ class MeasurementHandler:
             raise ValueError("Expected a measurement action")
 
     def offer(
-        self, action: Action, state: StageState, context: object
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
-        return action["parameters"]
+        parameters: Mapping[str, object] = action["parameters"]
+        if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
+            return {
+                **parameters,
+                "default_temperature": wort_temperature_default(
+                    context, observed_at=observed_at
+                ),
+            }
+        return parameters
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check for a recorded measurement matching the pinned action."""
@@ -60,4 +79,16 @@ class MeasurementHandler:
         """Build the entry for validation by the brew journal."""
         if payload.keys() - {"value", "instrument", "temperature"}:
             raise ValueError("Unexpected measurement payload fields")
-        return {"type": "measurement", **parameters, **payload}
+        measurement: Mapping[str, object] = action["parameters"]
+        if measurement["metric"] == "volume" and state.stage == "boil":
+            if payload.keys() != {"value"}:
+                raise ValueError("Expected a boil volume without temperature")
+            return {
+                "type": "measurement",
+                **measurement,
+                "value": {
+                    "volume": payload["value"],
+                    "temperature": {"value": _BOIL_TEMPERATURE_C, "unit": "C"},
+                },
+            }
+        return {"type": "measurement", **measurement, **payload}

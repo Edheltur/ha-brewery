@@ -90,7 +90,12 @@ class ActionHandler[Context, Payload, Result](Protocol):
         """Reject unsupported action parameters with ValueError."""
 
     def offer(
-        self, action: Action, state: StageState, context: Context
+        self,
+        action: Action,
+        state: StageState,
+        context: Context,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object] | None:
         """Compute command parameters without side effects, or return None if blocked."""
 
@@ -230,6 +235,8 @@ class ProcessExecutor[Context, Payload, Result]:
         context: Context,
         facts: Mapping[str, object] | None,
         confirmed: frozenset[str],
+        *,
+        observed_at: datetime,
     ) -> ActionAvailability:
         name = action["name"]
         if not self._applies(action, facts):
@@ -248,7 +255,9 @@ class ProcessExecutor[Context, Payload, Result]:
         parameters = (
             {}
             if action["type"] == "confirm_operation"
-            else self._handlers[action["type"]].offer(action, state, context)
+            else self._handlers[action["type"]].offer(
+                action, state, context, observed_at=observed_at
+            )
         )
         if parameters is None:
             return ActionAvailability(name, "blocked")
@@ -260,6 +269,7 @@ class ProcessExecutor[Context, Payload, Result]:
         state: StageState,
         context: Context,
         *,
+        observed_at: datetime,
         facts: Mapping[str, object] | None = None,
         confirmed: frozenset[str] = frozenset(),
     ) -> tuple[CommandAvailability, ...]:
@@ -270,7 +280,9 @@ class ProcessExecutor[Context, Payload, Result]:
                 name, command["to"], unfinished if command["to"] != "cancelled" else ()
             )
             if _is_transition(command)
-            else self._availability(command, state, context, facts, confirmed)
+            else self._availability(
+                command, state, context, facts, confirmed, observed_at=observed_at
+            )
             for name, command in self._stage_commands(state).items()
         )
 
@@ -279,13 +291,14 @@ class ProcessExecutor[Context, Payload, Result]:
         state: StageState,
         context: Context,
         *,
+        observed_at: datetime,
         facts: Mapping[str, object] | None = None,
         confirmed: frozenset[str] = frozenset(),
     ) -> tuple[AvailableCommand, ...]:
         """List currently offered commands in process order."""
         available: list[AvailableCommand] = []
         for command in self.inspect_commands(
-            state, context, facts=facts, confirmed=confirmed
+            state, context, observed_at=observed_at, facts=facts, confirmed=confirmed
         ):
             if isinstance(command, AvailableTransition):
                 available.append(command)
@@ -337,7 +350,9 @@ class ProcessExecutor[Context, Payload, Result]:
                     raise StageExitConfirmationRequired(unfinished)
             return Execution(StageState(command["to"], occurred_at))
 
-        offered = self._availability(command, state, context, facts, confirmed)
+        offered = self._availability(
+            command, state, context, facts, confirmed, observed_at=occurred_at
+        )
         if offered.command is None:
             raise CommandUnavailable(unavailable)
         if command["type"] == "confirm_operation":

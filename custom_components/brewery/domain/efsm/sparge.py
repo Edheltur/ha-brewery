@@ -5,6 +5,12 @@ from math import fsum
 from typing import TYPE_CHECKING
 
 from custom_components.brewery.domain.quantities import Volume
+from custom_components.brewery.domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+    recalculate_volume_l,
+    with_temperature,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -14,6 +20,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
 
+_SPARGE_TEMPERATURE_C = 80
 _REMAINDER_TOLERANCE_L = 1e-9
 
 
@@ -38,15 +45,15 @@ def sparge_progress(batch: Batch) -> SpargeProgress | None:
     if "recipe_id" in brew or plan is None or "sparge_water_volume" not in plan:
         return None
     target = plan["sparge_water_volume"]
-    if target["value"] == 0:
+    if target["volume"]["value"] == 0:
         return None
     return SpargeProgress(
         added_l=fsum(
-            Volume(entry["volume"]).magnitude_in("l")
+            TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
             for entry in brew["journal"]
             if entry["type"] == "sparge_water_added"
         ),
-        planned_l=Volume(target).magnitude_in("l"),
+        planned_l=TemperedVolume(target).liters_at(REFERENCE_TEMPERATURE_C),
     )
 
 
@@ -64,17 +71,33 @@ class SpargeWaterHandler:
             raise ValueError("Expected a positive portion of sparge water")
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object] | None:
         """Offer a manual input or the exact volume that execution will record."""
         plan = context.get("water_plan")
         if plan is None or "sparge_water_volume" not in plan:
-            return {"manual": True}
+            return {
+                "manual": True,
+                "default_temperature": {"value": _SPARGE_TEMPERATURE_C, "unit": "C"},
+            }
         progress = sparge_progress(context)
         if progress is None or progress.remaining_l == 0:
             return None
         portion = Volume(action["portion"]).magnitude_in("l")
-        return {"volume": {"value": min(portion, progress.remaining_l), "unit": "l"}}
+        remaining_at_sparge = recalculate_volume_l(
+            progress.remaining_l, REFERENCE_TEMPERATURE_C, _SPARGE_TEMPERATURE_C
+        )
+        return {
+            "volume": with_temperature(
+                {"value": min(portion, remaining_at_sparge), "unit": "l"},
+                _SPARGE_TEMPERATURE_C,
+            )
+        }
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check whether there is no planned sparge water left to add."""

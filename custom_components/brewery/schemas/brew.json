@@ -158,12 +158,7 @@
               "description": "Величина, которую измерили в этой записи."
             },
             "value": {
-              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-              "properties": {
-                "value": {
-                  "minimum": 0
-                }
-              },
+              "$ref": "tempered_volume.json",
               "description": "Измеренный объём сусла в котле."
             },
             "checkpoint": {
@@ -336,10 +331,14 @@
           "description": "Тип записи журнала."
         },
         "volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "$ref": "tempered_volume.json",
           "properties": {
-            "value": {
-              "exclusiveMinimum": 0
+            "volume": {
+              "properties": {
+                "value": {
+                  "exclusiveMinimum": 0
+                }
+              }
             }
           },
           "description": "Фактический положительный объём, отправленный в ферментер."
@@ -393,10 +392,14 @@
           "description": "Назначение порции воды. В прогресс промывки входят только записи sparge_water_added."
         },
         "volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "$ref": "tempered_volume.json",
           "properties": {
-            "value": {
-              "exclusiveMinimum": 0
+            "volume": {
+              "properties": {
+                "value": {
+                  "exclusiveMinimum": 0
+                }
+              }
             }
           },
           "description": "Фактически внесённый объём воды."
@@ -798,6 +801,14 @@
                 "on_stage_exit": "allow"
               },
               {
+                "name": "measure_volume",
+                "type": "measurement",
+                "parameters": {
+                  "metric": "volume"
+                },
+                "on_stage_exit": "allow"
+              },
+              {
                 "name": "add_hop",
                 "type": "recipe_addition",
                 "parameters": {
@@ -913,8 +924,8 @@
           "occurred_at": "2026-11-27T10:30:00+05:00",
           "type": "sparge_water_added",
           "volume": {
-            "value": 2,
-            "unit": "l"
+            "volume": {"value": 2, "unit": "l"},
+            "temperature": {"value": 80, "unit": "C"}
           }
         },
         {
@@ -939,8 +950,8 @@
           "metric": "volume",
           "checkpoint": "start",
           "value": {
-            "value": 30,
-            "unit": "l"
+            "volume": {"value": 30, "unit": "l"},
+            "temperature": {"value": 100, "unit": "C"}
           }
         },
         {
@@ -992,8 +1003,8 @@
           "occurred_at": "2026-11-27T13:20:00+05:00",
           "type": "transfer",
           "volume": {
-            "value": 26,
-            "unit": "l"
+            "volume": {"value": 26, "unit": "l"},
+            "temperature": {"value": 20, "unit": "C"}
           }
         },
         {
@@ -1004,8 +1015,8 @@
           "metric": "volume",
           "checkpoint": "end",
           "value": {
-            "value": 1.5,
-            "unit": "l"
+            "volume": {"value": 1.5, "unit": "l"},
+            "temperature": {"value": 20, "unit": "C"}
           }
         },
         {

@@ -11,6 +11,7 @@ from pint import Quantity, UnitRegistry
 from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
     MassType,
     MassUnitType,
+    TemperatureUnitType,
     VolumeType,
     VolumeUnitType,
 )
@@ -160,3 +161,16 @@ class Volume(_Quantity[VolumeUnitType]):
     def to_dict(self) -> VolumeType:
         """Return a fresh BeerJSON volume document."""
         return {"value": _finite_number(self._quantity.magnitude), "unit": self._unit}
+
+
+def temperature_c(temperature: _QuantityInput[TemperatureUnitType]) -> float:
+    """Convert a BeerJSON temperature to Celsius."""
+    value = _finite_number(temperature["value"])
+    match temperature["unit"]:
+        case "C":
+            return value
+        case "F":
+            # Use the offset from freezing to avoid cancellation at 32 °F.
+            delta = _REGISTRY.Quantity(value - 32, "delta_degF")
+            return _finite_number(delta.to("delta_degC").magnitude)
+    raise ValueError("Unsupported temperature unit")
