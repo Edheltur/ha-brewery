@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, onScopeDispose, useTemplateRef } from "vue";
 import { useStore } from "@nanostores/vue";
-import { createNavigation } from "@ha-brewery/navigation";
+import { onSet } from "nanostores";
+import type { CardNavigation } from "./card-navigation";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import BatchPlanning from "./screens/batch-planning.vue";
 import RecipeCatalog from "./screens/recipe-catalog.vue";
@@ -9,17 +10,28 @@ import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";
 import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 
-const props = defineProps<{ hass?: HomeAssistant }>();
-
-type Screen =
-  | { name: "catalog" }
-  | { name: "import" }
-  | { name: "recipe"; id: string }
-  | { name: "planning"; recipeId: string; batchId?: string };
-const recentBatches = reactive(new Map<string, string>());
-const navigation = createNavigation<Screen>({ name: "catalog" });
+const props = defineProps<{ hass?: HomeAssistant; navigation: CardNavigation; back: () => void }>();
+const { navigation } = props;
 const current = useStore(navigation.state);
 const screen = computed(() => current.value.screen);
+const active = useTemplateRef<{ pending: boolean }>("active");
+onScopeDispose(
+  onSet(navigation.state, ({ newValue, abort }) => {
+    if (newValue.key !== navigation.state.get().key && active.value?.pending) abort();
+  }),
+);
+
+const recentBatch = computed(() => {
+  const showing = screen.value;
+  const plan = current.value.entries.findLast(
+    ({ screen }) =>
+      showing.name === "recipe" &&
+      screen.name === "planning" &&
+      screen.recipeId === showing.id &&
+      screen.batchId,
+  )?.screen;
+  return plan?.name === "planning" ? plan.batchId : undefined;
+});
 provideRecipeScreenUi(() => props.hass);
 </script>
 
@@ -33,28 +45,30 @@ provideRecipeScreenUi(() => props.hass);
   </KeepAlive>
   <RecipeImport
     v-if="screen.name === 'import'"
+    ref="active"
+    :key="current.key"
     :can-back="current.canBack"
-    @back="navigation.back()"
+    @back="back()"
     @imported="(id) => navigation.replace({ name: 'recipe', id })"
   />
   <RecipeDetails
     v-else-if="screen.name === 'recipe'"
+    ref="active"
     :id="screen.id"
-    :recent-batch="recentBatches.get(screen.id)"
-    @plan="
-      (batchId) =>
-        screen.name === 'recipe' &&
-        navigation.push({ name: 'planning', recipeId: screen.id, batchId })
-    "
+    :recent-batch="recentBatch"
+    :key="current.key"
+    @plan="(batchId) => screen.name === 'recipe' && navigation.openPlanning(screen.id, batchId)"
     :can-back="current.canBack"
-    @back="navigation.back()"
+    @back="back()"
   />
   <BatchPlanning
     v-else-if="screen.name === 'planning'"
+    ref="active"
+    :key="`${current.key}:${screen.batchId ?? ''}`"
     :recipe-id="screen.recipeId"
+    :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
     :can-back="current.canBack"
-    @created="(id) => screen.name === 'planning' && recentBatches.set(screen.recipeId, id)"
-    @back="navigation.back()"
+    @back="back()"
   />
 </template>

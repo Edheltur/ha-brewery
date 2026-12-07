@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useStore } from "@nanostores/vue";
+import type { BatchCreation } from "../card-navigation";
 import { computed, ref, shallowRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import BreweryForm from "../forms/brewery-form.vue";
@@ -13,18 +15,27 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_water_plan"]["request"]["calculation"];
 type Preview = Commands["brewery/batches/preview_water_plan"]["result"];
-type CreateRequest = Commands["brewery/batches/create"]["request"];
 
-const props = defineProps<{ recipeId: string; batchId?: string; canBack: boolean }>();
-const emit = defineEmits<{ back: []; created: [id: string] }>();
+const props = defineProps<{
+  recipeId: string;
+  batchId?: string;
+  canBack: boolean;
+  creation: BatchCreation;
+}>();
+const emit = defineEmits<{ back: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const id = ref(props.batchId);
+const id = props.batchId;
 const batch = shallowRef<Batch>();
 const createForm = shallowRef<FormDefinition>();
-const uncertainCreate = shallowRef<CreateRequest>();
+const attempt = useStore(props.creation.state);
+const uncertainCreate = computed(() =>
+  attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
+);
 const entry = ref<"date" | "volumes" | "direct" | "inverse">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
-const pending = ref(false);
+const running = ref(false);
+const pending = computed(() => running.value || attempt.value?.phase === "pending");
+defineExpose({ pending });
 const reloadRequired = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
@@ -72,7 +83,7 @@ function ionRows(vessel: NonNullable<Preview["mash"]>) {
 }
 
 const form = computed<FormDefinition | undefined>(() => {
-  if (!id.value) return createForm.value;
+  if (!id) return createForm.value;
   const edit = batch.value?.edit_form;
   if (!edit || !entry.value) return undefined;
   if (entry.value === "date" || entry.value === "volumes") {
@@ -117,8 +128,7 @@ const form = computed<FormDefinition | undefined>(() => {
 
 async function read(client: HomeAssistant) {
   reloadRequired.value = true;
-  if (id.value)
-    batch.value = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id.value });
+  if (id) batch.value = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
   else
     createForm.value = await callBreweryWS(client, {
       type: "brewery/batches/create_form",
@@ -131,10 +141,10 @@ function code(error: unknown) {
   return error && typeof error === "object" && "code" in error ? error.code : undefined;
 }
 
-async function run(action: (client: HomeAssistant) => Promise<void>) {
+async function run(action: (client: HomeAssistant) => Promise<void>, loading = false) {
   const client = hass.value;
-  if (!client || pending.value) return;
-  pending.value = true;
+  if (!client || running.value || (!loading && pending.value)) return;
+  running.value = true;
   failure.value = undefined;
   reason.value = undefined;
   try {
@@ -153,14 +163,14 @@ async function run(action: (client: HomeAssistant) => Promise<void>) {
       }
     }
   } finally {
-    pending.value = false;
+    running.value = false;
   }
 }
 
 watch(
   () => Boolean(hass.value),
   (enabled) => {
-    if (enabled) void run(read);
+    if (enabled) void run(read, true);
   },
   { immediate: true },
 );
@@ -188,37 +198,11 @@ function waterVolumes(values: FormValues) {
   }
 }
 
-// These responses reject the command before a batch is committed.
-const createRejections = new Set([
-  "unauthorized",
-  "invalid_format",
-  "planning_unavailable",
-  "recipe_not_found",
-  "unsupported_mash",
-  "invalid_planning_field",
-  "invalid_planning",
-]);
-
-async function create(client: HomeAssistant, request: CreateRequest) {
-  try {
-    const result = await callBreweryWS(client, { type: "brewery/batches/create", ...request });
-    id.value = result.batch.id;
-  } catch (error) {
-    const errorCode = code(error);
-    if (typeof errorCode === "string" && createRejections.has(errorCode)) throw error;
-    uncertainCreate.value = request;
-    return;
-  }
-  uncertainCreate.value = undefined;
-  emit("created", id.value);
-  await read(client);
-}
-
 function repeatCreate() {
   const request = uncertainCreate.value;
-  if (!request || id.value || reloadRequired.value) return;
+  if (!request || id || reloadRequired.value) return;
   void run(async (client) => {
-    if (client.user?.is_admin) await create(client, request);
+    if (client.user?.is_admin) await props.creation.create(client, request, true);
   });
 }
 
@@ -226,12 +210,12 @@ function submit(values: FormValues) {
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
     const current = batch.value;
-    if (!id.value) {
+    if (!id) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
       if (uncertainCreate.value) return;
-      await create(client, { recipe_id: props.recipeId, planned_at, ...water });
+      await props.creation.create(client, { recipe_id: props.recipeId, planned_at, ...water });
       return;
     } else if (current && entry.value === "date") {
       const planned_at = date(values, client);

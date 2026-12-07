@@ -1,5 +1,7 @@
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
+import { createCardNavigation } from "./card-navigation";
+import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
 import { stylesheetUrl } from "./stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -33,6 +35,29 @@ class BreweryCard extends HTMLElement {
   #mount = document.createElement("div");
   #app?: App;
   #hass = shallowRef<HomeAssistant>();
+  #navigation = createCardNavigation();
+  #historyEnabled = false;
+  #historyBinding?: HistoryBinding;
+  #history?: ReturnType<typeof connectNavigationHistory>;
+
+  #syncHistory() {
+    if (this.#historyEnabled && this.#app) {
+      this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
+      this.#history ??= connectNavigationHistory(
+        this.ownerDocument,
+        this.#navigation,
+        this.#historyBinding,
+      );
+    } else {
+      this.#history?.disconnect();
+      this.#history = undefined;
+    }
+  }
+
+  #back = () => {
+    if (this.#history) this.#history.back();
+    else this.#navigation.back();
+  };
 
   constructor() {
     super();
@@ -43,8 +68,9 @@ class BreweryCard extends HTMLElement {
     this.#hass.value = hass;
   }
 
-  setConfig() {
-    // The card has no configurable options.
+  setConfig(config?: { navigation_history?: boolean }) {
+    this.#historyEnabled = config?.navigation_history === true;
+    this.#syncHistory();
   }
 
   getCardSize() {
@@ -52,20 +78,24 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    if (this.#app) return;
     void loadStylesheet().then((sheet) => {
       if (sheet && !this.#root.adoptedStyleSheets.includes(sheet)) {
         this.#root.adoptedStyleSheets.push(sheet);
       }
     });
     this.#app = createApp({
-      render: () => h(Card, { hass: this.#hass.value }),
+      render: () =>
+        h(Card, { hass: this.#hass.value, navigation: this.#navigation, back: this.#back }),
     });
     this.#app.mount(this.#mount);
+    this.#syncHistory();
   }
 
   disconnectedCallback() {
     this.#app?.unmount();
     this.#app = undefined;
+    this.#syncHistory();
   }
 }
 
