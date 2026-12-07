@@ -4,6 +4,7 @@ from datetime import datetime
 from math import fsum
 from typing import TYPE_CHECKING
 
+from custom_components.brewery.domain.efsm.journal import current_end_volume_l
 from custom_components.brewery.domain.quantities import temperature_c
 from custom_components.brewery.domain.tempered_volumes import (
     MAX_TEMPERATURE_C,
@@ -34,25 +35,7 @@ def transferred_volume_l(brew: StartedBrew) -> float:
 
 def current_residual_l(brew: StartedBrew) -> float | None:
     """Return the end measurement if no transfer occurred after it."""
-    latest_time: datetime | None = None
-    residual: float | None = None
-    for entry in brew["journal"]:
-        if entry["stage"] != "transfer":
-            continue
-        if entry["type"] == "transfer":
-            value = None
-        elif (
-            entry["type"] == "measurement"
-            and entry["metric"] == "volume"
-            and entry.get("checkpoint") == "end"
-        ):
-            value = TemperedVolume(entry["value"]).liters_at(REFERENCE_TEMPERATURE_C)
-        else:
-            continue
-        occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
-        if latest_time is None or occurred_at >= latest_time:
-            latest_time, residual = occurred_at, value
-    return residual
+    return current_end_volume_l(brew, "transfer", invalidated_by="transfer")
 
 
 def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> TemperatureType:

@@ -152,7 +152,8 @@ class BrewJournalTest(TestCase):
                         command
                         for command in stages[name]["commands"]
                         if "to" in command
-                        or command.get("type") in {"measurement", "portioned_addition"}
+                        or command.get("type")
+                        in {"measurement", "portioned_addition", "top_up_water"}
                     ],
                 }
             )
@@ -652,6 +653,82 @@ class BrewJournalTest(TestCase):
                 },
             ],
         )
+
+    def test_manual_top_up_invalidates_end_volume_in_event_order(self) -> None:
+        volume = {"value": {"value": 20, "unit": "l"}}
+        added = {"volume": _tempered(2, 35)}
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            for revision, (name, payload) in enumerate(
+                (
+                    ("start_mash", {}),
+                    ("start_boil", {}),
+                    ("measure_start_volume", volume),
+                    ("measure_end_volume", volume),
+                ),
+                start=1,
+            ):
+                journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+
+            before = store.read("batch", self.batch_id)
+            assert before is not None
+            before_progress = sparge_progress(self.loader.batch_payload(before.payload))
+            view = journal.inspect_commands(self.batch_id, observed_at=_FIRST)
+            offer = next(
+                item.command
+                for item in view.payload
+                if isinstance(item, ActionAvailability)
+                and item.name == "add_top_up_water"
+            )
+            assert offer is not None
+            self.assertEqual(
+                offer.parameters, {"default_temperature": {"value": 20, "unit": "C"}}
+            )
+
+            with self.assertRaises(DocumentValidationError):
+                journal.execute(
+                    self.batch_id,
+                    "add_top_up_water",
+                    {"volume": _tempered(0, 35)},
+                    expected_revision=view.revision,
+                    occurred_at=_FIRST,
+                )
+
+            result = journal.execute(
+                self.batch_id,
+                "add_top_up_water",
+                added,
+                expected_revision=view.revision,
+                occurred_at=_FIRST,
+            )
+            self.assertEqual(result.revision, view.revision + 1)
+            self.assertEqual(sparge_progress(result.payload), before_progress)
+            self.assertIn(
+                AvailableTransition("finish_boil", "cooling", ("measure_end_volume",)),
+                journal.inspect_commands(self.batch_id, observed_at=_FIRST).payload,
+            )
+            journal.execute(
+                self.batch_id,
+                "measure_end_volume",
+                volume,
+                expected_revision=result.revision,
+                occurred_at=_FIRST,
+            )
+            self.assertIn(
+                AvailableTransition("finish_boil", "cooling"),
+                journal.inspect_commands(self.batch_id, observed_at=_FIRST).payload,
+            )
+
+        entry = self._read_brew()["journal"][-2]
+        self.assertEqual(entry["type"], "top_up_water_added")
+        assert entry["type"] == "top_up_water_added"
+        self.assertEqual(entry["volume"], added["volume"])
 
     def test_rejected_measurements_do_not_prevent_finishing_cooling(self) -> None:
         with open_document_store(self.path) as store:
