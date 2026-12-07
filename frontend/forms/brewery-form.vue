@@ -296,7 +296,7 @@ button:disabled {
 }
 .number-field .input {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2.5rem;
+  grid-template-columns: minmax(0, 1fr) var(--brewery-compact-unit-width, 2.5rem);
 }
 .number-field .field-help {
   grid-column: 1 / -1;
@@ -307,7 +307,9 @@ button:disabled {
     row-gap: 4px;
   }
   .number-field .input {
-    grid-template-columns: minmax(0, 5.5rem) minmax(0, max-content);
+    grid-template-columns:
+      minmax(0, var(--brewery-compact-number-width, 5.5rem))
+      minmax(0, var(--brewery-compact-unit-width, max-content));
   }
   .number-field .input span {
     overflow-wrap: anywhere;

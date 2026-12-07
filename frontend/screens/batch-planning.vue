@@ -320,7 +320,7 @@ function start() {
         :i18n="i18n"
         :pending="pending || Boolean(uncertainCreate)"
         :compact="!id || entry === 'volumes'"
-        style="--brewery-compact-number-width: 7rem"
+        style="--brewery-compact-number-width: max(7rem, 7em); --brewery-compact-unit-width: 1.25em"
         :show-datetime-time-zone="!id || entry === 'date'"
         @confirm="submit"
         @cancel="entry ? (entry = undefined) : emit('back')"
