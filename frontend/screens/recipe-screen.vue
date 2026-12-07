@@ -9,6 +9,7 @@ const props = defineProps<{
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
+  blockActions?: boolean;
   requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
@@ -34,8 +35,13 @@ const loading = computed(
     <ha-button v-if="canBack" :disabled="backDisabled" appearance="plain" @click="emit('back')"
       >‹ {{ i18n.t("ui.catalog.back") }}</ha-button
     >
-    <h2 v-if="title">{{ title }}</h2>
-    <slot v-if="components === 'ready'" />
+    <div v-if="title" class="heading">
+      <h2>{{ title }}</h2>
+      <slot name="heading-action" />
+    </div>
+    <div v-if="components === 'ready'" :inert="blockActions">
+      <slot />
+    </div>
     <div v-if="loading" role="status" class="status">
       <ha-spinner aria-hidden="true" />
       {{ i18n.t("ui.states.loading") }}
@@ -60,8 +66,19 @@ const loading = computed(
   border-radius: var(--ha-card-border-radius, 12px);
   overflow-wrap: anywhere;
 }
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.heading :slotted(ha-icon-button) {
+  flex: none;
+}
 h2 {
-  margin: 0 0 12px;
+  min-width: 0;
+  margin: 0;
   font-size: 1.25rem;
 }
 .status {

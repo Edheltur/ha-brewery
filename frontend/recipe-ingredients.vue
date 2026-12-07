@@ -79,7 +79,6 @@ const format = computed(() =>
 </script>
 
 <template>
-  <h2>{{ recipe.name }}</h2>
   <p v-if="styleName" class="recipe-style">
     <span>{{ styleName }}</span>
     <a

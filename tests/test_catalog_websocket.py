@@ -1,10 +1,12 @@
 import asyncio
 import json
 import logging
+from sqlite3 import OperationalError
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from homeassistant.auth.models import User
 from homeassistant.components.websocket_api import ActiveConnection
@@ -12,6 +14,7 @@ from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
 
 from custom_components import brewery
+from custom_components.brewery.domain.storage.sqlite import DocumentStore
 from scripts.catalog_validation.schemas import SCHEMAS
 
 
@@ -556,6 +559,107 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "reschedule", batch_id=moved, planned_at=new_date, expected_revision=2
         )
         self.assertEqual(denied["error"]["code"], "unauthorized")
+
+    async def test_delete_planned_batch_and_recipe_preserves_started_batch(
+        self,
+    ) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        recipe = {"recipe_id": recipe_id, "expected_revision": 1}
+
+        async def create(planned_at: str) -> str:
+            result = await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at=planned_at,
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=2,
+            )
+            return result["result"]["batch"]["id"]
+
+        batch_id = await create("2090-01-01T10:00:00Z")
+        planned = {"batch_id": batch_id, "expected_revision": 1}
+        started_id = await create("2090-01-02T10:00:00Z")
+        started = await self._batch_command(
+            "start",
+            batch_id=started_id,
+            expected_revision=1,
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"])
+
+        self.client = self._connect(admin=False)
+        self.assertEqual(
+            (await self._command("delete", **recipe))["error"]["code"], "unauthorized"
+        )
+        self.assertEqual(
+            (await self._batch_command("delete", **planned))["error"]["code"],
+            "unauthorized",
+        )
+        self.client = self._connect(admin=True)
+
+        self.assertEqual(
+            (await self._command("delete", **recipe))["error"]["code"], "recipe_in_use"
+        )
+        self.assertEqual(
+            (
+                await self._batch_command(
+                    "delete", batch_id=batch_id, expected_revision=2
+                )
+            )["error"]["code"],
+            "planning_conflict",
+        )
+        self.assertEqual(
+            (
+                await self._batch_command(
+                    "delete", batch_id=started_id, expected_revision=2
+                )
+            )["error"]["code"],
+            "batch_started",
+        )
+        self.assertTrue((await self._batch_command("delete", **planned))["success"])
+        self.assertEqual(
+            (await self._batch_command("delete", **planned))["error"]["code"],
+            "batch_not_found",
+        )
+        self.assertEqual(
+            (await self._command("delete", recipe_id=recipe_id, expected_revision=2))[
+                "error"
+            ]["code"],
+            "revision_conflict",
+        )
+        self.assertTrue((await self._command("delete", **recipe))["success"])
+        self.assertEqual(
+            (await self._command("delete", **recipe))["error"]["code"],
+            "recipe_not_found",
+        )
+        self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
+        await self.hass.async_stop(force=True)
+        await self._start()
+
+        self.assertEqual((await self._command("list"))["result"], [])
+        entries = (await self._batch_command("list"))["result"]
+        self.assertEqual([entry["batch_id"] for entry in entries], [started_id])
+        preserved = await self._batch_command("get", batch_id=started_id)
+        self.assertEqual(preserved["result"]["batch"], started["result"]["batch"])
+
+    async def test_delete_storage_failure_rolls_back(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        delete = DocumentStore.delete
+
+        def fail_before_commit(store: DocumentStore, *args: Any, **kwargs: Any) -> None:
+            delete(store, *args, **kwargs)
+            raise OperationalError("write interrupted")
+
+        with (
+            patch.object(DocumentStore, "delete", fail_before_commit),
+            self.assertLogs(__name__, level="ERROR"),
+        ):
+            failed = await self._command(
+                "delete", recipe_id=recipe_id, expected_revision=1
+            )
+        self.assertEqual(failed["error"]["code"], "unknown_error")
+        self.assertTrue((await self._command("get", recipe_id=recipe_id))["success"])
 
     async def test_batch_forms_edits_and_concurrent_start(self) -> None:
         recipe_id = await self._import_plannable_recipe()

@@ -14,6 +14,7 @@ from ..documents.batch_planning import (
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..domain.calculations.water_volumes import WaterVolumeDefaults
 from ..domain.quantities import Volume
+from ..domain.storage.sqlite import RevisionConflictError
 
 if TYPE_CHECKING:
     from ..documents.batch_planning import WaterCalculation
@@ -135,6 +136,7 @@ def _get(
             planned_at = _parse_planned_at(brew["planned_at"]).astimezone(
                 ZoneInfo(time_zone)
             )
+            result["recipe_name"] = recipe.payload["beerjson"]["name"]
             result["recipe_revision"] = recipe.revision
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["edit_form"] = _form(
@@ -207,6 +209,14 @@ def run_planning_command(
     batch_id = msg["batch_id"]
     revision = msg["expected_revision"]
     match msg["type"]:
+        case "brewery/batches/delete":
+            try:
+                planning.delete(batch_id, expected_revision=revision)
+            except RevisionConflictError as error:
+                if error.current is None:
+                    raise BatchNotFoundError(batch_id) from error
+                raise
+            return None
         case "brewery/batches/reschedule":
             return _result(
                 planning.reschedule(

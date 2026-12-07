@@ -16,6 +16,9 @@
     "catalog_unavailable": {
       "message": "Каталог рецептов недоступен"
     },
+    "recipe_in_use": {
+      "message": "Этот рецепт используется в запланированной партии."
+    },
     "revision_conflict": {
       "message": "Ревизия рецепта изменилась"
     },

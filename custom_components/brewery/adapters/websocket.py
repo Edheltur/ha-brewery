@@ -20,7 +20,11 @@ from ..documents.batch_planning import (
     WaterVolumesRequiredError,
 )
 from ..documents.beerjson_import import load_recipes
-from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
+from ..documents.recipe_catalog import (
+    RecipeCatalog,
+    RecipeInUseError,
+    RecipeNotFoundError,
+)
 from ..documents.recipe_water import (
     concentrations_mg_l,
     recipe_targets_mg_l,
@@ -288,6 +292,40 @@ async def _async_set_water_targets(
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _async_delete_recipe(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    try:
+        await storage.async_run(
+            lambda store: _catalog(store).delete(
+                msg["recipe_id"], expected_revision=msg["expected_revision"]
+            )
+        )
+    except RecipeInUseError:
+        _send_error(
+            connection, msg["id"], "recipe_in_use", "A planned batch uses this recipe"
+        )
+        return
+    except RevisionConflictError as error:
+        if error.current is None:
+            _send_error(
+                connection, msg["id"], "recipe_not_found", "Recipe was not found"
+            )
+        else:
+            _send_error(
+                connection,
+                msg["id"],
+                "revision_conflict",
+                "Recipe revision has changed",
+            )
+        return
+    connection.send_result(msg["id"])
+
+
 @websocket_api.async_response
 async def _async_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -432,11 +470,13 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/reimport": _async_reimport,
         "brewery/recipes/set_water_targets": _async_set_water_targets,
         "brewery/recipes/list": _async_list,
+        "brewery/recipes/delete": _async_delete_recipe,
         "brewery/recipes/get": _async_get,
         "brewery/batches/create_form": _async_planning,
         "brewery/batches/list": _async_planning,
         "brewery/batches/get": _async_planning,
         "brewery/batches/create": _admin_planning,
+        "brewery/batches/delete": _admin_planning,
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
         "brewery/batches/preview_water_plan": _async_planning,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, useTemplateRef } from "vue";
+import { computed, onScopeDispose, ref, useTemplateRef, watch } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { CardNavigation } from "./card-navigation";
@@ -21,6 +21,18 @@ onScopeDispose(
   }),
 );
 
+const deleteUncertain = ref(false);
+watch(
+  () => screen.value.name,
+  (name) => {
+    if (name !== "catalog") deleteUncertain.value = false;
+  },
+);
+function returnToCatalog(uncertain = false) {
+  deleteUncertain.value = uncertain;
+  navigation.replace({ name: "catalog" });
+}
+
 provideRecipeScreenUi(() => props.hass);
 </script>
 
@@ -28,6 +40,7 @@ provideRecipeScreenUi(() => props.hass);
   <KeepAlive>
     <RecipeCatalog
       v-if="screen.name === 'catalog'"
+      :delete-uncertain="deleteUncertain"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"
       @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId)"
@@ -45,10 +58,12 @@ provideRecipeScreenUi(() => props.hass);
     v-else-if="screen.name === 'recipe'"
     ref="active"
     :id="screen.id"
+    :deletion="navigation.deletion(screen)"
     :key="current.key"
     @plan="screen.name === 'recipe' && navigation.openPlanning(screen.id)"
     :can-back="current.canBack"
     @back="back()"
+    @catalog="returnToCatalog"
   />
   <BatchPlanning
     v-else-if="screen.name === 'planning'"
@@ -57,7 +72,9 @@ provideRecipeScreenUi(() => props.hass);
     :recipe-id="screen.recipeId"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
+    :deletion="navigation.deletion(screen)"
     :can-back="current.canBack"
     @back="back()"
+    @catalog="returnToCatalog"
   />
 </template>
