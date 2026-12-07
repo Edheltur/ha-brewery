@@ -43,6 +43,7 @@ it("uses the display step for the context and keeps the supplied unit", async ()
   expect(amount.value).toBe(1.23456);
   expect(formatter.quantity({ value: 15, unit: "mg" }, "saltDose")).toBe("20 mg");
   expect(formatter.quantity({ value: 1.25, unit: "l" }, "measuredVolume")).toBe("1.3 L");
+  expect(formatter.quantity({ value: 1.6494, unit: "l" }, "spargeRemainder")).toBe("1.65 L");
   expect(formatter.quantity({ value: 0.001234, unit: "l" }, "spargeRemainder")).toBe("0.001234 L");
 });
 

@@ -133,20 +133,10 @@
       "type": "object",
       "properties": {
         "mash_volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "minimum": 0
-            }
-          }
+          "$ref": "tempered_volume.json"
         },
         "sparge_volume": {
-          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
-          "properties": {
-            "value": {
-              "minimum": 0
-            }
-          }
+          "$ref": "tempered_volume.json"
         },
         "salt_additions": {
           "type": "array",
@@ -271,12 +261,12 @@
       },
       "water": {
         "mash_volume": {
-          "value": 20,
-          "unit": "l"
+          "volume": {"value": 20, "unit": "l"},
+          "temperature": {"value": 20, "unit": "C"}
         },
         "sparge_volume": {
-          "value": 9,
-          "unit": "l"
+          "volume": {"value": 9, "unit": "l"},
+          "temperature": {"value": 20, "unit": "C"}
         },
         "salt_additions": [
           {

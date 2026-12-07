@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/tempered_volume.json",
+  "title": "TemperedVolumeType",
+  "description": "Исходный объём жидкости и температура измерения, от 0 до 102 °C включительно.",
+  "type": "object",
+  "properties": {
+    "volume": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+      "properties": {
+        "value": {
+          "minimum": 0,
+          "maximum": 1.7976931348623157e+308
+        }
+      }
+    },
+    "temperature": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
+      "if": {
+        "properties": {
+          "unit": {
+            "const": "C"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "minimum": 0,
+            "maximum": 102
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "minimum": 32,
+            "maximum": 215.6
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "volume",
+    "temperature"
+  ],
+  "additionalProperties": false
+}

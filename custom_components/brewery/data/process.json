@@ -269,6 +269,14 @@
           "on_stage_exit": "allow"
         },
         {
+          "name": "measure_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "add_hop",
           "type": "recipe_addition",
           "parameters": {

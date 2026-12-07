@@ -134,6 +134,9 @@
           "measure_temperature": {
             "title": "Measure wort temperature"
           },
+          "measure_volume": {
+            "title": "Measure wort volume"
+          },
           "add_hop": {
             "title": "Add hops"
           },

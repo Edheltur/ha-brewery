@@ -39,7 +39,7 @@ class TestDocumentStore(TestCase):
             self.assertIsNone(store.read("batch", "missing"))
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
         with open_document_store(self.path) as store:
@@ -194,16 +194,16 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 2")
+            connection.execute("PRAGMA user_version = 3")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 2"),
+            self.assertRaisesRegex(StorageFormatError, "version 3"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
             )
@@ -230,7 +230,7 @@ class TestStorageMigrations(TestCase):
     def setUp(self) -> None:
         directory = self.enterContext(TemporaryDirectory())
         self.path = Path(directory) / "brewery.sqlite3"
-        self.backup = self.path.with_suffix(".sqlite3.v1.bak")
+        self.backup = self.path.with_suffix(".sqlite3.v2.bak")
         writer = self.enterContext(closing(sqlite3.connect(self.path, autocommit=True)))
         writer.execute("PRAGMA journal_mode = WAL")
         writer.execute(
@@ -239,11 +239,11 @@ class TestStorageMigrations(TestCase):
         writer.execute(
             """INSERT INTO documents VALUES ('recipe', 'id', '{"name":"Old"}', 7)"""
         )
-        writer.execute("PRAGMA user_version = 1")
-        self.enterContext(patch.dict(sqlite._MIGRATIONS, {2: self._upgrade_to_v2}))
+        writer.execute("PRAGMA user_version = 2")
+        self.enterContext(patch.dict(sqlite._MIGRATIONS, {3: self._upgrade_to_v3}))
 
     @staticmethod
-    def _upgrade_to_v2(connection: sqlite3.Connection) -> None:
+    def _upgrade_to_v3(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE documents ADD COLUMN migrated INTEGER")
         connection.execute(
             """UPDATE documents SET payload = '{"name":"Updated"}', migrated = 1"""
@@ -267,7 +267,7 @@ class TestStorageMigrations(TestCase):
             )
 
         with closing(sqlite3.connect(self.backup)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(
                 connection.execute(
                     "SELECT payload, revision FROM documents"
@@ -281,7 +281,7 @@ class TestStorageMigrations(TestCase):
             raise RuntimeError("migration failed")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {3: fail}),
+            patch.dict(sqlite._MIGRATIONS, {4: fail}),
             self.assertRaisesRegex(RuntimeError, "migration failed"),
             open_document_store(self.path, validate_document=self._validate_document),
         ):
@@ -289,7 +289,7 @@ class TestStorageMigrations(TestCase):
 
         self.assertTrue(self.backup.is_file())
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(
                 connection.execute("SELECT * FROM documents").fetchall(),
                 [("recipe", "id", '{"name":"Old"}', 7)],
@@ -306,11 +306,11 @@ class TestStorageMigrations(TestCase):
         with (
             patch.dict(
                 sqlite._MIGRATIONS,
-                {1: sqlite._MIGRATIONS[1], 3: self._upgrade_to_v2},
+                {2: sqlite._MIGRATIONS[2], 4: self._upgrade_to_v3},
                 clear=True,
             ),
             self.assertRaisesRegex(
-                StorageFormatError, "Missing storage migration to version 2"
+                StorageFormatError, "Missing storage migration to version 3"
             ),
             open_document_store(self.path),
         ):
@@ -323,7 +323,7 @@ class TestStorageMigrations(TestCase):
             self.fail("Opened after a failed backup")
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(
                 connection.execute("SELECT * FROM documents").fetchall(),
                 [("recipe", "id", '{"name":"Old"}', 7)],

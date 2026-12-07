@@ -17,7 +17,7 @@ const fractionDigits = {
   measuredVolume: { l: 1, ml: -2 },
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
-  spargeRemainder: {},
+  spargeRemainder: { l: 2 },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 

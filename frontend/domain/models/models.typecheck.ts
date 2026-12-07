@@ -38,7 +38,7 @@ export function checkJournal(entry: Entry) {
     ...context,
     type: "measurement",
     metric: "volume",
-    value: { value: 20, unit: "l" },
+    value: { volume: { value: 20, unit: "l" }, temperature: { value: 100, unit: "C" } },
   };
   const acid: Entry = {
     ...context,
@@ -47,8 +47,16 @@ export function checkJournal(entry: Entry) {
     ingredient: "citric_acid",
     amount: { value: 100, unit: "mg" },
   };
-  // @ts-expect-error The measurement unit must match the measured quantity.
-  const wrongUnit: Entry = { ...volume, value: { value: 20, unit: "kg" } };
+  const wrongUnit: Entry = {
+    ...volume,
+    value: {
+      ...volume.value,
+      // @ts-expect-error The measurement unit must match the measured quantity.
+      volume: { value: 20, unit: "kg" },
+    },
+  };
+  // @ts-expect-error Volume measurements require temperature, including for zero.
+  const missingTemperature: Entry = { ...volume, value: { volume: { value: 0, unit: "l" } } };
   // @ts-expect-error A density reading requires an instrument and temperature.
   const noInstrument: Entry = {
     ...context,
@@ -67,10 +75,10 @@ export function checkJournal(entry: Entry) {
     return unit;
   }
   if (entry.type === "measurement" && entry.metric === "volume") {
-    const value: number = entry.value.value;
+    const value: number = entry.value.volume.value;
     return value;
   }
-  return [wrongUnit, noInstrument, noIndex, noReading, wrongDose];
+  return [wrongUnit, missingTemperature, noInstrument, noIndex, noReading, wrongDose];
 }
 
 export type DocumentModels = [Batch, Localization];

@@ -1079,6 +1079,16 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const planned = {
     id: "batch-1",
     brew: { recipe_id: "stout", planned_at: "2026-12-09T12:00:42Z" },
+    water_plan: {
+      mash_water_volume: {
+        volume: { value: 18.5, unit: "l" },
+        temperature: { value: 20, unit: "C" },
+      },
+      sparge_water_volume: {
+        volume: { value: 0, unit: "l" },
+        temperature: { value: 20, unit: "C" },
+      },
+    },
   };
   let revision = 1;
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };

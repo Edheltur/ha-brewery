@@ -4,7 +4,12 @@ from datetime import datetime
 from math import fsum
 from typing import TYPE_CHECKING
 
-from custom_components.brewery.domain.quantities import Volume
+from custom_components.brewery.domain.quantities import temperature_c
+from custom_components.brewery.domain.tempered_volumes import (
+    MAX_TEMPERATURE_C,
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -13,12 +18,15 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import StartedBrew
     from custom_components.brewery.models.generated.process import Action
+    from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
+        TemperatureType,
+    )
 
 
 def transferred_volume_l(brew: StartedBrew) -> float:
-    """Sum actual transfers in liters."""
+    """Sum actual transfers in liters at 20 °C."""
     return fsum(
-        Volume(entry["volume"]).magnitude_in("l")
+        TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
         for entry in brew["journal"]
         if entry["stage"] == "transfer" and entry["type"] == "transfer"
     )
@@ -38,13 +46,39 @@ def current_residual_l(brew: StartedBrew) -> float | None:
             and entry["metric"] == "volume"
             and entry.get("checkpoint") == "end"
         ):
-            value = Volume(entry["value"]).magnitude_in("l")
+            value = TemperedVolume(entry["value"]).liters_at(REFERENCE_TEMPERATURE_C)
         else:
             continue
         occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
         if latest_time is None or occurred_at >= latest_time:
             latest_time, residual = occurred_at, value
     return residual
+
+
+def wort_temperature_default(batch: Batch) -> TemperatureType:
+    """Use the latest explicit reading in cooling or transfer."""
+    brew = batch["brew"]
+    latest: TemperatureType = {"value": REFERENCE_TEMPERATURE_C, "unit": "C"}
+    if "recipe_id" in brew:
+        return latest
+    latest_time: datetime | None = None
+    for entry in brew["journal"]:
+        if entry["stage"] not in {"cooling", "transfer"}:
+            continue
+        if entry["type"] == "transfer":
+            temperature = entry["volume"]["temperature"]
+        elif entry["type"] == "measurement" and entry["metric"] == "volume":
+            temperature = entry["value"]["temperature"]
+        elif entry["type"] == "measurement" and entry["metric"] == "temperature":
+            temperature = entry["value"]
+        else:
+            continue
+        occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
+        if (latest_time is None or occurred_at >= latest_time) and (
+            0 <= temperature_c(temperature) <= MAX_TEMPERATURE_C
+        ):
+            latest_time, latest = occurred_at, temperature
+    return latest.copy()
 
 
 class TransferHandler:
@@ -59,7 +93,7 @@ class TransferHandler:
         self, action: Action, state: StageState, context: Batch
     ) -> Mapping[str, object]:
         """Offer manual entry of the transferred volume and optional device."""
-        return {}
+        return {"default_temperature": wort_temperature_default(context)}
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check whether at least one transfer was recorded in the stage."""

@@ -1,5 +1,6 @@
 """Derive preparation data from a started brew's snapshots."""
 
+from copy import deepcopy
 from math import fsum
 from typing import TYPE_CHECKING, Literal, TypeIs, get_args
 
@@ -105,9 +106,9 @@ def _grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
 def _water_context(plan: WaterPlan) -> Water:
     water: Water = {"has_salt_additions": False}
     if "mash_water_volume" in plan:
-        water["mash_volume"] = plan["mash_water_volume"].copy()
+        water["mash_volume"] = deepcopy(plan["mash_water_volume"])
     if "sparge_water_volume" in plan:
-        water["sparge_volume"] = plan["sparge_water_volume"].copy()
+        water["sparge_volume"] = deepcopy(plan["sparge_water_volume"])
     if "salt_additions" in plan:
         additions: list[SaltAddition] = []
         for salt, doses in sorted(plan["salt_additions"].items()):

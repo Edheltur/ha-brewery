@@ -456,7 +456,10 @@
             "accepted"
           ]
         },
-        "edit_form": { "$ref": "forms.json#/$defs/FormDefinition" }
+        "edit_form": {
+          "$ref": "forms.json#/$defs/FormDefinition",
+          "description": "Поля объёма для редактирования содержат числовые значения в литрах при 20 °C. Исходные объёмы с температурой находятся в batch.water_plan."
+        }
       },
       "required": ["batch", "revision"],
       "additionalProperties": false
