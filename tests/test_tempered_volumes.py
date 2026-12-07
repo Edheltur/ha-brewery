@@ -1,10 +1,14 @@
 """Check normalization and the input bounds of tempered volumes."""
 
+from copy import deepcopy
 from unittest import TestCase
 
 from custom_components.brewery.domain.tempered_volumes import (
     TemperedVolume,
     recalculate_volume_l,
+)
+from custom_components.brewery.models.generated.tempered_volume import (
+    TemperedVolumeType,
 )
 from scripts.catalog_validation.schemas import load_validators
 
@@ -30,6 +34,22 @@ class TemperedVolumesTest(TestCase):
                 self.assertAlmostEqual(
                     volume.liters_at(20), recalculate_volume_l(2.13456789, celsius)
                 )
+
+    def test_document_preserves_original_readings_in_independent_dicts(self) -> None:
+        source: TemperedVolumeType = {
+            "volume": {"value": 1250.125, "unit": "ml"},
+            "temperature": {"value": 176, "unit": "F"},
+        }
+        original = deepcopy(source)
+        value = TemperedVolume(source)
+        exported = value.to_dict()
+        self.assertEqual(exported, original)
+        exported["volume"]["value"] = 100
+        exported["temperature"]["unit"] = "C"
+        self.assertEqual(source, original)
+        source["volume"]["unit"] = "l"
+        source["temperature"]["value"] = 0
+        self.assertEqual(value.to_dict(), original)
 
     def test_rejects_invalid_input_even_for_zero(self) -> None:
         for value, temperature in (

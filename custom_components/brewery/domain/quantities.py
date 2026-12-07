@@ -11,7 +11,7 @@ from pint import Quantity, UnitRegistry
 from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
     MassType,
     MassUnitType,
-    TemperatureType,
+    TemperatureUnitType,
     VolumeType,
     VolumeUnitType,
 )
@@ -163,7 +163,7 @@ class Volume(_Quantity[VolumeUnitType]):
         return {"value": _finite_number(self._quantity.magnitude), "unit": self._unit}
 
 
-def temperature_c(temperature: TemperatureType) -> float:
+def temperature_c(temperature: _QuantityInput[TemperatureUnitType]) -> float:
     """Convert a BeerJSON temperature to Celsius."""
     value = _finite_number(temperature["value"])
     match temperature["unit"]:

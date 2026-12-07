@@ -1,10 +1,14 @@
 import unittest
-from typing import assert_type, get_args
+from typing import Literal, ReadOnly, TypedDict, assert_type, get_args
 
 from custom_components.brewery.domain.quantities import Mass, Volume
+from custom_components.brewery.domain.tempered_volumes import TemperedVolume
 from custom_components.brewery.models.generated.brew import (
     IngredientAdded2,
     IngredientAdded3,
+)
+from custom_components.brewery.models.generated.tempered_volume import (
+    TemperedVolumeType,
 )
 from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
     MassType,
@@ -38,6 +42,21 @@ _VOLUME_IN_LITERS: dict[VolumeUnitType, float] = {
     "igal": 4.54609,
     "ibbl": 163.65924,
 }
+
+
+class _Milliliters(TypedDict):
+    value: ReadOnly[float]
+    unit: ReadOnly[Literal["ml"]]
+
+
+class _Fahrenheit(TypedDict):
+    value: ReadOnly[float]
+    unit: ReadOnly[Literal["F"]]
+
+
+class _TemperedReading(TypedDict):
+    volume: ReadOnly[_Milliliters]
+    temperature: ReadOnly[_Fahrenheit]
 
 
 class QuantitiesTest(unittest.TestCase):
@@ -118,6 +137,16 @@ class QuantitiesTest(unittest.TestCase):
         volume_document["unit"] = "l"
         result["value"] = 0
         self.assertEqual(volume.to_dict(), {"value": 7, "unit": "ifloz"})
+
+    def test_tempered_volume_accepts_readonly_document(self) -> None:
+        reading: _TemperedReading = {
+            "volume": {"value": 1250.125, "unit": "ml"},
+            "temperature": {"value": 176, "unit": "F"},
+        }
+        self.assertEqual(
+            assert_type(TemperedVolume(reading).to_dict(), TemperedVolumeType),
+            reading,
+        )
 
     def test_acid_doses_use_generated_document_models(self) -> None:
         citric: IngredientAdded2 = {

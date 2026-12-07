@@ -28,14 +28,21 @@ class MeasurementHandler:
             raise ValueError("Expected a measurement action")
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
         parameters: Mapping[str, object] = action["parameters"]
         if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
             return {
                 **parameters,
-                "default_temperature": wort_temperature_default(context),
+                "default_temperature": wort_temperature_default(
+                    context, observed_at=observed_at
+                ),
             }
         return parameters
 

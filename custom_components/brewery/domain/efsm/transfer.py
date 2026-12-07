@@ -55,7 +55,7 @@ def current_residual_l(brew: StartedBrew) -> float | None:
     return residual
 
 
-def wort_temperature_default(batch: Batch) -> TemperatureType:
+def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> TemperatureType:
     """Use the latest explicit reading in cooling or transfer."""
     brew = batch["brew"]
     latest: TemperatureType = {"value": REFERENCE_TEMPERATURE_C, "unit": "C"}
@@ -74,8 +74,10 @@ def wort_temperature_default(batch: Batch) -> TemperatureType:
         else:
             continue
         occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
-        if (latest_time is None or occurred_at >= latest_time) and (
-            0 <= temperature_c(temperature) <= MAX_TEMPERATURE_C
+        if (
+            occurred_at <= observed_at
+            and (latest_time is None or occurred_at >= latest_time)
+            and (0 <= temperature_c(temperature) <= MAX_TEMPERATURE_C)
         ):
             latest_time, latest = occurred_at, temperature
     return latest.copy()
@@ -90,10 +92,19 @@ class TransferHandler:
             raise ValueError("Expected a transfer action")
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         """Offer manual entry of the transferred volume and optional device."""
-        return {"default_temperature": wort_temperature_default(context)}
+        return {
+            "default_temperature": wort_temperature_default(
+                context, observed_at=observed_at
+            )
+        }
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check whether at least one transfer was recorded in the stage."""

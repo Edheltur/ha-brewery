@@ -1,13 +1,18 @@
 """Normalize measured liquid volumes using the density of water."""
 
 from math import floor
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, ReadOnly, TypedDict, final
 
-from .quantities import Volume, _finite_number, temperature_c
+from ..models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
+    TemperatureUnitType,
+    VolumeUnitType,
+)
+from .quantities import Volume, _finite_number, _QuantityInput, temperature_c
 
 if TYPE_CHECKING:
     from ..models.generated.tempered_volume import TemperedVolumeType  # noqa: TID252
     from ..models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
+        TemperatureType,
         VolumeType,
     )
 
@@ -144,18 +149,34 @@ def recalculate_volume_l(
     return _finite_number(liters * (_density(source_c) / _density(target_c)))
 
 
+class _TemperedVolumeInput(TypedDict):
+    volume: ReadOnly[_QuantityInput[VolumeUnitType]]
+    temperature: ReadOnly[_QuantityInput[TemperatureUnitType]]
+
+
 @final
 class TemperedVolume:
     """A liquid volume that can be compared only after explicit normalization."""
 
-    __slots__ = ("_temperature_c", "_volume")
+    __slots__ = ("_temperature", "_temperature_c", "_volume")
 
-    def __init__(self, data: TemperedVolumeType) -> None:
+    def __init__(self, data: _TemperedVolumeInput) -> None:
         self._volume = Volume(data["volume"])
         if data["volume"]["value"] < 0:
             raise ValueError("Expected a nonnegative volume")
         self._temperature_c = temperature_c(data["temperature"])
         _density(self._temperature_c)
+        self._temperature: TemperatureType = {
+            "value": data["temperature"]["value"],
+            "unit": data["temperature"]["unit"],
+        }
+
+    def to_dict(self) -> TemperedVolumeType:
+        """Return an independent document with the original measurements."""
+        return {
+            "volume": self._volume.to_dict(),
+            "temperature": self._temperature.copy(),
+        }
 
     def liters_at(self, target_c: float) -> float:
         """Return the equivalent volume in liters at the specified temperature."""

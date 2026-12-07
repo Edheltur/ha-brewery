@@ -57,7 +57,12 @@ class NoteHandler:
         pass
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object]:
         return {}
 
@@ -507,10 +512,14 @@ class BrewJournalTest(TestCase):
                 occurred_at=_FIRST,
             )
 
-            def cooling_volume_offer() -> Mapping[str, object]:
+            def cooling_volume_offer(
+                observed_at: datetime = _FIRST,
+            ) -> Mapping[str, object]:
                 offered = next(
                     item.command
-                    for item in journal.inspect_commands(self.batch_id).payload
+                    for item in journal.inspect_commands(
+                        self.batch_id, observed_at=observed_at
+                    ).payload
                     if isinstance(item, ActionAvailability)
                     and item.name == "measure_volume"
                 )
@@ -537,7 +546,7 @@ class BrewJournalTest(TestCase):
                     "temperature": {"value": 64.4, "unit": "F"},
                 }
             }
-            journal.execute(
+            after_volume = journal.execute(
                 self.batch_id,
                 "measure_volume",
                 cooling_volume,
@@ -547,6 +556,52 @@ class BrewJournalTest(TestCase):
             self.assertEqual(
                 cooling_volume_offer()["default_temperature"],
                 cooling_volume["value"]["temperature"],
+            )
+
+            future = _FIRST + timedelta(minutes=10)
+            future_temperature = {"value": {"value": 18, "unit": "C"}}
+            after_future = journal.execute(
+                self.batch_id,
+                "measure_temperature",
+                future_temperature,
+                expected_revision=after_volume.revision,
+                occurred_at=future,
+            )
+            observed_at = _FIRST + timedelta(minutes=5)
+            self.assertEqual(
+                cooling_volume_offer(observed_at)["default_temperature"],
+                cooling_volume["value"]["temperature"],
+            )
+            self.assertEqual(
+                cooling_volume_offer(future)["default_temperature"],
+                future_temperature["value"],
+            )
+            self.assertEqual(
+                cooling_volume_offer(_SECOND)["default_temperature"],
+                {"value": 20, "unit": "C"},
+            )
+            journal.execute(
+                self.batch_id,
+                "finish_cooling",
+                {},
+                expected_revision=after_future.revision,
+                occurred_at=observed_at,
+            )
+            transfer_offers = {
+                item.name: item.command.parameters["default_temperature"]
+                for item in journal.inspect_commands(
+                    self.batch_id, observed_at=observed_at
+                ).payload
+                if isinstance(item, ActionAvailability)
+                and item.command is not None
+                and item.name in {"record_transfer", "measure_residual"}
+            }
+            self.assertEqual(
+                transfer_offers,
+                dict.fromkeys(
+                    ("record_transfer", "measure_residual"),
+                    cooling_volume["value"]["temperature"],
+                ),
             )
 
         entries = [
@@ -587,6 +642,13 @@ class BrewJournalTest(TestCase):
                     "stage": "cooling",
                     "metric": "volume",
                     **cooling_volume,
+                },
+                {
+                    **recorded,
+                    "occurred_at": future.isoformat(),
+                    "stage": "cooling",
+                    "metric": "temperature",
+                    **future_temperature,
                 },
             ],
         )

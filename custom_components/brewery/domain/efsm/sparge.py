@@ -71,7 +71,12 @@ class SpargeWaterHandler:
             raise ValueError("Expected a positive portion of sparge water")
 
     def offer(
-        self, action: Action, state: StageState, context: Batch
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
     ) -> Mapping[str, object] | None:
         """Offer a manual input or the exact volume that execution will record."""
         plan = context.get("water_plan")
