@@ -141,6 +141,76 @@ function mountCatalog(
   return card;
 }
 
+it("opens saved batches independently of recipes and refreshes on return", async () => {
+  const planned = {
+    batch_id: "batch-1",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-12-09T14:00:00Z",
+    started: false,
+  };
+  const started = {
+    ...planned,
+    batch_id: "batch-2",
+    planned_at: "2026-12-06T14:00:00Z",
+    started: true,
+  };
+  const callWS = vi.fn(async (request: { type: string; batch_id?: string }) => {
+    switch (request.type) {
+      case "brewery/batches/list":
+        return [planned, started];
+      case "brewery/batches/get":
+        return { batch: { id: request.batch_id }, revision: 1 };
+      default:
+        throw { code: "catalog_unavailable" };
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  const root = card.shadowRoot!;
+  const rows = () => root.querySelectorAll<HTMLElement>(".batches ha-list-item-button");
+
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  expect(root.querySelector("ha-alert")).toBeTruthy();
+  expect([...rows()].map((row) => row.querySelector("[slot=headline]")?.textContent)).toEqual([
+    "Dry stout",
+    "Dry stout",
+  ]);
+  expect(rows()[0].textContent).toContain("Planned");
+  expect(rows()[1].textContent).toContain("Brew started");
+  expect(rows()[0].querySelector("time")?.dateTime).toBe(planned.planned_at);
+  rows()[1].click();
+  await vi.waitFor(() => expect(rows()).toHaveLength(0));
+  expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: "batch-2" });
+
+  planned.planned_at = "2026-12-12T14:00:00Z";
+  root.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(rows()[0]?.querySelector("time")?.dateTime).toBe(planned.planned_at),
+  );
+  rows()[0].click();
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: "batch-1" }),
+  );
+  expect(callWS.mock.calls.map(([request]) => request.type)).not.toContain(
+    "brewery/batches/create",
+  );
+});
+
+it("retries a batch catalog error without replacing the recipe catalog", async () => {
+  const batches = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/batches/list" ? batches() : [stout],
+  );
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+
+  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog."));
+  expect(root.querySelector(".recipes")).toBeTruthy();
+  expect(root.textContent).not.toContain("No batches yet.");
+  root.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("No batches yet."));
+  expect(root.querySelector(".recipes")).toBeTruthy();
+});
+
 async function openImport(root: ShadowRoot) {
   await vi.waitFor(() =>
     expect(root.querySelector("ha-button")?.textContent).toContain("Import BeerJSON"),
@@ -158,6 +228,8 @@ function chooseFile(input: FileUpload, contents: string) {
 it("imports the second entry, returns to the catalog and reopens its ingredients", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
+      case "brewery/batches/list":
+        return [];
       case "brewery/recipes/list":
         return callWS.mock.calls.length === 1 ? [] : [stout];
       case "brewery/recipes/preview":
@@ -197,6 +269,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
 
 it("displays the chosen file and confirms a single recipe without a selection", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
     if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
     return stout;
@@ -224,6 +297,7 @@ it("displays the chosen file and confirms a single recipe without a selection", 
 it("localizes invalid BeerJSON and keeps internal errors out of the card", async () => {
   const path = "$.beerjson.recipes[1].name";
   const callWS = vi.fn(async ({ type, document }: { type: string; document?: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
     if (document === "invalid") {
       throw {
@@ -267,7 +341,9 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
 });
 
 it("shows the catalog to a non-admin without offering import", async () => {
-  const callWS = vi.fn(async () => [stout]);
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/batches/list" ? [] : [stout],
+  );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
@@ -290,6 +366,7 @@ it("explains an empty BeerJSON preview", async () => {
 it("shows a safe message and the field path when HA has no translation", async () => {
   const path = "$.beerjson.recipes[0].name";
   const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
     throw {
       code: "invalid_document",
@@ -313,7 +390,9 @@ it("shows a safe message and the field path when HA has no translation", async (
 
 it("refreshes with updated hass and reloads the catalog on reconnect", async () => {
   const first = vi.fn(async () => []);
-  const updated = vi.fn(async () => [stout]);
+  const updated = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? [stout] : [],
+  );
   const card = mountCatalog(first as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(root.textContent).toContain("No recipes"));
@@ -324,7 +403,10 @@ it("refreshes with updated hass and reloads the catalog on reconnect", async () 
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  expect(updated).toHaveBeenCalledExactlyOnceWith({ type: "brewery/recipes/list" });
+  expect(updated.mock.calls).toEqual([
+    [{ type: "brewery/recipes/list" }],
+    [{ type: "brewery/batches/list" }],
+  ]);
 
   card.remove();
   expect(root.querySelector("section")).toBeNull();
@@ -332,7 +414,7 @@ it("refreshes with updated hass and reloads the catalog on reconnect", async () 
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  expect(updated).toHaveBeenCalledTimes(2);
+  expect(updated).toHaveBeenCalledTimes(4);
 });
 
 it("keeps the previous catalog on return and discards a refresh from the previous visit", async () => {
@@ -344,7 +426,11 @@ it("keeps the previous catalog on return and discards a refresh from the previou
     .mockReturnValueOnce(stale.promise)
     .mockReturnValueOnce(fresh.promise);
   const callWS = vi.fn(({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? list() : Promise.resolve(stout),
+    type === "brewery/batches/list"
+      ? Promise.resolve([])
+      : type === "brewery/recipes/list"
+        ? list()
+        : Promise.resolve(stout),
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
 
@@ -374,7 +460,11 @@ it("discards a recipe response after leaving and reopening the same recipe", asy
   const fresh = Promise.withResolvers<typeof stout>();
   const get = vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
   const callWS = vi.fn(({ type }: { type: string }) =>
-    type === "brewery/recipes/get" ? get() : Promise.resolve([stout]),
+    type === "brewery/batches/list"
+      ? Promise.resolve([])
+      : type === "brewery/recipes/get"
+        ? get()
+        : Promise.resolve([stout]),
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const open = async () => {
@@ -405,6 +495,7 @@ it("ignores an older preview error after a new file has been previewed", async (
   const translation = Promise.withResolvers<() => string>();
   const localize = vi.fn(() => translation.promise);
   const callWS = vi.fn(async ({ type, document }: { type: string; document?: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
     if (document === "old") {
       throw {
@@ -431,6 +522,7 @@ it("ignores an older preview error after a new file has been previewed", async (
 it("locks an import while it is pending and leaves another card independently usable", async () => {
   const submitted = Promise.withResolvers<typeof stout>();
   const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [stout];
     if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
     if (type === "brewery/recipes/import") return submitted.promise;
@@ -475,6 +567,7 @@ it("retains the selected recipe for retry after a failed import", async () => {
     })
     .mockResolvedValueOnce(stout);
   const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
     if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
     if (type === "brewery/recipes/import") return write();
@@ -533,22 +626,24 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
       },
     };
     const callWS = vi.fn(async ({ type }: { type: string }) =>
-      type === "brewery/recipes/list"
-        ? [entry]
-        : {
-            ...entry,
-            bjcp_style: confirmed
-              ? {
-                  edition: 2021,
-                  code: "18A",
-                  name: "Blonde Ale",
-                  official_url: linked ? url : undefined,
-                }
-              : undefined,
-            style_ranges: hasRange
-              ? [{ metric: "color", code: "18A", min: 3, max: 6, outside: true }]
-              : undefined,
-          },
+      type === "brewery/batches/list"
+        ? []
+        : type === "brewery/recipes/list"
+          ? [entry]
+          : {
+              ...entry,
+              bjcp_style: confirmed
+                ? {
+                    edition: 2021,
+                    code: "18A",
+                    name: "Blonde Ale",
+                    official_url: linked ? url : undefined,
+                  }
+                : undefined,
+              style_ranges: hasRange
+                ? [{ metric: "color", code: "18A", min: 3, max: 6, outside: true }]
+                : undefined,
+            },
     );
     const card = mountCatalog(callWS as HomeAssistant["callWS"]);
     const root = card.shadowRoot!;
@@ -597,7 +692,7 @@ it("preserves imported water-agent quantities and still rounds other small doses
     },
   };
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? [entry] : entry,
+    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [entry] : entry,
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const recipe = await vi.waitFor(() => {
@@ -618,7 +713,7 @@ it("preserves imported water-agent quantities and still rounds other small doses
 
 it("keeps the active recipe and its DOM when HA changes language", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? [stout] : stout,
+    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [stout] : stout,
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
@@ -639,7 +734,11 @@ it("keeps the active recipe and its DOM when HA changes language", async () => {
   await vi.waitFor(() => expect(root.textContent).toMatch(/3[,.]8\s+кг/));
   expect(root.querySelector("section")).toBe(section);
   expect(root.querySelector("section section")).toBe(ingredients);
-  expect(callWS).toHaveBeenCalledTimes(2);
+  expect(callWS.mock.calls).toEqual([
+    [{ type: "brewery/recipes/list" }],
+    [{ type: "brewery/batches/list" }],
+    [{ type: "brewery/recipes/get", recipe_id: "stout" }],
+  ]);
 });
 
 function mountShopping(state = "0") {
@@ -670,6 +769,8 @@ function mountShopping(state = "0") {
   const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
+      case "brewery/batches/list":
+        return [];
       case "brewery/recipes/list":
         return [recipe];
       case "brewery/recipes/get":
@@ -838,6 +939,8 @@ it("copies a chosen profile into editable targets and saves zero separately from
   };
   const callWS = vi.fn(async (message: { type: string }) => {
     switch (message.type) {
+      case "brewery/batches/list":
+        return [];
       case "brewery/recipes/list":
         return [recipe];
       case "brewery/recipes/get":
@@ -971,6 +1074,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         return [stout];
       case "brewery/recipes/get":
         return stout;
+      case "brewery/batches/list":
+        return [];
       case "brewery/batches/create_form":
         return {
           schema: planningSchema,
@@ -1202,13 +1307,18 @@ async function openPlanFromCatalog(root: ShadowRoot) {
   plan()!.click();
 }
 
-async function openBatchCreation(create: () => Promise<unknown>) {
+async function openBatchCreation(
+  create: () => Promise<unknown>,
+  options: { list?: () => unknown; get?: () => unknown; history?: boolean } = {},
+) {
   const callWS = vi.fn(async (request: { type: string }) => {
     switch (request.type) {
       case "brewery/recipes/list":
         return [stout];
       case "brewery/recipes/get":
         return stout;
+      case "brewery/batches/list":
+        return options.list?.() ?? [];
       case "brewery/batches/create_form":
         return {
           schema: planningSchema,
@@ -1222,7 +1332,7 @@ async function openBatchCreation(create: () => Promise<unknown>) {
       case "brewery/batches/create":
         return create();
       case "brewery/batches/get":
-        return { batch: { id: "batch-1" }, revision: 1 };
+        return options.get ? options.get() : { batch: { id: "batch-1" }, revision: 1 };
       default:
         throw new Error(request.type);
     }
@@ -1237,6 +1347,7 @@ async function openBatchCreation(create: () => Promise<unknown>) {
       key === "component.brewery.exceptions.invalid_planning.message" ? "Invalid plan" : undefined,
   };
   const root = card.shadowRoot!;
+  if (options.history) card.setConfig({ navigation_history: true });
   await openPlanFromCatalog(root);
   const confirm = () => root.querySelector<HTMLButtonElement>("form button[type=submit]")!;
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
@@ -1341,7 +1452,7 @@ it("opts into history only for true and releases it on disable", async ({ onTest
   });
 
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? [stout] : stout,
+    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [stout] : stout,
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
@@ -1366,6 +1477,74 @@ it("opts into history only for true and releases it on disable", async ({ onTest
   root.querySelector("ha-button")!.click();
   await open();
   expect(push).toHaveBeenCalledOnce();
+});
+
+it("finds the saved batch after losing the create response", async () => {
+  const saved = {
+    batch_id: "batch-1",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-12-09T14:00:00+02:00",
+    started: false,
+  };
+  const batches: (typeof saved)[] = [];
+  const create = vi.fn(async () => {
+    batches.push(saved);
+    throw new Error("Connection lost");
+  });
+  const { root, confirm, callWS } = await openBatchCreation(create, {
+    list: () => batches.slice(),
+  });
+  confirm().click();
+  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  root.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  root.querySelector("ha-button")!.click();
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Dry stout"));
+  row()!.click();
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: saved.batch_id }),
+  );
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("keeps the confirmed batch on Forward when the first get fails", async ({ onTestFinished }) => {
+  const original = history.state;
+  const previous: unknown[] = [];
+  const push = vi.spyOn(history, "pushState").mockImplementation((state) => {
+    previous.push(history.state);
+    history.replaceState(state, "");
+  });
+  onTestFinished(() => {
+    push.mockRestore();
+    history.replaceState(original, "");
+  });
+  const get = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" } }));
+  const { root, confirm, callWS } = await openBatchCreation(create, { get, history: true });
+  const pop = (state: unknown) => {
+    history.replaceState(state, "");
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  };
+  confirm().click();
+  await vi.waitFor(() => expect(root.querySelector("ha-alert")).toBeTruthy());
+  const saved = history.state;
+  pop(previous.at(-1));
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  pop(saved);
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  const reads = callWS.mock.calls.flatMap(([request]) =>
+    request.type === "brewery/batches/get" ? [request] : [],
+  );
+  expect(reads).toEqual([
+    { type: "brewery/batches/get", batch_id: "batch-1" },
+    { type: "brewery/batches/get", batch_id: "batch-1" },
+  ]);
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it("preserves the original uncertain create after returning through the catalog", async () => {

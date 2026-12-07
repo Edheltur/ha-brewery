@@ -21,17 +21,6 @@ onScopeDispose(
   }),
 );
 
-const recentBatch = computed(() => {
-  const showing = screen.value;
-  const plan = current.value.entries.findLast(
-    ({ screen }) =>
-      showing.name === "recipe" &&
-      screen.name === "planning" &&
-      screen.recipeId === showing.id &&
-      screen.batchId,
-  )?.screen;
-  return plan?.name === "planning" ? plan.batchId : undefined;
-});
 provideRecipeScreenUi(() => props.hass);
 </script>
 
@@ -41,6 +30,7 @@ provideRecipeScreenUi(() => props.hass);
       v-if="screen.name === 'catalog'"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"
+      @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId)"
     />
   </KeepAlive>
   <RecipeImport
@@ -55,9 +45,8 @@ provideRecipeScreenUi(() => props.hass);
     v-else-if="screen.name === 'recipe'"
     ref="active"
     :id="screen.id"
-    :recent-batch="recentBatch"
     :key="current.key"
-    @plan="(batchId) => screen.name === 'recipe' && navigation.openPlanning(screen.id, batchId)"
+    @plan="screen.name === 'recipe' && navigation.openPlanning(screen.id)"
     :can-back="current.canBack"
     @back="back()"
   />

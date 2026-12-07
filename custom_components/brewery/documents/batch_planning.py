@@ -196,6 +196,13 @@ class BatchPlanning:
             self._loader.batch_payload(document.payload), document.revision
         )
 
+    def list(self) -> list[Batch]:
+        """Read and validate the stored batches."""
+        return [
+            self._loader.batch_payload(document.payload)
+            for document in self._store.list_documents(_BATCH)
+        ]
+
     def recipe(self, batch: Batch) -> Recipe:
         """Resolve the current recipe before start and the snapshot afterward."""
         brew = batch["brew"]

@@ -685,7 +685,6 @@
       "no_ion_target": "No target",
       "title": "Batch plan",
       "create": "Plan a batch",
-      "open_recent": "Open last planned batch",
       "invalid_date": "Choose a valid, unambiguous date and time in Home Assistant’s time zone.",
       "conflict": "The batch or recipe changed. Review the current plan before trying again.",
       "outdated": "The water plan is out of date. Recalculate and accept it before starting.",
@@ -764,6 +763,10 @@
       "failed": "Added: {added}. Failed: {failed}. You can retry the selected items."
     },
     "catalog": {
+      "batches": "Batch catalog",
+      "batches_empty": "No batches yet.",
+      "batches_failed": "Could not load the batch catalog.",
+      "batch_planned": "Planned",
       "empty_file": "This file contains no recipes.",
       "title": "Recipe catalog",
       "import_file": "Import BeerJSON",

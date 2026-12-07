@@ -12,9 +12,8 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   id: string;
   canBack: boolean;
-  recentBatch?: string;
 }>();
-const emit = defineEmits<{ back: []; plan: [batchId?: string] }>();
+const emit = defineEmits<{ back: []; plan: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
 
 type Load =
@@ -90,9 +89,6 @@ function waterSaved(result: RecipeResult) {
     <div v-if="load.phase === 'ready'" class="planning-actions">
       <ha-button v-if="hass?.user?.is_admin" @click="emit('plan')">
         {{ i18n.t("ui.planning.create") }}
-      </ha-button>
-      <ha-button v-if="recentBatch" @click="emit('plan', recentBatch)">
-        {{ i18n.t("ui.planning.open_recent") }}
       </ha-button>
     </div>
     <RecipeWater
