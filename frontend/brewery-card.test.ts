@@ -952,12 +952,16 @@ const planningSchema = [
     name,
     label_key: `batch.fields.${name}`,
     required: true,
-    selector: { number: { mode: "box", min: 0, step: "any" } },
+    selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
-  const planned = { id: "batch-1", brew: { recipe_id: "stout" } };
+  const planned = {
+    id: "batch-1",
+    brew: { recipe_id: "stout", planned_at: "2026-12-09T12:00:42Z" },
+  };
   let revision = 1;
+  const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
   let status = "required";
   let date = "2026-12-09T14:00:00";
@@ -984,14 +988,19 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             schema: planningSchema,
             data: {
               planned_at: date,
-              mash_water_volume: 18.5,
-              sparge_water_volume: 0,
-              sparge_water_reserve_volume: 2,
+              ...volumes,
             },
           },
         };
+      case "brewery/batches/set_water_volumes":
+        Object.assign(
+          volumes,
+          Object.fromEntries(Object.entries(request).filter(([field]) => names.includes(field))),
+        );
+        return { batch: planned, revision: ++revision };
       case "brewery/batches/reschedule":
         date = "2026-12-10T12:15:00";
+        planned.brew.planned_at = "2026-12-10T12:15:00+02:00";
         return { batch: planned, revision: ++revision };
       case "brewery/batches/preview_water_plan":
         return {
@@ -1030,6 +1039,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     callWS: callWS as HomeAssistant["callWS"],
     user: { is_admin: true },
     config: { time_zone: "Europe/Riga" },
+    locale: { number_format: "language", time_format: "24" },
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
@@ -1051,8 +1061,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await nextTick();
   };
+  const checkDateField = () => {
+    const field = input("planned_at");
+    const help = root.getElementById(field.getAttribute("aria-describedby")!);
+    expect(help?.textContent?.trim()).toBe("Europe/Riga");
+    expect(root.textContent?.match(/Planned start/g)).toHaveLength(1);
+    expect(root.textContent?.match(/Europe\/Riga/g)).toHaveLength(1);
+    expect(field.closest(".number-field")).toBeNull();
+  };
   const calculateAndAccept = async () => {
     await click("Enter salt dosages");
+    expect(root.querySelector("form")?.classList.contains("compact")).toBe(false);
     enter("calcium_chloride_dihydrate", "0,2");
     await confirm();
     await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
@@ -1075,6 +1094,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   await click("Plan a batch");
   await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe("20"));
+  checkDateField();
+  expect(root.querySelectorAll("form .number-field")).toHaveLength(3);
   expect(input("sparge_water_volume").value).toBe("");
   expect(input("sparge_water_reserve_volume").value).toBe("2");
   enter("planned_at", "2026-12-09T14:00");
@@ -1094,21 +1115,61 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     sparge_water_reserve_volume: 2,
   });
 
+  await vi.waitFor(() => expect(root.querySelector("time")).toBeTruthy());
+  const time = root.querySelector("time")!;
+  expect(time.dateTime).toBe("2026-12-09T12:00:42Z");
+  expect(time.textContent).toContain("14:00");
+  expect(time.textContent).not.toContain("14:00:42");
+  expect(root.textContent).not.toContain("Europe/Riga");
+  expect(
+    [...root.querySelectorAll(".water-volumes li")].map((row) =>
+      row.textContent?.trim().replace(/\s+/g, " "),
+    ),
+  ).toEqual([
+    "Mash water volume: 18.5 L",
+    "Sparge water volume: 0 L",
+    "Sparge water reserve: Unknown",
+  ]);
+
+  await click("Edit water volumes");
+  expect(root.querySelectorAll("form .number-field")).toHaveLength(3);
+  expect(input("sparge_water_volume").value).toBe("0");
+  expect(input("sparge_water_reserve_volume").value).toBe("");
+  enter("mash_water_volume", "18.5");
+  await confirm();
+  expect(input("sparge_water_reserve_volume").getAttribute("aria-invalid")).toBe("true");
+  await click("Cancel");
+  expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
+
+  await click("Edit water volumes");
+  enter("mash_water_volume", "18.5");
+  enter("sparge_water_reserve_volume", "2,5");
+  await confirm();
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/set_water_volumes",
+    batch_id: "batch-1",
+    expected_revision: 1,
+    mash_water_volume: 18.5,
+    sparge_water_volume: 0,
+    sparge_water_reserve_volume: 2.5,
+  });
+
   await click("Reschedule");
+  checkDateField();
   expect(root.querySelectorAll("form input")).toHaveLength(1);
   enter("planned_at", "2026-12-10T12:15");
   await confirm();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/reschedule",
     batch_id: "batch-1",
-    expected_revision: 1,
+    expected_revision: 2,
     planned_at: "2026-12-10T12:15:00+02:00",
   });
   await calculateAndAccept();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/accept_water_plan",
     batch_id: "batch-1",
-    expected_revision: 2,
+    expected_revision: 3,
     confirmation: "preview",
     calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.2 } },
   });
@@ -1125,7 +1186,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/start",
     batch_id: "batch-1",
-    expected_revision: 4,
+    expected_revision: 5,
     expected_recipe_revision: 2,
   });
 });

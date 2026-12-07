@@ -3,6 +3,7 @@ import { useStore } from "@nanostores/vue";
 import type { BatchCreation } from "../card-navigation";
 import { computed, ref, shallowRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
+import { formatDateTime } from "../date-time-format";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
@@ -305,9 +306,6 @@ function start() {
       {{ i18n.t("ui.actions.retry") }}
     </button>
     <template v-if="!reloadRequired">
-      <p v-if="form && (!id || entry === 'date') && hass?.config?.time_zone">
-        {{ i18n.t("brew.fields.planned_at") }} · {{ hass.config.time_zone }}
-      </p>
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">
@@ -321,30 +319,29 @@ function start() {
         :hass="hass"
         :i18n="i18n"
         :pending="pending || Boolean(uncertainCreate)"
+        :compact="!id || entry === 'volumes'"
+        style="--brewery-compact-number-width: 7rem"
+        :show-datetime-time-zone="!id || entry === 'date'"
         @confirm="submit"
         @cancel="entry ? (entry = undefined) : emit('back')"
       />
       <template v-else-if="batch?.edit_form">
-        <p>
-          {{ i18n.t("brew.fields.planned_at") }} · {{ batch.edit_form.data.planned_at }} ({{
-            hass?.config?.time_zone
-          }})
+        <p v-if="batch.batch.brew.planned_at && hass" class="planned-start">
+          {{ i18n.t("brew.fields.planned_at") }}:
+          <time :datetime="batch.batch.brew.planned_at">
+            {{ formatDateTime(batch.batch.brew.planned_at, hass) }}
+          </time>
         </p>
-        <dl>
-          <template v-for="name in volumes" :key="name">
-            <dt>{{ i18n.t(`batch.fields.${name}`) }}</dt>
-            <dd>
-              {{
-                typeof batch.edit_form.data[name] === "number"
-                  ? formatter.quantity(
-                      { value: batch.edit_form.data[name], unit: "l" },
-                      "waterPlan",
-                    )
-                  : i18n.t("ui.planning.unknown")
-              }}
-            </dd>
-          </template>
-        </dl>
+        <ul class="water-volumes">
+          <li v-for="name in volumes" :key="name">
+            {{ i18n.t(`batch.fields.${name}`) }}:
+            {{
+              typeof batch.edit_form.data[name] === "number"
+                ? formatter.quantity({ value: batch.edit_form.data[name], unit: "l" }, "waterPlan")
+                : i18n.t("ui.planning.unknown")
+            }}
+          </li>
+        </ul>
         <p v-if="status" role="status">{{ i18n.t(`ui.planning.status.${status}`) }}</p>
         <template v-if="masses">
           <section v-for="vessel in ['mash', 'sparge'] as const" :key="vessel">
@@ -423,6 +420,15 @@ function start() {
 </template>
 
 <style scoped>
+.planned-start,
+.water-volumes {
+  overflow-wrap: anywhere;
+}
+.water-volumes {
+  list-style: none;
+  padding: 0;
+}
+
 table {
   border-collapse: collapse;
   margin-block: 12px;

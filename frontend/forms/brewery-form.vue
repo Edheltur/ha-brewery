@@ -18,6 +18,7 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   compact?: boolean;
+  showDatetimeTimeZone?: boolean;
   errors?: Readonly<Record<string, string>>;
 }>();
 const emit = defineEmits<{ confirm: [values: FormValues]; cancel: [] }>();
@@ -202,6 +203,16 @@ function confirm() {
           "
         />
         <div :id="`${id}-${row.field.name}-help`" class="field-help">
+          <small
+            v-if="
+              showDatetimeTimeZone &&
+              row.control === 'date' &&
+              row.type === 'datetime-local' &&
+              hass.config?.time_zone
+            "
+          >
+            {{ hass.config.time_zone }}
+          </small>
           <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
           <div v-if="errorMessage(row.field.name)" class="error" role="alert">
             {{ errorMessage(row.field.name) }}
@@ -274,7 +285,7 @@ button:disabled {
 }
 .number-field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) min(8.5rem, 100%);
+  grid-template-columns: minmax(0, 1fr) min(var(--brewery-compact-number-width, 8.5rem), 100%);
   align-items: center;
   column-gap: 8px;
   margin-bottom: 4px;
