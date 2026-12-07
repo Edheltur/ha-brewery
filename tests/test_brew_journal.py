@@ -32,6 +32,7 @@ from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
     open_document_store,
 )
+from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from custom_components.brewery.models.generated.batch import Batch
 from custom_components.brewery.models.generated.brew import StartedBrew
 from custom_components.brewery.models.generated.process import Action
@@ -729,6 +730,109 @@ class BrewJournalTest(TestCase):
         self.assertEqual(entry["type"], "top_up_water_added")
         assert entry["type"] == "top_up_water_added"
         self.assertEqual(entry["volume"], added["volume"])
+
+    def test_top_up_recommends_only_from_current_comparable_readings(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            brew["recipe"]["beerjson"]["original_gravity"] = {
+                "value": 1.05,
+                "unit": "sg",
+            }
+            with store.transaction():
+                store.update(
+                    "batch", self.batch_id, batch, expected_revision=current.revision
+                )
+
+            def submit(
+                name: str, payload: Mapping[str, object], when: datetime = _FIRST
+            ) -> None:
+                current = store.read("batch", self.batch_id)
+                assert current is not None
+                journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=current.revision,
+                    occurred_at=when,
+                )
+
+            def recommendation(observed_at: datetime = _FIRST) -> float | None:
+                commands = journal.inspect_commands(
+                    self.batch_id, observed_at=observed_at
+                ).payload
+                offer = next(
+                    item.command
+                    for item in commands
+                    if isinstance(item, ActionAvailability)
+                    and item.name == "add_top_up_water"
+                )
+                assert offer is not None
+                recommended = offer.parameters.get("recommended_top_up_volume")
+                if recommended is None:
+                    return None
+                assert isinstance(recommended, dict)
+                self.assertEqual(recommended["temperature"], {"value": 20, "unit": "C"})
+                self.assertEqual(recommended["volume"]["unit"], "l")
+                return recommended["volume"]["value"]
+
+            def density(
+                value: float, unit: str, temperature: float, scale: str = "C"
+            ) -> None:
+                submit(
+                    "measure_density",
+                    {
+                        "value": {"value": value, "unit": unit},
+                        "instrument": "Hydrometer",
+                        "temperature": {"value": temperature, "unit": scale},
+                    },
+                )
+
+            submit("start_mash", {})
+            submit("start_boil", {})
+            hot_l = recalculate_volume_l(20, 20, 100)
+            submit("measure_volume", {"value": {"value": hot_l, "unit": "l"}})
+            density(1.06, "sg", 21)
+            self.assertIsNone(recommendation())
+            density(13, "brix", 20)
+            self.assertIsNone(recommendation())
+            density(1.05, "sg", 20)
+            self.assertIsNone(recommendation())
+            density(1.06, "sg", 68, "F")
+            self.assertAlmostEqual(recommendation(), 4)
+            self.assertIsNone(recommendation(_SECOND))
+
+            # An edit of the primary reading must affect the next projection.
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            volume_entry = brew["journal"][2]
+            assert volume_entry["type"] == "measurement"
+            assert volume_entry["metric"] == "volume"
+            volume_entry["value"] = _tempered(20, 20)
+            with store.transaction():
+                store.update(
+                    "batch", self.batch_id, batch, expected_revision=current.revision
+                )
+            self.assertAlmostEqual(recommendation(), 4)
+
+            submit("add_top_up_water", {"volume": _tempered(2, 35)})
+            self.assertIsNone(recommendation())
+            density(1.055, "sg", 20)
+            self.assertIsNone(recommendation())
+            next_hot_l = recalculate_volume_l(22, 20, 100)
+            later = _FIRST + timedelta(minutes=1)
+            submit(
+                "measure_volume", {"value": {"value": next_hot_l, "unit": "l"}}, later
+            )
+            self.assertIsNone(recommendation())
+            self.assertAlmostEqual(recommendation(later), 2.2)
 
     def test_rejected_measurements_do_not_prevent_finishing_cooling(self) -> None:
         with open_document_store(self.path) as store:
