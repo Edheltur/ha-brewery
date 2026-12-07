@@ -1,7 +1,7 @@
 """Present batch planning commands and forms to the card."""
 
 # ruff: noqa: TID252
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.forms import FormDefinition, FormField
     from ..models.generated.websocket import (
+        BatchListEntry,
         BatchPlanningResult,
         BatchResult,
         VesselMineralization,
@@ -75,6 +76,41 @@ def _result(document: StoredDocument[Batch]) -> BatchResult:
     return {"batch": document.payload, "revision": document.revision}
 
 
+def _parse_planned_at(timestamp: str) -> datetime:
+    if timestamp.endswith("z"):
+        timestamp = timestamp[:-1] + "Z"
+    return datetime.fromisoformat(timestamp)
+
+
+def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]:
+    entries: list[BatchListEntry] = []
+    with store.transaction():
+        for batch in planning.list():
+            brew = batch["brew"]
+            recipe = planning.recipe(batch)
+            entries.append(
+                {
+                    "batch_id": batch["id"],
+                    "recipe_id": recipe["id"],
+                    "recipe_name": recipe["beerjson"]["name"],
+                    "planned_at": brew["planned_at"],
+                    "started": "started_at" in brew,
+                }
+            )
+
+    now = datetime.now(UTC)
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+
+    def order(entry: BatchListEntry) -> tuple[int, timedelta, str]:
+        instant = _parse_planned_at(entry["planned_at"])
+        elapsed = instant - epoch
+        if not entry["started"] and instant >= now:
+            return 0, elapsed, entry["batch_id"]
+        return (2 if entry["started"] else 1), -elapsed, entry["batch_id"]
+
+    return sorted(entries, key=order)
+
+
 def _get(
     store: DocumentStore,
     loader: DocumentLoader,
@@ -96,10 +132,7 @@ def _get(
             mash = plan.get("mash_water_volume")
             sparge = plan.get("sparge_water_volume")
             reserve = plan.get("sparge_water_reserve_volume")
-            timestamp = brew["planned_at"]
-            if timestamp.endswith("z"):
-                timestamp = timestamp[:-1] + "Z"
-            planned_at = datetime.fromisoformat(timestamp).astimezone(
+            planned_at = _parse_planned_at(brew["planned_at"]).astimezone(
                 ZoneInfo(time_zone)
             )
             result["recipe_revision"] = recipe.revision
@@ -154,6 +187,8 @@ def run_planning_command(
     match msg["type"]:
         case "brewery/batches/create_form":
             return _form(planning.defaults(msg["recipe_id"]))
+        case "brewery/batches/list":
+            return _list(store, planning)
         case "brewery/batches/get":
             return _get(store, loader, planning, msg["batch_id"], time_zone)
         case "brewery/batches/create":

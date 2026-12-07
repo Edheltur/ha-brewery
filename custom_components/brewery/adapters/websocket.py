@@ -434,6 +434,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/list": _async_list,
         "brewery/recipes/get": _async_get,
         "brewery/batches/create_form": _async_planning,
+        "brewery/batches/list": _async_planning,
         "brewery/batches/get": _async_planning,
         "brewery/batches/create": _admin_planning,
         "brewery/batches/reschedule": _admin_planning,

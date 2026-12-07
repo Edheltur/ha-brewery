@@ -44,6 +44,10 @@ export async function checkBreweryCommands(hass: HomeAssistant) {
 }
 
 export async function checkBatchPlanningCommands(hass: HomeAssistant) {
+  const batches = await callBreweryWS(hass, { type: "brewery/batches/list" });
+  const ids: string[] = batches.map((batch) => batch.batch_id);
+  // @ts-expect-error List takes no parameters.
+  await callBreweryWS(hass, { type: "brewery/batches/list", batch_id: "stout" });
   const form = await callBreweryWS(hass, {
     type: "brewery/batches/create_form",
     recipe_id: "stout",
@@ -69,5 +73,5 @@ export async function checkBatchPlanningCommands(hass: HomeAssistant) {
     mash_water_volume: 10,
     sparge_water_volume: 0,
   });
-  return { schema: form.schema, edit: result.edit_form?.data };
+  return { ids, schema: form.schema, edit: result.edit_form?.data };
 }

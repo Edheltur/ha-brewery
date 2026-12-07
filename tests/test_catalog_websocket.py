@@ -453,6 +453,110 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(current["batch"]["brew"]["planned_at"], planned_at)
 
+    async def test_batch_catalog_after_restart(self) -> None:
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        invalid = await self._batch_command("list", batch_id="unexpected")
+        self.assertEqual(invalid["error"]["code"], "invalid_format")
+        recipe_id = await self._import_plannable_recipe()
+
+        async def create(planned_at: str) -> str:
+            result = await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at=planned_at,
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=2,
+            )
+            self.assertTrue(result["success"], result)
+            return result["result"]["batch"]["id"]
+
+        future = await create("2090-01-01T10:00:00+05:00")
+        tied = await create("2090-01-01T05:00:00z")
+        moved = await create("2000-01-02T03:00:00Z")
+        overdue = await create("2000-01-01T03:00:00Z")
+        started = await create("2090-01-01T00:00:00Z")
+        self.assertTrue(
+            (
+                await self._batch_command(
+                    "start",
+                    batch_id=started,
+                    expected_revision=1,
+                    expected_recipe_revision=1,
+                )
+            )["success"]
+        )
+        self.assertTrue(
+            (
+                await self._command(
+                    "reimport",
+                    recipe_id=recipe_id,
+                    expected_revision=1,
+                    position=0,
+                    document=self._document(
+                        {
+                            **{
+                                key: value
+                                for key, value in self.original.items()
+                                if key != "mash"
+                            },
+                            "name": "Revised name",
+                        }
+                    ),
+                )
+            )["success"]
+        )
+        before = (await self._batch_command("list"))["result"]
+        self.assertEqual(
+            [entry["batch_id"] for entry in before],
+            [*sorted((future, tied)), moved, overdue, started],
+        )
+
+        new_date = "2089-12-31T23:00:00-03:00"
+        self.assertTrue(
+            (
+                await self._batch_command(
+                    "reschedule",
+                    batch_id=moved,
+                    planned_at=new_date,
+                    expected_revision=1,
+                )
+            )["success"]
+        )
+        self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
+        unavailable = await self._batch_command("list")
+        self.assertEqual(unavailable["error"]["code"], "planning_unavailable")
+        await self.hass.async_stop(force=True)
+        await self._start()
+
+        self.client = self._connect(admin=False)
+        entries = (await self._batch_command("list"))["result"]
+        self.assertEqual(
+            entries,
+            [
+                {
+                    "batch_id": moved,
+                    "recipe_id": recipe_id,
+                    "recipe_name": "Revised name",
+                    "planned_at": new_date,
+                    "started": False,
+                },
+                *[entry for entry in before if entry["batch_id"] != moved],
+            ],
+        )
+        self.assertEqual(
+            [entry["recipe_name"] for entry in entries],
+            ["Revised name"] * 4 + [self.original["name"]],
+        )
+        self.assertEqual([entry["started"] for entry in entries], [False] * 4 + [True])
+        for batch_id in (future, tied):
+            read = await self._batch_command("get", batch_id=batch_id)
+            self.assertEqual(read["result"]["batch"]["id"], batch_id)
+        denied = await self._batch_command(
+            "reschedule", batch_id=moved, planned_at=new_date, expected_revision=2
+        )
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+
     async def test_batch_forms_edits_and_concurrent_start(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         volumes = {
