@@ -11,6 +11,7 @@ type Element<Props> = new () => { $props: HTMLAttributes & VNodeProps & Props };
 declare global {
   interface HTMLElementTagNameMap {
     "ha-expansion-panel": HTMLElement & { header: string; expanded: boolean };
+    "ha-dialog": HTMLElement & { open: boolean };
     "ha-button": HTMLElement & { disabled: boolean };
     "ha-selector": HTMLElement & {
       hass: HomeAssistant;
@@ -30,6 +31,12 @@ declare module "vue" {
   }
 
   interface GlobalComponents {
+    "ha-icon-button": Element<{
+      label?: string;
+      path: string;
+      disabled?: boolean;
+      onClick?: (event: MouseEvent) => void;
+    }>;
     "ha-button": Element<{
       disabled?: boolean;
       appearance?: "filled" | "plain";

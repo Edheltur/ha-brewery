@@ -16,6 +16,9 @@
     "catalog_unavailable": {
       "message": "Recipe catalog is unavailable"
     },
+    "recipe_in_use": {
+      "message": "This recipe is used by a planned batch."
+    },
     "revision_conflict": {
       "message": "Recipe revision has changed"
     },

@@ -678,6 +678,19 @@
     }
   },
   "ui": {
+    "deletion": {
+      "recipe": "Delete recipe",
+      "batch": "Delete batch",
+      "delete": "Delete",
+      "recipe_prompt": "Delete “{name}”? This cannot be undone.",
+      "batch_prompt": "Delete the “{name}” batch scheduled for {date}? This cannot be undone.",
+      "uncertain": "Home Assistant did not confirm the deletion. Check the current data before trying again.",
+      "absent": "Home Assistant did not confirm the deletion. The item is now absent.",
+      "conflict": "The item has changed. Check the current details before confirming again.",
+      "recipe_in_use": "This recipe is used by a planned batch.",
+      "batch_started": "The brew has already started.",
+      "unauthorized": "Only administrators can delete Brewery items."
+    },
     "planning": {
       "create_uncertain": "Home Assistant did not confirm the result. The batch may have been saved. Creating it again may produce a duplicate.",
       "repeat_create": "Create again despite duplicate risk",

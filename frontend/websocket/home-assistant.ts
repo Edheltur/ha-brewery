@@ -25,6 +25,10 @@ export function callBreweryWS<Request extends BreweryRequest>(
   return hass.callWS(message);
 }
 
+export function wsErrorCode(error: unknown) {
+  return error && typeof error === "object" && "code" in error ? error.code : undefined;
+}
+
 export async function breweryWsError(hass: HomeAssistant | undefined, error: unknown) {
   if (
     error &&

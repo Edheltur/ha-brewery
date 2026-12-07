@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation } from "../card-navigation";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
-import { breweryWsError, callBreweryWS, type HomeAssistant } from "../websocket/home-assistant";
+import {
+  breweryWsError,
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
 import { planningTimestamp } from "./planning-date";
+import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -23,7 +29,7 @@ const props = defineProps<{
   canBack: boolean;
   creation: BatchCreation;
 }>();
-const emit = defineEmits<{ back: [] }>();
+const emit = defineEmits<{ back: []; catalog: [uncertain?: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
@@ -35,11 +41,47 @@ const uncertainCreate = computed(() =>
 const entry = ref<"date" | "volumes" | "direct" | "inverse">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const running = ref(false);
-const pending = computed(() => running.value || attempt.value?.phase === "pending");
+const busy = computed(() => running.value || attempt.value?.phase === "pending");
+const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
+let disposed = false;
+onScopeDispose(() => (disposed = true));
+const canDelete = computed(() => Boolean(id && !reloadRequired.value && batch.value?.edit_form));
+const {
+  ask,
+  components: dialog,
+  confirming,
+  failure: deleteFailure,
+  pending: deletePending,
+  uncertain,
+} = useDeletion({
+  kind: "batch",
+  available: () => canDelete.value,
+  busy: () => busy.value,
+  refresh: read,
+  leave: (uncertain) => emit("catalog", uncertain),
+});
+
+function askDelete(event: MouseEvent) {
+  const current = batch.value;
+  const client = hass.value;
+  const plannedAt = current?.batch.brew.planned_at;
+  if (!current || !client || current.recipe_name === undefined || !plannedAt) return;
+  const text = i18n.value.t("ui.deletion.batch_prompt", {
+    name: current.recipe_name,
+    date: formatDateTime(plannedAt, client) ?? plannedAt,
+  });
+  ask(event, text, (client) =>
+    callBreweryWS(client, {
+      type: "brewery/batches/delete",
+      ...revision(current),
+    }),
+  );
+}
+
 const status = computed(() => batch.value?.water_plan_status);
 const canStart = computed(() => status.value === "manual" || status.value === "accepted");
 const canCalculate = computed(() => status.value && status.value !== "volumes_required");
@@ -138,10 +180,6 @@ async function read(client: HomeAssistant) {
   reloadRequired.value = false;
 }
 
-function code(error: unknown) {
-  return error && typeof error === "object" && "code" in error ? error.code : undefined;
-}
-
 async function run(action: (client: HomeAssistant) => Promise<void>, loading = false) {
   const client = hass.value;
   if (!client || running.value || (!loading && pending.value)) return;
@@ -151,15 +189,21 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
   try {
     await action(client);
   } catch (error) {
+    if (disposed) return;
+    const errorCode = wsErrorCode(error);
+    if (id && errorCode === "batch_not_found") {
+      emit("catalog");
+      return;
+    }
     failure.value = await breweryWsError(client, error);
-    const errorCode = code(error);
     if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated") {
       reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
       entry.value = undefined;
       quote.value = undefined;
       try {
         await read(client);
-      } catch {
+      } catch (readError) {
+        if (!disposed && wsErrorCode(readError) === "batch_not_found") emit("catalog");
         // Keep the rejection visible and require an explicit successful reload before writing.
       }
     }
@@ -296,11 +340,27 @@ function start() {
   <RecipeScreen
     :title="i18n.t('ui.planning.title')"
     :pending="pending"
-    :failure="reason && !failure?.message ? undefined : failure"
+    :block-actions="deletePending"
+    :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
     :back-disabled="pending"
     @back="emit('back')"
   >
+    <template #heading-action>
+      <ha-icon-button
+        v-if="canDelete && hass?.user?.is_admin"
+        :label="i18n.t('ui.deletion.batch')"
+        :path="deleteIcon"
+        :disabled="pending || confirming || dialog !== 'ready'"
+        @click="askDelete"
+      />
+    </template>
+    <ha-alert v-if="uncertain" alert-type="error" role="alert">
+      {{ i18n.t("ui.deletion.uncertain") }}
+    </ha-alert>
+    <ha-alert v-if="dialog === 'error'" alert-type="error" role="alert">
+      {{ i18n.t("ui.states.component_unavailable") }}
+    </ha-alert>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <button v-if="reloadRequired && !pending" type="button" @click="run(read)">
       {{ i18n.t("ui.actions.retry") }}

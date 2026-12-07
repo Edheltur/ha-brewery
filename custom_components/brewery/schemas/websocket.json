@@ -95,6 +95,23 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/recipes/delete": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" },
+                "expected_revision": { "type": "integer" }
+              },
+              "required": ["recipe_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": { "type": "null" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/recipes/get": {
           "type": "object",
           "properties": {
@@ -176,6 +193,23 @@
               "additionalProperties": false
             },
             "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/delete": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" }
+              },
+              "required": ["batch_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": { "type": "null" }
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -280,10 +314,10 @@
         "brewery/recipes/reimport",
         "brewery/recipes/set_water_targets",
         "brewery/recipes/list",
-        "brewery/recipes/get",
+        "brewery/recipes/get", "brewery/recipes/delete",
         "brewery/batches/create_form",
         "brewery/batches/list",
-        "brewery/batches/get",
+        "brewery/batches/get", "brewery/batches/delete",
         "brewery/batches/create",
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
@@ -412,6 +446,7 @@
         "batch": { "$ref": "batch.json" },
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
+        "recipe_name": { "type": "string" },
         "water_plan_status": {
           "enum": [
             "volumes_required",

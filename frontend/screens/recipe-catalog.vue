@@ -7,6 +7,7 @@ import type { Commands, RecipeResult } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
+defineProps<{ deleteUncertain: boolean }>();
 const emit = defineEmits<{
   import: [];
   open: [id: string];
@@ -81,6 +82,9 @@ async function loadCatalog<T>(
     :pending="load.phase === 'loading'"
     :failure="load.phase === 'failed' ? load.failure : undefined"
   >
+    <ha-alert v-if="deleteUncertain" alert-type="error" role="alert">
+      {{ i18n.t("ui.deletion.absent") }}
+    </ha-alert>
     <ha-button
       v-if="hass?.user?.is_admin"
       appearance="filled"
