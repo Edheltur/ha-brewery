@@ -93,3 +93,16 @@ export function confirmDeletion(trigger: HTMLElement, params: Confirmation) {
     }),
   );
 }
+
+type HaButtonUpdate = HTMLElement & { updateComplete?: Promise<unknown>; disabled?: boolean };
+
+export async function restoreDeletionFocus(trigger: HaButtonUpdate, isCurrent: () => boolean) {
+  function available() {
+    return isCurrent() && trigger.isConnected && !trigger.disabled;
+  }
+  if (!available()) return;
+  await trigger.updateComplete;
+  const button = trigger.shadowRoot?.querySelector<HaButtonUpdate>("ha-button");
+  await button?.updateComplete;
+  if (available() && !button?.disabled) trigger.focus();
+}

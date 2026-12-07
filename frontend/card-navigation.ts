@@ -1,5 +1,5 @@
 import { createNavigation } from "@ha-brewery/navigation";
-import { atom, readonlyType } from "nanostores";
+import { atom, map, readonlyType } from "nanostores";
 import { callBreweryWS, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
@@ -7,6 +7,10 @@ type Planning = { name: "planning"; recipeId: string; batchId?: string };
 type Screen = { name: "catalog" } | { name: "import" } | { name: "recipe"; id: string } | Planning;
 type CreateRequest = Commands["brewery/batches/create"]["request"];
 type Attempt = { request: CreateRequest; phase: "pending" | "uncertain" };
+
+export type DeleteOutcome =
+  | { phase: "pending" | "deleted" | "uncertain" }
+  | { phase: "failed"; error: unknown };
 
 const createRejections = new Set([
   "unauthorized",
@@ -21,6 +25,7 @@ const createRejections = new Set([
 export function createCardNavigation() {
   const navigation = createNavigation<Screen>({ name: "catalog" });
 
+  const deletions = map<Record<string, DeleteOutcome | undefined>>();
   const creations = new Map<number, Creation>();
   navigation.state.listen(({ entries }, previous) => {
     if (entries === previous?.entries) return;
@@ -79,6 +84,22 @@ export function createCardNavigation() {
 
   return {
     ...navigation,
+    deletion(screen: Screen) {
+      const key =
+        screen.name === "recipe"
+          ? `recipe:${screen.id}`
+          : screen.name === "planning" && screen.batchId
+            ? `batch:${screen.batchId}`
+            : undefined;
+      return {
+        state: readonlyType(deletions),
+        key,
+        isCurrent: () => navigation.state.get().screen === screen,
+        set(outcome?: DeleteOutcome) {
+          if (key !== undefined) deletions.setKey(key, outcome);
+        },
+      };
+    },
     openPlanning(recipeId: string, batchId?: string) {
       const { entries, cursor } = navigation.state.get();
       const next = entries[cursor + 1]?.screen;
@@ -120,3 +141,5 @@ export function createCardNavigation() {
 
 export type CardNavigation = ReturnType<typeof createCardNavigation>;
 export type BatchCreation = ReturnType<CardNavigation["creation"]>;
+
+export type CardDeletion = ReturnType<CardNavigation["deletion"]>;

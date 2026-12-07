@@ -1,5 +1,7 @@
-import { onScopeDispose, ref, shallowRef } from "vue";
-import { confirmDeletion } from "../ha-confirm-deletion";
+import { useStore } from "@nanostores/vue";
+import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
+import type { CardDeletion } from "../card-navigation";
+import { confirmDeletion, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { useHaComponents } from "../ha-components";
 import { breweryWsError, wsErrorCode, type HomeAssistant } from "../websocket/home-assistant";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
@@ -9,6 +11,7 @@ export const deleteIcon =
 
 export function useDeletion(options: {
   kind: "recipe" | "batch";
+  operation: CardDeletion;
   available: () => boolean;
   busy: () => boolean;
   refresh: (client: HomeAssistant) => Promise<void>;
@@ -17,36 +20,73 @@ export function useDeletion(options: {
   const { hass, i18n } = useRecipeScreenUi();
   const lifetime = new AbortController();
   onScopeDispose(() => lifetime.abort());
-  const pending = ref(false);
+  const { operation } = options;
+  const outcomes = useStore(operation.state);
+  const outcome = computed(() =>
+    operation.key === undefined ? undefined : outcomes.value[operation.key],
+  );
+  const pending = computed(
+    () => outcome.value !== undefined && outcome.value.phase !== "uncertain",
+  );
+  const uncertain = computed(() => outcome.value?.phase === "uncertain");
   const confirming = ref(false);
   const failure = shallowRef<CatalogFailure>();
-  const uncertain = ref(false);
   const { state: components } = useHaComponents(
     () => (options.available() && hass.value?.user?.is_admin ? ["dialog"] : []),
     () => hass.value,
   );
   const missing = `${options.kind}_not_found`;
 
+  function leave() {
+    if (lifetime.signal.aborted || !operation.isCurrent()) return;
+    const unconfirmed = uncertain.value;
+    operation.set();
+    options.leave(unconfirmed);
+  }
+
   async function run(client: HomeAssistant, remove: (client: HomeAssistant) => Promise<null>) {
-    pending.value = true;
+    operation.set({ phase: "pending" });
     failure.value = undefined;
-    uncertain.value = false;
     try {
       await remove(client);
-      if (!lifetime.signal.aborted) options.leave();
+      operation.set({ phase: "deleted" });
     } catch (error) {
-      if (lifetime.signal.aborted) return;
-      const code = wsErrorCode(error);
+      operation.set({ phase: "failed", error });
+    }
+  }
+
+  watch(
+    [outcome, () => Boolean(hass.value)],
+    async ([result], _, onCleanup) => {
+      const client = hass.value;
+      if (!client || !result || result.phase === "pending" || result.phase === "uncertain") return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      const stillCurrent = () => active && operation.isCurrent();
+      await nextTick();
+      if (!stillCurrent()) return;
+      if (result.phase === "deleted") {
+        leave();
+        return;
+      }
+      if (result.phase !== "failed") return;
+
+      const code = wsErrorCode(result.error);
       if (code === missing) {
-        options.leave();
+        leave();
         return;
       }
 
+      let reload = !options.available();
+      let unknown = false;
       if (code === "recipe_in_use" || code === "batch_started" || code === "unauthorized") {
         failure.value = { message: i18n.value.t(`ui.deletion.${code}`), path: undefined };
-        if (code !== "batch_started") return;
+        reload ||= code === "batch_started";
       } else if (code === "revision_conflict" || code === "planning_conflict") {
         failure.value = { message: i18n.value.t("ui.deletion.conflict"), path: undefined };
+        reload = true;
       } else if (
         code === "unknown_error" ||
         code === "invalid_format" ||
@@ -55,22 +95,30 @@ export function useDeletion(options: {
         code === "invalid_planning_field" ||
         code === "invalid_planning"
       ) {
-        failure.value = await breweryWsError(client, error);
-        return;
+        const message = await breweryWsError(client, result.error);
+        if (!stillCurrent()) return;
+        failure.value = message;
       } else {
-        uncertain.value = true;
+        unknown = true;
+        reload = true;
       }
 
-      try {
-        await options.refresh(client);
-      } catch (readError) {
-        if (lifetime.signal.aborted) return;
-        if (wsErrorCode(readError) === missing) options.leave(uncertain.value);
+      if (reload) {
+        try {
+          await options.refresh(client);
+        } catch (readError) {
+          if (!stillCurrent()) return;
+          if (wsErrorCode(readError) === missing) {
+            operation.set();
+            options.leave(unknown);
+            return;
+          }
+        }
       }
-    } finally {
-      pending.value = false;
-    }
-  }
+      if (stillCurrent()) operation.set(unknown ? { phase: "uncertain" } : undefined);
+    },
+    { immediate: true },
+  );
 
   function ask(
     event: MouseEvent,
@@ -103,15 +151,29 @@ export function useDeletion(options: {
       signal: lifetime.signal,
       accept: () => {
         const client = hass.value;
-        if (client?.user?.is_admin && options.available() && !options.busy() && !pending.value)
+        if (
+          operation.isCurrent() &&
+          client?.user?.is_admin &&
+          options.available() &&
+          !options.busy() &&
+          !pending.value
+        )
           void run(client, remove);
       },
-      closed: () => {
+      closed: async () => {
         confirming.value = false;
-        if (trigger.isConnected && !pending.value) trigger.focus();
+        await nextTick();
+        await restoreDeletionFocus(
+          trigger,
+          () =>
+            !lifetime.signal.aborted &&
+            operation.isCurrent() &&
+            !pending.value &&
+            !confirming.value,
+        );
       },
     });
   }
 
-  return { ask, components, confirming, failure, pending, uncertain };
+  return { ask, components, confirming, failure, pending, uncertain, leave };
 }

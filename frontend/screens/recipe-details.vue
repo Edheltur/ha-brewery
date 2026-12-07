@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
+import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -13,6 +14,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   id: string;
   canBack: boolean;
+  deletion: CardDeletion;
 }>();
 const emit = defineEmits<{ back: []; plan: []; catalog: [uncertain?: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
@@ -36,7 +38,9 @@ const {
   failure: deleteFailure,
   pending: deletePending,
   uncertain,
+  leave: leaveAfterMissing,
 } = useDeletion({
+  operation: props.deletion,
   kind: "recipe",
   available: () => Boolean(recipe.value),
   busy: () => busy.value,
@@ -69,7 +73,7 @@ function askDelete(event: MouseEvent) {
 watch(
   [() => Boolean(hass.value), () => props.id],
   ([enabled], _, onCleanup) => {
-    if (!enabled) return;
+    if (!enabled || deletePending.value) return;
     onCleanup(() => (load.value = { phase: "idle" }));
     void loadRecipe();
   },
@@ -88,7 +92,7 @@ async function loadRecipe() {
   } catch (error) {
     if (load.value !== request) return;
     if (wsErrorCode(error) === "recipe_not_found") {
-      emit("catalog");
+      leaveAfterMissing();
       return;
     }
     const failure = await breweryWsError(hass.value, error);

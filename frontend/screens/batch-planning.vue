@@ -15,6 +15,7 @@ import {
 } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
 import { planningTimestamp } from "./planning-date";
+import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
@@ -27,6 +28,7 @@ const props = defineProps<{
   recipeId: string;
   batchId?: string;
   canBack: boolean;
+  deletion: CardDeletion;
   creation: BatchCreation;
 }>();
 const emit = defineEmits<{ back: []; catalog: [uncertain?: boolean] }>();
@@ -57,11 +59,20 @@ const {
   failure: deleteFailure,
   pending: deletePending,
   uncertain,
+  leave: leaveAfterMissing,
 } = useDeletion({
+  operation: props.deletion,
   kind: "batch",
   available: () => canDelete.value,
   busy: () => busy.value,
-  refresh: read,
+  refresh: async (client) => {
+    try {
+      await read(client);
+    } catch (error) {
+      failure.value = await breweryWsError(client, error);
+      throw error;
+    }
+  },
   leave: (uncertain) => emit("catalog", uncertain),
 });
 
@@ -192,7 +203,7 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
     if (disposed) return;
     const errorCode = wsErrorCode(error);
     if (id && errorCode === "batch_not_found") {
-      emit("catalog");
+      leaveAfterMissing();
       return;
     }
     failure.value = await breweryWsError(client, error);
@@ -203,7 +214,7 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       try {
         await read(client);
       } catch (readError) {
-        if (!disposed && wsErrorCode(readError) === "batch_not_found") emit("catalog");
+        if (!disposed && wsErrorCode(readError) === "batch_not_found") leaveAfterMissing();
         // Keep the rejection visible and require an explicit successful reload before writing.
       }
     }
@@ -215,7 +226,7 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
 watch(
   () => Boolean(hass.value),
   (enabled) => {
-    if (enabled) void run(read, true);
+    if (enabled && !deletePending.value) void run(read, true);
   },
   { immediate: true },
 );

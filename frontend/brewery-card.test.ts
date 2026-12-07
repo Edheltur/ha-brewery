@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
+import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { createApp, nextTick } from "vue";
+import Card from "./brewery-card.vue";
+import { createCardNavigation } from "./card-navigation";
 import "./brewery-card";
 import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -1778,4 +1780,136 @@ it("checks a batch after a lost delete response and reports confirmed absence wi
     [{ type: "brewery/batches/delete", batch_id: "b2", expected_revision: 3 }],
   ]);
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeNull());
+});
+
+it.each([
+  { kind: "recipe", result: "success" },
+  { kind: "recipe", result: "lost" },
+  { kind: "batch", result: "success" },
+  { kind: "batch", result: "lost" },
+])(
+  "keeps a $kind deletion locked across remount until its $result result",
+  async ({ kind, result }) => {
+    const dialog = manageDeleteDialog(onTestFinished);
+    const deletion = Promise.withResolvers<null>();
+    const row = kind === "recipe" ? ".recipes ha-list-item-button" : ".batches ha-list-item-button";
+    const namespace = kind === "recipe" ? "recipes" : "batches";
+    const command = `brewery/${namespace}/delete`;
+    const get = `brewery/${namespace}/get`;
+    let deleted = false;
+    const planned = {
+      batch_id: "b2",
+      recipe_id: "stout",
+      recipe_name: "Dry stout",
+      planned_at: "2090-12-09T14:00:00Z",
+      started: false,
+    };
+    const callWS = vi.fn(async ({ type }: { type: string }) => {
+      switch (type) {
+        case "brewery/recipes/list":
+          return deleted && kind === "recipe" ? [] : [stout];
+        case "brewery/batches/list":
+          return deleted && kind === "batch" ? [] : [planned];
+        case "brewery/recipes/get":
+          return stout;
+        case "brewery/batches/get":
+          return {
+            batch: { id: planned.batch_id, brew: { planned_at: planned.planned_at } },
+            recipe_name: planned.recipe_name,
+            edit_form: { data: {}, schema: [] },
+            revision: 3,
+          };
+        case command:
+          return deletion.promise;
+      }
+    });
+    const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+    const root = card.shadowRoot!;
+    const calls = (type: string) => callWS.mock.calls.filter(([request]) => request.type === type);
+    const trigger = () => root.querySelector<HTMLElement & { disabled: boolean }>("ha-icon-button");
+    await vi.waitFor(() => expect(root.querySelector(row)).toBeTruthy());
+    root.querySelector<HTMLElement>(row)!.click();
+    await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+    trigger()!.click();
+    await vi.waitFor(() => expect(dialog()).toBeTruthy());
+    dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
+    await vi.waitFor(() => expect(calls(command)).toHaveLength(1));
+
+    card.remove();
+    document.body.append(card);
+    await vi.waitFor(() => expect(root.querySelector("[inert]")).toBeTruthy());
+    expect(calls(get)).toHaveLength(1);
+    expect(trigger()).toBeNull();
+    expect(root.querySelector("ha-button")?.disabled).toBe(true);
+
+    if (result === "success") {
+      deleted = true;
+      deletion.resolve(null);
+      await vi.waitFor(() => expect(calls("brewery/batches/list")).toHaveLength(2));
+      await vi.waitFor(() => expect(root.querySelector(row)).toBeNull());
+    } else {
+      deletion.reject(new Error("Connection lost"));
+      await vi.waitFor(() => expect(root.textContent).toContain("Home Assistant did not confirm"));
+      expect(calls(get)).toHaveLength(2);
+      card.remove();
+      document.body.append(card);
+      await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+      expect(root.textContent).toContain("Home Assistant did not confirm");
+    }
+    expect(calls(command)).toHaveLength(1);
+  },
+);
+
+it("retains a late deletion result without redirecting the other recipe", async () => {
+  const dialog = manageDeleteDialog(onTestFinished);
+  const deletion = Promise.withResolvers<null>();
+  const other = {
+    ...stout,
+    recipe: {
+      ...stout.recipe,
+      id: "other",
+      beerjson: {
+        ...stout.recipe.beerjson,
+        name: "Other recipe",
+      },
+    },
+  };
+  const callWS = vi.fn(async ({ type, recipe_id }: { type: string; recipe_id?: string }) => {
+    if (type === "brewery/recipes/delete") return deletion.promise;
+    if (type === "brewery/recipes/get") return recipe_id === "other" ? other : stout;
+    return [];
+  });
+  const navigation = createCardNavigation();
+  navigation.push({ name: "recipe", id: "stout" });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(Card, {
+    hass: { language: "en", callWS, user: { is_admin: true } },
+    navigation,
+    back: navigation.back,
+  });
+  app.mount(root);
+  onTestFinished(() => app.unmount());
+  const trigger = () => root.querySelector<HTMLElement & { disabled: boolean }>("ha-icon-button");
+  await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+  trigger()!.click();
+  await vi.waitFor(() => expect(dialog()).toBeTruthy());
+  dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
+  await vi.waitFor(() => expect(root.querySelector("[inert]")).toBeTruthy());
+
+  navigation.replace({ name: "catalog" });
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Recipe catalog"));
+  navigation.push({ name: "recipe", id: "other" });
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Other recipe"));
+  deletion.resolve(null);
+  await vi.waitFor(() =>
+    expect(
+      navigation.deletion({ name: "recipe", id: "stout" }).state.get()["recipe:stout"],
+    ).toEqual({
+      phase: "deleted",
+    }),
+  );
+  expect(root.querySelector("h2")?.textContent).toBe("Other recipe");
+  navigation.push({ name: "recipe", id: "stout" });
+  await vi.waitFor(() => expect(navigation.state.get().screen.name).toBe("catalog"));
 });
