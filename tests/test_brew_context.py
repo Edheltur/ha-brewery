@@ -80,9 +80,11 @@ class BrewContextTest(unittest.TestCase):
 
     def test_accepted_water_plan_distinguishes_empty_from_missing(self) -> None:
         self.assertNotIn("salt_additions", build_brew_context(self._batch())["water"])
-        water = build_brew_context(self._batch(water_plan={"salt_additions": {}}))[
-            "water"
-        ]
+        water = build_brew_context(
+            self._batch(
+                water_plan={"salt_additions": {}, "calculated_profiles_mg_l": {}}
+            )
+        )["water"]
         self.assertEqual(water, {"salt_additions": [], "has_salt_additions": False})
 
         plan = {
@@ -94,6 +96,7 @@ class BrewContextTest(unittest.TestCase):
                 "volume": {"value": 2.1, "unit": "l"},
                 "temperature": {"value": 20, "unit": "C"},
             },
+            "calculated_profiles_mg_l": None,
             "salt_additions": {
                 "calcium_chloride_anhydrous": {
                     "mash": {"value": 1, "unit": "g"},

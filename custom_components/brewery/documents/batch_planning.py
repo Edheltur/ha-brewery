@@ -35,7 +35,13 @@ if TYPE_CHECKING:
 
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, Clarifications, SaltAdditions, WaterPlan
+    from ..models.generated.batch import (
+        Batch,
+        CalculatedProfilesMgL,
+        Clarifications,
+        SaltAdditions,
+        WaterPlan,
+    )
     from ..models.generated.brew import PlannedBrew, StartedBrew
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
@@ -323,6 +329,17 @@ class BatchPlanning:
             return WaterPlanStatus.VOLUMES_REQUIRED
         return self._water_plan_status(batch["id"], self.recipe(batch), plan, volumes)
 
+    def calculated_water_profiles(self, batch: Batch) -> CalculatedProfilesMgL | None:
+        """Read the current or pinned profiles for recipe export."""
+        plan = batch.get("water_plan", {})
+        profiles = plan.get("calculated_profiles_mg_l")
+        if (
+            profiles is None
+            or self.water_plan_status(batch) != WaterPlanStatus.ACCEPTED
+        ):
+            return None
+        return profiles
+
     @staticmethod
     def _water_plan_status(
         batch_id: str,
@@ -365,6 +382,12 @@ class BatchPlanning:
                 raise WaterPlanOutdatedError(batch_id)
             plan = batch["water_plan"]
             plan["salt_additions"] = _salt_additions(preview.mineralization)
+            profiles: CalculatedProfilesMgL = {}
+            if preview.mineralization.mash is not None:
+                profiles["mash"] = preview.mineralization.mash.concentrations_mg_l
+            if preview.mineralization.sparge is not None:
+                profiles["sparge"] = preview.mineralization.sparge.concentrations_mg_l
+            plan["calculated_profiles_mg_l"] = profiles
             plan["salt_additions_basis"] = basis
             return self._update(batch, expected_revision)
 
@@ -417,6 +440,7 @@ class BatchPlanning:
                 if "water_plan" in batch:
                     batch["water_plan"].pop("salt_additions", None)
                     batch["water_plan"].pop("salt_additions_basis", None)
+                    batch["water_plan"].pop("calculated_profiles_mg_l", None)
                 if "clarifications" in batch:
                     batch["clarifications"].pop("milling_indices", None)
             return self._update(batch, expected_revision)

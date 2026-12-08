@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from custom_components.brewery.documents.batch_planning import (
     BatchPlanning,
@@ -140,10 +141,18 @@ class BatchPlanningTest(unittest.TestCase):
             0,
             expected_revision=recipe.revision,
         )
-        with open_document_store(self.path) as reopened:
+        with (
+            open_document_store(self.path) as reopened,
+            patch.object(BatchPlanning, "_salt_catalog", {"salts": []}),
+        ):
             planning = BatchPlanning(reopened, self.loader)
-            self.assertEqual(planning.read(batch_id), started)
-            self.assertEqual(planning.recipe(started.payload), recipe.payload)
+            reloaded = planning.read(batch_id)
+            self.assertEqual(reloaded, started)
+            self.assertEqual(planning.recipe(reloaded.payload), recipe.payload)
+            self.assertEqual(
+                planning.calculated_water_profiles(reloaded.payload),
+                accepted.payload["water_plan"]["calculated_profiles_mg_l"],
+            )
 
     def test_start_requires_all_volumes_and_current_recipe(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0)
@@ -417,6 +426,8 @@ class BatchPlanningTest(unittest.TestCase):
         )
         self.assertNotIn("salt_additions", changed.payload["water_plan"])
         self.assertNotIn("salt_additions_basis", changed.payload["water_plan"])
+        self.assertNotIn("calculated_profiles_mg_l", changed.payload["water_plan"])
+        self.assertIsNone(self.planning.calculated_water_profiles(changed.payload))
         with self.assertRaises(WaterPlanOutdatedError):
             self.planning.accept_water_plan(
                 batch_id,
@@ -429,6 +440,16 @@ class BatchPlanningTest(unittest.TestCase):
             batch_id, calculation, expected_revision=changed.revision
         )
         self.assertIsNone(zero_sparge.mineralization.sparge)
+        prepared = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=zero_sparge.confirmation,
+            expected_revision=changed.revision,
+        )
+        self.assertEqual(
+            self.planning.calculated_water_profiles(prepared.payload),
+            {"mash": zero_sparge.mineralization.mash.concentrations_mg_l},
+        )
 
     def test_sparge_reserve_preserves_decimal_mass_tie(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
@@ -455,6 +476,16 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(
             plan["salt_additions"][salt]["sparge"], {"value": 0.52, "unit": "g"}
         )
+        self.assertEqual(
+            plan["calculated_profiles_mg_l"],
+            {
+                "mash": preview.mineralization.mash.concentrations_mg_l,
+                "sparge": preview.mineralization.sparge.concentrations_mg_l,
+            },
+        )
+        concentrations = plan["calculated_profiles_mg_l"]
+        self.assertNotEqual(concentrations["mash"], concentrations["sparge"])
+        self.assertEqual(len(concentrations["sparge"]), 6)
         self.assertEqual(
             plan["sparge_water_volume"],
             {
@@ -523,6 +554,7 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.OUTDATED
         )
+        self.assertIsNone(self.planning.calculated_water_profiles(moved.payload))
         with self.assertRaises(WaterPlanOutdatedError):
             self.planning.start(
                 batch_id,
@@ -549,6 +581,23 @@ class BatchPlanningTest(unittest.TestCase):
             expected_revision=moved.revision,
         )
         self.assertEqual(accepted_empty.payload["water_plan"]["salt_additions"], {})
+        self.assertEqual(
+            self.planning.calculated_water_profiles(accepted_empty.payload),
+            {
+                vessel: dict.fromkeys(
+                    (
+                        "calcium",
+                        "magnesium",
+                        "sodium",
+                        "chloride",
+                        "sulfate",
+                        "bicarbonate",
+                    ),
+                    0.0,
+                )
+                for vessel in ("mash", "sparge")
+            },
+        )
         self.assertEqual(
             self.planning.water_plan_status(accepted_empty.payload),
             WaterPlanStatus.ACCEPTED,
@@ -579,6 +628,7 @@ class BatchPlanningTest(unittest.TestCase):
         ).payload
         batch_id = batch["id"]
         batch["water_plan"]["salt_additions"] = {}
+        batch["water_plan"]["calculated_profiles_mg_l"] = None
         with self.store.transaction():
             prepared = self.store.update("batch", batch_id, batch, expected_revision=1)
         with self.assertRaises(RecipeInUseError):

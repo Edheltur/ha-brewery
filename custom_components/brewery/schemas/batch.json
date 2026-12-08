@@ -258,6 +258,21 @@
           "pattern": "^[0-9a-f]{64}$",
           "description": "Отпечаток партии, рецепта, объёмов воды и целевых концентраций при принятии навесок."
         },
+        "calculated_profiles_mg_l": {
+          "type": ["object", "null"],
+          "description": "Концентрации шести основных ионов после округления навесок. Присутствуют только ёмкости с положительным подготовленным объёмом. null — расчётный профиль неизвестен после миграции.",
+          "properties": {
+            "mash": {
+              "$ref": "ions.json",
+              "minProperties": 6
+            },
+            "sparge": {
+              "$ref": "ions.json",
+              "minProperties": 6
+            }
+          },
+          "additionalProperties": false
+        },
         "salt_additions": {
           "type": "object",
           "description": "Принятые навески по name формы из salts.json. Пустой объект означает принятую подготовку без солей. Поле отсутствует до принятия расчёта.",
@@ -291,7 +306,9 @@
         }
       },
       "dependentRequired": {
-        "salt_additions_basis": ["salt_additions"]
+        "salt_additions_basis": ["salt_additions"],
+        "salt_additions": ["calculated_profiles_mg_l"],
+        "calculated_profiles_mg_l": ["salt_additions"]
       },
       "additionalProperties": false
     }
@@ -336,6 +353,7 @@
           "volume": {"value": 2, "unit": "l"},
           "temperature": {"value": 20, "unit": "C"}
         },
+        "calculated_profiles_mg_l": null,
         "salt_additions": {
           "calcium_chloride_dihydrate": {
             "mash": {
