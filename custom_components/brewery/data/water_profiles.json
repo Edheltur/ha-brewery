@@ -3,7 +3,7 @@
   "profiles": [
     {
       "name": "pale_malty",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -19,7 +19,7 @@
     },
     {
       "name": "balanced_pale",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -35,7 +35,7 @@
     },
     {
       "name": "pale_hoppy",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -51,7 +51,7 @@
     },
     {
       "name": "amber_malty",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -67,7 +67,7 @@
     },
     {
       "name": "balanced_amber",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -83,7 +83,7 @@
     },
     {
       "name": "amber_hoppy",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -99,7 +99,7 @@
     },
     {
       "name": "dark_malty",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -115,7 +115,7 @@
     },
     {
       "name": "balanced_dark",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -131,7 +131,7 @@
     },
     {
       "name": "dark_hoppy",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -147,7 +147,7 @@
     },
     {
       "name": "west_coast_ipa",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -163,7 +163,7 @@
     },
     {
       "name": "hazy_ipa",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -179,7 +179,7 @@
     },
     {
       "name": "pilsen",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -195,7 +195,7 @@
     },
     {
       "name": "burton_historic",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -211,7 +211,7 @@
     },
     {
       "name": "london",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -227,7 +227,7 @@
     },
     {
       "name": "dublin",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -243,7 +243,7 @@
     },
     {
       "name": "munich",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -259,7 +259,7 @@
     },
     {
       "name": "edinburgh",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -275,7 +275,7 @@
     },
     {
       "name": "dortmund_historic",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
@@ -291,7 +291,7 @@
     },
     {
       "name": "vienna",
-      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
