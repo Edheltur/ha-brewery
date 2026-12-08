@@ -3,6 +3,7 @@
   "profiles": [
     {
       "name": "pale_malty",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "1A",
@@ -60,6 +61,7 @@
     },
     {
       "name": "balanced_pale",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "1A",
@@ -130,6 +132,7 @@
     },
     {
       "name": "pale_hoppy",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "3A",
@@ -184,6 +187,7 @@
     },
     {
       "name": "amber_malty",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "2B",
@@ -246,6 +250,7 @@
     },
     {
       "name": "balanced_amber",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "2B",
@@ -312,6 +317,7 @@
     },
     {
       "name": "amber_hoppy",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "7B",
@@ -363,6 +369,7 @@
     },
     {
       "name": "dark_malty",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "2C",
@@ -426,6 +433,7 @@
     },
     {
       "name": "balanced_dark",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "2C",
@@ -497,6 +505,7 @@
     },
     {
       "name": "dark_hoppy",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "8B",
@@ -540,6 +549,7 @@
     },
     {
       "name": "west_coast_ipa",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "21A",
@@ -561,6 +571,7 @@
     },
     {
       "name": "hazy_ipa",
+      "kind": "functional",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "21C"
@@ -579,6 +590,7 @@
     },
     {
       "name": "pilsen",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "3A",
@@ -598,6 +610,7 @@
     },
     {
       "name": "burton_historic",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "11A",
@@ -619,6 +632,7 @@
     },
     {
       "name": "london",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "13A",
@@ -639,6 +653,7 @@
     },
     {
       "name": "dublin",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "15B",
@@ -658,6 +673,7 @@
     },
     {
       "name": "munich",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "6C",
@@ -678,6 +694,7 @@
     },
     {
       "name": "edinburgh",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "14A",
@@ -699,6 +716,7 @@
     },
     {
       "name": "dortmund_historic",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "5C"
@@ -717,6 +735,7 @@
     },
     {
       "name": "vienna",
+      "kind": "historical",
       "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/water-profiles.md",
       "bjcp_styles": [
         "7A"

@@ -17,6 +17,11 @@
           "name": {
             "$ref": "name.json"
           },
+          "kind": {
+            "type": "string",
+            "enum": ["historical", "functional"],
+            "description": "Историческая географическая реконструкция или функциональный целевой профиль."
+          },
           "source_url": {
             "type": "string",
             "minLength": 1,
@@ -52,6 +57,7 @@
         },
         "required": [
           "name",
+          "kind",
           "source_url",
           "bjcp_styles",
           "ions"
