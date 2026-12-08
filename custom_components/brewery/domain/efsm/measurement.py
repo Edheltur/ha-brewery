@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from custom_components.brewery.domain.efsm.journal import current_end_volume_l
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     wort_temperature_default,
@@ -52,12 +53,16 @@ class MeasurementHandler:
         if "recipe_id" in brew:
             return False
         parameters: Mapping[str, object] = action["parameters"]
-        if (
-            state.stage == "transfer"
-            and parameters["metric"] == "volume"
-            and parameters.get("checkpoint") == "end"
-        ):
-            return current_residual_l(brew) is not None
+        if parameters["metric"] == "volume" and parameters.get("checkpoint") == "end":
+            if state.stage == "boil":
+                return (
+                    current_end_volume_l(
+                        brew, state.stage, invalidated_by="top_up_water_added"
+                    )
+                    is not None
+                )
+            if state.stage == "transfer":
+                return current_residual_l(brew) is not None
         return any(
             entry["type"] == "measurement"
             and entry["stage"] == state.stage
