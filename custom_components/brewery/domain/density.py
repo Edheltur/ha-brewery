@@ -198,6 +198,17 @@ def normalize_density(
     value: GravityType, temperature: TemperatureType, profile: InstrumentProfile
 ) -> NormalizedDensity | DensityUnavailable:
     """Convert a valid reading or report why its correction is unavailable."""
+    reading = temperature_corrected_reading(value, temperature, profile)
+    if isinstance(reading, DensityUnavailable):
+        return reading
+    sg = gravity_sg(reading / profile.get("wcf", 1), value["unit"])
+    return DensityUnavailable.RESULT if sg is None else NormalizedDensity(sg)
+
+
+def temperature_corrected_reading(
+    value: GravityType, temperature: TemperatureType, profile: InstrumentProfile
+) -> float | DensityUnavailable:
+    """Return the reading in its instrument scale before any wort correction."""
     reading = value["value"]
     celsius = validate_reading(value, temperature, profile)
     correction = profile["correction"]
@@ -223,5 +234,4 @@ def normalize_density(
             reading += linear(temperatures, [row[0] for row in offsets], celsius)
     if profile["unit"] == "brix" and not 0 <= reading <= 100:
         return DensityUnavailable.RESULT
-    sg = gravity_sg(reading / profile.get("wcf", 1), value["unit"])
-    return DensityUnavailable.RESULT if sg is None else NormalizedDensity(sg)
+    return reading

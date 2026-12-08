@@ -194,6 +194,11 @@
               ],
               "description": "Граница этапа. У промежуточного замера поле отсутствует."
             },
+            "paired_with": {
+              "type": "string",
+              "minLength": 1,
+              "description": "ID ранее принятого замера плотности той же пробы."
+            },
             "instrument": {
               "type": "string",
               "minLength": 1,

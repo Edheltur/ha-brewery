@@ -18,6 +18,7 @@ from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
 )
+from custom_components.brewery.domain.density_pairs import wort_correction_factors
 from custom_components.brewery.domain.storage import sqlite
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -172,7 +173,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
 
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
         self.assertTrue(await async_unload_entry(self.hass, self.entry))
-        for database, version in ((path, 5), (path.with_suffix(".sqlite3.v4.bak"), 4)):
+        for database, version in ((path, 6), (path.with_suffix(".sqlite3.v4.bak"), 4)):
             with closing(sqlite3.connect(database)) as connection:
                 self.assertEqual(
                     connection.execute("PRAGMA user_version").fetchone(), (version,)
@@ -188,10 +189,106 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         }
         with (
             patch.dict(sqlite._MIGRATIONS, format_four, clear=True),
-            self.assertRaisesRegex(sqlite.StorageFormatError, "version 5"),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 6"),
             open_document_store(path),
         ):
-            self.fail("Opened a format-five database with the format-four runner")
+            self.fail("Opened a format-six database with the format-four runner")
+
+    async def test_format_five_preserves_unpaired_wort_readings_and_backup(
+        self,
+    ) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        loader = DocumentLoader()
+        brew = json.loads((SCHEMAS / "brew.json").read_text(encoding="utf-8"))[
+            "examples"
+        ][0]
+        profiles = loader.instruments(
+            (SCHEMAS.parent / "data" / "instruments.json").read_text(encoding="utf-8")
+        )
+        hydrometer = "as3_0_25"
+        refractometer = "refractometer_brix_atc_32"
+        brew["instruments"] = [profiles[hydrometer], profiles[refractometer]]
+        to_boil = next(
+            index
+            for index, entry in enumerate(brew["journal"])
+            if entry["type"] == "transition" and entry["to"] == "boil"
+        )
+        brew["journal"] = brew["journal"][: to_boil + 1]
+        occurred_at = brew["journal"][-1]["occurred_at"]
+        brew["journal"].extend(
+            {
+                "id": entry_id,
+                "type": "measurement",
+                "stage": "boil",
+                "metric": "density",
+                "checkpoint": "start",
+                "occurred_at": occurred_at,
+                "instrument": instrument,
+                "value": {"value": value, "unit": "brix"},
+                "temperature": {"value": 20, "unit": "C"},
+            }
+            for entry_id, instrument, value in (
+                ("hydro", hydrometer, 12),
+                ("optical", refractometer, 12.6),
+            )
+        )
+        batch = loader.batch_payload({"id": "batch", "brew": brew})
+        recipe = json.loads((SCHEMAS / "recipe.json").read_text(encoding="utf-8"))[
+            "examples"
+        ][0]
+        rows = [
+            ("recipe", recipe["id"], json.dumps(recipe), 2),
+            ("batch", batch["id"], json.dumps(batch), 7),
+        ]
+        format_five = {
+            version: migrate
+            for version, migrate in sqlite._MIGRATIONS.items()
+            if version <= 5
+        }
+        with patch.dict(sqlite._MIGRATIONS, format_five, clear=True):
+            with open_document_store(path):
+                pass
+            with (
+                closing(sqlite3.connect(path, autocommit=False)) as connection,
+                connection,
+            ):
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone(), (5,)
+                )
+                connection.executemany(
+                    "INSERT INTO documents VALUES (?, ?, ?, ?)", rows
+                )
+
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        migrated = await self.entry.runtime_data.async_run(
+            lambda store: BatchPlanning(store, loader).read(batch["id"])
+        )
+        self.assertEqual(migrated, StoredDocument(batch, revision=7))
+        assert migrated is not None
+        started = migrated.payload["brew"]
+        assert "started_at" in started
+        self.assertEqual(started["instruments"], brew["instruments"])
+        self.assertEqual(wort_correction_factors(started), ())
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+
+        backup = path.with_suffix(".sqlite3.v5.bak")
+        self.assertTrue(backup.is_file())
+        for database, version in ((backup, 5), (path, 6)):
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone(), (version,)
+                )
+                self.assertCountEqual(
+                    connection.execute("SELECT * FROM documents").fetchall(), rows
+                )
+
+        with (
+            patch.dict(sqlite._MIGRATIONS, format_five, clear=True),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 6"),
+            open_document_store(path),
+        ):
+            self.fail("Opened a format-six database with the format-five runner")
 
     async def test_incompatible_volume_format_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
@@ -216,6 +313,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         path.parent.mkdir(parents=True)
         with open_document_store(path) as store:
             store.insert("recipe", "id", {"name": "Legacy"})
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version = 5")
 
         def migrate(connection: sqlite3.Connection) -> None:
             connection.execute("UPDATE documents SET payload = '{}'")
@@ -229,8 +328,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
 
         with closing(sqlite3.connect(path)) as connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
-        with open_document_store(path) as store:
-            document = store.read("recipe", "id")
+        with closing(sqlite3.connect(path)) as connection:
+            document = DocumentStore(connection).read("recipe", "id")
             self.assertIsNotNone(document)
             self.assertEqual(document.payload, {"name": "Legacy"})
 
