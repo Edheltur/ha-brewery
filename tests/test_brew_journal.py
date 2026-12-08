@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import TestCase
+from unittest.mock import patch
 
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.schema_loader import (
@@ -136,6 +137,25 @@ class BrewJournalTest(TestCase):
                 ],
             },
             "journal": [],
+            "instruments": [
+                {
+                    "name": "test_hydrometer",
+                    "metric": "density",
+                    "principle": "hydrometer",
+                    "unit": "sg",
+                    "reading": {"minimum": 0.99, "maximum": 1.15},
+                    "resolution": 0.001,
+                    "recommended_c": {"minimum": 19, "maximum": 20},
+                    "correction": {
+                        "type": "table",
+                        "range_c": {"minimum": 19, "maximum": 20},
+                        "reference_c": 20,
+                        "temperatures_c": [19, 20],
+                        "offsets": [[-0.001], [0]],
+                    },
+                    "sources": ["https://example.test/fixture"],
+                }
+            ],
         }
         catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
         stages = {stage["name"]: stage for stage in catalog["stages"]}
@@ -478,7 +498,7 @@ class BrewJournalTest(TestCase):
     def test_measurements_keep_readings_and_process_context(self) -> None:
         density = {
             "value": {"value": 13.2, "unit": "brix"},
-            "instrument": "Рефрактометр",
+            "instrument": "refractometer_brix_atc_32",
             "temperature": {"value": 21.3, "unit": "C"},
         }
         ph = {"value": {"value": 5.32, "unit": "pH"}}
@@ -496,6 +516,17 @@ class BrewJournalTest(TestCase):
         with open_document_store(self.path) as store:
             journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
             for revision, (name, payload) in enumerate(commands, start=1):
+                if name == "measure_density":
+                    before = store.read("batch", self.batch_id)
+                    with self.assertRaisesRegex(ValueError, "Unknown instrument"):
+                        journal.execute(
+                            self.batch_id,
+                            name,
+                            {**payload, "instrument": "missing"},
+                            expected_revision=revision,
+                            occurred_at=_FIRST,
+                        )
+                    self.assertEqual(store.read("batch", self.batch_id), before)
                 journal.execute(
                     self.batch_id,
                     name,
@@ -654,6 +685,11 @@ class BrewJournalTest(TestCase):
                 },
             ],
         )
+        brew = self._read_brew()
+        snapshots = {profile["name"]: profile for profile in brew["instruments"]}
+        self.assertIn("refractometer_brix_atc_32", snapshots)
+        self.assertNotIn("accuracy_class", snapshots["refractometer_brix_atc_32"])
+        self.assertNotIn("default_density_instrument", brew)
 
     def test_manual_top_up_invalidates_end_volume_in_event_order(self) -> None:
         volume = {"value": {"value": 20, "unit": "l"}}
@@ -787,7 +823,9 @@ class BrewJournalTest(TestCase):
                     "measure_density",
                     {
                         "value": {"value": value, "unit": unit},
-                        "instrument": "Hydrometer",
+                        "instrument": "test_hydrometer"
+                        if unit == "sg"
+                        else "refractometer_brix_atc_32",
                         "temperature": {"value": temperature, "unit": scale},
                     },
                 )
@@ -798,12 +836,19 @@ class BrewJournalTest(TestCase):
             submit("measure_volume", {"value": {"value": hot_l, "unit": "l"}})
             density(1.06, "sg", 21)
             self.assertIsNone(recommendation())
-            density(13, "brix", 20)
+            density(13, "brix", 31)
             self.assertIsNone(recommendation())
             density(1.05, "sg", 20)
             self.assertIsNone(recommendation())
             density(1.06, "sg", 68, "F")
             self.assertAlmostEqual(recommendation(), 4)
+            with patch(
+                "custom_components.brewery.documents.instruments._CATALOG",
+                self.path.with_name("empty_instruments.json"),
+            ) as catalog_path:
+                catalog_path.write_text('{"profiles":[]}', encoding="utf-8")
+                density(1.06, "sg", 20)
+                self.assertAlmostEqual(recommendation(), 4)
             self.assertIsNone(recommendation(_SECOND))
 
             # An edit of the primary reading must affect the next projection.

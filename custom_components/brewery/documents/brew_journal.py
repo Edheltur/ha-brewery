@@ -16,6 +16,7 @@ from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import TransferHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
+from .instruments import instrument_profiles, select_instrument
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,7 +52,9 @@ class BrewJournal:
         ] = {
             "acid_addition": AcidAdditionHandler(),
             "recipe_addition": RecipeAdditionHandler(),
-            "measurement": MeasurementHandler(),
+            "measurement": MeasurementHandler(
+                lambda: instrument_profiles(self._loader)
+            ),
             "portioned_addition": SpargeWaterHandler(),
             "top_up_water": TopUpWaterHandler(),
             "transfer": TransferHandler(),
@@ -136,8 +139,25 @@ class BrewJournal:
                 "stage": state.stage,
                 "occurred_at": occurred_at.isoformat(),
             }
+            profiles = brew["instruments"]
+            if (
+                fields.get("type") == "measurement"
+                and fields.get("metric") == "density"
+            ):
+                instrument = fields.get("instrument")
+                if not isinstance(instrument, str):
+                    raise ValueError("Expected an instrument name")
+                if all(profile["name"] != instrument for profile in profiles):
+                    profiles = [*profiles, select_instrument(self._loader, instrument)]
             updated = self._loader.batch_payload(
-                {**batch, "brew": {**brew, "journal": [*brew["journal"], entry]}}
+                {
+                    **batch,
+                    "brew": {
+                        **brew,
+                        "instruments": profiles,
+                        "journal": [*brew["journal"], entry],
+                    },
+                }
             )
             stored = self._store.update(
                 _BATCH, batch_id, updated, expected_revision=expected_revision

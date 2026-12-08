@@ -12,6 +12,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from ..domain.density import index_profiles, validate_reading
 from ..serialization import strict_json
 from ..serialization.strict_json import JsonValue
 from .numbers import IntegralToken, parse_number
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
+    from ..models.generated.instruments import InstrumentCatalog
     from ..models.generated.process import Process
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
@@ -256,7 +258,25 @@ class DocumentLoader:
 
     def batch_payload(self, document: object) -> Batch:
         """Validate an already decoded batch payload."""
-        return cast("Batch", self._validate_and_normalize(document, "batch.json"))
+        batch = cast("Batch", self._validate_and_normalize(document, "batch.json"))
+        self._validate_instrument_snapshots(batch["brew"])
+        return batch
+
+    @staticmethod
+    def _validate_instrument_snapshots(brew: Brew) -> None:
+        if "recipe_id" not in brew:
+            profiles = index_profiles(brew["instruments"])
+            default = brew.get("default_density_instrument")
+            if default is not None and default not in profiles:
+                raise ValueError(f"Missing default instrument snapshot {default!r}")
+            for entry in brew["journal"]:
+                if entry["type"] == "measurement" and entry["metric"] == "density":
+                    name = entry["instrument"]
+                    if name not in profiles:
+                        raise ValueError(f"Missing instrument snapshot {name!r}")
+                    validate_reading(
+                        entry["value"], entry["temperature"], profiles[name]
+                    )
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
         return self._validate_and_normalize(
@@ -286,15 +306,25 @@ class DocumentLoader:
 
     def batch(self, document: str) -> Batch:
         """Read a brewery batch document."""
-        return cast("Batch", self._load(document, "batch.json"))
+        batch = cast("Batch", self._load(document, "batch.json"))
+        self._validate_instrument_snapshots(batch["brew"])
+        return batch
 
     def brew(self, document: str) -> Brew:
         """Read a brewery brew document."""
-        return cast("Brew", self._load(document, "brew.json"))
+        brew = cast("Brew", self._load(document, "brew.json"))
+        self._validate_instrument_snapshots(brew)
+        return brew
 
     def process(self, document: str) -> Process:
         """Read a brewery process document."""
         return cast("Process", self._load(document, "process.json"))
+
+    def instruments(self, document: str) -> InstrumentCatalog:
+        """Read and validate the bundled instrument catalog."""
+        catalog = cast("InstrumentCatalog", self._load(document, "instruments.json"))
+        index_profiles(catalog["profiles"])
+        return catalog
 
     def water_profiles(self, document: str) -> WaterProfileCatalog:
         """Read the water profiles catalog."""

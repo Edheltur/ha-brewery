@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/instruments.json",
+  "title": "InstrumentCatalog",
+  "type": "object",
+  "properties": {
+    "profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/profile"
+      }
+    }
+  },
+  "required": [
+    "profiles"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "range": {
+      "title": "InstrumentRange",
+      "type": "object",
+      "properties": {
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "title": "InstrumentProfile",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json"
+        },
+        "metric": {
+          "const": "density"
+        },
+        "principle": {
+          "enum": [
+            "hydrometer",
+            "refractometer"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "sg",
+            "brix"
+          ]
+        },
+        "reading": {
+          "$ref": "#/$defs/range"
+        },
+        "resolution": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "accuracy_class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recommended_c": {
+          "$ref": "#/$defs/range"
+        },
+        "correction": {
+          "oneOf": [
+            {
+              "title": "NoneCorrection",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "none"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "title": "AtcCorrection",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "atc"
+                },
+                "range_c": {
+                  "$ref": "#/$defs/range"
+                }
+              },
+              "required": [
+                "type",
+                "range_c"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "title": "TableCorrection",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "table"
+                },
+                "range_c": {
+                  "$ref": "#/$defs/range"
+                },
+                "reference_c": {
+                  "type": "number"
+                },
+                "temperatures_c": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "readings": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "offsets": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "range_c",
+                "reference_c",
+                "temperatures_c",
+                "offsets"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "wcf": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "metric",
+        "principle",
+        "unit",
+        "reading",
+        "resolution",
+        "recommended_c",
+        "correction",
+        "sources"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

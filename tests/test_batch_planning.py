@@ -80,14 +80,30 @@ class BatchPlanningTest(unittest.TestCase):
             expected_revision=batch.revision,
         )
 
+        with self.assertRaisesRegex(ValueError, "Unknown instrument"):
+            self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+                instrument="nonexistent",
+            )
+        self.assertEqual(self.planning.read(batch_id), accepted)
         before = datetime.now(UTC)
         started = self.planning.start(
             batch_id,
             expected_revision=accepted.revision,
             expected_recipe_revision=recipe.revision,
+            instrument="refractometer_brix_atc_32",
         )
         brew = started.payload["brew"]
         assert "started_at" in brew
+        self.assertEqual(
+            brew["default_density_instrument"], "refractometer_brix_atc_32"
+        )
+        self.assertEqual(
+            [profile["name"] for profile in brew["instruments"]],
+            ["refractometer_brix_atc_32"],
+        )
         self.assertNotIn("recipe_id", brew)
         self.assertEqual(brew["planned_at"], _PLANNED_AT)
         self.assertEqual(brew["journal"], [])

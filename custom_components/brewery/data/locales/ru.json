@@ -1,4 +1,10 @@
 {
+  "instruments": {
+    "refractometer_brix_atc_32": {
+      "title": "RHB-32 ATC",
+      "description": "Дождитесь температурного равновесия пробы и призмы. Рекомендуемая температура пробы 15–25 °C."
+    }
+  },
   "units": {
     "recipe_target": {
       "sg": "SG",
@@ -681,6 +687,12 @@
     }
   },
   "ui": {
+    "density": {
+      "temperature_outside_correction": "Температура пробы вне диапазона коррекции.",
+      "reading_outside_table": "Показание вне области таблицы поправок.",
+      "invalid_corrected_density": "Скорректированная плотность вне физического диапазона.",
+      "outside_recommended_temperature": "Температура пробы вне рекомендуемого диапазона."
+    },
     "deletion": {
       "recipe": "Удалить рецепт",
       "batch": "Удалить партию",

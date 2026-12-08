@@ -98,7 +98,8 @@ class DocumentLoaderTest(unittest.TestCase):
             "temperature": {"unit": "C", "value": 20},
         }
         brew = {**self.brew_example, "journal": [density]}
-        self.loader.brew(json.dumps(brew))
+        with self.assertRaisesRegex(ValueError, "Missing instrument snapshot"):
+            self.loader.brew(json.dumps(brew))
         del density["temperature"]
         with self.assertRaisesRegex(
             DocumentValidationError, r"\$\.journal\[0\]\.temperature"

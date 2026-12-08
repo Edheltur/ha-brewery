@@ -1,0 +1,16 @@
+{
+  "profiles": [
+    {
+      "name": "refractometer_brix_atc_32",
+      "metric": "density",
+      "principle": "refractometer",
+      "unit": "brix",
+      "reading": {"minimum": 0, "maximum": 32},
+      "resolution": 0.2,
+      "recommended_c": {"minimum": 15, "maximum": 25},
+      "correction": {"type": "atc", "range_c": {"minimum": 10, "maximum": 30}},
+      "wcf": 1.04,
+      "sources": ["https://www.sinoptics.com/bocp.asp?id=56"]
+    }
+  ]
+}

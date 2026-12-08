@@ -39,7 +39,7 @@ class TestDocumentStore(TestCase):
             self.assertIsNone(store.read("batch", "missing"))
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
         with open_document_store(self.path) as store:
@@ -194,18 +194,35 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 3")
+            connection.execute("PRAGMA user_version = 4")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 3"),
+            self.assertRaisesRegex(StorageFormatError, "version 4"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (4,))
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+            )
+
+    def test_rejects_previous_format_without_modifying_it(self) -> None:
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.execute("CREATE TABLE documents (payload TEXT)")
+            connection.execute("INSERT INTO documents VALUES ('original')")
+            connection.execute("PRAGMA user_version = 2")
+        with (
+            self.assertRaisesRegex(StorageFormatError, "version 2"),
+            open_document_store(self.path),
+        ):
+            self.fail("Opened the previous storage format")
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(
+                connection.execute("SELECT payload FROM documents").fetchone(),
+                ("original",),
             )
 
     def test_rejects_unversioned_database_with_existing_table(self) -> None:
@@ -240,7 +257,12 @@ class TestStorageMigrations(TestCase):
             """INSERT INTO documents VALUES ('recipe', 'id', '{"name":"Old"}', 7)"""
         )
         writer.execute("PRAGMA user_version = 2")
-        self.enterContext(patch.dict(sqlite._MIGRATIONS, {3: self._upgrade_to_v3}))
+        self.enterContext(patch.object(sqlite, "_FIRST_SUPPORTED_VERSION", 2))
+        self.enterContext(
+            patch.dict(
+                sqlite._MIGRATIONS, {2: sqlite._initialize, 3: self._upgrade_to_v3}
+            )
+        )
 
     @staticmethod
     def _upgrade_to_v3(connection: sqlite3.Connection) -> None:

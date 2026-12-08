@@ -36,6 +36,10 @@
   "propertyNames": { "$ref": "name.json" },
   "type": "object",
   "properties": {
+    "instruments": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/described_title"}
+    },
     "units": {
       "description": "Подписи канонических единиц BeerJSON для отображения.",
       "type": "object",
@@ -714,6 +718,11 @@
       "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
       "type": "object",
       "properties": {
+        "density": {
+          "$ref": "#/$defs/message_map",
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature"],
+          "maxProperties": 4
+        },
         "form": {
           "$ref": "#/$defs/message_map",
           "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
@@ -862,11 +871,11 @@
           "maxProperties": 8
         }
       },
-      "required": ["actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion"],
+      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion"],
       "additionalProperties": false
     }
   },
-  "required": ["process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui", "units"],
+  "required": ["instruments", "process", "salts", "water_profiles", "brew", "recipe", "batch", "water", "tasks", "ui", "units"],
   "additionalProperties": false,
   "$comment": "Для закрытого однородного словаря required и maxProperties (равное числу обязательных ключей) задают точный набор ключей; additionalProperties задаёт общую схему значений. Для закрытого разнородного объекта с большим числом полей minProperties может задавать обязательность всех объявленных properties."
 }

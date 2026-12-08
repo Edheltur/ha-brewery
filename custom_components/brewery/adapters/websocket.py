@@ -447,7 +447,8 @@ def _command_schemas() -> dict[str, VolDictType]:
     for command, contract in definitions["Commands"]["properties"].items():
         request = contract["properties"]["request"]
         properties = request["properties"]
-        if set(properties) != set(request["required"]) or any(
+        required = set(request["required"])
+        if not required <= properties.keys() or any(
             len(field) != 1 or next(iter(field.items())) not in fields
             for field in properties.values()
         ):
@@ -455,7 +456,11 @@ def _command_schemas() -> dict[str, VolDictType]:
         schemas[command] = {
             "type": command,
             **{
-                probatio.Required(name): fields[next(iter(field.items()))]
+                (
+                    probatio.Required(name)
+                    if name in required
+                    else probatio.Optional(name)
+                ): fields[next(iter(field.items()))]
                 for name, field in properties.items()
             },
         }

@@ -9,11 +9,12 @@ from custom_components.brewery.domain.efsm.transfer import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from datetime import datetime
 
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
+    from custom_components.brewery.models.generated.instruments import InstrumentProfile
     from custom_components.brewery.models.generated.process import Action
 
 
@@ -22,6 +23,9 @@ _BOIL_TEMPERATURE_C = 100
 
 class MeasurementHandler:
     """Combine the process-defined measurement context with the submitted reading."""
+
+    def __init__(self, profiles: Callable[[], Mapping[str, InstrumentProfile]]) -> None:
+        self._profiles = profiles
 
     def validate(self, action: Action) -> None:
         """Check the handler is bound to a measurement action."""
@@ -38,6 +42,19 @@ class MeasurementHandler:
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
         parameters: Mapping[str, object] = action["parameters"]
+        if parameters["metric"] == "density":
+            brew = context["brew"]
+            if "recipe_id" in brew:
+                raise ValueError("Density measurement requires a started brew")
+            profiles = {
+                **self._profiles(),
+                **{profile["name"]: profile for profile in brew["instruments"]},
+            }
+            return {
+                **parameters,
+                "instruments": list(profiles.values()),
+                "default_density_instrument": brew.get("default_density_instrument"),
+            }
         if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
             return {
                 **parameters,

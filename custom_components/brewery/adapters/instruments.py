@@ -1,0 +1,135 @@
+"""Present instrument choices and measurement forms in the shared form contract."""
+
+from typing import TYPE_CHECKING
+
+from ..domain.density import (  # noqa: TID252
+    DensityUnavailable,
+    NormalizedDensity,
+    normalize_density,
+    outside_recommended_temperature,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ..models.generated.brew import Measurement2  # noqa: TID252
+    from ..models.generated.forms import (  # noqa: TID252
+        FormDefinition,
+        FormField,
+        FormSchemaField,
+        FormValues,
+    )
+    from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
+
+
+def instrument_field(
+    profiles: Iterable[InstrumentProfile], *, required: bool
+) -> FormField:
+    """Describe a single choice of an instrument by stable name."""
+    return {
+        "name": "instrument",
+        "label_key": "brew.journal.fields.instrument",
+        "required": required,
+        "selector": {
+            "select": {
+                "options": [
+                    {
+                        "value": profile["name"],
+                        "label_key": f"instruments.{profile['name']}.title",
+                    }
+                    for profile in profiles
+                ],
+            }
+        },
+    }
+
+
+def density_form(
+    profiles: Iterable[InstrumentProfile],
+    *,
+    selected: str | None,
+) -> FormDefinition:
+    """Describe a new density reading using instrument-dependent selectors."""
+    choices = tuple(profiles)
+    schema: list[FormSchemaField] = [instrument_field(choices, required=True)]
+    schema.extend(
+        (
+            {
+                "name": "value",
+                "depends_on": "instrument",
+                "alternatives": [
+                    {
+                        "value": profile["name"],
+                        "field": {
+                            "name": "value",
+                            "label_key": "brew.journal.fields.value",
+                            "helper_key": f"instruments.{profile['name']}.description",
+                            "required": True,
+                            "selector": {
+                                "number": {
+                                    "mode": "box",
+                                    "step": "any",
+                                    "min": profile["reading"]["minimum"],
+                                    "max": profile["reading"]["maximum"],
+                                    "unit_of_measurement": profile["unit"],
+                                    "unit_label_key": f"units.recipe_target.{profile['unit']}",
+                                }
+                            },
+                        },
+                    }
+                    for profile in choices
+                ],
+            },
+            {
+                "name": "temperature",
+                "depends_on": "instrument",
+                "alternatives": [
+                    {
+                        "value": profile["name"],
+                        "field": {
+                            "name": "temperature",
+                            "label_key": "brew.journal.fields.temperature",
+                            "required": True,
+                            "selector": {
+                                "number": {
+                                    "mode": "box",
+                                    "step": "any",
+                                    "unit_of_measurement": "C",
+                                    "unit_label_key": "ui.form.celsius",
+                                }
+                            },
+                        },
+                    }
+                    for profile in choices
+                ],
+            },
+        )
+    )
+    data: FormValues = {} if selected is None else {"instrument": selected}
+    return {
+        "schema": schema,
+        "data": data,
+        "resets": [{"field": "instrument", "targets": ["value", "temperature"]}],
+    }
+
+
+def reason_key(reason: DensityUnavailable) -> str:
+    """Map the domain result to a locale key for projection consumers."""
+    return f"ui.density.{reason}"
+
+
+def density_projection(
+    measurement: Measurement2, profile: InstrumentProfile
+) -> dict[str, float | str]:
+    """Present a measurement result and its localized message keys."""
+    result = normalize_density(
+        measurement["value"], measurement["temperature"], profile
+    )
+    projection: dict[str, float | str]
+    if isinstance(result, NormalizedDensity):
+        projection = {"sg": result.sg}
+    else:
+        projection = {"reason_key": reason_key(result)}
+    if outside_recommended_temperature(measurement["temperature"], profile):
+        projection["warning_key"] = "ui.density.outside_recommended_temperature"
+    return projection

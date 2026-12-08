@@ -719,10 +719,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             },
         )
 
+        [field] = current["start_form"]["schema"]
+        self.assertEqual(field["name"], "instrument")
+        self.assertFalse(field["required"])
         request = {
             "id": 1,
             "type": "brewery/batches/start",
             "batch_id": batch_id,
+            "instrument": "refractometer_brix_atc_32",
             "expected_revision": current["revision"],
             "expected_recipe_revision": current["recipe_revision"],
         }
@@ -745,6 +749,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(success["revision"], current["revision"] + 1)
         self.assertEqual(success["batch"]["brew"]["journal"], [])
         self.assertIn("started_at", success["batch"]["brew"])
+        self.assertEqual(
+            success["batch"]["brew"]["default_density_instrument"],
+            "refractometer_brix_atc_32",
+        )
         self.assertEqual(
             (await self._batch_command("get", batch_id=batch_id))["result"], success
         )

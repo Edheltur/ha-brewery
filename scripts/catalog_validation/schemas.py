@@ -17,6 +17,7 @@ CATALOG_SCHEMAS = {
     "bjcp-2021.json": "bjcp.json",
     "water_profiles.json": "water_profiles.json",
     "salts.json": "salts.json",
+    "instruments.json": "instruments.json",
     "process.json": "process.json",
 }
 
