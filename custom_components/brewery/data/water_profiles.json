@@ -50,12 +50,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 70,
+          "magnesium": 4,
+          "sodium": 8,
+          "chloride": 101,
+          "sulfate": 55,
+          "bicarbonate": 10
         }
       }
     },
@@ -121,12 +121,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 74,
+          "magnesium": 5,
+          "sodium": 10,
+          "chloride": 85,
+          "sulfate": 95,
+          "bicarbonate": 10
         }
       }
     },
@@ -176,12 +176,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 80,
+          "magnesium": 6,
+          "sodium": 13,
+          "chloride": 64,
+          "sulfate": 148,
+          "bicarbonate": 10
         }
       }
     },
@@ -239,12 +239,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 68,
+          "magnesium": 4,
+          "sodium": 16,
+          "chloride": 101,
+          "sulfate": 56,
+          "bicarbonate": 25
         }
       }
     },
@@ -306,12 +306,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 72,
+          "magnesium": 5,
+          "sodium": 19,
+          "chloride": 85,
+          "sulfate": 95,
+          "bicarbonate": 25
         }
       }
     },
@@ -358,12 +358,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 78,
+          "magnesium": 6,
+          "sodium": 22,
+          "chloride": 65,
+          "sulfate": 149,
+          "bicarbonate": 25
         }
       }
     },
@@ -422,12 +422,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 66,
+          "magnesium": 3,
+          "sodium": 25,
+          "chloride": 102,
+          "sulfate": 56,
+          "bicarbonate": 41
         }
       }
     },
@@ -494,12 +494,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 71,
+          "magnesium": 4,
+          "sodium": 28,
+          "chloride": 86,
+          "sulfate": 96,
+          "bicarbonate": 40
         }
       }
     },
@@ -538,12 +538,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 77,
+          "magnesium": 5,
+          "sodium": 31,
+          "chloride": 65,
+          "sulfate": 149,
+          "bicarbonate": 40
         }
       }
     },
@@ -560,12 +560,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 109,
+          "magnesium": 10,
+          "sodium": 11,
+          "chloride": 59,
+          "sulfate": 236,
+          "bicarbonate": 10
         }
       }
     },
@@ -579,12 +579,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 105,
+          "magnesium": 6,
+          "sodium": 12,
+          "chloride": 164,
+          "sulfate": 69,
+          "bicarbonate": 10
         }
       }
     },
