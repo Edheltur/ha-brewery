@@ -134,3 +134,107 @@ it("waits for lazy selectors, then blocks edits and submission while pending", a
   await nextTick();
   expect(selectorByName("prechiller")).toBeUndefined();
 });
+
+it("keeps the active definition and resets only declared drafts on selection changes", async ({
+  onTestFinished,
+}) => {
+  for (const tag of ["ha-selector", "ha-selector-select", "ha-selector-text"]) {
+    if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
+  }
+  const root = document.createElement("div");
+  const hass = shallowRef({ language: "en", callWS: vi.fn() });
+  const app = createApp({ render: () => h(Poc, { hass: hass.value }) });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const button = (text: string) =>
+    [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === text)!;
+  const control = (name: string) =>
+    [...root.querySelectorAll<HTMLElement & { name: string; value: unknown }>("ha-selector")].find(
+      (element) => element.name === name,
+    )!;
+  const number = (name: string) => root.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
+  const input = (element: HTMLInputElement, value: string) => {
+    element.value = value;
+    element.dispatchEvent(new Event("input"));
+  };
+  const select = (name: string, value: string | null) =>
+    control(name).dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
+  const submit = () => root.querySelector("form")!.requestSubmit();
+
+  button("Gravity sample").click();
+  await vi.waitFor(() => expect(button("Confirm").disabled).toBe(false));
+  expect(number("gravity").value).toBe("1.05");
+  expect(number("temperature").value).toBe("20");
+  select("instrument", "sample");
+  const scale = control("scale");
+  const original = number("gravity");
+  input(original, "1,025");
+  original.focus();
+  select("scale", "sg");
+  hass.value = { ...hass.value };
+  button("EN / RU").click();
+  await vi.waitFor(() => expect(root.querySelector("form")?.textContent).toContain("Значение"));
+  expect(document.activeElement).toBe(original);
+  expect(control("scale")).toBe(scale);
+  expect(original.value).toBe("1,025");
+
+  select("scale", "brix");
+  // A queued event can arrive before Vue removes the old control.
+  input(original, "1.06");
+  await nextTick();
+  expect(number("gravity").value).toBe("");
+  expect(number("temperature").value).toBe("");
+  expect(number("gravity").getAttribute("aria-required")).not.toBe("true");
+  expect(root.querySelector("form")?.textContent).toContain("Брикс (°Bx)");
+  expect(control("instrument").value).toBe("sample");
+  input(number("gravity"), "0");
+  submit();
+  await nextTick();
+  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({
+    scale: "brix",
+    gravity: 0,
+    instrument: "sample",
+  });
+
+  root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  input(number("gravity"), "2.12547");
+  input(number("temperature"), "23");
+  submit();
+  await nextTick();
+  expect(number("gravity").disabled).toBe(true);
+  select("scale", "sg");
+  button("Return server error").click();
+  await nextTick();
+  expect(control("scale").value).toBe("brix");
+  expect(number("gravity").value).toBe("2.12547");
+  expect(number("temperature").value).toBe("23");
+
+  input(number("gravity"), "2,");
+  select("scale", "sg");
+  await nextTick();
+  expect(number("gravity").getAttribute("aria-required")).toBe("true");
+  expect(number("gravity").value).toBe("");
+  expect(number("temperature").value).toBe("");
+  input(number("gravity"), "1,04");
+  select("scale", null);
+  await nextTick();
+  expect(number("gravity")).toBeNull();
+  submit();
+  await nextTick();
+  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({ instrument: "sample" });
+  select("scale", "sg");
+  await nextTick();
+  expect(number("gravity").value).toBe("");
+
+  root.querySelector<HTMLButtonElement>('form button[type="button"]')!.click();
+  await nextTick();
+  expect(root.querySelector("form")).toBeNull();
+  button("Gravity sample").click();
+  await nextTick();
+  expect(number("gravity").value).toBe("1.05");
+});

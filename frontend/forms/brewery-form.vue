@@ -9,7 +9,7 @@ import {
 } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { quantityUnitLabel } from "../quantity-format";
-import { collectValues, hasBooleanDefaults, parseDecimal, visibleFields } from "./form-values";
+import { collectValues, validFormDefinition, parseDecimal, visibleFields } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
 const props = defineProps<{
@@ -26,7 +26,11 @@ const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
   props.i18n.translateDynamic(key, values);
 const id = useId();
-const validDefinition = hasBooleanDefaults(props.definition);
+const validDefinition = computed(() => validFormDefinition(props.definition));
+// Revisions invalidate events from controls replaced by a selection change or reset.
+const revisions = shallowRef<Record<string, number>>({});
+const revision = (name: string) =>
+  Object.hasOwn(revisions.value, name) ? revisions.value[name] : 0;
 const draft = shallowRef<FormValues>({ ...props.definition.data });
 const numericInput = shallowRef(
   Object.fromEntries(
@@ -37,26 +41,42 @@ const numericInput = shallowRef(
 );
 const attempted = shallowRef(false);
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
-const rows = computed(() =>
+type FormRow = {
+  field: FormField;
+  locale: BreweryLocalization;
+  revision: number;
+  label?: string;
+  helper?: string;
+} & (
+  | { control: "number"; unit?: string; inputMode?: "decimal" }
+  | { control: "date"; type: "date" | "datetime-local" }
+  | { control: "selector"; config: HaSelectorConfig; group: HaComponentGroup }
+);
+const rows = computed<FormRow[]>((previous) =>
   fields.value.map((field) => {
+    const locale = props.i18n;
+    const fieldRevision = revision(field.name);
+    const existing = previous?.find(
+      (row) => row.field === field && row.locale === locale && row.revision === fieldRevision,
+    );
+    if (existing) return existing;
     const selector = field.selector;
     const label = translateDynamic(field.label_key);
     const helper = field.helper_key ? translateDynamic(field.helper_key) : undefined;
+    const row = { field, locale, revision: fieldRevision, label, helper };
     if ("number" in selector) {
       const unit = quantityUnitLabel(
-        props.i18n,
+        locale,
         selector.number.unit_of_measurement,
         selector.number.unit_label_key,
       );
-      const inputMode = (selector.number.min ?? -1) < 0 ? undefined : ("decimal" as const);
-      return { field, label, helper, control: "number" as const, unit, inputMode };
+      const inputMode = (selector.number.min ?? -1) < 0 ? undefined : "decimal";
+      return { ...row, control: "number", unit, inputMode };
     }
     if ("date" in selector || "datetime" in selector) {
       return {
-        field,
-        label,
-        helper,
-        control: "date" as const,
+        ...row,
+        control: "date",
         type: "date" in selector ? "date" : "datetime-local",
       };
     }
@@ -73,20 +93,13 @@ const rows = computed(() =>
             },
           }
         : selector;
-    return {
-      field,
-      label,
-      helper,
-      control: "selector" as const,
-      config,
-      group: selectorGroup(config),
-    };
+    return { ...row, control: "selector", config, group: selectorGroup(config) };
   }),
 );
 const { state: components, stateOf } = useHaComponents(
   () => {
     const groups = rows.value.flatMap((row) => (row.control === "selector" ? [row.group] : []));
-    return validDefinition && groups.length
+    return validDefinition.value && groups.length
       ? [...new Set<HaComponentGroup>(["selector", ...groups])]
       : [];
   },
@@ -98,29 +111,66 @@ const result = computed(() =>
 );
 
 function change(name: string, value: FormValues[string] | undefined) {
-  if (props.pending) return;
+  const previous = Object.hasOwn(draft.value, name) ? draft.value[name] : undefined;
+  if (previous === value) return;
   const next = { ...draft.value };
   if (value === undefined) delete next[name];
   else next[name] = value;
+
+  const targets = props.definition.resets?.find((reset) => reset.field === name)?.targets ?? [];
+  const replaced = new Set(targets);
+  for (const field of props.definition.schema) {
+    if ("depends_on" in field && field.depends_on === name) replaced.add(field.name);
+  }
+  if (replaced.size) {
+    const updated = { ...revisions.value };
+    for (const target of replaced) updated[target] = revision(target) + 1;
+    revisions.value = updated;
+  }
+  if (targets.length) {
+    const raw = { ...numericInput.value };
+    for (const target of targets) {
+      delete next[target];
+      delete raw[target];
+    }
+    numericInput.value = raw;
+  }
+
   draft.value = next;
 }
 
-function selectorChanged(field: FormField, value?: FormValues[string] | null) {
+function acceptsInput(row: FormRow, event: Event) {
+  const control = event.currentTarget as HTMLElement;
+  return (
+    !props.pending &&
+    control.isConnected &&
+    row.revision === revision(row.field.name) &&
+    fields.value.includes(row.field)
+  );
+}
+
+function selectorChanged(row: FormRow, event: CustomEvent<{ value?: FormValues[string] | null }>) {
+  if (!acceptsInput(row, event)) return;
+  const { field } = row;
+  const value = event.detail.value;
   change(
     field.name,
     value === "" && !("text" in field.selector) ? undefined : (value ?? undefined),
   );
 }
 
-function numberChanged(name: string, event: Event) {
-  if (props.pending) return;
+function numberChanged(row: FormRow, event: Event) {
+  if (!acceptsInput(row, event)) return;
+  const { field } = row;
   const raw = (event.target as HTMLInputElement).value;
-  numericInput.value = { ...numericInput.value, [name]: raw };
-  change(name, parseDecimal(raw));
+  numericInput.value = { ...numericInput.value, [field.name]: raw };
+  change(field.name, parseDecimal(raw));
 }
 
-function dateChanged(name: string, event: Event) {
-  change(name, (event.target as HTMLInputElement).value || undefined);
+function dateChanged(row: FormRow, event: Event) {
+  if (acceptsInput(row, event)) {
+    change(row.field.name, (event.target as HTMLInputElement).value || undefined);
+  }
 }
 
 function errorMessage(name: string) {
@@ -130,7 +180,7 @@ function errorMessage(name: string) {
 }
 
 function confirm() {
-  if (props.pending || !validDefinition || !ready.value) return;
+  if (props.pending || !validDefinition.value || !ready.value) return;
   attempted.value = true;
   if (!Object.keys(result.value.errors).length) emit("confirm", result.value.values);
 }
@@ -151,7 +201,7 @@ function confirm() {
       <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
       <div
         v-for="row in rows"
-        :key="row.field.name"
+        :key="`${row.field.name}:${row.revision}`"
         :inert="pending ?? false"
         class="field"
         :class="{ 'number-field': compact && row.control === 'number' }"
@@ -171,7 +221,7 @@ function confirm() {
               :aria-required="row.field.required"
               :aria-invalid="Boolean(errorMessage(row.field.name))"
               :aria-describedby="`${id}-${row.field.name}-help`"
-              @input="numberChanged(row.field.name, $event)"
+              @input="numberChanged(row, $event)"
             />
             <input
               v-else
@@ -183,7 +233,7 @@ function confirm() {
               :aria-required="row.field.required"
               :aria-invalid="Boolean(errorMessage(row.field.name))"
               :aria-describedby="`${id}-${row.field.name}-help`"
-              @input="dateChanged(row.field.name, $event)"
+              @input="dateChanged(row, $event)"
             />
             <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
           </div>
@@ -198,9 +248,7 @@ function confirm() {
           :helper.prop="row.helper"
           :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
           :required.prop="row.field.required ?? false"
-          @value-changed="
-            stateOf(row.group) === 'ready' && selectorChanged(row.field, $event.detail.value)
-          "
+          @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
         />
         <div :id="`${id}-${row.field.name}-help`" class="field-help">
           <small
