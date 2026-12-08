@@ -288,56 +288,62 @@
     }
   },
   "water_profiles": {
-    "balanced_amber": {
-      "title": "Янтарное сбалансированное"
-    },
-    "balanced_amber_strong": {
-      "title": "Янтарное сбалансированное, повышенная минерализация"
-    },
     "pale_malty": {
       "title": "Светлое солодовое"
     },
+    "balanced_pale": {
+      "title": "Светлое сбалансированное"
+    },
     "pale_hoppy": {
-      "title": "Светлое охмелённое"
+      "title": "Светлое хмелевое"
     },
-    "burton_historic": {
-      "title": "Бертон-апон-Трент, исторический"
+    "amber_malty": {
+      "title": "Янтарное солодовое"
     },
-    "burton_decarbonated": {
-      "title": "Бертон-апон-Трент, декарбонизированный"
+    "balanced_amber": {
+      "title": "Янтарное сбалансированное"
     },
-    "dortmund_historic": {
-      "title": "Дортмунд, исторический"
+    "amber_hoppy": {
+      "title": "Янтарное хмелевое"
     },
-    "dortmund_decarbonated": {
-      "title": "Дортмунд, декарбонизированный"
+    "dark_malty": {
+      "title": "Тёмное солодовое"
     },
-    "dublin": {
-      "title": "Дублин, сухой стаут"
+    "balanced_dark": {
+      "title": "Тёмное сбалансированное"
     },
-    "edinburgh": {
-      "title": "Эдинбург, шотландский эль"
+    "dark_hoppy": {
+      "title": "Тёмное хмелевое"
     },
-    "london": {
-      "title": "Лондон, портер"
+    "west_coast_ipa": {
+      "title": "West Coast IPA"
     },
-    "munich": {
-      "title": "Мюнхен, тёмный лагер"
-    },
-    "munich_decarbonated": {
-      "title": "Мюнхен, декарбонизированный"
+    "hazy_ipa": {
+      "title": "Hazy IPA"
     },
     "pilsen": {
-      "title": "Пльзень, светлый лагер"
+      "title": "Пльзень"
     },
-    "dusseldorf": {
-      "title": "Дюссельдорф, альтбир"
+    "burton_historic": {
+      "title": "Бертон-апон-Трент"
     },
-    "spirit_of_the_west": {
-      "title": "Вестбаунд энд Даун — Дух Запада"
+    "london": {
+      "title": "Лондон"
     },
-    "tropical_vibes": {
-      "title": "Свамп Хед — Тропическое настроение"
+    "dublin": {
+      "title": "Дублин"
+    },
+    "munich": {
+      "title": "Мюнхен"
+    },
+    "edinburgh": {
+      "title": "Эдинбург"
+    },
+    "dortmund_historic": {
+      "title": "Дортмунд"
+    },
+    "vienna": {
+      "title": "Вена"
     }
   },
   "brew": {

@@ -2,294 +2,306 @@
   "bjcp_edition": 2021,
   "profiles": [
     {
-      "name": "balanced_amber",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "values": {
-          "calcium": 80,
-          "magnesium": 5,
-          "sodium": 25,
-          "chloride": 75,
-          "sulfate": 80,
-          "bicarbonate": 100
-        },
-        "unit": "mg/l"
-      }
-    },
-    {
-      "name": "balanced_amber_strong",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "name": "pale_malty",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 150,
-          "magnesium": 10,
-          "sodium": 80,
-          "chloride": 150,
-          "sulfate": 160,
-          "bicarbonate": 220
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
-      "name": "pale_malty",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "name": "balanced_pale",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 60,
-          "magnesium": 5,
-          "sodium": 10,
-          "chloride": 95,
-          "sulfate": 55,
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
           "bicarbonate": 0
         }
       }
     },
     {
       "name": "pale_hoppy",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 75,
-          "magnesium": 5,
-          "sodium": 10,
-          "chloride": 50,
-          "sulfate": 150,
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "amber_malty",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "balanced_amber",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "amber_hoppy",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "dark_malty",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "balanced_dark",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "dark_hoppy",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "west_coast_ipa",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "hazy_ipa",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "pilsen",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
           "bicarbonate": 0
         }
       }
     },
     {
       "name": "burton_historic",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
       "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 270,
-          "magnesium": 41,
-          "sodium": 113,
-          "chloride": 85,
-          "sulfate": 720,
-          "bicarbonate": 270
-        }
-      }
-    },
-    {
-      "name": "burton_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 187,
-          "magnesium": 41,
-          "sodium": 113,
-          "chloride": 85,
-          "sulfate": 720,
-          "bicarbonate": 20
-        }
-      }
-    },
-    {
-      "name": "dortmund_historic",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "5C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 250,
-          "magnesium": 20,
-          "sodium": 10,
-          "chloride": 100,
-          "sulfate": 300,
-          "bicarbonate": 340
-        }
-      }
-    },
-    {
-      "name": "dortmund_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "5C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 155,
-          "magnesium": 23,
-          "sodium": 10,
-          "chloride": 100,
-          "sulfate": 300,
-          "bicarbonate": 53
-        }
-      }
-    },
-    {
-      "name": "dublin",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "15B"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 110,
-          "magnesium": 4,
-          "sodium": 12,
-          "chloride": 19,
-          "sulfate": 53,
-          "bicarbonate": 280
-        }
-      }
-    },
-    {
-      "name": "edinburgh",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 100,
-          "magnesium": 18,
-          "sodium": 20,
-          "chloride": 45,
-          "sulfate": 105,
-          "bicarbonate": 235
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
       "name": "london",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "13C"
-      ],
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 100,
-          "magnesium": 5,
-          "sodium": 35,
-          "chloride": 60,
-          "sulfate": 50,
-          "bicarbonate": 265
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "dublin",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
       "name": "munich",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "8A",
-        "8B",
-        "9A"
-      ],
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 82,
-          "magnesium": 20,
-          "sodium": 4,
-          "chloride": 2,
-          "sulfate": 16,
-          "bicarbonate": 320
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
-      "name": "munich_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "6A",
-        "4C"
-      ],
+      "name": "edinburgh",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 40,
-          "magnesium": 20,
-          "sodium": 4,
-          "chloride": 75,
-          "sulfate": 52,
-          "bicarbonate": 29
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
-      "name": "pilsen",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "3B",
-        "4A"
-      ],
+      "name": "dortmund_historic",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 7,
-          "magnesium": 3,
-          "sodium": 2,
-          "chloride": 5,
-          "sulfate": 5,
-          "bicarbonate": 25
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     },
     {
-      "name": "dusseldorf",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "7B"
-      ],
+      "name": "vienna",
+      "source_url": "https://github.com/Edheltur/ha-brewery/blob/master/docs/ha-brewery.md",
+      "bjcp_styles": [],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 90,
-          "magnesium": 12,
-          "sodium": 45,
-          "chloride": 82,
-          "sulfate": 65,
-          "bicarbonate": 223
-        }
-      }
-    },
-    {
-      "name": "spirit_of_the_west",
-      "source_url": "https://www.beerandbrewing.com/recipe-westbound-down-spirit-of-the-west",
-      "bjcp_styles": [
-        "21A"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 109,
-          "sulfate": 150,
-          "chloride": 89
-        }
-      }
-    },
-    {
-      "name": "tropical_vibes",
-      "source_url": "https://www.beerandbrewing.com/recipe-swamp-head-tropical-vibes",
-      "bjcp_styles": [
-        "29A"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 75,
-          "magnesium": 19,
-          "sodium": 12,
-          "sulfate": 90,
-          "chloride": 104
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
         }
       }
     }

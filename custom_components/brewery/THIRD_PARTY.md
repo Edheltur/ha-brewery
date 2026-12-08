@@ -11,12 +11,15 @@ third-party materials or grant rights in them.
 - Bundled frontend dependencies retain their respective licenses; see
   `frontend/THIRD-PARTY-LICENSES.md` in the release archive.
 - Third-party material in the BJCP style catalog
-  (`data/bjcp-2021.json`), water profiles (`data/water_profiles.json`),
+  (`data/bjcp-2021.json`) and
   instrument profiles (`data/instruments.json`) and related translations
   is not relicensed under MIT-0. The existing source and copyright
   references remain in place. The status of redistribution rights for
   these external data sources is to be reviewed separately; this notice
   is not a grant or confirmation of those rights.
+
+The original water profile catalog (`data/water_profiles.json`) and its
+localized titles are project materials covered by MIT-0.
 
 Other third-party material, if present, remains subject to its applicable
 terms.
