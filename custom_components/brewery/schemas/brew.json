@@ -386,6 +386,38 @@
       ],
       "unevaluatedProperties": false
     },
+    "boil_conditions": {
+      "description": "Заявленный режим кипения на момент наблюдения.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "boil_conditions"
+        },
+        "stage": {
+          "const": "boil"
+        },
+        "power_w": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Заявленная текущая мощность нагрева в Вт."
+        },
+        "lid_open": {
+          "type": "boolean",
+          "description": "Открыта ли крышка."
+        }
+      },
+      "required": [
+        "type",
+        "power_w",
+        "lid_open"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
     "water_addition": {
       "description": "Внесение порции промывной воды или долив воды в сусло для коррекции плотности.",
       "type": "object",
@@ -457,6 +489,9 @@
           },
           {
             "$ref": "#/$defs/ingredient_added"
+          },
+          {
+            "$ref": "#/$defs/boil_conditions"
           },
           {
             "$ref": "#/$defs/water_addition"
@@ -773,6 +808,11 @@
                 "parameters": {
                   "metric": "density"
                 },
+                "on_stage_exit": "allow"
+              },
+              {
+                "name": "record_boil_conditions",
+                "type": "boil_conditions",
                 "on_stage_exit": "allow"
               },
               {

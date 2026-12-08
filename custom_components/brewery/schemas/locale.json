@@ -41,9 +41,17 @@
       "additionalProperties": {"$ref": "#/$defs/described_title"}
     },
     "units": {
-      "description": "Подписи канонических единиц BeerJSON для отображения.",
+      "description": "Подписи единиц для отображения.",
       "type": "object",
       "properties": {
+        "power": {
+          "type": "object",
+          "properties": {
+            "W": { "$ref": "#/$defs/message" }
+          },
+          "required": ["W"],
+          "additionalProperties": false
+        },
         "recipe_target": {
           "type": "object",
           "properties": {
@@ -91,7 +99,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["recipe_target", "mass", "volume"],
+      "required": ["power", "recipe_target", "mass", "volume"],
       "additionalProperties": false
     },
     "process": {
@@ -308,12 +316,13 @@
                 "measurement",
                 "ingredient_added",
                 "sparge_water_added",
+                "boil_conditions",
                 "top_up_water_added",
                 "transfer",
                 "note",
                 "operation_completed"
               ],
-              "maxProperties": 8
+              "maxProperties": 9
             },
             "fields": {
               "description": "Поля редактирования и просмотра записей журнала.",
@@ -328,10 +337,14 @@
                 "ingredient",
                 "amount",
                 "volume",
+                "power_w",
+                "lid_open",
+                "lid_position_open",
+                "lid_position_closed",
                 "fermentation_device_id",
                 "text"
               ],
-              "maxProperties": 11
+              "maxProperties": 15
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",

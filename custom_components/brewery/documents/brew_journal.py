@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from ..domain.calculations.brew_context import build_brew_context
 from ..domain.efsm import ProcessExecutor
+from ..domain.efsm.boil_conditions import BoilConditionsHandler
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.measurement import MeasurementHandler
@@ -51,6 +52,7 @@ class BrewJournal:
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ] = {
             "acid_addition": AcidAdditionHandler(),
+            "boil_conditions": BoilConditionsHandler(),
             "recipe_addition": RecipeAdditionHandler(),
             "measurement": MeasurementHandler(
                 lambda: instrument_profiles(self._loader)

@@ -238,6 +238,11 @@
           "on_stage_exit": "allow"
         },
         {
+          "name": "record_boil_conditions",
+          "type": "boil_conditions",
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "add_top_up_water",
           "type": "top_up_water",
           "on_stage_exit": "allow"

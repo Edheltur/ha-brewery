@@ -30,6 +30,9 @@
     }
   },
   "units": {
+    "power": {
+      "W": "W"
+    },
     "recipe_target": {
       "sg": "SG",
       "plato": "°P",
@@ -146,6 +149,9 @@
           },
           "measure_density": {
             "title": "Measure gravity"
+          },
+          "record_boil_conditions": {
+            "title": "Boil conditions"
           },
           "add_top_up_water": {
             "title": "Top up with water"
@@ -389,6 +395,9 @@
         "sparge_water_added": {
           "title": "Sparge water addition"
         },
+        "boil_conditions": {
+          "title": "Boil conditions"
+        },
         "top_up_water_added": {
           "title": "Water top-up"
         },
@@ -412,6 +421,10 @@
         "ingredient": "Ingredient",
         "amount": "Amount",
         "volume": "Volume",
+        "lid_position_open": "Open",
+        "lid_position_closed": "Closed",
+        "power_w": "Declared heating power",
+        "lid_open": "Lid position",
         "fermentation_device_id": "Fermentation device",
         "text": "Text"
       },
