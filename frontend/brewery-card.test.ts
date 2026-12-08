@@ -1081,7 +1081,13 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
-it("keeps the edited decimal and ignores an older scaling result from the other field", async () => {
+it.each([
+  {
+    originalSparge: 15,
+    scenario: "ignores an older response and submits the manual preview revision",
+  },
+  { originalSparge: 0, scenario: "recovers after restoring the non-anchor volume to zero" },
+])("$scenario", async ({ originalSparge }) => {
   if (!customElements.get("ha-selector-boolean")) {
     customElements.define("ha-selector-boolean", class extends HTMLElement {});
   }
@@ -1112,7 +1118,7 @@ it("keeps the edited decimal and ignores an older scaling result from the other 
             planned_at: "2026-12-10T12:15:00",
             scale_recipe: false,
             mash_water_volume: 23,
-            sparge_water_volume: 15,
+            sparge_water_volume: originalSparge,
             sparge_water_reserve_volume: 2,
           },
         };
@@ -1121,11 +1127,19 @@ it("keeps the edited decimal and ignores an older scaling result from the other 
         previews.push(response);
         return response.promise;
       }
+      case "brewery/batches/create":
+        return Promise.withResolvers<unknown>().promise;
       default:
         throw new Error(type);
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+  };
   const root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
@@ -1142,6 +1156,41 @@ it("keeps the edited decimal and ignores an older scaling result from the other 
 
   const input = (field: string) => root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
   const sparge = input("sparge_water_volume");
+  if (originalSparge === 0) {
+    const reply = (mash: number, scale: number) => ({
+      recipe_revision: 1,
+      recipe_scale: scale,
+      volumes: { mash, sparge: 0 },
+      original,
+      effective: original,
+    });
+    const button = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    previews[0].resolve(reply(23, 1));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    const mash = input("mash_water_volume");
+    mash.value = "11,500";
+    mash.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(previews).toHaveLength(2));
+    previews[1].resolve(reply(11.5, 0.5));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+
+    sparge.value = "1";
+    sparge.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(button.disabled).toBe(true);
+    expect(previews).toHaveLength(2);
+    sparge.value = "0";
+    sparge.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(previews).toHaveLength(3));
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({ anchor: "mash", volume: 11.5, sparge: 0 }),
+    );
+    previews[2].resolve(reply(11.5, 0.5));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    expect(mash.value).toBe("11,500");
+    return;
+  }
+
   sparge.value = "7,500";
   sparge.dispatchEvent(new Event("input"));
   await vi.waitFor(() => expect(previews).toHaveLength(2));
@@ -1173,6 +1222,23 @@ it("keeps the edited decimal and ignores an older scaling result from the other 
   expect(callWS).toHaveBeenLastCalledWith(
     expect.objectContaining({ anchor: "sparge", volume: 7.5, reserve: 2 }),
   );
+  selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: false } }));
+  await vi.waitFor(() => expect(previews).toHaveLength(3));
+  previews[2].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
+  const submit = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  await vi.waitFor(() => expect(submit.disabled).toBe(false));
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "brewery/batches/create",
+        expected_recipe_revision: 2,
+        mash_water_volume: 11.5,
+        sparge_water_volume: 7.5,
+      }),
+    ),
+  );
+  expect(callWS.mock.lastCall?.[0]).not.toHaveProperty("recipe_scale");
 });
 
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {

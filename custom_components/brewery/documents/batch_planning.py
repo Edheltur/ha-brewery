@@ -250,10 +250,7 @@ class BatchPlanning:
                 raise ValueError(
                     "Scaling or milling selection requires a recipe revision"
                 )
-            current = self._current_recipe(
-                recipe_id,
-                expected_recipe_revision if requires_recipe_revision else None,
-            )
+            current = self._current_recipe(recipe_id, expected_recipe_revision)
             water_volume_defaults(current)
             if recipe_scale is not None:
                 validate_scaled_water_volumes(
@@ -322,18 +319,19 @@ class BatchPlanning:
         )
         with self._store.transaction():
             batch, brew = self._planned(batch_id, expected_revision)
-            if recipe_scale is not None:
-                if expected_recipe_revision is None:
-                    raise ValueError("Scaling requires a recipe revision")
+            if recipe_scale is not None and expected_recipe_revision is None:
+                raise ValueError("Scaling requires a recipe revision")
+            if expected_recipe_revision is not None:
                 original = self._current_recipe(
                     brew["recipe_id"], expected_recipe_revision
                 )
-                validate_scaled_water_volumes(
-                    original, recipe_scale, mash_water_volume, sparge_water_volume
-                )
-                scale_recipe(original, recipe_scale)
-                batch["recipe_scale"] = recipe_scale
-            else:
+                if recipe_scale is not None:
+                    validate_scaled_water_volumes(
+                        original, recipe_scale, mash_water_volume, sparge_water_volume
+                    )
+                    scale_recipe(original, recipe_scale)
+                    batch["recipe_scale"] = recipe_scale
+            if recipe_scale is None:
                 batch.pop("recipe_scale", None)
             previous = batch.get("water_plan", {})
             if any(previous.get(field) != value for field, value in plan.items()):

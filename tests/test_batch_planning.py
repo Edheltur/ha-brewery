@@ -614,12 +614,7 @@ class BatchPlanningTest(unittest.TestCase):
             )
         self.assertEqual(conflict.exception.current, self.catalog.read(recipe_id))
         self.assertEqual(len(self.store.list_documents("batch")), 1)
-        self.planning.create(
-            recipe_id,
-            _PLANNED_AT,
-            expected_recipe_revision=renamed.revision,
-            **_VOLUMES,
-        )
+        self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
 
     def test_direct_water_plan_weights_include_reserve(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]

@@ -236,6 +236,10 @@ function changePlanningForm(name: string, values: FormValues) {
   if (name === "scale_recipe") anchor = defaultAnchor();
   else if (name === "mash_water_volume" || name === "sparge_water_volume") {
     if (values.scale_recipe && !positiveOriginal(name)) {
+      if (originalVolumes.value[name] === 0 && values[name] === 0) {
+        void previewScale();
+        return;
+      }
       scaleRequest++;
       scaling.value = undefined;
       scaleWaiting.value = false;
@@ -429,10 +433,10 @@ function submit(values: FormValues) {
     if (!client.user?.is_admin || reloadRequired.value) return;
     const current = batch.value;
     const scalingFields =
-      values.scale_recipe === true && scaling.value
+      scaling.value && planningVolumes.value
         ? {
-            recipe_scale: scaling.value.recipe_scale,
             expected_recipe_revision: scaling.value.recipe_revision,
+            ...(values.scale_recipe === true ? { recipe_scale: scaling.value.recipe_scale } : {}),
           }
         : {};
     if (planningVolumes.value && scaleRequired.value && !scaling.value) return;

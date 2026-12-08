@@ -179,7 +179,7 @@ def _get(
             result["scaling_outdated"] = planning.scaling_outdated(
                 batch, recipe.payload
             )
-            if not result["scaling_outdated"] and batch.get("recipe_scale", 1) != 1:
+            if not result["scaling_outdated"]:
                 result["effective_recipe"] = planning.recipe(batch)
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["start_form"] = {
