@@ -31,6 +31,9 @@
     "batch_started": {
       "message": "The brew has already started"
     },
+    "unscalable_ingredient": {
+      "message": "The recipe quantity cannot be scaled: {ingredient}"
+    },
     "planning_conflict": {
       "message": "The batch or recipe has changed. Reload the plan."
     },

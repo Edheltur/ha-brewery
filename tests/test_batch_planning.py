@@ -25,6 +25,12 @@ from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
 )
+from custom_components.brewery.domain.calculations.recipe_scaling import (
+    RecipeScalingError,
+    scale_recipe,
+    scale_water_volumes,
+    validate_scaled_water_volumes,
+)
 from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
     water_volume_defaults,
@@ -58,6 +64,160 @@ class BatchPlanningTest(unittest.TestCase):
         self.store = self.enterContext(open_document_store(self.path))
         self.catalog = RecipeCatalog(self.store, self.loader)
         self.planning = BatchPlanning(self.store, self.loader)
+
+    def test_proportional_water_volumes_and_recipe_from_either_anchor(self) -> None:
+        recipe = self.catalog.import_new(
+            self._beerjson(
+                _step("infusion", {"value": 23000, "unit": "ml"}),
+                _step("sparge", {"value": 15, "unit": "l"}),
+            ),
+            0,
+        ).payload
+        beerjson = recipe["beerjson"]
+        size = beerjson["batch_size"]
+        size["value"] = 28
+        grain = beerjson["ingredients"]["fermentable_additions"][0]
+        grain["amount"]["value"] = 5.3
+
+        for scaled in (
+            scale_water_volumes(recipe, "mash", 11.5),
+            scale_water_volumes(recipe, "sparge", 7.5),
+        ):
+            self.assertEqual(scaled, (11.5, 7.5, 0.5))
+            validate_scaled_water_volumes(
+                recipe, scaled.scale, scaled.mash, scaled.sparge
+            )
+            effective = scale_recipe(recipe, scaled.scale)["beerjson"]
+            self.assertEqual(effective["batch_size"]["value"], 14)
+            self.assertEqual(
+                effective["ingredients"]["fermentable_additions"][0]["amount"]["value"],
+                2.65,
+            )
+            mash = effective["mash"]["mash_steps"][0]
+            self.assertEqual(mash["amount"], {"value": 11500, "unit": "ml"})
+            self.assertEqual(mash["step_temperature"], _TEMPERATURE)
+        self.assertEqual(scale_water_volumes(recipe, "mash", 23), (23, 15, 1))
+        self.assertEqual(size["value"], 28)
+        self.assertEqual(grain["amount"]["value"], 5.3)
+        with self.assertRaises(RecipeScalingError):
+            validate_scaled_water_volumes(recipe, 0.5, 11.5, 8)
+
+    def test_scaling_distinguishes_zero_from_unknown_original_water(self) -> None:
+        mash = _step("infusion", {"value": 23, "unit": "l"})
+        zero = _step("sparge", {"value": 0, "unit": "l"})
+        recipe = self.catalog.import_new(self._beerjson(mash, zero), 0).payload
+        self.assertEqual(scale_water_volumes(recipe, "mash", 11.5), (11.5, 0, 0.5))
+        with self.assertRaisesRegex(RecipeScalingError, "zero"):
+            scale_water_volumes(recipe, "sparge", 1)
+        with self.assertRaisesRegex(RecipeScalingError, "positive"):
+            scale_water_volumes(recipe, "mash", 0)
+        recipe["beerjson"]["mash"]["mash_steps"].pop()
+        with self.assertRaisesRegex(RecipeScalingError, "both"):
+            scale_water_volumes(recipe, "mash", 11.5)
+
+    def test_scaled_plan_checks_revisions_and_pins_effective_recipe(self) -> None:
+        source = self._beerjson(
+            _step("infusion", {"value": 23, "unit": "l"}),
+            _step("sparge", {"value": 15, "unit": "l"}),
+        )
+        recipe = self.catalog.import_new(source, 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        preview = self.planning.preview_scaling(
+            recipe_id,
+            "mash",
+            11.5,
+            enabled=True,
+            restore=False,
+            expected_recipe_revision=recipe.revision,
+            batch_id=batch_id,
+            expected_revision=batch.revision,
+        )
+        self.assertEqual(preview.volumes, (11.5, 7.5))
+        self.assertEqual(self.planning.read(batch_id), batch)
+
+        accepted_quote = self.planning.preview_water_plan(
+            batch_id, DirectWaterCalculation({}), expected_revision=batch.revision
+        )
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            DirectWaterCalculation({}),
+            confirmation=accepted_quote.confirmation,
+            expected_revision=batch.revision,
+        )
+        water = {
+            "mash_water_volume": 11.5,
+            "sparge_water_volume": 7.5,
+            "sparge_water_reserve_volume": 2,
+        }
+        with self.assertRaises(RevisionConflictError):
+            self.planning.update_water_volumes(
+                batch_id,
+                expected_revision=batch.revision,
+                expected_recipe_revision=recipe.revision,
+                recipe_scale=preview.scale,
+                **water,
+            )
+        with self.assertRaises(RecipeScalingError):
+            self.planning.update_water_volumes(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+                recipe_scale=1,
+                **water,
+            )
+        self.assertEqual(self.planning.read(batch_id), accepted)
+        scaled = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=accepted.revision,
+            expected_recipe_revision=recipe.revision,
+            recipe_scale=preview.scale,
+            **water,
+        )
+        self.assertEqual(scaled.payload["recipe_scale"], 0.5)
+        self.assertNotIn("salt_additions", scaled.payload["water_plan"])
+        self.assertNotIn("calculated_profiles_mg_l", scaled.payload["water_plan"])
+        self.assertEqual(self.planning.recipe(scaled.payload), preview.effective)
+        self.assertEqual(self.catalog.read(recipe_id), recipe)
+        with open_document_store(self.path) as reopened:
+            self.assertEqual(
+                BatchPlanning(reopened, self.loader).read(batch_id), scaled
+            )
+
+        changed = self.catalog.reimport(
+            recipe_id,
+            self._beerjson(
+                _step("infusion", {"value": 24, "unit": "l"}),
+                _step("sparge", {"value": 15, "unit": "l"}),
+            ),
+            0,
+            expected_revision=recipe.revision,
+        )
+        self.assertTrue(self.planning.scaling_outdated(scaled.payload, changed.payload))
+        with self.assertRaises(RecipeScalingError):
+            self.planning.start(
+                batch_id,
+                expected_revision=scaled.revision,
+                expected_recipe_revision=changed.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), scaled)
+        confirmed = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=scaled.revision,
+            expected_recipe_revision=changed.revision,
+            recipe_scale=0.5,
+            **{**water, "mash_water_volume": 12},
+        )
+        started = self.planning.start(
+            batch_id,
+            expected_revision=confirmed.revision,
+            expected_recipe_revision=changed.revision,
+        )
+        self.catalog.reimport(recipe_id, source, 0, expected_revision=changed.revision)
+        self.assertEqual(
+            self.planning.recipe(started.payload), scale_recipe(changed.payload, 0.5)
+        )
 
     def test_start_pins_recipe_process_and_preparation(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0)

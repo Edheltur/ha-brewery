@@ -31,6 +31,9 @@
     "batch_started": {
       "message": "Варка уже началась"
     },
+    "unscalable_ingredient": {
+      "message": "Не удалось масштабировать количество в рецепте: {ingredient}"
+    },
     "planning_conflict": {
       "message": "Партия или рецепт изменились. Обновите план."
     },

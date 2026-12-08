@@ -767,6 +767,15 @@
         "planning": {
           "type": "object",
           "properties": {
+            "scale_recipe": {"type": "string"},
+            "restore_original_volumes": {"type": "string"},
+            "scaling_error": {"type": "string"},
+            "scaling_outdated": {"type": "string"},
+            "scale_factor": {"type": "string"},
+            "preparation_volume": {"type": "string"},
+            "mash_ratio": {"type": "string"},
+            "original_recipe": {"type": "string"},
+            "effective_recipe": {"type": "string"},
             "create_uncertain": {"type": "string"},
             "repeat_create": {"type": "string"},
             "ion": {"type": "string"},
@@ -804,6 +813,15 @@
             }
           },
           "required": [
+            "scale_recipe",
+            "restore_original_volumes",
+            "scaling_error",
+            "scaling_outdated",
+            "scale_factor",
+            "preparation_volume",
+            "mash_ratio",
+            "original_recipe",
+            "effective_recipe",
             "create_uncertain",
             "repeat_create",
             "ion",

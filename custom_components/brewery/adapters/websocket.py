@@ -31,6 +31,7 @@ from ..documents.recipe_water import (
     water_addition_mg_l,
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
 from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_volumes import UnsupportedMashError
@@ -401,6 +402,15 @@ async def _async_planning(
         result = await storage.async_run(
             lambda store: run_planning_command(store, _loader(), msg, time_zone)
         )
+    except UnscalableIngredientError as error:
+        _send_error(
+            connection,
+            msg["id"],
+            "unscalable_ingredient",
+            "The recipe quantity cannot be scaled: {ingredient}",
+            {"ingredient": error.ingredient},
+        )
+        return
     except tuple(_PLANNING_ERRORS) as error:
         _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
         return
@@ -439,6 +449,7 @@ def _command_schemas() -> dict[str, VolDictType]:
     fields = {
         ("type", "string"): str,
         ("type", "integer"): int,
+        ("type", "boolean"): bool,
         ("type", "number"): probatio.Any(int, float),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
@@ -484,6 +495,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/delete": _admin_planning,
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
+        "brewery/batches/preview_scaling": _async_planning,
         "brewery/batches/preview_water_plan": _async_planning,
         "brewery/batches/accept_water_plan": _admin_planning,
         "brewery/batches/start": _admin_planning,

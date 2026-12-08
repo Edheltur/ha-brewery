@@ -17,11 +17,16 @@ const props = defineProps<{
   hass: HomeAssistant;
   i18n: BreweryLocalization;
   pending?: boolean;
+  confirmDisabled?: boolean;
   compact?: boolean;
   showDatetimeTimeZone?: boolean;
   errors?: Readonly<Record<string, string>>;
 }>();
-const emit = defineEmits<{ confirm: [values: FormValues]; cancel: [] }>();
+const emit = defineEmits<{
+  confirm: [values: FormValues];
+  cancel: [];
+  change: [name: string, values: FormValues];
+}>();
 const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
   props.i18n.translateDynamic(key, values);
@@ -137,7 +142,33 @@ function change(name: string, value: FormValues[string] | undefined) {
   }
 
   draft.value = next;
+  emit("change", name, result.value.values);
 }
+
+const decimal = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 17,
+});
+
+function setNumbers(values: Readonly<Record<string, number | undefined>>) {
+  const next = { ...draft.value };
+  const raw = { ...numericInput.value };
+  for (const field of fields.value) {
+    if (!("number" in field.selector) || !Object.hasOwn(values, field.name)) continue;
+    const value = values[field.name];
+    if (value === undefined) {
+      delete next[field.name];
+      delete raw[field.name];
+    } else {
+      next[field.name] = value;
+      raw[field.name] = decimal.format(value);
+    }
+  }
+  draft.value = next;
+  numericInput.value = raw;
+}
+
+defineExpose({ setNumbers });
 
 function acceptsInput(row: FormRow, event: Event) {
   const control = event.currentTarget as HTMLElement;
@@ -180,7 +211,7 @@ function errorMessage(name: string) {
 }
 
 function confirm() {
-  if (props.pending || !validDefinition.value || !ready.value) return;
+  if (props.pending || props.confirmDisabled || !validDefinition.value || !ready.value) return;
   attempted.value = true;
   if (!Object.keys(result.value.errors).length) emit("confirm", result.value.values);
 }
@@ -274,7 +305,7 @@ function confirm() {
       <button type="button" :disabled="validDefinition && pending" @click="emit('cancel')">
         {{ t("ui.actions.cancel") }}
       </button>
-      <button v-if="validDefinition" type="submit" :disabled="!ready || pending">
+      <button v-if="validDefinition" type="submit" :disabled="!ready || pending || confirmDisabled">
         {{ t("ui.actions.confirm") }}
       </button>
     </div>

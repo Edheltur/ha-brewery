@@ -434,6 +434,70 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         return imported["result"]["recipe"]["id"]
 
+    async def test_scaling_preview_is_read_only_and_mutations_recheck_basis(
+        self,
+    ) -> None:
+        temperature = {"value": 67, "unit": "C"}
+        original = {
+            **self.original,
+            "batch_size": {"value": 28, "unit": "l"},
+            "mash": {
+                "name": "Mash",
+                "grain_temperature": temperature,
+                "mash_steps": [
+                    {
+                        "name": kind,
+                        "type": kind,
+                        "step_temperature": temperature,
+                        "step_time": {"value": 10, "unit": "min"},
+                        "amount": {"value": value, "unit": "l"},
+                    }
+                    for kind, value in (("infusion", 23), ("sparge", 15))
+                ],
+            },
+        }
+        recipe = (
+            await self._command("import", document=self._document(original), position=0)
+        )["result"]
+        recipe_id = recipe["recipe"]["id"]
+        self.client = self._connect(admin=False)
+        response = await self._batch_command(
+            "preview_scaling",
+            recipe_id=recipe_id,
+            enabled=True,
+            anchor="sparge",
+            volume=7.5,
+            reserve=2,
+        )
+        preview = response["result"]
+        self.assertEqual(preview["volumes"], {"mash": 11.5, "sparge": 7.5})
+        self.assertEqual(preview["recipe_scale"], 0.5)
+        self.assertEqual(preview["preparation_l"], 21)
+        self.assertEqual(preview["effective"]["beerjson"]["batch_size"]["value"], 14)
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        fields = {
+            "recipe_id": recipe_id,
+            "planned_at": "2026-12-10T12:15:00Z",
+            "mash_water_volume": 11.5,
+            "sparge_water_volume": 7.5,
+            "sparge_water_reserve_volume": 2,
+            "expected_recipe_revision": preview["recipe_revision"],
+            "recipe_scale": 0.5,
+        }
+        denied = await self._batch_command("create", **fields)
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+        self.client = self._connect(admin=True)
+        invalid = await self._batch_command("create", **{**fields, "recipe_scale": 1})
+        self.assertEqual(invalid["error"]["code"], "invalid_planning")
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+
+        created = (await self._batch_command("create", **fields))["result"]
+        batch_id = created["batch"]["id"]
+        current = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(current["effective_recipe"], preview["effective"])
+        self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
+        self.assertFalse(current["scaling_outdated"])
+
     async def test_batch_form_reads_lowercase_utc_suffix(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         planned_at = "2026-12-07T10:00:00z"

@@ -1077,6 +1077,100 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
+it("keeps the edited decimal and ignores an older scaling result from the other field", async () => {
+  if (!customElements.get("ha-selector-boolean")) {
+    customElements.define("ha-selector-boolean", class extends HTMLElement {});
+  }
+  const original = {
+    ...stout.recipe,
+    beerjson: { ...stout.recipe.beerjson, batch_size: { value: 28, unit: "l" } },
+  };
+  const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/list":
+        return [];
+      case "brewery/batches/create_form":
+        return {
+          schema: [
+            ...planningSchema,
+            {
+              name: "scale_recipe",
+              label_key: "ui.planning.scale_recipe",
+              selector: { boolean: {} },
+            },
+          ],
+          data: {
+            planned_at: "2026-12-10T12:15:00",
+            scale_recipe: false,
+            mash_water_volume: 23,
+            sparge_water_volume: 15,
+            sparge_water_reserve_volume: 2,
+          },
+        };
+      case "brewery/batches/preview_scaling": {
+        const response = Promise.withResolvers<unknown>();
+        previews.push(response);
+        return response.promise;
+      }
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+      (element) => element.textContent?.trim() === label,
+    );
+  await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).not.toBeNull());
+  root.querySelector<HTMLElement>("ha-list-item-button")!.click();
+  await vi.waitFor(() => expect(button("Plan a batch")).toBeDefined());
+  button("Plan a batch")!.click();
+  await vi.waitFor(() => expect(root.querySelector("ha-selector")).not.toBeNull());
+  const selector = root.querySelector("ha-selector")!;
+  selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
+  await vi.waitFor(() => expect(previews).toHaveLength(1));
+
+  const input = (field: string) => root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
+  const sparge = input("sparge_water_volume");
+  sparge.value = "7,500";
+  sparge.dispatchEvent(new Event("input"));
+  await vi.waitFor(() => expect(previews).toHaveLength(2));
+  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+  previews[1].resolve({
+    recipe_revision: 1,
+    recipe_scale: 0.5,
+    volumes: { mash: 11.5, sparge: 7.5 },
+    original,
+    effective: {
+      ...original,
+      beerjson: { ...original.beerjson, batch_size: { value: 14, unit: "l" } },
+    },
+  });
+  await vi.waitFor(() => expect(input("mash_water_volume").value).toBe("11.5"));
+  previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: 1,
+    volumes: { mash: 23, sparge: 15 },
+    original,
+    effective: original,
+  });
+  await Promise.resolve();
+  await nextTick();
+  expect(input("mash_water_volume").value).toBe("11.5");
+  expect(sparge.value).toBe("7,500");
+  expect(previews).toHaveLength(2);
+  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
+  expect(callWS).toHaveBeenLastCalledWith(
+    expect.objectContaining({ anchor: "sparge", volume: 7.5, reserve: 2 }),
+  );
+});
+
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
   const planned = {
     id: "batch-1",

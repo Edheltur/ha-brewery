@@ -40,19 +40,23 @@ export async function breweryWsError(hass: HomeAssistant | undefined, error: unk
     "translation_key" in error &&
     error.translation_key === error.code
   ) {
-    const path =
+    const placeholders =
       "translation_placeholders" in error &&
       error.translation_placeholders &&
-      typeof error.translation_placeholders === "object" &&
-      "path" in error.translation_placeholders &&
-      typeof error.translation_placeholders.path === "string"
-        ? error.translation_placeholders.path
+      typeof error.translation_placeholders === "object"
+        ? Object.fromEntries(
+            Object.entries(error.translation_placeholders).filter(
+              ([, value]) => typeof value === "string",
+            ),
+          )
         : undefined;
+    const path: string | undefined =
+      placeholders && Object.hasOwn(placeholders, "path") ? placeholders.path : undefined;
     try {
       const localize = await hass?.loadBackendTranslation?.("exceptions", ["brewery"]);
       const message = localize?.(
         `component.brewery.exceptions.${error.translation_key}.message`,
-        path === undefined ? undefined : { path },
+        placeholders,
       );
       if (message) return { message, path };
     } catch (translationError) {
