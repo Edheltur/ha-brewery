@@ -326,6 +326,19 @@ class ProcessExecutor[Context, Payload, Result]:
             )
         )
 
+    def historical_action(
+        self,
+        state: StageState,
+        name: str,
+        *,
+        facts: Mapping[str, object],
+    ) -> Action:
+        """Resolve an applicable internal action without live availability rules."""
+        action = self._stage_commands(state).get(name)
+        if action is None or _is_transition(action) or not self._applies(action, facts):
+            raise CommandUnavailable(f"Action {name!r} unavailable in {state.stage!r}")
+        return action
+
     def execute(
         self,
         state: StageState,

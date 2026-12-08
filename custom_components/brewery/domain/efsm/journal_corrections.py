@@ -1,0 +1,231 @@
+"""Validate corrections against the accepted stage history."""
+
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from custom_components.brewery.domain.tempered_volumes import REFERENCE_TEMPERATURE_C
+
+from . import StageState
+from .measurement import BOIL_TEMPERATURE_C
+from .sparge import SPARGE_TEMPERATURE_C
+from .transfer import wort_temperature_default
+
+if TYPE_CHECKING:
+    from custom_components.brewery.models.generated.batch import Batch
+    from custom_components.brewery.models.generated.brew import StartedBrew
+    from custom_components.brewery.models.generated.process import Action
+    from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
+        TemperatureType,
+    )
+
+    from . import ActionHandler
+
+
+def _aware(moment: datetime) -> datetime:
+    if moment.utcoffset() is None:
+        raise ValueError("An explicit time zone is required")
+    return moment.astimezone(UTC)
+
+
+def _moment(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("Expected a journal timestamp")
+    return _aware(datetime.fromisoformat(value.upper()))
+
+
+def stage_intervals(
+    brew: StartedBrew,
+    journal: list[Mapping[str, object]],
+    *,
+    observed_at: datetime,
+) -> dict[str, tuple[datetime, datetime]]:
+    """Read stage boundaries from transition acceptance order."""
+    stage = brew["process"]["initial_stage"]
+    entered_at = _moment(brew["started_at"])
+    observed_at = _aware(observed_at)
+    intervals: dict[str, tuple[datetime, datetime]] = {}
+    for entry in journal:
+        if entry["type"] != "transition":
+            continue
+        occurred_at = _moment(entry["occurred_at"])
+        target = entry["to"]
+        if (
+            entry["stage"] != stage
+            or not isinstance(target, str)
+            or not entered_at <= occurred_at <= observed_at
+        ):
+            raise ValueError("Invalid transition chronology")
+        intervals[stage] = (entered_at, occurred_at)
+        stage, entered_at = target, occurred_at
+    if entered_at > observed_at:
+        raise ValueError("Observation precedes the brew start")
+    intervals[stage] = (entered_at, observed_at)
+    return intervals
+
+
+def historical_stage(
+    intervals: Mapping[str, tuple[datetime, datetime]],
+    stage: object,
+    occurred_at: datetime,
+) -> StageState:
+    """Resolve a visited stage at an inclusive historical timestamp."""
+    if not isinstance(stage, str) or stage not in intervals:
+        raise ValueError("The stage has not been visited")
+    entered_at, exited_at = intervals[stage]
+    if not entered_at <= _aware(occurred_at) <= exited_at:
+        raise ValueError("Journal entry is outside its stage")
+    return StageState(stage, entered_at)
+
+
+def validate_timeline(
+    brew: StartedBrew,
+    journal: list[Mapping[str, object]],
+    *,
+    observed_at: datetime,
+) -> None:
+    """Check all records after a correction, keeping their existing stages."""
+    intervals = stage_intervals(brew, journal, observed_at=observed_at)
+    for entry in journal:
+        historical_stage(intervals, entry["stage"], _moment(entry["occurred_at"]))
+
+
+def stage_durations(
+    brew: StartedBrew, *, observed_at: datetime
+) -> dict[str, timedelta]:
+    """Derive elapsed times of visited work stages from accepted transitions."""
+    intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
+    return {
+        stage: end - start
+        for stage, (start, end) in intervals.items()
+        if stage not in {"completed", "cancelled"}
+    }
+
+
+def boil_addition_durations(
+    brew: StartedBrew, *, observed_at: datetime
+) -> dict[str, timedelta]:
+    """Derive time in the boil for each recipe addition recorded there."""
+    intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
+    if "boil" not in intervals:
+        return {}
+    _, end = intervals["boil"]
+    return {
+        entry["id"]: end - _moment(entry["occurred_at"])
+        for entry in brew["journal"]
+        if entry["stage"] == "boil"
+        and entry["type"] == "ingredient_added"
+        and entry["ingredient_kind"] != "acid"
+    }
+
+
+def corrected_entry(
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+    *,
+    occurred_at: datetime | None,
+) -> dict[str, object]:
+    """Apply a patch restricted to editable fields of the stored fact."""
+    kind = entry["type"]
+    editable = {"text"}
+    if kind == "measurement":
+        editable.add("value")
+        if entry["metric"] in {"volume", "density"}:
+            editable.add("checkpoint")
+        if entry["metric"] == "density":
+            editable.update(("instrument", "temperature"))
+    elif kind in {"sparge_water_added", "top_up_water_added", "transfer"}:
+        editable.add("volume")
+    elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
+        editable.add("amount")
+    elif kind == "boil_conditions":
+        editable.update(("power_w", "lid_open"))
+    if changes.keys() - editable:
+        raise ValueError("The correction changes an immutable field")
+
+    updated = dict(entry)
+    for key, value in changes.items():
+        if value is None and key in {"text", "checkpoint"}:
+            updated.pop(key, None)
+        else:
+            updated[key] = value
+    if occurred_at is not None:
+        _aware(occurred_at)
+        updated["occurred_at"] = occurred_at.isoformat()
+    validate_note(updated)
+    return updated
+
+
+def validate_note(entry: Mapping[str, object]) -> None:
+    """Require a non-blank standalone note."""
+    if entry["type"] == "note":
+        value = entry.get("text")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("A note requires text")
+
+
+def historical_action_fields(
+    action: Action,
+    state: StageState,
+    batch: Batch,
+    payload: Mapping[str, object],
+    handler: ActionHandler[Batch, Mapping[str, object], Mapping[str, object]],
+    *,
+    occurred_at: datetime,
+) -> Mapping[str, object]:
+    """Build a missing fact using the historical context and actual quantities."""
+    kind = action["type"]
+    parameters: Mapping[str, object] = {}
+    if kind == "recipe_addition":
+        offered = handler.offer(action, state, batch, observed_at=occurred_at)
+        if offered is None:
+            raise ValueError("No matching recipe addition remains")
+        parameters = offered
+    elif kind == "measurement":
+        measurement: Mapping[str, object] = action["parameters"]
+        if payload.keys() - {"value", "instrument", "temperature"}:
+            raise ValueError("Unexpected measurement payload fields")
+        if measurement["metric"] in {"volume", "mash_water_volume"}:
+            if payload.keys() != {"value"}:
+                raise ValueError("Expected the measured volume")
+            temperature: TemperatureType = {
+                "value": REFERENCE_TEMPERATURE_C,
+                "unit": "C",
+            }
+            if measurement["metric"] == "volume":
+                if state.stage == "boil":
+                    temperature = {"value": BOIL_TEMPERATURE_C, "unit": "C"}
+                elif state.stage in {"cooling", "transfer"}:
+                    temperature = wort_temperature_default(
+                        batch, observed_at=occurred_at
+                    )
+            return {
+                "type": "measurement",
+                **measurement,
+                "value": _tempered_payload(payload["value"], temperature),
+            }
+    elif (
+        kind in {"portioned_addition", "top_up_water", "transfer"}
+        and "volume" in payload
+    ):
+        parameters = {"manual": True} if kind == "portioned_addition" else {}
+        temperature = {"value": REFERENCE_TEMPERATURE_C, "unit": "C"}
+        if kind == "portioned_addition":
+            temperature = {"value": SPARGE_TEMPERATURE_C, "unit": "C"}
+        elif kind == "transfer":
+            temperature = wort_temperature_default(batch, observed_at=occurred_at)
+        payload = {
+            **payload,
+            "volume": _tempered_payload(payload["volume"], temperature),
+        }
+    elif kind == "portioned_addition":
+        parameters = {"manual": True}
+    return handler.execute(
+        action, state, batch, payload, parameters=parameters, occurred_at=occurred_at
+    )
+
+
+def _tempered_payload(value: object, temperature: TemperatureType) -> object:
+    if isinstance(value, Mapping) and value.keys() == {"value", "unit"}:
+        return {"volume": value, "temperature": temperature}
+    return value
