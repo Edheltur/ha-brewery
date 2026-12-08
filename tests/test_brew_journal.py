@@ -15,6 +15,7 @@ from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
 )
+from custom_components.brewery.domain.density import extract_from_sg
 from custom_components.brewery.domain.efsm import (
     ActionAvailability,
     AvailableTransition,
@@ -893,6 +894,20 @@ class BrewJournalTest(TestCase):
                 self.assertIsNone(recommendation())
                 entry = self._read_brew()["journal"][-1]
                 self.assertEqual(entry["temperature"], off_reference)
+
+            saber = {
+                "instrument": "kegland_kl25072",
+                "value": {"unit": "brix", "value": extract_from_sg(1.06) * 1.04},
+                "temperature": {"unit": "C", "value": 30},
+            }
+            submit("measure_density", saber)
+            self.assertAlmostEqual(recommendation(), 4)
+            warmer = {"unit": "C", "value": 30.0125}
+            submit("measure_density", {**saber, "temperature": warmer})
+            self.assertIsNone(recommendation())
+            fact = self._read_brew()["journal"][-1]
+            self.assertEqual(fact["value"], saber["value"])
+            self.assertEqual(fact["temperature"], warmer)
 
             submit("add_top_up_water", {"volume": _tempered(2, 35)})
             self.assertIsNone(recommendation())

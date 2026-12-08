@@ -248,3 +248,55 @@ class DensityTest(TestCase):
         )
         with self.assertRaisesRegex(ValueError, "instrument limit"):
             normalize_density(reading, {"unit": "C", "value": 40.1}, profile)
+
+    def test_saber_supports_only_brix_with_inclusive_scale_and_atc_boundaries(
+        self,
+    ) -> None:
+        profile = _bundled_profiles()["kegland_kl25072"]
+        self.assertEqual(profile["resolution"], 0.2)
+        self.assertEqual(profile["wcf"], 1.04)
+        self.assertNotIn("accuracy_class", profile)
+        form = density_form([profile], selected=profile["name"])
+        field = form["schema"][1]
+        assert "alternatives" in field
+        selector = field["alternatives"][0]["field"]["selector"]
+        assert "number" in selector
+        self.assertEqual(selector["number"]["unit_of_measurement"], "brix")
+        self.assertEqual(selector["number"]["min"], 0)
+        self.assertEqual(selector["number"]["max"], 32)
+
+        for reading in (0, 12.48, 32):
+            sg = gravity_sg(reading / 1.04, "plato")
+            assert sg is not None
+            for celsius in (10, 30):
+                with self.subTest(reading=reading, celsius=celsius):
+                    self.assertEqual(
+                        normalize_density(
+                            {"unit": "brix", "value": reading},
+                            {"unit": "C", "value": celsius},
+                            profile,
+                        ),
+                        NormalizedDensity(sg),
+                    )
+        for celsius in (9.99, 30.01):
+            self.assertEqual(
+                normalize_density(
+                    {"unit": "brix", "value": 12.48},
+                    {"unit": "C", "value": celsius},
+                    profile,
+                ),
+                DensityUnavailable.TEMPERATURE,
+            )
+        for reading in (-0.01, 32.01):
+            with self.assertRaisesRegex(ValueError, "instrument scale"):
+                normalize_density(
+                    {"unit": "brix", "value": reading},
+                    {"unit": "C", "value": 20},
+                    profile,
+                )
+        with self.assertRaisesRegex(ValueError, "instrument scale"):
+            normalize_density(
+                {"unit": "sg", "value": 1.06},
+                {"unit": "C", "value": 20},
+                profile,
+            )

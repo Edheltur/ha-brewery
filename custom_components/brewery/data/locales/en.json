@@ -23,6 +23,10 @@
     "stevenson_reeves_s1500": {
       "title": "Stevenson Reeves S1500",
       "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F)."
+    },
+    "kegland_kl25072": {
+      "title": "KegLand Saber KL25072",
+      "description": "Use the Brix scale. Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
     }
   },
   "units": {

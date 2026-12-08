@@ -136,6 +136,35 @@
       "sources": [
         "https://m.media-amazon.com/images/I/71T-RQ88rVL.pdf"
       ]
+    },
+    {
+      "name": "kegland_kl25072",
+      "metric": "density",
+      "principle": "refractometer",
+      "unit": "brix",
+      "reading": {
+        "minimum": 0,
+        "maximum": 32
+      },
+      "resolution": 0.2,
+      "recommended_c": {
+        "minimum": 15,
+        "maximum": 25
+      },
+      "correction": {
+        "type": "atc",
+        "range_c": {
+          "minimum": 10,
+          "maximum": 30
+        }
+      },
+      "wcf": 1.04,
+      "sources": [
+        "https://kegland.com.au/products/led-three-scale-refractometer-with-atc-brix-sg-sugar-sg-wort",
+        "https://morebeer.com/products/kegland-saber-refractometer-auto-temperature-compensation-led-light-sample-illumination-triple-scale-sg-sugar-brix-wort-magnetic-rechargeable-battery-water-resistant-carrying-case",
+        "https://www.ontariobeerkegs.com/refractometer-atc-led-tri.html",
+        "https://eshop.czechminibreweries.com/product/rmkl-1/"
+      ]
     }
   ],
   "tables": {
