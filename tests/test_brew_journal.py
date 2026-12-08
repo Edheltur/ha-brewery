@@ -2740,3 +2740,105 @@ class BrewJournalTest(TestCase):
         self.assertAlmostEqual(group.minimum, 1)
         self.assertAlmostEqual(group.maximum, 1.05)
         self.assertAlmostEqual(group.average, 1.025)
+
+    def test_paired_wcf_recomputes_with_pinned_corrections_after_reopen(self) -> None:
+        catalog_data = json.loads(
+            (SCHEMAS.parent / "data" / "instruments.json").read_text(encoding="utf-8")
+        )
+        catalog = self.path.with_name("instruments.json")
+        catalog.write_text(json.dumps(catalog_data), encoding="utf-8")
+        at_20_c = {"value": 20, "unit": "C"}
+        hydro_name = "as3_0_25"
+        optical_name = "refractometer_brix_atc_32"
+        with patch("custom_components.brewery.documents.instruments._CATALOG", catalog):
+            with open_document_store(self.path) as store:
+                self._start_boil_with_volume(store)
+                self._submit_boil_command(
+                    store,
+                    "measure_start_density",
+                    {
+                        "instrument": hydro_name,
+                        "value": {"value": 12, "unit": "brix"},
+                        "temperature": at_20_c,
+                    },
+                )
+                source_id = self._read_brew()["journal"][-1]["id"]
+                self._submit_boil_command(
+                    store,
+                    "measure_start_density",
+                    {
+                        "paired_with": source_id,
+                        "instrument": optical_name,
+                        "value": {"value": 12.6, "unit": "brix"},
+                        "temperature": at_20_c,
+                    },
+                )
+                brew = self._read_brew()
+                optical_id = brew["journal"][-1]["id"]
+                (initial,) = wort_correction_factors(brew)
+                self.assertAlmostEqual(initial.average, 1.05)
+                journal = BrewJournal(store, self.loader, {})
+                revision = journal.inspect_commands(
+                    self.batch_id, observed_at=_FIRST
+                ).revision
+                changed = journal.correct_entry(
+                    self.batch_id,
+                    optical_id,
+                    {"value": {"value": 13.2, "unit": "brix"}},
+                    expected_revision=revision,
+                    observed_at=_FIRST,
+                )
+                updated = self._read_brew()
+                (group,) = wort_correction_factors(updated)
+                self.assertAlmostEqual(group.average, 1.10)
+                self.assertEqual(group.samples[0].hydrometer_entry_id, source_id)
+                self.assertEqual(group.samples[0].refractometer_entry_id, optical_id)
+                pinned = updated["instruments"]
+
+            replacement = next(
+                profile
+                for profile in catalog_data["profiles"]
+                if profile["name"] == optical_name
+            )
+            replacement["wcf"] = 1.06
+            # At 21 °C and 12 °Bx the original table adds 0.06 °P.
+            catalog_data["tables"]["gost_6687_2_90"]["offsets"][6] = [0.20] * 5
+            catalog.write_text(json.dumps(catalog_data), encoding="utf-8")
+
+            with open_document_store(self.path) as store:
+                self.assertEqual(self._read_brew()["instruments"], pinned)
+                journal = BrewJournal(store, self.loader, {})
+                warmed = journal.correct_entry(
+                    self.batch_id,
+                    source_id,
+                    {"temperature": {"value": 21, "unit": "C"}},
+                    expected_revision=changed.revision,
+                    observed_at=_FIRST,
+                )
+                brew = self._read_brew()
+                (group,) = wort_correction_factors(brew)
+                self.assertEqual(brew["instruments"], pinned)
+                self.assertEqual(group.applied_wcf, 1.04)
+                self.assertAlmostEqual(group.average, 13.2 / 12.06)
+                optical_sg = gravity_sg(13.2 / 1.04, "brix")
+                hydro_sg = gravity_sg(12.06, "plato")
+                assert optical_sg is not None
+                assert hydro_sg is not None
+                self.assertAlmostEqual(
+                    group.samples[0].sg_difference, optical_sg - hydro_sg
+                )
+                journal.correct_entry(
+                    self.batch_id,
+                    source_id,
+                    {"instrument": "as2_10_20"},
+                    expected_revision=warmed.revision,
+                    observed_at=_FIRST,
+                )
+
+        brew = self._read_brew()
+        source, optical = brew["journal"][-2:]
+        self.assertEqual(source["id"], source_id)
+        self.assertEqual(source.get("instrument"), "as2_10_20")
+        self.assertEqual(optical["id"], optical_id)
+        self.assertNotIn("paired_with", optical)
+        self.assertEqual(wort_correction_factors(brew), ())
