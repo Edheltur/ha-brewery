@@ -100,12 +100,6 @@ export const preparation: FormDefinition = {
 export const gravitySample: FormDefinition = {
   schema: [
     {
-      name: "gravity",
-      label_key: "brew.journal.fields.value",
-      selector: { number: { mode: "box", min: 0, step: "any" } },
-      required: true,
-    },
-    {
       name: "scale",
       label_key: "ui.fields.unit",
       selector: {
@@ -116,7 +110,42 @@ export const gravitySample: FormDefinition = {
           ],
         },
       },
-      required: true,
+    },
+    {
+      name: "gravity",
+      depends_on: "scale",
+      alternatives: [
+        {
+          value: "sg",
+          field: {
+            name: "gravity",
+            label_key: "brew.journal.fields.value",
+            helper_key: "ui.form.specific_gravity",
+            selector: {
+              number: { mode: "box", min: 0.99, max: 1.15, step: "any", unit_of_measurement: "sg" },
+            },
+            required: true,
+          },
+        },
+        {
+          value: "brix",
+          field: {
+            name: "gravity",
+            label_key: "brew.journal.fields.value",
+            helper_key: "ui.form.brix",
+            selector: {
+              number: {
+                mode: "box",
+                min: 0,
+                max: 32,
+                step: "any",
+                unit_of_measurement: "brix",
+                unit_label_key: "units.recipe_target.brix",
+              },
+            },
+          },
+        },
+      ],
     },
     {
       name: "instrument",
@@ -161,5 +190,6 @@ export const gravitySample: FormDefinition = {
       selector: { datetime: {} },
     },
   ],
-  data: { scale: "sg" },
+  data: { scale: "sg", gravity: 1.05, temperature: 20 },
+  resets: [{ field: "scale", targets: ["gravity", "temperature"] }],
 };

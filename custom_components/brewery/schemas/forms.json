@@ -6,8 +6,9 @@
     "FormDefinition": {
       "type": "object",
       "properties": {
-        "schema": { "type": "array", "items": { "$ref": "#/$defs/FormField" } },
-        "data": { "$ref": "#/$defs/FormValues" }
+        "schema": { "type": "array", "items": { "$ref": "#/$defs/FormSchemaField" } },
+        "data": { "$ref": "#/$defs/FormValues" },
+        "resets": { "type": "array", "items": { "$ref": "#/$defs/FormReset" } }
       },
       "required": ["schema", "data"],
       "additionalProperties": false
@@ -24,10 +25,57 @@
         { "type": "array", "items": { "type": "string" } }
       ]
     },
+    "FormSchemaField": {
+      "oneOf": [
+        { "$ref": "#/$defs/FormField" },
+        { "$ref": "#/$defs/DependentFormField" }
+      ]
+    },
+    "DependentFormField": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/FormFieldName" },
+        "depends_on": { "$ref": "#/$defs/FormFieldName" },
+        "alternatives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": { "type": "string", "minLength": 1 },
+              "field": { "$ref": "#/$defs/FormField" }
+            },
+            "required": ["value", "field"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["name", "depends_on", "alternatives"],
+      "additionalProperties": false
+    },
+    "FormReset": {
+      "type": "object",
+      "properties": {
+        "field": { "$ref": "#/$defs/FormFieldName" },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/FormFieldName" }
+        }
+      },
+      "required": ["field", "targets"],
+      "additionalProperties": false
+    },
+    "FormFieldName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "not": { "const": "base" }
+    },
     "FormField": {
       "type": "object",
       "properties": {
-        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "not": { "const": "base" } },
+        "name": { "$ref": "#/$defs/FormFieldName" },
         "label_key": { "type": "string", "minLength": 1 },
         "helper_key": { "type": "string", "minLength": 1 },
         "required": { "type": "boolean" },

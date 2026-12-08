@@ -56,19 +56,74 @@ export function parseDecimal(raw: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-export function hasBooleanDefaults({ schema, data }: FormDefinition): boolean {
-  return schema.every(
+function resolveFields(schema: FormDefinition["schema"], draft: FormValues): FormField[] {
+  return schema.flatMap((field) => {
+    if (!("depends_on" in field)) return [field];
+    const alternative = field.alternatives.find(({ value }) => value === draft[field.depends_on]);
+    return alternative ? [alternative.field] : [];
+  });
+}
+
+export function validFormDefinition({ schema, data, resets = [] }: FormDefinition): boolean {
+  const fields = new Map(schema.map((field) => [field.name, field]));
+  if (fields.size !== schema.length) return false;
+
+  function optionsFor(name: string) {
+    const field = fields.get(name);
+    if (!field || "depends_on" in field || field.visible || !("select" in field.selector)) return;
+    if (field.selector.select.multiple) return;
+    const values = field.selector.select.options.map(({ value }) => value);
+    const options = new Set(values);
+    if (options.size === values.length && !options.has("")) return options;
+  }
+
+  const controllers = new Set(resets.map(({ field }) => field));
+  if (controllers.size !== resets.length) return false;
+  for (const field of schema) {
+    if (!("depends_on" in field)) {
+      if (field.visible && !fields.has(field.visible.field)) return false;
+      continue;
+    }
+    controllers.add(field.depends_on);
+    const options = optionsFor(field.depends_on);
+    const values = new Set<string>();
+    if (!options || !field.alternatives.length) return false;
+    for (const alternative of field.alternatives) {
+      if (
+        alternative.field.name !== field.name ||
+        !options.has(alternative.value) ||
+        values.has(alternative.value) ||
+        (alternative.field.visible && !fields.has(alternative.field.visible.field))
+      )
+        return false;
+      values.add(alternative.value);
+    }
+  }
+
+  for (const { field, targets } of resets) {
+    if (!optionsFor(field) || !targets.length || new Set(targets).size !== targets.length) {
+      return false;
+    }
+    if (targets.some((target) => !fields.has(target) || controllers.has(target))) return false;
+  }
+
+  return resolveFields(schema, data).every(
     ({ name, selector }) => !("boolean" in selector) || typeof data[name] === "boolean",
   );
 }
 
 export function visibleFields(schema: FormDefinition["schema"], draft: FormValues) {
+  const resolved = resolveFields(schema, draft);
   const hidden = new Set<string>();
   const visibleValues = { ...draft };
+  const applicable = new Set(resolved.map(({ name }) => name));
+  for (const { name } of schema) {
+    if (!applicable.has(name)) delete visibleValues[name];
+  }
   let changed = true;
   while (changed) {
     changed = false;
-    for (const { name, visible } of schema) {
+    for (const { name, visible } of resolved) {
       if (!visible || hidden.has(name)) continue;
       if (
         Object.hasOwn(visibleValues, visible.field) &&
@@ -81,7 +136,7 @@ export function visibleFields(schema: FormDefinition["schema"], draft: FormValue
       changed = true;
     }
   }
-  return schema.filter(({ name }) => !hidden.has(name));
+  return resolved.filter(({ name }) => !hidden.has(name));
 }
 
 export function collectValues(
@@ -94,7 +149,8 @@ export function collectValues(
   for (const field of visibleFields(schema, draft)) {
     const { name } = field;
     const value = Object.hasOwn(draft, name) ? draft[name] : undefined;
-    const raw = Object.hasOwn(numericInput, name) ? numericInput[name] : "";
+    const raw =
+      "number" in field.selector && Object.hasOwn(numericInput, name) ? numericInput[name] : "";
     const error = raw.trim() && value === undefined ? "invalid" : fieldError(field, value);
     if (error) errors[name] = error;
     else if (value !== undefined) values[name] = value;

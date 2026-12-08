@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch
-    from ..models.generated.forms import FormDefinition, FormField
+    from ..models.generated.forms import FormDefinition, FormSchemaField
     from ..models.generated.websocket import (
         BatchListEntry,
         BatchPlanningResult,
@@ -43,7 +43,7 @@ def _form(
     volumes: tuple[float | None, float | None, float | None],
     planned_at: str | None = None,
 ) -> FormDefinition:
-    fields: list[FormField] = [
+    fields: list[FormSchemaField] = [
         {
             "name": "planned_at",
             "label_key": "brew.fields.planned_at",
