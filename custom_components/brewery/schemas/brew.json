@@ -138,7 +138,8 @@
             "volume",
             "density",
             "ph",
-            "temperature"
+            "temperature",
+            "mash_water_volume"
           ],
           "description": "Измеряемая величина. Определяет единицы и обязательный контекст замера."
         },
@@ -186,6 +187,13 @@
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/GravityType",
               "description": "Исходное показание плотности в шкале прибора."
             },
+            "checkpoint": {
+              "enum": [
+                "start",
+                "end"
+              ],
+              "description": "Граница этапа. У промежуточного замера поле отсутствует."
+            },
             "instrument": {
               "type": "string",
               "minLength": 1,
@@ -222,6 +230,17 @@
             "value": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
               "description": "Фактическая температура сусла."
+            }
+          }
+        },
+        {
+          "properties": {
+            "metric": {
+              "const": "mash_water_volume"
+            },
+            "value": {
+              "$ref": "tempered_volume.json",
+              "description": "Подтверждённый объём заторной воды с температурой."
             }
           }
         }

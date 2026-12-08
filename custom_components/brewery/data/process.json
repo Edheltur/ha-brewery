@@ -104,6 +104,14 @@
       "name": "mashing",
       "commands": [
         {
+          "name": "confirm_mash_water",
+          "type": "measurement",
+          "parameters": {
+            "metric": "mash_water_volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "add_malt",
           "type": "recipe_addition",
           "parameters": {
@@ -182,6 +190,15 @@
       "planned_duration": "recipe_boil_time",
       "commands": [
         {
+          "name": "measure_start_density",
+          "type": "measurement",
+          "parameters": {
+            "metric": "density",
+            "checkpoint": "start"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "measure_start_volume",
           "type": "measurement",
           "parameters": {
@@ -245,6 +262,15 @@
         {
           "name": "add_top_up_water",
           "type": "top_up_water",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_end_density",
+          "type": "measurement",
+          "parameters": {
+            "metric": "density",
+            "checkpoint": "end"
+          },
           "on_stage_exit": "allow"
         },
         {

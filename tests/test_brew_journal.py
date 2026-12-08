@@ -14,6 +14,10 @@ from custom_components.brewery.adapters.boil_conditions import (
     boil_conditions_form,
     boil_conditions_from_form,
 )
+from custom_components.brewery.adapters.mash_water import (
+    mash_water_form,
+    mash_water_from_form,
+)
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
@@ -32,6 +36,10 @@ from custom_components.brewery.domain.efsm import (
     StageState,
 )
 from custom_components.brewery.domain.efsm.journal import restore_stage
+from custom_components.brewery.domain.efsm.report_measurements import (
+    actual_mash_water,
+    boil_boundary_readings,
+)
 from custom_components.brewery.domain.efsm.sparge import sparge_progress
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
@@ -857,6 +865,15 @@ class BrewJournalTest(TestCase):
             density(1.06, "sg", 68, "F")
             self.assertAlmostEqual(recommendation(), 4)
             submit(
+                "measure_start_density",
+                {
+                    "instrument": "test_hydrometer",
+                    "value": {"unit": "sg", "value": 1.10},
+                    "temperature": {"unit": "C", "value": 20},
+                },
+            )
+            self.assertAlmostEqual(recommendation(), 4)
+            submit(
                 "measure_density",
                 {
                     "instrument": "as2_0_10",
@@ -933,6 +950,165 @@ class BrewJournalTest(TestCase):
             )
             self.assertIsNone(recommendation())
             self.assertAlmostEqual(recommendation(later), 2.2)
+
+    def test_mash_water_suggestion_requires_explicit_confirmation(self) -> None:
+        with open_document_store(self.path) as store:
+            name = "confirm_mash_water"
+            self._submit_boil_command(store, "start_mash", {})
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            [offer] = [
+                item.command
+                for item in journal.inspect_commands(self.batch_id).payload
+                if isinstance(item, ActionAvailability) and item.name == name
+            ]
+            assert offer is not None
+            self.assertEqual(offer.parameters["suggested_volume"], _tempered(20, 20))
+            self.assertIsNone(actual_mash_water(self._read_brew()))
+            with self.assertRaises(ValueError):
+                self._submit_boil_command(store, name, {})
+            with self.assertRaises(ValueError):
+                self._submit_boil_command(store, name, {"value": _tempered(-1, 20)})
+            self.assertIsNone(actual_mash_water(self._read_brew()))
+
+            form = mash_water_form(suggested_volume=_tempered(20, 20))
+            self.assertEqual(form["data"], {"volume": 20, "temperature": 20})
+            payload = mash_water_from_form({"volume": 0, "temperature": 68})
+            self._submit_boil_command(store, name, payload)
+            reading = actual_mash_water(self._read_brew())
+            assert reading is not None
+            self.assertEqual(reading.to_dict(), _tempered(0, 68))
+            self.assertEqual(
+                mash_water_form(suggested_volume=reading.to_dict())["data"],
+                {"volume": 0, "temperature": 68},
+            )
+
+    def test_boil_boundary_readings_follow_checkpoint_and_event_order(self) -> None:
+        density = {
+            "instrument": "test_hydrometer",
+            "value": {"value": 1.061, "unit": "sg"},
+            "temperature": {"value": 19, "unit": "C"},
+        }
+        volume = {"value": {"value": recalculate_volume_l(20, 20, 100), "unit": "l"}}
+        with open_document_store(self.path) as store:
+            self._submit_boil_command(store, "start_mash", {})
+            self._submit_boil_command(store, "start_boil", {})
+            for name, payload in (
+                ("measure_start_volume", volume),
+                ("measure_density", density),
+                ("measure_end_volume", volume),
+            ):
+                self._submit_boil_command(store, name, payload)
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "start"))
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+
+            self._submit_boil_command(store, "measure_start_density", density)
+            self._submit_boil_command(store, "measure_end_density", density)
+            self._submit_boil_command(
+                store, "add_top_up_water", {"volume": _tempered(2, 20)}
+            )
+            self.assertIsNotNone(boil_boundary_readings(self._read_brew(), "start"))
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self._submit_boil_command(store, "measure_end_density", density)
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self._submit_boil_command(store, "measure_end_volume", volume)
+            brew = self._read_brew()
+            pair = boil_boundary_readings(brew, "end")
+            assert pair is not None
+            self.assertAlmostEqual(pair[0].liters_at(20), 20)
+            self.assertAlmostEqual(pair[1].sg, 1.060)
+
+            # A correction to the same instant, in another timezone, keeps journal order.
+            addition = next(
+                entry
+                for entry in brew["journal"]
+                if entry["type"] == "top_up_water_added"
+            )
+            addition["occurred_at"] = _FIRST.astimezone(
+                timezone(timedelta(hours=5))
+            ).isoformat()
+            self.assertIsNotNone(boil_boundary_readings(brew, "end"))
+            # Moving the addition after the readings invalidates the previously valid pair.
+            addition["occurred_at"] = (_FIRST + timedelta(seconds=1)).isoformat()
+            self.assertIsNone(boil_boundary_readings(brew, "end"))
+
+            addition["occurred_at"] = _FIRST.isoformat()
+            brew["journal"].insert(
+                -1,
+                {
+                    "type": "ingredient_added",
+                    "id": "boil-addition",
+                    "stage": "boil",
+                    "occurred_at": _FIRST.isoformat(),
+                    "ingredient_kind": "miscellaneous",
+                    "recipe_addition_index": 0,
+                },
+            )
+            self.assertIsNone(boil_boundary_readings(brew, "end"))
+
+    def test_boil_start_pair_survives_partial_repeats_after_addition(self) -> None:
+        start = _FIRST.replace(hour=12, minute=0)
+        after_addition = start + timedelta(minutes=31)
+        initial_volume = {"value": {"value": 25, "unit": "l"}}
+        repeated_volume = {"value": {"value": 27, "unit": "l"}}
+        initial_density = {
+            "instrument": "test_hydrometer",
+            "value": {"value": 1.050, "unit": "sg"},
+            "temperature": {"value": 20, "unit": "C"},
+        }
+        repeated_density = {
+            **initial_density,
+            "value": {"value": 1.046, "unit": "sg"},
+        }
+        with open_document_store(self.path) as store:
+            self._submit_boil_command(store, "start_mash", {})
+            self._submit_boil_command(store, "start_boil", {})
+            for name, payload, occurred_at in (
+                ("measure_start_volume", initial_volume, start),
+                (
+                    "measure_start_density",
+                    initial_density,
+                    start + timedelta(minutes=1),
+                ),
+                (
+                    "add_top_up_water",
+                    {"volume": _tempered(2, 20)},
+                    start + timedelta(minutes=30),
+                ),
+                ("measure_start_volume", repeated_volume, after_addition),
+                ("measure_start_density", repeated_density, after_addition),
+            ):
+                self._submit_boil_command(store, name, payload, occurred_at=occurred_at)
+
+        brew = self._read_brew()
+        journal = brew["journal"]
+        addition, last_volume, last_density = journal[-3:]
+        for late in (last_volume, last_density):
+            with self.subTest(late=late):
+                brew["journal"] = [*journal[:-2], late]
+                pair = boil_boundary_readings(brew, "start")
+                assert pair is not None
+                self.assertEqual(pair[0].to_dict(), _tempered(25, 100))
+                self.assertAlmostEqual(pair[1].sg, 1.050)
+
+        # Both repeated readings at the same instant are later in journal order.
+        addition["occurred_at"] = after_addition.astimezone(
+            timezone(timedelta(hours=5))
+        ).isoformat()
+        brew["journal"] = journal
+        pair = boil_boundary_readings(brew, "start")
+        assert pair is not None
+        self.assertEqual(pair[0].to_dict(), _tempered(27, 100))
+        self.assertAlmostEqual(pair[1].sg, 1.046)
+
+        # Moving the addition between the initial readings breaks the initial pair.
+        addition["occurred_at"] = (start + timedelta(seconds=30)).isoformat()
+        brew["journal"] = [*journal[:-2], last_density]
+        self.assertIsNone(boil_boundary_readings(brew, "start"))
+
+        # At equal times append order still keeps opposite sides apart.
+        addition["occurred_at"] = after_addition.isoformat()
+        brew["journal"] = [*journal[:-5], last_density, addition, last_volume]
+        self.assertIsNone(boil_boundary_readings(brew, "start"))
 
     def test_boil_conditions_are_atomic_and_suggested_in_observation_order(
         self,
@@ -1024,7 +1200,12 @@ class BrewJournalTest(TestCase):
                 submit(zero, later)
 
     def _submit_boil_command(
-        self, store: DocumentStore, name: str, payload: Mapping[str, object]
+        self,
+        store: DocumentStore,
+        name: str,
+        payload: Mapping[str, object],
+        *,
+        occurred_at: datetime = _FIRST,
     ) -> None:
         current = store.read("batch", self.batch_id)
         assert current is not None
@@ -1033,7 +1214,7 @@ class BrewJournalTest(TestCase):
             name,
             payload,
             expected_revision=current.revision,
-            occurred_at=_FIRST,
+            occurred_at=occurred_at,
         )
 
     def _start_boil_with_volume(self, store: DocumentStore) -> None:
