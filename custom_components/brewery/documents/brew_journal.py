@@ -170,7 +170,12 @@ class BrewJournal:
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
+            previous = journal[index]
             journal[index] = entry
+            if previous.get("instrument") != entry.get("instrument") or previous.get(
+                "checkpoint"
+            ) != entry.get("checkpoint"):
+                self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, correction)
 
@@ -191,6 +196,7 @@ class BrewJournal:
             if journal[index]["type"] == "transition":
                 raise ValueError("An accepted transition cannot be deleted")
             del journal[index]
+            self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, deletion)
 
@@ -268,6 +274,16 @@ class BrewJournal:
             if entry["id"] == entry_id:
                 return index
         raise ValueError(f"Unknown journal entry {entry_id!r}")
+
+    @staticmethod
+    def _unlink_sample(journal: list[Mapping[str, object]], entry_id: str) -> None:
+        for index, entry in enumerate(journal):
+            if "paired_with" in entry and (
+                entry["id"] == entry_id or entry["paired_with"] == entry_id
+            ):
+                updated = dict(entry)
+                del updated["paired_with"]
+                journal[index] = updated
 
     def _correct(
         self,

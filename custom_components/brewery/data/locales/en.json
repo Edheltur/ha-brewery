@@ -737,6 +737,7 @@
   },
   "ui": {
     "density": {
+      "measure_with_another_instrument": "Measure with another instrument",
       "temperature_outside_correction": "The sample temperature is outside the correction range.",
       "reading_outside_table": "The reading is outside the correction table.",
       "invalid_corrected_density": "The corrected density is outside the physical range.",

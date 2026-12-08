@@ -183,8 +183,6 @@ def historical_action_fields(
         parameters = offered
     elif kind == "measurement":
         measurement: Mapping[str, object] = action["parameters"]
-        if payload.keys() - {"value", "instrument", "temperature"}:
-            raise ValueError("Unexpected measurement payload fields")
         if measurement["metric"] in {"volume", "mash_water_volume"}:
             if payload.keys() != {"value"}:
                 raise ValueError("Expected the measured volume")

@@ -293,8 +293,15 @@ def _allow_recipe_scale(_connection: sqlite3.Connection) -> None:
 
 
 _FIRST_SUPPORTED_VERSION = 3
+
+
+def _allow_density_pairs(_connection: sqlite3.Connection) -> None:
+    """Old observations have no explicit sample link and need no rewrite."""
+
+
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,
     4: _add_calculated_water_profiles,
     5: _allow_recipe_scale,
+    6: _allow_density_pairs,
 }

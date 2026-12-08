@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from custom_components.brewery.domain.density_pairs import available_pair_sources
 from custom_components.brewery.domain.efsm.journal import current_end_volume_l
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
@@ -71,6 +72,13 @@ class MeasurementHandler:
             return {
                 **parameters,
                 "instruments": list(profiles.values()),
+                "pair_sources": available_pair_sources(
+                    brew,
+                    profiles,
+                    state.stage,
+                    parameters.get("checkpoint"),
+                    observed_at,
+                ),
                 "default_density_instrument": brew.get("default_density_instrument"),
             }
         if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
@@ -117,9 +125,12 @@ class MeasurementHandler:
         occurred_at: datetime,
     ) -> Mapping[str, object]:
         """Build the entry for validation by the brew journal."""
-        if payload.keys() - {"value", "instrument", "temperature"}:
-            raise ValueError("Unexpected measurement payload fields")
         measurement: Mapping[str, object] = action["parameters"]
+        allowed = {"value", "instrument", "temperature"}
+        if measurement["metric"] == "density":
+            allowed.add("paired_with")
+        if payload.keys() - allowed:
+            raise ValueError("Unexpected measurement payload fields")
         if measurement["metric"] == "mash_water_volume" and payload.keys() != {"value"}:
             raise ValueError(
                 "Expected the confirmed mash water volume with temperature"

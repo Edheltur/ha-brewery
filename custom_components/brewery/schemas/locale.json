@@ -733,8 +733,8 @@
       "properties": {
         "density": {
           "$ref": "#/$defs/message_map",
-          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature"],
-          "maxProperties": 4
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument"],
+          "maxProperties": 5
         },
         "form": {
           "$ref": "#/$defs/message_map",

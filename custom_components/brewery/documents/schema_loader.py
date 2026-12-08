@@ -14,6 +14,7 @@ from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 from ..domain.density import index_profiles, validate_reading
+from ..domain.density_pairs import linked_samples
 from ..serialization import strict_json
 from ..serialization.strict_json import JsonValue
 from .numbers import IntegralToken, parse_number
@@ -278,6 +279,7 @@ class DocumentLoader:
                     validate_reading(
                         entry["value"], entry["temperature"], profiles[name]
                     )
+            linked_samples(brew, profiles)
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
         return self._validate_and_normalize(

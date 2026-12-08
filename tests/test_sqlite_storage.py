@@ -39,7 +39,7 @@ class TestDocumentStore(TestCase):
             self.assertIsNone(store.read("batch", "missing"))
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (6,))
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
         with open_document_store(self.path) as store:
@@ -194,16 +194,16 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 6")
+            connection.execute("PRAGMA user_version = 7")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 6"),
+            self.assertRaisesRegex(StorageFormatError, "version 7"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (6,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (7,))
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
             )

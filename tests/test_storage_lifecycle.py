@@ -172,7 +172,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
 
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
         self.assertTrue(await async_unload_entry(self.hass, self.entry))
-        for database, version in ((path, 5), (path.with_suffix(".sqlite3.v4.bak"), 4)):
+        for database, version in ((path, 6), (path.with_suffix(".sqlite3.v4.bak"), 4)):
             with closing(sqlite3.connect(database)) as connection:
                 self.assertEqual(
                     connection.execute("PRAGMA user_version").fetchone(), (version,)
@@ -188,10 +188,10 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         }
         with (
             patch.dict(sqlite._MIGRATIONS, format_four, clear=True),
-            self.assertRaisesRegex(sqlite.StorageFormatError, "version 5"),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 6"),
             open_document_store(path),
         ):
-            self.fail("Opened a format-five database with the format-four runner")
+            self.fail("Opened a format-six database with the format-four runner")
 
     async def test_incompatible_volume_format_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
@@ -216,6 +216,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         path.parent.mkdir(parents=True)
         with open_document_store(path) as store:
             store.insert("recipe", "id", {"name": "Legacy"})
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version = 5")
 
         def migrate(connection: sqlite3.Connection) -> None:
             connection.execute("UPDATE documents SET payload = '{}'")
@@ -229,8 +231,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
 
         with closing(sqlite3.connect(path)) as connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
-        with open_document_store(path) as store:
-            document = store.read("recipe", "id")
+        with closing(sqlite3.connect(path)) as connection:
+            document = DocumentStore(connection).read("recipe", "id")
             self.assertIsNotNone(document)
             self.assertEqual(document.payload, {"name": "Legacy"})
 

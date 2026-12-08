@@ -737,6 +737,7 @@
   },
   "ui": {
     "density": {
+      "measure_with_another_instrument": "Измерить другим прибором",
       "temperature_outside_correction": "Температура пробы вне диапазона коррекции.",
       "reading_outside_table": "Показание вне области таблицы поправок.",
       "invalid_corrected_density": "Скорректированная плотность вне физического диапазона.",
