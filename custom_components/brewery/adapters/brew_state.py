@@ -238,12 +238,23 @@ def _commands(
                 }
             )
         elif command.command is not None:
+            action = command.command
+            action_timing = timing.get(command.name, [])
+            if action.action_type == "recipe_addition":
+                indices = cast(
+                    "tuple[int, ...]", action.parameters["recipe_addition_indices"]
+                )
+                action_timing = [
+                    row
+                    for row in action_timing
+                    if row["recipe_addition_index"] in indices
+                ]
             commands.append(
                 {
                     "kind": "action",
-                    **action_view(command.command, stage.stage, brew),
+                    **action_view(action, stage.stage, brew),
                     "hints": resolve_hints(hints.get(command.name, []), context),
-                    "timing": timing.get(command.name, []),
+                    "timing": action_timing,
                 }
             )
     return commands
