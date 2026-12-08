@@ -1,4 +1,4 @@
-"""Execute a brew command and append its journal entry in one transaction."""
+"""Execute brew commands and correct facts in the persisted journal."""
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
@@ -8,11 +8,20 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..domain.calculations.brew_context import build_brew_context
-from ..domain.efsm import ProcessExecutor
+from ..domain.efsm import CommandUnavailable, ProcessExecutor
 from ..domain.efsm.boil_conditions import BoilConditionsHandler
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
+from ..domain.efsm.journal_corrections import (
+    corrected_entry,
+    historical_action_fields,
+    historical_stage,
+    stage_intervals,
+    validate_note,
+    validate_timeline,
+)
 from ..domain.efsm.measurement import MeasurementHandler
+from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import TransferHandler
@@ -20,9 +29,9 @@ from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .instruments import instrument_profiles, select_instrument
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
-    from ..domain.efsm import ActionHandler, CommandAvailability
+    from ..domain.efsm import ActionHandler, CommandAvailability, StageState
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch
     from ..models.generated.brew import StartedBrew
@@ -57,6 +66,7 @@ class BrewJournal:
             "measurement": MeasurementHandler(
                 lambda: instrument_profiles(self._loader)
             ),
+            "note": NoteHandler(),
             "portioned_addition": SpargeWaterHandler(),
             "top_up_water": TopUpWaterHandler(),
             "transfer": TransferHandler(),
@@ -103,12 +113,7 @@ class BrewJournal:
     ) -> StoredDocument[Batch]:
         """Accept one command at the expected revision and persist its result."""
         with self._store.transaction():
-            current = self._store.read(_BATCH, batch_id)
-            if current is None or current.revision != expected_revision:
-                raise RevisionConflictError(expected_revision, current)
-
-            batch = self._loader.batch_payload(current.payload)
-            brew = self._started_brew(batch)
+            batch, brew = self._read_for_update(batch_id, expected_revision)
 
             state = restore_stage(brew)
             executor = ProcessExecutor(brew["process"], self._handlers)
@@ -141,27 +146,173 @@ class BrewJournal:
                 "stage": state.stage,
                 "occurred_at": occurred_at.isoformat(),
             }
-            profiles = brew["instruments"]
-            if (
-                fields.get("type") == "measurement"
-                and fields.get("metric") == "density"
-            ):
-                instrument = fields.get("instrument")
+            return self._save(batch, brew, [*brew["journal"], entry], expected_revision)
+
+    def correct_entry(
+        self,
+        batch_id: str,
+        entry_id: str,
+        changes: Mapping[str, object],
+        *,
+        expected_revision: int,
+        observed_at: datetime,
+        occurred_at: datetime | None = None,
+    ) -> StoredDocument[Batch]:
+        """Replace editable fields while keeping the entry in acceptance order."""
+
+        def correction(
+            batch: Batch, brew: StartedBrew, journal: list[Mapping[str, object]]
+        ) -> None:
+            index = self._entry_index(journal, entry_id)
+            entry = corrected_entry(journal[index], changes, occurred_at=occurred_at)
+            if entry["type"] == "measurement":
+                executor = ProcessExecutor(brew["process"], self._handlers)
+                executor.validate_measurement_context(
+                    entry, facts=build_brew_context(batch)
+                )
+            journal[index] = entry
+
+        return self._correct(batch_id, expected_revision, observed_at, correction)
+
+    def delete_entry(
+        self,
+        batch_id: str,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        observed_at: datetime,
+    ) -> StoredDocument[Batch]:
+        """Remove an erroneous fact, preserving accepted transitions."""
+
+        def deletion(
+            batch: Batch, brew: StartedBrew, journal: list[Mapping[str, object]]
+        ) -> None:
+            index = self._entry_index(journal, entry_id)
+            if journal[index]["type"] == "transition":
+                raise ValueError("An accepted transition cannot be deleted")
+            del journal[index]
+
+        return self._correct(batch_id, expected_revision, observed_at, deletion)
+
+    def add_historical(
+        self,
+        batch_id: str,
+        stage: str,
+        name: str,
+        payload: Mapping[str, object],
+        *,
+        expected_revision: int,
+        occurred_at: datetime,
+        observed_at: datetime,
+        text: str | None = None,
+    ) -> StoredDocument[Batch]:
+        """Append a missing action at its factual moment on a visited stage."""
+
+        def addition(
+            batch: Batch, brew: StartedBrew, journal: list[Mapping[str, object]]
+        ) -> None:
+            intervals = stage_intervals(brew, journal, observed_at=observed_at)
+            state = historical_stage(intervals, stage, occurred_at)
+            fields = self._historical_fields(
+                batch, brew, state, name, payload, occurred_at
+            )
+            if text is not None and fields["type"] == "note":
+                raise ValueError("A note already has its own text")
+            entry = {
+                **fields,
+                "id": str(uuid4()),
+                "stage": stage,
+                "occurred_at": occurred_at.isoformat(),
+            }
+            if text is not None:
+                entry["text"] = text
+            validate_note(entry)
+            journal.append(entry)
+
+        return self._correct(batch_id, expected_revision, observed_at, addition)
+
+    def _historical_fields(
+        self,
+        batch: Batch,
+        brew: StartedBrew,
+        state: StageState,
+        name: str,
+        payload: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        if name == "add_note" and state.stage in {"completed", "cancelled"}:
+            return note_fields(payload)
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        action = executor.historical_action(
+            state, name, facts=build_brew_context(batch)
+        )
+        if action["type"] == "confirm_operation":
+            if payload or name in confirmed_operations(brew, state.stage):
+                raise CommandUnavailable(f"Confirmation {name!r} is unavailable")
+            return {"type": "operation_completed", "action": name}
+        fields = historical_action_fields(
+            action,
+            state,
+            deepcopy(batch),
+            payload,
+            self._handlers[action["type"]],
+            occurred_at=occurred_at.astimezone(UTC),
+        )
+        if fields.get("type") in {"transition", "operation_completed"}:
+            raise ValueError("A handler cannot produce a transition or confirmation")
+        return fields
+
+    @staticmethod
+    def _entry_index(journal: list[Mapping[str, object]], entry_id: str) -> int:
+        for index, entry in enumerate(journal):
+            if entry["id"] == entry_id:
+                return index
+        raise ValueError(f"Unknown journal entry {entry_id!r}")
+
+    def _correct(
+        self,
+        batch_id: str,
+        expected_revision: int,
+        observed_at: datetime,
+        change: Callable[[Batch, StartedBrew, list[Mapping[str, object]]], None],
+    ) -> StoredDocument[Batch]:
+        with self._store.transaction():
+            batch, brew = self._read_for_update(batch_id, expected_revision)
+            journal: list[Mapping[str, object]] = list(brew["journal"])
+            change(batch, brew, journal)
+            validate_timeline(brew, journal, observed_at=observed_at)
+            return self._save(batch, brew, journal, expected_revision)
+
+    def _read_for_update(
+        self, batch_id: str, expected_revision: int
+    ) -> tuple[Batch, StartedBrew]:
+        current = self._store.read(_BATCH, batch_id)
+        if current is None or current.revision != expected_revision:
+            raise RevisionConflictError(expected_revision, current)
+        batch = self._loader.batch_payload(current.payload)
+        return batch, self._started_brew(batch)
+
+    def _save(
+        self,
+        batch: Batch,
+        brew: StartedBrew,
+        journal: list[Mapping[str, object]],
+        expected_revision: int,
+    ) -> StoredDocument[Batch]:
+        profiles = list(brew["instruments"])
+        pinned = {profile["name"] for profile in profiles}
+        for entry in journal:
+            if entry["type"] == "measurement" and entry["metric"] == "density":
+                instrument = entry.get("instrument")
                 if not isinstance(instrument, str):
                     raise ValueError("Expected an instrument name")
-                if all(profile["name"] != instrument for profile in profiles):
-                    profiles = [*profiles, select_instrument(self._loader, instrument)]
-            updated = self._loader.batch_payload(
-                {
-                    **batch,
-                    "brew": {
-                        **brew,
-                        "instruments": profiles,
-                        "journal": [*brew["journal"], entry],
-                    },
-                }
-            )
-            stored = self._store.update(
-                _BATCH, batch_id, updated, expected_revision=expected_revision
-            )
+                if instrument not in pinned:
+                    profiles.append(select_instrument(self._loader, instrument))
+                    pinned.add(instrument)
+        updated = self._loader.batch_payload(
+            {**batch, "brew": {**brew, "instruments": profiles, "journal": journal}}
+        )
+        stored = self._store.update(
+            _BATCH, batch["id"], updated, expected_revision=expected_revision
+        )
         return StoredDocument(updated, stored.revision)

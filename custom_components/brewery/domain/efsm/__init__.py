@@ -326,6 +326,40 @@ class ProcessExecutor[Context, Payload, Result]:
             )
         )
 
+    def validate_measurement_context(
+        self,
+        entry: Mapping[str, object],
+        *,
+        facts: Mapping[str, object],
+    ) -> None:
+        """Require a matching applicable measurement in the pinned stage."""
+        stage = entry["stage"]
+        if isinstance(stage, str) and any(
+            not _is_transition(action)
+            and action["type"] == "measurement"
+            and action["parameters"]["metric"] == entry["metric"]
+            and action["parameters"].get("checkpoint") == entry.get("checkpoint")
+            and self._applies(action, facts)
+            for action in self._commands.get(stage, {}).values()
+        ):
+            return
+        raise CommandUnavailable(
+            "Measurement context is unavailable in the pinned process"
+        )
+
+    def historical_action(
+        self,
+        state: StageState,
+        name: str,
+        *,
+        facts: Mapping[str, object],
+    ) -> Action:
+        """Resolve an applicable internal action without live availability rules."""
+        action = self._stage_commands(state).get(name)
+        if action is None or _is_transition(action) or not self._applies(action, facts):
+            raise CommandUnavailable(f"Action {name!r} unavailable in {state.stage!r}")
+        return action
+
     def execute(
         self,
         state: StageState,

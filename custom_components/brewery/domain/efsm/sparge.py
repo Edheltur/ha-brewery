@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
 
-_SPARGE_TEMPERATURE_C = 80
+SPARGE_TEMPERATURE_C = 80
 _REMAINDER_TOLERANCE_L = 1e-9
 
 
@@ -83,19 +83,19 @@ class SpargeWaterHandler:
         if plan is None or "sparge_water_volume" not in plan:
             return {
                 "manual": True,
-                "default_temperature": {"value": _SPARGE_TEMPERATURE_C, "unit": "C"},
+                "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
             }
         progress = sparge_progress(context)
         if progress is None or progress.remaining_l == 0:
             return None
         portion = Volume(action["portion"]).magnitude_in("l")
         remaining_at_sparge = recalculate_volume_l(
-            progress.remaining_l, REFERENCE_TEMPERATURE_C, _SPARGE_TEMPERATURE_C
+            progress.remaining_l, REFERENCE_TEMPERATURE_C, SPARGE_TEMPERATURE_C
         )
         return {
             "volume": with_temperature(
                 {"value": min(portion, remaining_at_sparge), "unit": "l"},
-                _SPARGE_TEMPERATURE_C,
+                SPARGE_TEMPERATURE_C,
             )
         }
 

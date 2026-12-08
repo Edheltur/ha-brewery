@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.process import Action
 
 
-_BOIL_TEMPERATURE_C = 100
+BOIL_TEMPERATURE_C = 100
 
 
 class MeasurementHandler:
@@ -132,7 +132,7 @@ class MeasurementHandler:
                 **measurement,
                 "value": {
                     "volume": payload["value"],
-                    "temperature": {"value": _BOIL_TEMPERATURE_C, "unit": "C"},
+                    "temperature": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
                 },
             }
         return {"type": "measurement", **measurement, **payload}
