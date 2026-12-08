@@ -164,9 +164,13 @@ class BrewJournal:
             batch: Batch, brew: StartedBrew, journal: list[Mapping[str, object]]
         ) -> None:
             index = self._entry_index(journal, entry_id)
-            journal[index] = corrected_entry(
-                journal[index], changes, occurred_at=occurred_at
-            )
+            entry = corrected_entry(journal[index], changes, occurred_at=occurred_at)
+            if entry["type"] == "measurement":
+                executor = ProcessExecutor(brew["process"], self._handlers)
+                executor.validate_measurement_context(
+                    entry, facts=build_brew_context(batch)
+                )
+            journal[index] = entry
 
         return self._correct(batch_id, expected_revision, observed_at, correction)
 

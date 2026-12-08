@@ -2139,16 +2139,31 @@ class BrewJournalTest(TestCase):
             brew = result.payload["brew"]
             assert "started_at" in brew
             first = brew["journal"][-3]
+            temperature_only = journal.correct_entry(
+                self.batch_id,
+                first["id"],
+                {"volume": _tempered(2, 20)},
+                expected_revision=revision,
+                observed_at=_FIRST,
+            )
+            progress = sparge_progress(temperature_only.payload)
+            assert progress is not None
+            self.assertAlmostEqual(
+                progress.added_l, 2 + recalculate_volume_l(4, 80, 20)
+            )
             changed = journal.correct_entry(
                 self.batch_id,
                 first["id"],
-                {"volume": _tempered(1, 80)},
-                expected_revision=revision,
+                {"volume": _tempered(1, 60)},
+                expected_revision=temperature_only.revision,
                 observed_at=_FIRST,
             )
             progress = sparge_progress(changed.payload)
             assert progress is not None
-            self.assertAlmostEqual(progress.added_l, recalculate_volume_l(5, 80, 20))
+            self.assertAlmostEqual(
+                progress.added_l,
+                recalculate_volume_l(1, 60, 20) + recalculate_volume_l(4, 80, 20),
+            )
             self.assertGreater(progress.remaining_l, 0)
         with open_document_store(self.path) as store:
             current = store.read("batch", self.batch_id)
@@ -2381,3 +2396,206 @@ class BrewJournalTest(TestCase):
             self.assertAlmostEqual(
                 transferred_volume_l(updated), recalculate_volume_l(14, 18, 20)
             )
+
+    def test_correct_checkpoint_requires_measurement_in_pinned_stage(self) -> None:
+        with open_document_store(self.path) as store:
+            self._start_boil_with_volume(store)
+            journal = BrewJournal(store, self.loader, {})
+            boil_volume = self._read_brew()["journal"][-1]
+            corrected = journal.correct_entry(
+                self.batch_id,
+                boil_volume["id"],
+                {"checkpoint": "end"},
+                expected_revision=journal.inspect_commands(self.batch_id).revision,
+                observed_at=_FIRST,
+            )
+            self.assertEqual(
+                self._read_brew()["journal"][-1], {**boil_volume, "checkpoint": "end"}
+            )
+            revision = corrected.revision
+            for transition, measurement, invalid_point in (
+                ("finish_boil", "measure_volume", "end"),
+                ("finish_cooling", "measure_residual", "start"),
+            ):
+                moved = journal.execute(
+                    self.batch_id,
+                    transition,
+                    {},
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                    confirm_skips=True,
+                )
+                measured = journal.execute(
+                    self.batch_id,
+                    measurement,
+                    {"value": _tempered(3, 20)},
+                    expected_revision=moved.revision,
+                    occurred_at=_FIRST,
+                )
+                revision = measured.revision
+                entry = self._read_brew()["journal"][-1]
+                before = store.read("batch", self.batch_id)
+                with (
+                    self.subTest(measurement=measurement),
+                    self.assertRaises(CommandUnavailable),
+                ):
+                    journal.correct_entry(
+                        self.batch_id,
+                        entry["id"],
+                        {"checkpoint": invalid_point},
+                        expected_revision=revision,
+                        observed_at=_FIRST,
+                    )
+                self.assertEqual(store.read("batch", self.batch_id), before)
+
+    def test_historical_milling_survives_without_weighing(self) -> None:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+            preparation = next(
+                stage for stage in catalog["stages"] if stage["name"] == "preparation"
+            )
+            brew["process"]["stages"][0]["commands"].extend(
+                command
+                for command in preparation["commands"]
+                if command["name"] in {"weigh_grain", "condition_grain", "mill_grain"}
+            )
+            with store.transaction():
+                stored = store.update(
+                    "batch", self.batch_id, batch, expected_revision=current.revision
+                )
+            journal = BrewJournal(store, self.loader, {})
+            moved = journal.execute(
+                self.batch_id,
+                "start_mash",
+                {},
+                expected_revision=stored.revision,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+            milled = journal.add_historical(
+                self.batch_id,
+                "preparation",
+                "mill_grain",
+                {},
+                expected_revision=moved.revision,
+                occurred_at=_SECOND,
+                observed_at=_FIRST,
+            )
+            before_weighing = self._read_brew()["journal"]
+            self.assertEqual(
+                [entry["type"] for entry in before_weighing],
+                ["transition", "operation_completed"],
+            )
+            self.assertEqual(before_weighing[-1].get("action"), "mill_grain")
+            weighed = journal.add_historical(
+                self.batch_id,
+                "preparation",
+                "weigh_grain",
+                {},
+                expected_revision=milled.revision,
+                occurred_at=_START,
+                observed_at=_FIRST,
+            )
+            weighing = self._read_brew()["journal"][-1]
+            self.assertEqual(weighing.get("action"), "weigh_grain")
+            journal.delete_entry(
+                self.batch_id,
+                weighing["id"],
+                expected_revision=weighed.revision,
+                observed_at=_FIRST,
+            )
+            self.assertEqual(self._read_brew()["journal"], before_weighing)
+
+    def test_boil_boundary_freshness_after_persisted_journal_corrections(self) -> None:
+        paired_at = _FIRST + timedelta(minutes=1)
+        addition_at = _FIRST + timedelta(minutes=2)
+        repeated_at = _FIRST + timedelta(minutes=3)
+        observed_at = _FIRST + timedelta(minutes=4)
+        density = {
+            "instrument": "test_hydrometer",
+            "value": {"value": 1.050, "unit": "sg"},
+            "temperature": {"value": 20, "unit": "C"},
+        }
+        volume = {"value": {"value": 25, "unit": "l"}}
+        with open_document_store(self.path) as store:
+            for name, payload, occurred_at in (
+                ("start_mash", {}, _FIRST),
+                ("start_boil", {}, _FIRST),
+                ("measure_start_volume", volume, _FIRST),
+                ("measure_start_density", density, paired_at),
+                ("measure_end_volume", volume, paired_at),
+                ("measure_end_density", density, paired_at),
+                ("add_top_up_water", {"volume": _tempered(2, 20)}, addition_at),
+            ):
+                self._submit_boil_command(store, name, payload, occurred_at=occurred_at)
+            addition = self._read_brew()["journal"][-1]
+            journal = BrewJournal(store, self.loader, {})
+            revision = journal.inspect_commands(self.batch_id).revision
+            for name, payload in (
+                (
+                    "measure_start_density",
+                    {**density, "value": {"value": 1.046, "unit": "sg"}},
+                ),
+                ("measure_end_density", density),
+            ):
+                added = journal.add_historical(
+                    self.batch_id,
+                    "boil",
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=repeated_at,
+                    observed_at=observed_at,
+                )
+                revision = added.revision
+            brew = self._read_brew()
+            start_pair = boil_boundary_readings(brew, "start")
+            assert start_pair is not None
+            self.assertEqual(start_pair[0].to_dict(), _tempered(25, 100))
+            self.assertAlmostEqual(start_pair[1].sg, 1.050)
+            self.assertIsNone(boil_boundary_readings(brew, "end"))
+            added = journal.add_historical(
+                self.batch_id,
+                "boil",
+                "measure_end_volume",
+                volume,
+                expected_revision=revision,
+                occurred_at=repeated_at,
+                observed_at=observed_at,
+            )
+            self.assertIsNotNone(boil_boundary_readings(self._read_brew(), "end"))
+            corrected = journal.correct_entry(
+                self.batch_id,
+                addition["id"],
+                {},
+                expected_revision=added.revision,
+                occurred_at=_FIRST + timedelta(seconds=30),
+                observed_at=observed_at,
+            )
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "start"))
+            moved_again = journal.correct_entry(
+                self.batch_id,
+                addition["id"],
+                {},
+                expected_revision=corrected.revision,
+                occurred_at=observed_at,
+                observed_at=observed_at,
+            )
+            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            journal.delete_entry(
+                self.batch_id,
+                addition["id"],
+                expected_revision=moved_again.revision,
+                observed_at=observed_at,
+            )
+        brew = self._read_brew()
+        start_pair = boil_boundary_readings(brew, "start")
+        assert start_pair is not None
+        self.assertEqual(start_pair[0].to_dict(), _tempered(25, 100))
+        self.assertAlmostEqual(start_pair[1].sg, 1.046)
+        self.assertIsNotNone(boil_boundary_readings(brew, "end"))
