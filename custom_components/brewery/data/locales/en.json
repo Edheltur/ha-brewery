@@ -15,6 +15,14 @@
     "as3_0_25": {
       "title": "AS-3 0–25%",
       "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "hydrometer_sg_20c": {
+      "title": "Vinoferm 013.007.0",
+      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F). Use with samples up to 40 °C. The instrument and sample temperatures must differ by no more than 15 °C."
+    },
+    "stevenson_reeves_s1500": {
+      "title": "Stevenson Reeves S1500",
+      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F)."
     }
   },
   "units": {

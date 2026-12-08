@@ -18,6 +18,7 @@ if TYPE_CHECKING:
         FormField,
         FormSchemaField,
         FormValues,
+        Number,
     )
     from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
 
@@ -42,6 +43,18 @@ def instrument_field(
             }
         },
     }
+
+
+def _temperature_selector(profile: InstrumentProfile) -> Number:
+    selector: Number = {
+        "mode": "box",
+        "step": "any",
+        "unit_of_measurement": "C",
+        "unit_label_key": "ui.form.celsius",
+    }
+    if "maximum_sample_c" in profile:
+        selector["max"] = profile["maximum_sample_c"]
+    return selector
 
 
 def density_form(
@@ -90,14 +103,7 @@ def density_form(
                             "name": "temperature",
                             "label_key": "brew.journal.fields.temperature",
                             "required": True,
-                            "selector": {
-                                "number": {
-                                    "mode": "box",
-                                    "step": "any",
-                                    "unit_of_measurement": "C",
-                                    "unit_label_key": "ui.form.celsius",
-                                }
-                            },
+                            "selector": {"number": _temperature_selector(profile)},
                         },
                     }
                     for profile in choices

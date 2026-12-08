@@ -193,3 +193,58 @@ class DensityTest(TestCase):
                 {"unit": "C", "value": 20},
                 profile,
             )
+
+    def test_sg_hydrometers_only_normalize_at_the_reference_temperature(self) -> None:
+        profiles = _bundled_profiles()
+        for name in ("hydrometer_sg_20c", "stevenson_reeves_s1500"):
+            with self.subTest(name=name):
+                profile = profiles[name]
+                self.assertNotIn("accuracy_class", profile)
+                reading = {"unit": "sg", "value": 1.060125}
+                self.assertEqual(
+                    NormalizedDensity(1.060125),
+                    normalize_density(
+                        reading,
+                        {"unit": "C", "value": 20},
+                        profile,
+                    ),
+                )
+                self.assertEqual(
+                    NormalizedDensity(1.060125),
+                    normalize_density(
+                        reading,
+                        {"unit": "F", "value": 68},
+                        profile,
+                    ),
+                )
+                for temperature in (19.9, 20.1):
+                    self.assertEqual(
+                        DensityUnavailable.TEMPERATURE,
+                        normalize_density(
+                            reading,
+                            {"unit": "C", "value": temperature},
+                            profile,
+                        ),
+                    )
+
+    def test_vinoferm_sample_limit_is_inclusive(self) -> None:
+        profile = _bundled_profiles()["hydrometer_sg_20c"]
+        reading = {"unit": "sg", "value": 1.06}
+        self.assertEqual(
+            DensityUnavailable.TEMPERATURE,
+            normalize_density(
+                reading,
+                {"unit": "C", "value": 40},
+                profile,
+            ),
+        )
+        self.assertEqual(
+            DensityUnavailable.TEMPERATURE,
+            normalize_density(
+                reading,
+                {"unit": "F", "value": 104},
+                profile,
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "instrument limit"):
+            normalize_density(reading, {"unit": "C", "value": 40.1}, profile)

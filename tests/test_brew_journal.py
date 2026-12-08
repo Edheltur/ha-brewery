@@ -880,6 +880,20 @@ class BrewJournalTest(TestCase):
                 )
             self.assertAlmostEqual(recommendation(), 4)
 
+            for instrument in ("hydrometer_sg_20c", "stevenson_reeves_s1500"):
+                sample = {
+                    "instrument": instrument,
+                    "value": {"unit": "sg", "value": 1.06},
+                    "temperature": {"unit": "F", "value": 68},
+                }
+                submit("measure_density", sample)
+                self.assertAlmostEqual(recommendation(), 4)
+                off_reference = {"unit": "C", "value": 21}
+                submit("measure_density", {**sample, "temperature": off_reference})
+                self.assertIsNone(recommendation())
+                entry = self._read_brew()["journal"][-1]
+                self.assertEqual(entry["temperature"], off_reference)
+
             submit("add_top_up_water", {"volume": _tempered(2, 35)})
             self.assertIsNone(recommendation())
             density(1.055, "sg", 20)

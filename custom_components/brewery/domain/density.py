@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.generated.instruments import (  # noqa: TID252
         InstrumentProfile,
         InstrumentRange,
+        TableCorrection,
     )
     from ..models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
         GravityType,
@@ -82,7 +83,15 @@ def validate_profile(profile: InstrumentProfile) -> None:
     elif "wcf" in profile or correction["type"] == "atc":
         raise ValueError("Invalid correction for a hydrometer")
 
+    maximum_sample_c = profile.get("maximum_sample_c")
+    if maximum_sample_c is not None and (
+        not isfinite(maximum_sample_c) or recommended["maximum"] > maximum_sample_c
+    ):
+        raise ValueError("Invalid maximum sample temperature")
     if correction["type"] == "none":
+        reference = correction.get("reference_c")
+        if reference is not None and not _contains(recommended, reference):
+            raise ValueError("Invalid reference temperature")
         return
     allowed = correction["range_c"]
     _validate_bounds(allowed)
@@ -93,6 +102,11 @@ def validate_profile(profile: InstrumentProfile) -> None:
         raise ValueError("Recommended temperatures exceed the correction range")
     if correction["type"] != "table":
         return
+    _validate_table(correction)
+
+
+def _validate_table(correction: TableCorrection) -> None:
+    allowed = correction["range_c"]
     temperatures = correction["temperatures_c"]
     _validate_axis(temperatures)
     reference = correction["reference_c"]
@@ -167,7 +181,10 @@ def validate_reading(
         profile["reading"], value["value"]
     ):
         raise ValueError("Reading does not match the instrument scale")
-    return temperature_c(temperature)
+    celsius = temperature_c(temperature)
+    if "maximum_sample_c" in profile and celsius > profile["maximum_sample_c"]:
+        raise ValueError("Sample temperature exceeds the instrument limit")
+    return celsius
 
 
 def outside_recommended_temperature(
@@ -184,7 +201,13 @@ def normalize_density(
     reading = value["value"]
     celsius = validate_reading(value, temperature, profile)
     correction = profile["correction"]
-    if correction["type"] != "none" and not _contains(correction["range_c"], celsius):
+    if correction["type"] == "none":
+        reference = correction.get("reference_c")
+        if reference is not None and not isclose(
+            celsius, reference, rel_tol=0, abs_tol=1e-9
+        ):
+            return DensityUnavailable.TEMPERATURE
+    elif not _contains(correction["range_c"], celsius):
         return DensityUnavailable.TEMPERATURE
     if correction["type"] == "table" and not isclose(
         celsius, correction["reference_c"], rel_tol=0, abs_tol=1e-9

@@ -91,6 +91,51 @@
         "https://base.garant.ru/70240954/53f89421bbdaf741eb2d1ecc4ddb4c33/",
         "https://protect.gost.ru/gost/details/b95bd40f-3dad-4d85-83b9-73a62633d5ff"
       ]
+    },
+    {
+      "name": "hydrometer_sg_20c",
+      "metric": "density",
+      "principle": "hydrometer",
+      "unit": "sg",
+      "reading": {
+        "minimum": 0.99,
+        "maximum": 1.15
+      },
+      "resolution": 0.002,
+      "recommended_c": {
+        "minimum": 18,
+        "maximum": 22
+      },
+      "correction": {
+        "type": "none",
+        "reference_c": 20
+      },
+      "sources": [
+        "https://img.saveur-biere.com/home/cms/brassage-page/2019_12_09_11_31_28_Mode_Emploi_NL-FR-EN-DE_Hydrometer_3echelles.pdf"
+      ],
+      "maximum_sample_c": 40
+    },
+    {
+      "name": "stevenson_reeves_s1500",
+      "metric": "density",
+      "principle": "hydrometer",
+      "unit": "sg",
+      "reading": {
+        "minimum": 0.97,
+        "maximum": 1.15
+      },
+      "resolution": 0.002,
+      "recommended_c": {
+        "minimum": 18,
+        "maximum": 22
+      },
+      "correction": {
+        "type": "none",
+        "reference_c": 20
+      },
+      "sources": [
+        "https://m.media-amazon.com/images/I/71T-RQ88rVL.pdf"
+      ]
     }
   ],
   "tables": {

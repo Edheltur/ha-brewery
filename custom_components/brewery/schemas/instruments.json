@@ -92,6 +92,9 @@
             "type": "string",
             "format": "uri"
           }
+        },
+        "maximum_sample_c": {
+          "type": "number"
         }
       },
       "required": [
@@ -163,6 +166,9 @@
           "properties": {
             "type": {
               "const": "none"
+            },
+            "reference_c": {
+              "type": "number"
             }
           },
           "required": [
@@ -235,6 +241,9 @@
         },
         "sources": {
           "$ref": "#/$defs/profile/properties/sources"
+        },
+        "maximum_sample_c": {
+          "$ref": "#/$defs/profile/properties/maximum_sample_c"
         }
       },
       "required": [
