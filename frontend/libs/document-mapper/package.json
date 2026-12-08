@@ -1,6 +1,7 @@
 {
   "name": "@ha-brewery/document-mapper",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "dependencies": {
     "json-schema-to-typescript": "16.0.0",

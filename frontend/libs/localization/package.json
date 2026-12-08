@@ -1,6 +1,7 @@
 {
   "name": "@ha-brewery/localization",
   "private": true,
+  "license": "MIT-0",
   "type": "module",
   "exports": "./index.ts",
   "dependencies": {

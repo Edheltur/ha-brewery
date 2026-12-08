@@ -1,6 +1,7 @@
 {
   "name": "ha-brewery",
   "private": true,
+  "license": "MIT-0",
   "engines": {
     "node": "26.x",
     "npm": "11.x"
