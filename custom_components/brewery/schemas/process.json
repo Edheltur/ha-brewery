@@ -353,6 +353,19 @@
           }
         },
         {
+          "title": "ActionBoilConditions",
+          "properties": {
+            "type": {
+              "const": "boil_conditions"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
           "title": "ActionTopUpWater",
           "properties": {
             "type": {

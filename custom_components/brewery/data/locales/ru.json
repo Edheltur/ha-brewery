@@ -30,6 +30,9 @@
     }
   },
   "units": {
+    "power": {
+      "W": "Вт"
+    },
     "recipe_target": {
       "sg": "SG",
       "plato": "°P",
@@ -146,6 +149,9 @@
           },
           "measure_density": {
             "title": "Измерить плотность"
+          },
+          "record_boil_conditions": {
+            "title": "Характеристики кипения"
           },
           "add_top_up_water": {
             "title": "Долить воду"
@@ -389,6 +395,9 @@
         "sparge_water_added": {
           "title": "Внесение промывочной воды"
         },
+        "boil_conditions": {
+          "title": "Характеристики кипения"
+        },
         "top_up_water_added": {
           "title": "Долив воды"
         },
@@ -412,6 +421,10 @@
         "ingredient": "Ингредиент",
         "amount": "Количество",
         "volume": "Объём",
+        "lid_position_open": "Открыта",
+        "lid_position_closed": "Закрыта",
+        "power_w": "Заявленная мощность нагрева",
+        "lid_open": "Положение крышки",
         "fermentation_device_id": "Устройство брожения",
         "text": "Текст"
       },

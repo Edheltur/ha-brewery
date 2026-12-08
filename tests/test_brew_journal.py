@@ -3,13 +3,17 @@
 import json
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 
+from custom_components.brewery.adapters.boil_conditions import (
+    boil_conditions_form,
+    boil_conditions_from_form,
+)
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
@@ -179,7 +183,12 @@ class BrewJournalTest(TestCase):
                         for command in stages[name]["commands"]
                         if "to" in command
                         or command.get("type")
-                        in {"measurement", "portioned_addition", "top_up_water"}
+                        in {
+                            "boil_conditions",
+                            "measurement",
+                            "portioned_addition",
+                            "top_up_water",
+                        }
                     ],
                 }
             )
@@ -924,6 +933,95 @@ class BrewJournalTest(TestCase):
             )
             self.assertIsNone(recommendation())
             self.assertAlmostEqual(recommendation(later), 2.2)
+
+    def test_boil_conditions_are_atomic_and_suggested_in_observation_order(
+        self,
+    ) -> None:
+        name = "record_boil_conditions"
+        zero = {"power_w": 0, "lid_open": False}
+        later = _FIRST + timedelta(minutes=5)
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+
+            def submit(payload: Mapping[str, object], when: datetime = _FIRST) -> None:
+                current = store.read("batch", self.batch_id)
+                assert current is not None
+                journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=current.revision,
+                    occurred_at=when,
+                )
+
+            def parameters(when: datetime) -> Mapping[str, object]:
+                [availability] = [
+                    item
+                    for item in journal.inspect_commands(
+                        self.batch_id, observed_at=when
+                    ).payload
+                    if isinstance(item, ActionAvailability) and item.name == name
+                ]
+                assert availability.command is not None
+                return availability.command.parameters
+
+            with self.assertRaises(CommandUnavailable):
+                submit(zero)
+            self._submit_boil_command(store, "start_mash", {})
+            self._submit_boil_command(store, "start_boil", {})
+            self.assertEqual(parameters(_FIRST), {})
+            self.assertEqual(boil_conditions_form(parameters(_FIRST))["data"], {})
+            with self.assertRaises(ValueError):
+                boil_conditions_from_form({"power_w": 0})
+
+            submit({"power_w": 500.5, "lid_open": True})
+            submit({"power_w": 800, "lid_open": True}, later)
+            submit(zero, _FIRST.astimezone(timezone(timedelta(hours=5))))
+
+            before = store.read("batch", self.batch_id)
+            for invalid in (
+                {"power_w": -1, "lid_open": False},
+                {"power_w": float("inf"), "lid_open": False},
+                {"power_w": float("nan"), "lid_open": True},
+                {"power_w": True, "lid_open": False},
+                {"power_w": 0},
+                {"power_w": 0, "lid_open": "closed"},
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    submit(invalid)
+                self.assertEqual(store.read("batch", self.batch_id), before)
+
+            self.assertEqual(parameters(_FIRST - timedelta(seconds=1)), {})
+            self.assertEqual(parameters(_FIRST), zero)
+            self.assertEqual(parameters(later), {"power_w": 800, "lid_open": True})
+
+            facts = [
+                entry
+                for entry in self._read_brew()["journal"]
+                if entry["type"] == "boil_conditions"
+            ]
+            self.assertEqual([entry["power_w"] for entry in facts], [500.5, 800, 0])
+            self.assertEqual(
+                [entry["lid_open"] for entry in facts], [True, True, False]
+            )
+            self.assertEqual(len({entry["id"] for entry in facts}), 3)
+            edit_form = boil_conditions_form(facts[-1])
+            self.assertEqual(edit_form["data"], {"power_w": 0, "lid_open": "closed"})
+            self.assertEqual(boil_conditions_from_form(edit_form["data"]), zero)
+            self.assertEqual(
+                boil_conditions_from_form({"power_w": 1250.5, "lid_open": "open"}),
+                {"power_w": 1250.5, "lid_open": True},
+            )
+
+            self._submit_boil_command(
+                store, "measure_start_volume", {"value": {"value": 20, "unit": "l"}}
+            )
+            self._submit_boil_command(
+                store, "measure_end_volume", {"value": {"value": 20, "unit": "l"}}
+            )
+            self._submit_boil_command(store, "finish_boil", {})
+            with self.assertRaises(CommandUnavailable):
+                submit(zero, later)
 
     def _submit_boil_command(
         self, store: DocumentStore, name: str, payload: Mapping[str, object]
