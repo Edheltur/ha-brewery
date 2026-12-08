@@ -35,6 +35,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
     water_volume_defaults,
 )
+from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
     open_document_store,
@@ -114,6 +115,96 @@ class BatchPlanningTest(unittest.TestCase):
         recipe["beerjson"]["mash"]["mash_steps"].pop()
         with self.assertRaisesRegex(RecipeScalingError, "both"):
             scale_water_volumes(recipe, "mash", 11.5)
+
+    def test_author_water_agents_are_reference_only_at_every_scale(self) -> None:
+        source = json.loads(
+            self._beerjson(
+                _step("infusion", {"value": 23, "unit": "l"}),
+                _step("sparge", {"value": 15, "unit": "l"}),
+            )
+        )
+        timing = {"use": "add_to_mash", "time": {"value": 10, "unit": "min"}}
+        additions = [
+            {
+                "name": name,
+                "type": "water agent",
+                "timing": timing,
+                "amount": {"value": value, "unit": unit},
+            }
+            for name, value, unit in (
+                ("calcium chloride", 4, "g"),
+                ("lactic acid", 2, "ml"),
+                ("Imported additive 17", 5, "mg"),
+            )
+        ]
+        spice = {
+            "name": "Coriander",
+            "type": "spice",
+            "timing": timing,
+            "amount": {"value": 8, "unit": "g"},
+        }
+        source["beerjson"]["recipes"][0]["ingredients"]["miscellaneous_additions"] = [
+            *additions,
+            spice,
+        ]
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        for enabled, mash, sparge, scale in (
+            (True, 11.5, 7.5, 0.5),
+            (True, 23, 15, 1),
+            (False, 20, 12, 1),
+        ):
+            with self.subTest(enabled=enabled, scale=scale):
+                preview = self.planning.preview_scaling(
+                    recipe_id,
+                    "mash",
+                    mash,
+                    enabled=enabled,
+                    restore=False,
+                    expected_recipe_revision=recipe.revision,
+                )
+                expected = [
+                    *additions,
+                    {**spice, "amount": {"value": 8 * scale, "unit": "g"}},
+                ]
+                batch = self.planning.create(
+                    recipe_id,
+                    _PLANNED_AT,
+                    mash_water_volume=mash,
+                    sparge_water_volume=sparge,
+                    sparge_water_reserve_volume=2,
+                    expected_recipe_revision=recipe.revision,
+                    recipe_scale=scale if enabled else None,
+                )
+                started = self.planning.start(
+                    batch.payload["id"],
+                    expected_revision=batch.revision,
+                    expected_recipe_revision=recipe.revision,
+                )
+                for effective in (
+                    preview.effective,
+                    self.planning.recipe(started.payload),
+                ):
+                    self.assertEqual(
+                        effective["beerjson"]["ingredients"]["miscellaneous_additions"],
+                        expected,
+                    )
+                brew = started.payload["brew"]
+                assert "recipe" in brew
+                self.assertEqual(
+                    [
+                        row.addition.index
+                        for row in build_action_time_plan(brew)
+                        if row.addition is not None
+                        and row.addition.kind == "miscellaneous"
+                    ],
+                    [3],
+                )
+        self.assertEqual(self.catalog.read(recipe_id), recipe)
+        self.assertEqual(
+            recipe.payload["beerjson"]["ingredients"]["miscellaneous_additions"],
+            [*additions, spice],
+        )
 
     def test_scaled_plan_checks_revisions_and_pins_effective_recipe(self) -> None:
         source = self._beerjson(

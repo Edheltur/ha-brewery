@@ -62,13 +62,19 @@ const ingredientGroups = [
   ["ui.catalog.miscellaneous", "miscellaneous_additions", "ingredientDose"],
   ["ui.catalog.water", "water_additions", "waterPlan"],
 ] as const;
+const authorWaterTreatment = computed(() =>
+  props.recipe.ingredients.miscellaneous_additions?.filter((item) => item.type === "water agent"),
+);
 const groups = computed(() =>
   ingredientGroups
     .map(([key, field, context]) => ({
       key,
       field,
       context,
-      items: props.recipe.ingredients[field],
+      items:
+        field === "miscellaneous_additions"
+          ? props.recipe.ingredients[field]?.filter((item) => item.type !== "water agent")
+          : props.recipe.ingredients[field],
     }))
     .filter((group) => group.items?.length),
 );
@@ -103,22 +109,23 @@ const format = computed(() =>
       </dd>
     </div>
   </dl>
-  <p v-if="!groups.length">{{ i18n.t("ui.catalog.empty") }}</p>
+  <p v-if="!groups.length && !authorWaterTreatment?.length">{{ i18n.t("ui.catalog.empty") }}</p>
   <section v-for="group in groups" :key="group.key">
     <h3>{{ i18n.t(group.key) }}</h3>
     <ha-list-base>
       <ha-list-item-base v-for="(item, index) in group.items" :key="index">
         <span slot="headline">{{ item.name }}</span>
-        <span v-if="item.amount" slot="end">{{
-          format.quantity(
-            item.amount,
-            group.field === "miscellaneous_additions" &&
-              "type" in item &&
-              item.type === "water agent"
-              ? "source"
-              : group.context,
-          )
-        }}</span>
+        <span v-if="item.amount" slot="end">{{ format.quantity(item.amount, group.context) }}</span>
+      </ha-list-item-base>
+    </ha-list-base>
+  </section>
+  <section v-if="authorWaterTreatment?.length" class="author-water-treatment">
+    <h3>{{ i18n.t("recipe.author_water_treatment.title") }}</h3>
+    <p>{{ i18n.t("recipe.author_water_treatment.reference_only") }}</p>
+    <ha-list-base>
+      <ha-list-item-base v-for="(item, index) in authorWaterTreatment" :key="index">
+        <span slot="headline">{{ item.name }}</span>
+        <span slot="end">{{ format.quantity(item.amount, "source") }}</span>
       </ha-list-item-base>
     </ha-list-base>
   </section>

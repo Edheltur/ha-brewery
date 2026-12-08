@@ -2,15 +2,12 @@
 
 from copy import deepcopy
 from math import isclose, isfinite
-from re import sub
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ..quantities import Mass, Volume  # noqa: TID252
 from .water_volumes import liters, water_volume_defaults
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
-
     from custom_components.brewery.models.generated.recipe import Recipe
     from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
         MassType,
@@ -111,22 +108,7 @@ def _scale_amount(
     amount["value"] = result
 
 
-_ACID_NAMES = frozenset(
-    {
-        "citric_acid",
-        "lactic_acid",
-        "lactic_acid_80_percent",
-        "phosphoric_acid",
-        "лимонная_кислота",
-        "молочная_кислота",
-        "ортофосфорная_кислота",
-    }
-)
-
-
-def scale_recipe(
-    recipe: Recipe, scale: float, *, salt_names: Collection[str] = ()
-) -> Recipe:
+def scale_recipe(recipe: Recipe, scale: float) -> Recipe:
     """Copy the recipe and scale its planned extensive quantities in their units."""
     _validate_scale(scale)
     result = deepcopy(recipe)
@@ -151,12 +133,6 @@ def scale_recipe(
         if "amount" in addition:
             _scale_amount(addition["amount"], scale, addition["name"])
     for addition in ingredients.get("miscellaneous_additions", []):
-        name = addition["name"]
-        if addition["type"] == "water agent":
-            normalized = sub(r"[^\w]+", "_", name.casefold()).strip("_")
-            if normalized in salt_names:
-                continue
-            if normalized not in _ACID_NAMES:
-                raise UnscalableIngredientError(name)
-        _scale_amount(addition["amount"], scale, name)
+        if addition["type"] != "water agent":
+            _scale_amount(addition["amount"], scale, addition["name"])
     return result

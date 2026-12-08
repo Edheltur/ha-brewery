@@ -726,7 +726,11 @@ it("preserves imported water-agent quantities and still rounds other small doses
     const quantities = rows
       .filter((row) => row.querySelector("[slot=headline]")?.textContent?.startsWith("Addition "))
       .map((row) => row.querySelector("[slot=end]")?.textContent?.trim());
-    expect(quantities).toEqual(["0.14 g", "120 mg", "0.1234 mL", "0.1 g"]);
+    expect(quantities).toEqual(["0.1 g", "0.14 g", "120 mg", "0.1234 mL"]);
+    const reference = root.querySelector(".author-water-treatment");
+    expect(reference?.textContent).toContain("For reference");
+    expect(reference?.querySelectorAll("ha-list-item-base")).toHaveLength(3);
+    expect(reference?.textContent).not.toContain("Addition D");
   });
 });
 

@@ -209,7 +209,7 @@ class BatchPlanning:
                     raise RecipeScalingError("Scaling requires a water volume")
                 mash, sparge, scale = scale_water_volumes(original, anchor, volume)
                 volumes = (mash, sparge)
-            effective = self._scale_recipe(original, scale) if enabled else original
+            effective = scale_recipe(original, scale) if enabled else original
             return ScalingPreview(
                 original, effective, document.revision, scale, volumes
             )
@@ -259,7 +259,7 @@ class BatchPlanning:
                 validate_scaled_water_volumes(
                     current, recipe_scale, mash_water_volume, sparge_water_volume
                 )
-                self._scale_recipe(current, recipe_scale)
+                scale_recipe(current, recipe_scale)
                 batch["recipe_scale"] = recipe_scale
             self._store.insert(_BATCH, batch_id, batch)
         return StoredDocument(batch, revision=1)
@@ -287,7 +287,7 @@ class BatchPlanning:
             return brew["recipe"]
         original = self._recipe(brew["recipe_id"])
         scale = batch.get("recipe_scale", 1)
-        return original if scale == 1 else self._scale_recipe(original, scale)
+        return original if scale == 1 else scale_recipe(original, scale)
 
     def original_recipe(self, batch: Batch) -> Recipe:
         """Read the catalog basis for planning or the fixed snapshot after start."""
@@ -331,7 +331,7 @@ class BatchPlanning:
                 validate_scaled_water_volumes(
                     original, recipe_scale, mash_water_volume, sparge_water_volume
                 )
-                self._scale_recipe(original, recipe_scale)
+                scale_recipe(original, recipe_scale)
                 batch["recipe_scale"] = recipe_scale
             else:
                 batch.pop("recipe_scale", None)
@@ -359,7 +359,7 @@ class BatchPlanning:
             recipe = original
             if scale != 1:
                 validate_scaled_water_volumes(original, scale, volumes[0], volumes[1])
-                recipe = self._scale_recipe(original, scale)
+                recipe = scale_recipe(original, scale)
             status = self._water_plan_status(batch_id, recipe, plan, volumes)
             if status is WaterPlanStatus.REQUIRED:
                 raise WaterPlanRequiredError(batch_id)
@@ -409,7 +409,7 @@ class BatchPlanning:
         try:
             mash, sparge, _ = _volumes(batch.get("water_plan", {}))
             validate_scaled_water_volumes(original, scale, mash, sparge)
-            self._scale_recipe(original, scale)
+            scale_recipe(original, scale)
         except ValueError, OverflowError:
             return True
         return False
@@ -486,19 +486,6 @@ class BatchPlanning:
             plan["calculated_profiles_mg_l"] = profiles
             plan["salt_additions_basis"] = basis
             return self._update(batch, expected_revision)
-
-    def _scale_recipe(self, recipe: Recipe, scale: float) -> Recipe:
-        additions = recipe["beerjson"]["ingredients"].get("miscellaneous_additions", [])
-        salt_names = (
-            {
-                salt[key]
-                for salt in self._salt_catalog["salts"]
-                for key in ("name", "base_salt_name")
-            }
-            if any(addition["type"] == "water agent" for addition in additions)
-            else set()
-        )
-        return scale_recipe(recipe, scale, salt_names=salt_names)
 
     @cached_property
     def _salt_catalog(self) -> SaltCatalog:
