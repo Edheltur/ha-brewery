@@ -13,6 +13,12 @@
     "brew": {
       "$ref": "brew.json"
     },
+    "recipe_scale": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 1,
+      "description": "Коэффициент рецептуры партии. Для существующих документов отсутствие означает 1."
+    },
     "clarifications": {
       "type": "object",
       "properties": {

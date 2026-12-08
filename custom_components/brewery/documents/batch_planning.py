@@ -16,6 +16,12 @@ from ..domain.calculations.mineralization import (
     MineralizationPlan,
     calculate_mineralization_plan,
 )
+from ..domain.calculations.recipe_scaling import (
+    RecipeScalingError,
+    scale_recipe,
+    scale_water_volumes,
+    validate_scaled_water_volumes,
+)
 from ..domain.calculations.salt_optimization import suggest_mineralization
 from ..domain.calculations.water_volumes import liters, water_volume_defaults
 from ..domain.efsm import InvalidProcess
@@ -33,6 +39,7 @@ from .recipe_water import recipe_targets_mg_l
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from ..domain.calculations.recipe_scaling import WaterAnchor
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import (
@@ -99,6 +106,16 @@ class WaterPlanPreview(NamedTuple):
     confirmation: str
 
 
+class ScalingPreview(NamedTuple):
+    """The recipe basis and tentative values calculated without a write."""
+
+    original: Recipe
+    effective: Recipe
+    recipe_revision: int
+    scale: float
+    volumes: tuple[float | None, float | None] | None
+
+
 def _fingerprint(value: object) -> str:
     return sha256(dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -158,6 +175,45 @@ class BatchPlanning:
         """Read water suggestions for the current recipe."""
         return water_volume_defaults(self._recipe(recipe_id))
 
+    def preview_scaling(
+        self,
+        recipe_id: str,
+        anchor: WaterAnchor | None,
+        volume: float | None,
+        *,
+        enabled: bool,
+        restore: bool,
+        expected_recipe_revision: int | None,
+        batch_id: str | None = None,
+        expected_revision: int | None = None,
+    ) -> ScalingPreview:
+        """Calculate linked volumes and ingredients from a consistent read."""
+        with self._store.transaction():
+            if batch_id is not None:
+                if expected_revision is None:
+                    raise ValueError("A batch preview requires a batch revision")
+                _, brew = self._planned(batch_id, expected_revision)
+                if brew["recipe_id"] != recipe_id:
+                    raise ValueError("Batch refers to a different recipe")
+            document = self._recipe_document(recipe_id, expected_recipe_revision)
+            original = document.payload
+            scale = 1.0
+            volumes: tuple[float | None, float | None] | None = None
+            if restore:
+                mash, sparge, _ = water_volume_defaults(original)
+                if enabled:
+                    validate_scaled_water_volumes(original, 1, mash or 0, sparge or 0)
+                volumes = (mash, sparge)
+            elif enabled:
+                if anchor is None or volume is None:
+                    raise RecipeScalingError("Scaling requires a water volume")
+                mash, sparge, scale = scale_water_volumes(original, anchor, volume)
+                volumes = (mash, sparge)
+            effective = scale_recipe(original, scale) if enabled else original
+            return ScalingPreview(
+                original, effective, document.revision, scale, volumes
+            )
+
     def create(
         self,
         recipe_id: str,
@@ -168,6 +224,7 @@ class BatchPlanning:
         sparge_water_reserve_volume: float,
         clarifications: Clarifications | None = None,
         expected_recipe_revision: int | None = None,
+        recipe_scale: float | None = None,
     ) -> StoredDocument[Batch]:
         """Schedule one brew with three explicitly supplied volumes."""
         batch_id = str(uuid4())
@@ -186,20 +243,21 @@ class BatchPlanning:
             }
         )
         with self._store.transaction():
-            current = self._catalog.read(recipe_id)
-            if current is None:
-                raise RecipeNotFoundError(recipe_id)
-            if clarifications is not None and "milling_indices" in clarifications:
-                if expected_recipe_revision is None:
-                    raise ValueError(
-                        "Selecting grain for milling requires a recipe revision"
-                    )
-                if current.revision != expected_recipe_revision:
-                    raise RevisionConflictError(
-                        expected_recipe_revision,
-                        StoredDocument(dict(current.payload), current.revision),
-                    )
-            water_volume_defaults(current.payload)
+            requires_recipe_revision = recipe_scale is not None or (
+                clarifications is not None and "milling_indices" in clarifications
+            )
+            if requires_recipe_revision and expected_recipe_revision is None:
+                raise ValueError(
+                    "Scaling or milling selection requires a recipe revision"
+                )
+            current = self._current_recipe(recipe_id, expected_recipe_revision)
+            water_volume_defaults(current)
+            if recipe_scale is not None:
+                validate_scaled_water_volumes(
+                    current, recipe_scale, mash_water_volume, sparge_water_volume
+                )
+                scale_recipe(current, recipe_scale)
+                batch["recipe_scale"] = recipe_scale
             self._store.insert(_BATCH, batch_id, batch)
         return StoredDocument(batch, revision=1)
 
@@ -222,6 +280,15 @@ class BatchPlanning:
     def recipe(self, batch: Batch) -> Recipe:
         """Resolve the current recipe before start and the snapshot afterward."""
         brew = batch["brew"]
+        if "recipe" in brew:
+            return brew["recipe"]
+        original = self._recipe(brew["recipe_id"])
+        scale = batch.get("recipe_scale", 1)
+        return original if scale == 1 else scale_recipe(original, scale)
+
+    def original_recipe(self, batch: Batch) -> Recipe:
+        """Read the catalog basis for planning or the fixed snapshot after start."""
+        brew = batch["brew"]
         return (
             self._recipe(brew["recipe_id"]) if "recipe_id" in brew else brew["recipe"]
         )
@@ -243,13 +310,29 @@ class BatchPlanning:
         mash_water_volume: float,
         sparge_water_volume: float,
         sparge_water_reserve_volume: float,
+        expected_recipe_revision: int | None = None,
+        recipe_scale: float | None = None,
     ) -> StoredDocument[Batch]:
-        """Replace explicit volumes and invalidate preparation if they changed."""
+        """Replace volumes and scale together, invalidating changed preparation."""
         plan = _water_plan(
             mash_water_volume, sparge_water_volume, sparge_water_reserve_volume
         )
         with self._store.transaction():
-            batch, _ = self._planned(batch_id, expected_revision)
+            batch, brew = self._planned(batch_id, expected_revision)
+            if recipe_scale is not None and expected_recipe_revision is None:
+                raise ValueError("Scaling requires a recipe revision")
+            if expected_recipe_revision is not None:
+                original = self._current_recipe(
+                    brew["recipe_id"], expected_recipe_revision
+                )
+                if recipe_scale is not None:
+                    validate_scaled_water_volumes(
+                        original, recipe_scale, mash_water_volume, sparge_water_volume
+                    )
+                    scale_recipe(original, recipe_scale)
+                    batch["recipe_scale"] = recipe_scale
+            if recipe_scale is None:
+                batch.pop("recipe_scale", None)
             previous = batch.get("water_plan", {})
             if any(previous.get(field) != value for field, value in plan.items()):
                 batch["water_plan"] = plan
@@ -266,34 +349,30 @@ class BatchPlanning:
         """Start the brew using the exact batch and recipe revisions reviewed."""
         with self._store.transaction():
             batch, brew = self._planned(batch_id, expected_revision)
-            recipe = self._catalog.read(brew["recipe_id"])
-            if recipe is None:
-                raise RecipeNotFoundError(brew["recipe_id"])
-            if recipe.revision != expected_recipe_revision:
-                raise RevisionConflictError(
-                    expected_recipe_revision,
-                    StoredDocument(dict(recipe.payload), recipe.revision),
-                )
-            water_volume_defaults(recipe.payload)
+            original = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
+            water_volume_defaults(original)
             plan = batch.get("water_plan", {})
             volumes = _volumes(plan)
-            status = self._water_plan_status(batch_id, recipe.payload, plan, volumes)
+            scale = batch.get("recipe_scale", 1)
+            recipe = original
+            if scale != 1:
+                validate_scaled_water_volumes(original, scale, volumes[0], volumes[1])
+                recipe = scale_recipe(original, scale)
+            status = self._water_plan_status(batch_id, recipe, plan, volumes)
             if status is WaterPlanStatus.REQUIRED:
                 raise WaterPlanRequiredError(batch_id)
             if status is WaterPlanStatus.OUTDATED:
                 raise WaterPlanOutdatedError(batch_id)
 
             selected = batch.get("clarifications", {}).get("milling_indices", [])
-            additions = recipe.payload["beerjson"]["ingredients"][
-                "fermentable_additions"
-            ]
+            additions = recipe["beerjson"]["ingredients"]["fermentable_additions"]
             if any(
                 index >= len(additions) or additions[index]["type"] != "grain"
                 for index in selected
             ):
                 raise ValueError("Milling indices must refer to grain additions")
 
-            validate_grain_preparation(recipe.payload)
+            validate_grain_preparation(recipe)
 
             process = self._loader.process(
                 (_DATA / "process.json").read_text(encoding="utf-8")
@@ -307,7 +386,7 @@ class BatchPlanning:
             started: StartedBrew = {
                 "planned_at": brew["planned_at"],
                 "started_at": datetime.now(UTC).isoformat(),
-                "recipe": recipe.payload,
+                "recipe": recipe,
                 "process": process,
                 "journal": [],
                 "instruments": [],
@@ -320,6 +399,19 @@ class BatchPlanning:
             batch["brew"] = started
             return self._update(batch, expected_revision)
 
+    def scaling_outdated(self, batch: Batch, original: Recipe) -> bool:
+        """Tell the planner when reimport requires reconfirming the saved scale."""
+        scale = batch.get("recipe_scale", 1)
+        if scale == 1:
+            return False
+        try:
+            mash, sparge, _ = _volumes(batch.get("water_plan", {}))
+            validate_scaled_water_volumes(original, scale, mash, sparge)
+            scale_recipe(original, scale)
+        except ValueError, OverflowError:
+            return True
+        return False
+
     def water_plan_status(self, batch: Batch) -> WaterPlanStatus:
         """Evaluate readiness using the live recipe or the brew's snapshot."""
         plan = batch.get("water_plan", {})
@@ -327,7 +419,9 @@ class BatchPlanning:
             volumes = _volumes(plan)
         except WaterVolumesRequiredError:
             return WaterPlanStatus.VOLUMES_REQUIRED
-        return self._water_plan_status(batch["id"], self.recipe(batch), plan, volumes)
+        return self._water_plan_status(
+            batch["id"], self.original_recipe(batch), plan, volumes
+        )
 
     def calculated_water_profiles(self, batch: Batch) -> CalculatedProfilesMgL | None:
         """Read the current or pinned profiles for recipe export."""
@@ -400,7 +494,7 @@ class BatchPlanning:
     ) -> tuple[WaterPlanPreview, str]:
         volumes = _volumes(batch.get("water_plan", {}))
         mash, sparge, reserve = volumes
-        recipe = self.recipe(batch)
+        recipe = self.original_recipe(batch)
         targets = recipe_targets_mg_l(recipe)
         mash_volume = Volume(liters(mash))
         sparge_volume = Volume(liters(sparge))
@@ -452,10 +546,23 @@ class BatchPlanning:
             self._store.delete(_BATCH, batch_id, expected_revision=expected_revision)
 
     def _recipe(self, recipe_id: str) -> Recipe:
+        return self._current_recipe(recipe_id, None)
+
+    def _current_recipe(self, recipe_id: str, expected_revision: int | None) -> Recipe:
+        return self._recipe_document(recipe_id, expected_revision).payload
+
+    def _recipe_document(
+        self, recipe_id: str, expected_revision: int | None
+    ) -> StoredDocument[Recipe]:
         document = self._catalog.read(recipe_id)
         if document is None:
             raise RecipeNotFoundError(recipe_id)
-        return document.payload
+        if expected_revision is not None and document.revision != expected_revision:
+            raise RevisionConflictError(
+                expected_revision,
+                StoredDocument(dict(document.payload), document.revision),
+            )
+        return document
 
     def _planned(
         self, batch_id: str, expected_revision: int

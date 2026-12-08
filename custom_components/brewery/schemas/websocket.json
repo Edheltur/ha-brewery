@@ -187,7 +187,9 @@
                 "planned_at": { "type": "string" },
                 "mash_water_volume": { "type": "number" },
                 "sparge_water_volume": { "type": "number" },
-                "sparge_water_reserve_volume": { "type": "number" }
+                "sparge_water_reserve_volume": { "type": "number" },
+                "recipe_scale": { "type": "number" },
+                "expected_recipe_revision": { "type": "integer" }
               },
               "required": ["recipe_id", "planned_at", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
               "additionalProperties": false
@@ -242,12 +244,39 @@
                 "expected_revision": { "type": "integer" },
                 "mash_water_volume": { "type": "number" },
                 "sparge_water_volume": { "type": "number" },
-                "sparge_water_reserve_volume": { "type": "number" }
+                "sparge_water_reserve_volume": { "type": "number" },
+                "recipe_scale": { "type": "number" },
+                "expected_recipe_revision": { "type": "integer" }
               },
               "required": ["batch_id", "expected_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
               "additionalProperties": false
             },
             "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/preview_scaling": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" },
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "expected_recipe_revision": { "type": "integer" },
+                "enabled": { "type": "boolean" },
+                "anchor": { "type": "string" },
+                "volume": { "type": "number" },
+                "reserve": { "type": "number" },
+                "mash": { "type": "number" },
+                "sparge": { "type": "number" }
+              },
+              "required": ["recipe_id", "enabled", "anchor", "reserve"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeScalingPreview" }
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -322,6 +351,7 @@
         "brewery/batches/create",
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
+        "brewery/batches/preview_scaling",
         "brewery/batches/preview_water_plan",
         "brewery/batches/accept_water_plan",
         "brewery/batches/start"
@@ -448,6 +478,9 @@
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
         "recipe_name": { "type": "string" },
+        "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
+        "scaling_outdated": { "type": "boolean" },
+        "effective_recipe": { "$ref": "recipe.json" },
         "water_plan_status": {
           "enum": [
             "volumes_required",
@@ -464,6 +497,31 @@
         }
       },
       "required": ["batch", "revision"],
+      "additionalProperties": false
+    },
+    "OriginalWaterVolumes": {
+      "title": "OriginalWaterVolumes",
+      "type": "object",
+      "properties": {
+        "mash": { "type": ["number", "null"] },
+        "sparge": { "type": ["number", "null"] }
+      },
+      "required": ["mash", "sparge"],
+      "additionalProperties": false
+    },
+    "RecipeScalingPreview": {
+      "title": "RecipeScalingPreview",
+      "type": "object",
+      "properties": {
+        "recipe_revision": { "type": "integer" },
+        "recipe_scale": { "type": "number" },
+        "volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
+        "original": { "$ref": "recipe.json" },
+        "effective": { "$ref": "recipe.json" },
+        "preparation_l": { "type": "number" },
+        "mash_ratio_l_kg": { "type": "number" }
+      },
+      "required": ["recipe_revision", "recipe_scale", "original", "effective"],
       "additionalProperties": false
     },
     "WaterCalculationRequest": {

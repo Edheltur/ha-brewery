@@ -17,11 +17,15 @@ import type { Commands } from "../websocket/models.jsonschema";
 import { planningTimestamp } from "./planning-date";
 import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
+import RecipeIngredients from "../recipe-ingredients.vue";
+import RecipeShopping from "./recipe-shopping.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_water_plan"]["request"]["calculation"];
+type Scaling = Commands["brewery/batches/preview_scaling"]["result"];
+type WaterField = "mash_water_volume" | "sparge_water_volume";
 type Preview = Commands["brewery/batches/preview_water_plan"]["result"];
 
 const props = defineProps<{
@@ -43,7 +47,8 @@ const uncertainCreate = computed(() =>
 const entry = ref<"date" | "volumes" | "direct" | "inverse" | "start">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const running = ref(false);
-const busy = computed(() => running.value || attempt.value?.phase === "pending");
+const shopping = ref(false);
+const busy = computed(() => running.value || shopping.value || attempt.value?.phase === "pending");
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
@@ -94,7 +99,10 @@ function askDelete(event: MouseEvent) {
 }
 
 const status = computed(() => batch.value?.water_plan_status);
-const canStart = computed(() => status.value === "manual" || status.value === "accepted");
+const canStart = computed(
+  () =>
+    !batch.value?.scaling_outdated && (status.value === "manual" || status.value === "accepted"),
+);
 const canCalculate = computed(() => status.value && status.value !== "volumes_required");
 const volumes = [
   "mash_water_volume",
@@ -179,6 +187,159 @@ const form = computed<FormDefinition | undefined>(() => {
       },
     ],
   };
+});
+
+const formView = shallowRef<InstanceType<typeof BreweryForm>>();
+const scaling = shallowRef<Scaling>();
+const scaleError = shallowRef<CatalogFailure>();
+const scaleWaiting = ref(false);
+const scaleRequired = ref(false);
+const planningVolumes = computed(() => !id || entry.value === "volumes");
+const scaledDraft = shallowRef<FormValues>({});
+let scaleRequest = 0;
+let anchor: WaterField = "mash_water_volume";
+
+const originalVolumes = computed(() => {
+  const basis = batch.value?.original_water_volumes;
+  return id
+    ? { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge }
+    : (createForm.value?.data ?? {});
+});
+
+function positiveOriginal(field: WaterField) {
+  const volume = originalVolumes.value[field];
+  return typeof volume === "number" && volume > 0;
+}
+
+function defaultAnchor(): WaterField {
+  return positiveOriginal("mash_water_volume") ? "mash_water_volume" : "sparge_water_volume";
+}
+
+watch(
+  [formView, () => props.recipeId, () => batch.value?.revision],
+  () => {
+    scaleRequest++;
+    scaling.value = undefined;
+    scaleWaiting.value = false;
+    scaleError.value = undefined;
+    scaledDraft.value = planningVolumes.value ? { ...form.value?.data } : {};
+    scaleRequired.value = scaledDraft.value.scale_recipe === true;
+    anchor = defaultAnchor();
+    if (formView.value && scaleRequired.value) void previewScale();
+  },
+  { flush: "post" },
+);
+
+function changePlanningForm(name: string, values: FormValues) {
+  if (!planningVolumes.value) return;
+  scaledDraft.value = values;
+  if (name === "scale_recipe") anchor = defaultAnchor();
+  else if (name === "mash_water_volume" || name === "sparge_water_volume") {
+    if (values.scale_recipe && !positiveOriginal(name)) {
+      if (originalVolumes.value[name] === 0 && values[name] === 0) {
+        void previewScale();
+        return;
+      }
+      scaleRequest++;
+      scaling.value = undefined;
+      scaleWaiting.value = false;
+      scaleError.value = {};
+      return;
+    }
+    anchor = name;
+  } else if (name !== "sparge_water_reserve_volume") return;
+
+  if (name === "scale_recipe" || values.scale_recipe || scaleRequired.value || scaling.value) {
+    void previewScale();
+  }
+}
+
+async function previewScale(restore = false) {
+  const request = ++scaleRequest;
+  scaling.value = undefined;
+  scaleError.value = undefined;
+  scaleWaiting.value = false;
+  scaleRequired.value = true;
+  const client = hass.value;
+  const view = formView.value;
+  const values = scaledDraft.value;
+  const recipeId = props.recipeId;
+  const enabled = values.scale_recipe === true;
+  const volume = values[anchor];
+  const reserve = values.sparge_water_reserve_volume;
+  if (!client || !view) return;
+  if (
+    typeof reserve !== "number" ||
+    (enabled && !restore && (typeof volume !== "number" || !positiveOriginal(anchor)))
+  ) {
+    scaleError.value = {};
+    return;
+  }
+
+  const current = batch.value;
+  const brew = current?.batch.brew;
+  scaleWaiting.value = true;
+  try {
+    const result = await callBreweryWS(client, {
+      type: "brewery/batches/preview_scaling",
+      recipe_id: brew && "recipe_id" in brew ? brew.recipe_id : recipeId,
+      ...(current ? revision(current) : {}),
+      expected_recipe_revision: current?.recipe_revision,
+      enabled,
+      anchor: restore
+        ? "restore"
+        : enabled
+          ? anchor === "mash_water_volume"
+            ? "mash"
+            : "sparge"
+          : "manual",
+      ...(typeof volume === "number" ? { volume } : {}),
+      ...(typeof values.mash_water_volume === "number" ? { mash: values.mash_water_volume } : {}),
+      ...(typeof values.sparge_water_volume === "number"
+        ? { sparge: values.sparge_water_volume }
+        : {}),
+      reserve,
+    });
+    if (
+      disposed ||
+      request !== scaleRequest ||
+      view !== formView.value ||
+      recipeId !== props.recipeId
+    )
+      return;
+    if (result.volumes) {
+      const patch: Record<string, number | undefined> = {};
+      if (restore || anchor === "sparge_water_volume")
+        patch.mash_water_volume = result.volumes.mash ?? undefined;
+      if (restore || anchor === "mash_water_volume")
+        patch.sparge_water_volume = result.volumes.sparge ?? undefined;
+      view.setNumbers(patch);
+      const next = { ...scaledDraft.value };
+      for (const [field, value] of Object.entries(patch)) {
+        if (value === undefined) delete next[field];
+        else next[field] = value;
+      }
+      scaledDraft.value = next;
+    }
+    scaling.value = result;
+  } catch (error) {
+    const localized = await breweryWsError(client, error);
+    if (!disposed && request === scaleRequest && view === formView.value)
+      scaleError.value = localized;
+  } finally {
+    if (request === scaleRequest) scaleWaiting.value = false;
+  }
+}
+
+function cancelForm() {
+  scaleRequest++;
+  if (entry.value) entry.value = undefined;
+  else emit("back");
+}
+
+const savedRecipe = computed(() => {
+  const brew = batch.value?.batch.brew;
+  return brew && "recipe" in brew ? brew.recipe : batch.value?.effective_recipe;
 });
 
 async function read(client: HomeAssistant) {
@@ -271,12 +432,25 @@ function submit(values: FormValues) {
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
     const current = batch.value;
+    const scalingFields =
+      scaling.value && planningVolumes.value
+        ? {
+            expected_recipe_revision: scaling.value.recipe_revision,
+            ...(values.scale_recipe === true ? { recipe_scale: scaling.value.recipe_scale } : {}),
+          }
+        : {};
+    if (planningVolumes.value && scaleRequired.value && !scaling.value) return;
     if (!id) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
       if (uncertainCreate.value) return;
-      await props.creation.create(client, { recipe_id: props.recipeId, planned_at, ...water });
+      await props.creation.create(client, {
+        recipe_id: props.recipeId,
+        planned_at,
+        ...water,
+        ...scalingFields,
+      });
       return;
     } else if (current && entry.value === "date") {
       const planned_at = date(values, client);
@@ -293,6 +467,7 @@ function submit(values: FormValues) {
         type: "brewery/batches/set_water_volumes",
         ...revision(current),
         ...water,
+        ...scalingFields,
       });
     } else if (current) {
       const preferred = values.preferred_forms;
@@ -391,6 +566,7 @@ function start(values: FormValues) {
         </button>
       </div>
       <BreweryForm
+        ref="formView"
         v-if="form && hass?.user?.is_admin"
         :key="entry ?? 'create'"
         :definition="form"
@@ -400,8 +576,10 @@ function start(values: FormValues) {
         :compact="!id || entry === 'volumes'"
         style="--brewery-compact-number-width: max(7rem, 7em); --brewery-compact-unit-width: 1.25em"
         :show-datetime-time-zone="!id || entry === 'date'"
+        :confirm-disabled="planningVolumes && scaleRequired && !scaling"
+        @change="changePlanningForm"
         @confirm="submit"
-        @cancel="entry ? (entry = undefined) : emit('back')"
+        @cancel="cancelForm"
       />
       <template v-else-if="batch?.edit_form">
         <p v-if="batch.batch.brew.planned_at && hass" class="planned-start">
@@ -420,6 +598,9 @@ function start(values: FormValues) {
             }}
           </li>
         </ul>
+        <p v-if="batch.scaling_outdated" role="alert">
+          {{ i18n.t("ui.planning.scaling_outdated") }}
+        </p>
         <p v-if="status" role="status">{{ i18n.t(`ui.planning.status.${status}`) }}</p>
         <template v-if="masses">
           <section v-for="vessel in ['mash', 'sparge'] as const" :key="vessel">
@@ -493,6 +674,65 @@ function start(values: FormValues) {
         </div>
       </template>
       <p v-else-if="batch" role="status">{{ i18n.t("ui.planning.started") }}</p>
+      <template v-if="form && planningVolumes && hass?.user?.is_admin">
+        <ha-button :disabled="pending" @click="previewScale(true)">
+          {{ i18n.t("ui.planning.restore_original_volumes") }}
+        </ha-button>
+        <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
+        <p v-else-if="scaleError" role="alert">
+          {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
+        </p>
+        <div v-if="scaling">
+          <p>{{ i18n.t("ui.planning.scale_factor", { scale: scaling.recipe_scale }) }}</p>
+          <p v-if="scaling.preparation_l !== undefined">
+            {{
+              i18n.t("ui.planning.preparation_volume", {
+                volume:
+                  formatter.quantity({ value: scaling.preparation_l, unit: "l" }, "waterPlan") ??
+                  "",
+              })
+            }}
+          </p>
+          <p v-if="scaling.mash_ratio_l_kg !== undefined">
+            {{ i18n.t("ui.planning.mash_ratio", { ratio: scaling.mash_ratio_l_kg }) }}
+          </p>
+          <p>
+            {{ formatter.quantity(scaling.original.beerjson.batch_size, "waterPlan") }} →
+            {{ formatter.quantity(scaling.effective.beerjson.batch_size, "waterPlan") }}
+          </p>
+          <details>
+            <summary>{{ i18n.t("ui.planning.original_recipe") }}</summary>
+            <RecipeIngredients
+              :recipe="scaling.original.beerjson"
+              :language="hass.language"
+              :number-format="hass.locale?.number_format"
+              :i18n="i18n"
+            />
+          </details>
+          <details open>
+            <summary>{{ i18n.t("ui.planning.effective_recipe") }}</summary>
+            <RecipeIngredients
+              :recipe="scaling.effective.beerjson"
+              :language="hass.language"
+              :number-format="hass.locale?.number_format"
+              :i18n="i18n"
+            />
+          </details>
+        </div>
+      </template>
+      <template v-else-if="!entry && savedRecipe && hass">
+        <RecipeIngredients
+          :recipe="savedRecipe.beerjson"
+          :language="hass.language"
+          :number-format="hass.locale?.number_format"
+          :i18n="i18n"
+        />
+        <RecipeShopping
+          :key="batch?.revision"
+          :recipe="savedRecipe.beerjson"
+          @sending="shopping = $event"
+        />
+      </template>
     </template>
   </RecipeScreen>
 </template>

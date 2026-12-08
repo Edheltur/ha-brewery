@@ -13,7 +13,13 @@ from ..documents.batch_planning import (
 )
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
-from ..domain.calculations.water_volumes import WaterVolumeDefaults
+from ..domain.calculations.brew_context import grain_mass_kg
+from ..domain.calculations.recipe_scaling import RecipeScalingError
+from ..domain.calculations.water_volumes import (
+    WaterVolumeDefaults,
+    liters,
+    water_volume_defaults,
+)
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -32,6 +38,7 @@ if TYPE_CHECKING:
         BatchListEntry,
         BatchPlanningResult,
         BatchResult,
+        RecipeScalingPreview,
         VesselMineralization,
         WaterPlanPreview,
     )
@@ -44,6 +51,9 @@ class BatchNotFoundError(LookupError):
 def _form(
     volumes: tuple[float | None, float | None, float | None],
     planned_at: str | None = None,
+    *,
+    scaling_available: bool,
+    scaling_enabled: bool = False,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
         {
@@ -56,6 +66,15 @@ def _form(
     form: FormDefinition = {"schema": fields, "data": {}}
     if planned_at is not None:
         form["data"]["planned_at"] = planned_at
+    if scaling_available or scaling_enabled:
+        fields.append(
+            {
+                "name": "scale_recipe",
+                "label_key": "ui.planning.scale_recipe",
+                "selector": {"boolean": {}},
+            }
+        )
+        form["data"]["scale_recipe"] = scaling_enabled
     for name, value in zip(WaterVolumeDefaults._fields, volumes, strict=True):
         fields.append(
             {
@@ -78,6 +97,10 @@ def _form(
     return form
 
 
+def _scalable(mash: float | None, sparge: float | None) -> bool:
+    return mash is not None and sparge is not None and max(mash, sparge) > 0
+
+
 def _result(document: StoredDocument[Batch]) -> BatchResult:
     return {"batch": document.payload, "revision": document.revision}
 
@@ -93,7 +116,7 @@ def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]
     with store.transaction():
         for batch in planning.list():
             brew = batch["brew"]
-            recipe = planning.recipe(batch)
+            recipe = planning.original_recipe(batch)
             entries.append(
                 {
                     "batch_id": batch["id"],
@@ -143,6 +166,21 @@ def _get(
             )
             result["recipe_name"] = recipe.payload["beerjson"]["name"]
             result["recipe_revision"] = recipe.revision
+            try:
+                original_mash, original_sparge, _ = water_volume_defaults(
+                    recipe.payload
+                )
+            except ValueError, OverflowError:
+                original_mash = original_sparge = None
+            result["original_water_volumes"] = {
+                "mash": original_mash,
+                "sparge": original_sparge,
+            }
+            result["scaling_outdated"] = planning.scaling_outdated(
+                batch, recipe.payload
+            )
+            if not result["scaling_outdated"]:
+                result["effective_recipe"] = planning.recipe(batch)
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["start_form"] = {
                 "schema": [
@@ -165,6 +203,8 @@ def _get(
                     else None,
                 ),
                 planned_at.isoformat(timespec="seconds")[:19],
+                scaling_available=_scalable(original_mash, original_sparge),
+                scaling_enabled=batch.get("recipe_scale", 1) != 1,
             )
         return result
 
@@ -197,6 +237,44 @@ def _vessel(value: Mineralization | None) -> VesselMineralization | None:
     return result
 
 
+def _preview_scaling(
+    planning: BatchPlanning, msg: dict[str, Any]
+) -> RecipeScalingPreview:
+    anchor = msg["anchor"]
+    reserve = _number(msg["reserve"])
+    liters(reserve)
+    if anchor not in {"mash", "sparge", "restore", "manual"}:
+        raise RecipeScalingError("Unknown water volume field")
+    preview = planning.preview_scaling(
+        msg["recipe_id"],
+        anchor if anchor in {"mash", "sparge"} else None,
+        _number(msg["volume"]) if "volume" in msg else None,
+        enabled=msg["enabled"],
+        restore=anchor == "restore",
+        batch_id=msg.get("batch_id"),
+        expected_revision=msg.get("expected_revision"),
+        expected_recipe_revision=msg.get("expected_recipe_revision"),
+    )
+    result: RecipeScalingPreview = {
+        "recipe_revision": preview.recipe_revision,
+        "recipe_scale": preview.scale,
+        "original": preview.original,
+        "effective": preview.effective,
+    }
+    if preview.volumes is not None:
+        mash, sparge = preview.volumes
+        result["volumes"] = {"mash": mash, "sparge": sparge}
+    else:
+        mash = liters(_number(msg["mash"]))["value"] if "mash" in msg else None
+        sparge = liters(_number(msg["sparge"]))["value"] if "sparge" in msg else None
+    if mash is not None and sparge is not None:
+        result["preparation_l"] = liters(mash + sparge + reserve)["value"]
+    grain = grain_mass_kg(preview.effective)
+    if mash is not None and grain > 0 and isfinite(ratio := mash / grain):
+        result["mash_ratio_l_kg"] = ratio
+    return result
+
+
 def run_planning_command(
     store: DocumentStore,
     loader: DocumentLoader,
@@ -207,11 +285,14 @@ def run_planning_command(
     planning = BatchPlanning(store, loader)
     match msg["type"]:
         case "brewery/batches/create_form":
-            return _form(planning.defaults(msg["recipe_id"]))
+            defaults = planning.defaults(msg["recipe_id"])
+            return _form(defaults, scaling_available=_scalable(*defaults[:2]))
         case "brewery/batches/list":
             return _list(store, planning)
         case "brewery/batches/get":
             return _get(store, loader, planning, msg["batch_id"], time_zone)
+        case "brewery/batches/preview_scaling":
+            return _preview_scaling(planning, msg)
         case "brewery/batches/create":
             return _result(
                 planning.create(
@@ -222,6 +303,10 @@ def run_planning_command(
                     sparge_water_reserve_volume=_number(
                         msg["sparge_water_reserve_volume"]
                     ),
+                    expected_recipe_revision=msg.get("expected_recipe_revision"),
+                    recipe_scale=_number(msg["recipe_scale"])
+                    if "recipe_scale" in msg
+                    else None,
                 )
             )
 
@@ -252,6 +337,10 @@ def run_planning_command(
                     sparge_water_reserve_volume=_number(
                         msg["sparge_water_reserve_volume"]
                     ),
+                    expected_recipe_revision=msg.get("expected_recipe_revision"),
+                    recipe_scale=_number(msg["recipe_scale"])
+                    if "recipe_scale" in msg
+                    else None,
                 )
             )
         case "brewery/batches/preview_water_plan":

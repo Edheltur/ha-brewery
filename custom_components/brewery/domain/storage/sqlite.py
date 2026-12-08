@@ -288,8 +288,13 @@ def _add_calculated_water_profiles(connection: sqlite3.Connection) -> None:
     )
 
 
+def _allow_recipe_scale(_connection: sqlite3.Connection) -> None:
+    """Version the new optional key. Existing batches imply a scale of one."""
+
+
 _FIRST_SUPPORTED_VERSION = 3
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,
     4: _add_calculated_water_profiles,
+    5: _allow_recipe_scale,
 }

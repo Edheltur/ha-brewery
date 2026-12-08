@@ -726,7 +726,11 @@ it("preserves imported water-agent quantities and still rounds other small doses
     const quantities = rows
       .filter((row) => row.querySelector("[slot=headline]")?.textContent?.startsWith("Addition "))
       .map((row) => row.querySelector("[slot=end]")?.textContent?.trim());
-    expect(quantities).toEqual(["0.14 g", "120 mg", "0.1234 mL", "0.1 g"]);
+    expect(quantities).toEqual(["0.1 g", "0.14 g", "120 mg", "0.1234 mL"]);
+    const reference = root.querySelector(".author-water-treatment");
+    expect(reference?.textContent).toContain("For reference");
+    expect(reference?.querySelectorAll("ha-list-item-base")).toHaveLength(3);
+    expect(reference?.textContent).not.toContain("Addition D");
   });
 });
 
@@ -1077,6 +1081,166 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
+it.each([
+  {
+    originalSparge: 15,
+    scenario: "ignores an older response and submits the manual preview revision",
+  },
+  { originalSparge: 0, scenario: "recovers after restoring the non-anchor volume to zero" },
+])("$scenario", async ({ originalSparge }) => {
+  if (!customElements.get("ha-selector-boolean")) {
+    customElements.define("ha-selector-boolean", class extends HTMLElement {});
+  }
+  const original = {
+    ...stout.recipe,
+    beerjson: { ...stout.recipe.beerjson, batch_size: { value: 28, unit: "l" } },
+  };
+  const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/list":
+        return [];
+      case "brewery/batches/create_form":
+        return {
+          schema: [
+            ...planningSchema,
+            {
+              name: "scale_recipe",
+              label_key: "ui.planning.scale_recipe",
+              selector: { boolean: {} },
+            },
+          ],
+          data: {
+            planned_at: "2026-12-10T12:15:00",
+            scale_recipe: false,
+            mash_water_volume: 23,
+            sparge_water_volume: originalSparge,
+            sparge_water_reserve_volume: 2,
+          },
+        };
+      case "brewery/batches/preview_scaling": {
+        const response = Promise.withResolvers<unknown>();
+        previews.push(response);
+        return response.promise;
+      }
+      case "brewery/batches/create":
+        return Promise.withResolvers<unknown>().promise;
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+  };
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+      (element) => element.textContent?.trim() === label,
+    );
+  await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).not.toBeNull());
+  root.querySelector<HTMLElement>("ha-list-item-button")!.click();
+  await vi.waitFor(() => expect(button("Plan a batch")).toBeDefined());
+  button("Plan a batch")!.click();
+  await vi.waitFor(() => expect(root.querySelector("ha-selector")).not.toBeNull());
+  const selector = root.querySelector("ha-selector")!;
+  selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
+  await vi.waitFor(() => expect(previews).toHaveLength(1));
+
+  const input = (field: string) => root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
+  const sparge = input("sparge_water_volume");
+  if (originalSparge === 0) {
+    const reply = (mash: number, scale: number) => ({
+      recipe_revision: 1,
+      recipe_scale: scale,
+      volumes: { mash, sparge: 0 },
+      original,
+      effective: original,
+    });
+    const button = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    previews[0].resolve(reply(23, 1));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    const mash = input("mash_water_volume");
+    mash.value = "11,500";
+    mash.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(previews).toHaveLength(2));
+    previews[1].resolve(reply(11.5, 0.5));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+
+    sparge.value = "1";
+    sparge.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(button.disabled).toBe(true);
+    expect(previews).toHaveLength(2);
+    sparge.value = "0";
+    sparge.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(previews).toHaveLength(3));
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({ anchor: "mash", volume: 11.5, sparge: 0 }),
+    );
+    previews[2].resolve(reply(11.5, 0.5));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    expect(mash.value).toBe("11,500");
+    return;
+  }
+
+  sparge.value = "7,500";
+  sparge.dispatchEvent(new Event("input"));
+  await vi.waitFor(() => expect(previews).toHaveLength(2));
+  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+  previews[1].resolve({
+    recipe_revision: 1,
+    recipe_scale: 0.5,
+    volumes: { mash: 11.5, sparge: 7.5 },
+    original,
+    effective: {
+      ...original,
+      beerjson: { ...original.beerjson, batch_size: { value: 14, unit: "l" } },
+    },
+  });
+  await vi.waitFor(() => expect(input("mash_water_volume").value).toBe("11.5"));
+  previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: 1,
+    volumes: { mash: 23, sparge: 15 },
+    original,
+    effective: original,
+  });
+  await Promise.resolve();
+  await nextTick();
+  expect(input("mash_water_volume").value).toBe("11.5");
+  expect(sparge.value).toBe("7,500");
+  expect(previews).toHaveLength(2);
+  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
+  expect(callWS).toHaveBeenLastCalledWith(
+    expect.objectContaining({ anchor: "sparge", volume: 7.5, reserve: 2 }),
+  );
+  selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: false } }));
+  await vi.waitFor(() => expect(previews).toHaveLength(3));
+  previews[2].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
+  const submit = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  await vi.waitFor(() => expect(submit.disabled).toBe(false));
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "brewery/batches/create",
+        expected_recipe_revision: 2,
+        mash_water_volume: 11.5,
+        sparge_water_volume: 7.5,
+      }),
+    ),
+  );
+  expect(callWS.mock.lastCall?.[0]).not.toHaveProperty("recipe_scale");
+});
+
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
   const planned = {
     id: "batch-1",

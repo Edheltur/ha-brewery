@@ -47,6 +47,13 @@ def _grain_additions(
             yield index, addition, amount
 
 
+def grain_mass_kg(recipe: Recipe) -> float:
+    """Return the quantity of mass-based grain additions in kilograms."""
+    return fsum(
+        Mass(amount).magnitude_in("kg") for _, _, amount in _grain_additions(recipe)
+    )
+
+
 def validate_grain_preparation(recipe: Recipe) -> None:
     """Reject grain entries that cannot be represented in the preparation context."""
     for index, addition, amount in _grain_additions(recipe):

@@ -756,6 +756,15 @@
       "unauthorized": "Only administrators can delete Brewery items."
     },
     "planning": {
+      "scale_recipe": "Scale recipe",
+      "restore_original_volumes": "Restore original water volumes",
+      "scaling_error": "This recipe or water input cannot be scaled.",
+      "scaling_outdated": "Confirm the water volumes against the current recipe before starting.",
+      "scale_factor": "Recipe scale ×{scale}",
+      "preparation_volume": "Water to prepare: {volume}",
+      "mash_ratio": "Mash ratio: {ratio} L/kg",
+      "original_recipe": "Original recipe",
+      "effective_recipe": "Batch recipe",
       "create_uncertain": "Home Assistant did not confirm the result. The batch may have been saved. Creating it again may produce a duplicate.",
       "repeat_create": "Create again despite duplicate risk",
       "ion": "Ion",

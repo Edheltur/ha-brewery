@@ -155,6 +155,44 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
             self.assertEqual(read_documents(DocumentStore(connection)), legacy)
 
+    async def test_format_four_preserves_documents_and_rejects_downgrade(self) -> None:
+        path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
+        path.parent.mkdir(parents=True)
+        rows = []
+        for kind, revision in (("recipe", 2), ("batch", 7)):
+            example = json.loads(
+                (SCHEMAS / f"{kind}.json").read_text(encoding="utf-8")
+            )["examples"][0]
+            rows.append((kind, example["id"], json.dumps(example), revision))
+        with open_document_store(path):
+            pass
+        with closing(sqlite3.connect(path, autocommit=False)) as connection, connection:
+            connection.execute("PRAGMA user_version = 4")
+            connection.executemany("INSERT INTO documents VALUES (?, ?, ?, ?)", rows)
+
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        for database, version in ((path, 5), (path.with_suffix(".sqlite3.v4.bak"), 4)):
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone(), (version,)
+                )
+                self.assertCountEqual(
+                    connection.execute("SELECT * FROM documents").fetchall(), rows
+                )
+
+        format_four = {
+            version: migrate
+            for version, migrate in sqlite._MIGRATIONS.items()
+            if version <= 4
+        }
+        with (
+            patch.dict(sqlite._MIGRATIONS, format_four, clear=True),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 5"),
+            open_document_store(path),
+        ):
+            self.fail("Opened a format-five database with the format-four runner")
+
     async def test_incompatible_volume_format_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
         path.parent.mkdir(parents=True)
@@ -183,14 +221,14 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             connection.execute("UPDATE documents SET payload = '{}'")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {5: migrate}),
+            patch.dict(sqlite._MIGRATIONS, {6: migrate}),
             self.assertRaises(DocumentValidationError),
         ):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
         with open_document_store(path) as store:
             document = store.read("recipe", "id")
             self.assertIsNotNone(document)
