@@ -1,0 +1,454 @@
+"""Forms and input mapping for actions and journal edits."""
+
+# ruff: noqa: TID252
+from collections.abc import Mapping
+from datetime import datetime
+from math import isfinite
+from typing import TYPE_CHECKING, cast, get_args
+
+from ..domain.quantities import temperature_c
+from ..models.generated.vendor.beerjson.measureable_units import VolumeUnitType
+from .boil_conditions import boil_conditions_form, boil_conditions_from_form
+from .instruments import density_form
+from .mash_water import mash_water_form, mash_water_from_form
+
+if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
+    from ..domain.efsm import AvailableAction
+    from ..models.generated.brew import StartedBrew
+    from ..models.generated.forms import FormDefinition, FormField, FormSelector
+    from ..models.generated.instruments import InstrumentProfile
+    from ..models.generated.tempered_volume import TemperedVolumeType
+    from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
+
+_VOLUME_UNITS = get_args(VolumeUnitType.__value__)
+_ACIDS = {"citric_acid": "mg", "lactic_acid_80_percent": "ml"}
+_INDEX = "recipe_addition_index"
+_ARRAYS = {
+    "malt": "fermentable_additions",
+    "hop": "hop_additions",
+    "miscellaneous": "miscellaneous_additions",
+}
+_VOLUME_FACTS = {"sparge_water_added", "top_up_water_added", "transfer"}
+
+
+def field(name: str, selector: FormSelector, *, required: bool = True) -> FormField:
+    """Build a field using the shared journal terminology."""
+    return {
+        "name": name,
+        "label_key": f"brew.journal.fields.{name}",
+        "required": required,
+        "selector": selector,
+    }
+
+
+def _select(name: str, options: Mapping[str, str]) -> FormField:
+    return field(
+        name,
+        {
+            "select": {
+                "options": [
+                    {"value": value, "label_key": label}
+                    for value, label in options.items()
+                ]
+            }
+        },
+    )
+
+
+def _number(name: str, unit: str = "", label: str = "") -> FormField:
+    if unit and label:
+        return field(
+            name,
+            {
+                "number": {
+                    "mode": "box",
+                    "step": "any",
+                    "unit_of_measurement": unit,
+                    "unit_label_key": label,
+                }
+            },
+        )
+    return field(name, {"number": {"mode": "box", "step": "any"}})
+
+
+def recipe_ingredient(
+    brew: StartedBrew, kind: str, index: int
+) -> Mapping[str, object] | None:
+    """Resolve the stable index against the frozen ingredient array."""
+    ingredients: Mapping[str, object] = brew["recipe"]["beerjson"]["ingredients"]
+    positions = ingredients.get(_ARRAYS[kind])
+    if isinstance(positions, list) and 0 <= index < len(positions):
+        return cast("Mapping[str, object]", positions[index])
+    return None
+
+
+def _quantity(
+    form: FormDefinition,
+    name: str,
+    original: object,
+    unit: str,
+    labels: str,
+    units: tuple[str, ...] = (),
+) -> None:
+    form["schema"].append(
+        _number(name) if units else _number(name, unit, f"{labels}.{unit}")
+    )
+    if units:
+        form["schema"].append(
+            _select(f"{name}_unit", {u: f"{labels}.{u}" for u in units})
+        )
+        form["data"][f"{name}_unit"] = unit
+    if isinstance(original, Mapping):
+        form["data"][name] = original["value"]
+        if units:
+            form["data"][f"{name}_unit"] = original["unit"]
+
+
+def _volume(
+    form: FormDefinition,
+    name: str,
+    original: object = None,
+    *,
+    temperature: object = None,
+    edit: bool = False,
+) -> None:
+    pair = original if isinstance(original, Mapping) else {}
+    _quantity(
+        form,
+        name,
+        pair.get("volume"),
+        "l",
+        "units.volume",
+        _VOLUME_UNITS if edit else (),
+    )
+    if edit or temperature is not None:
+        reading = pair.get("temperature", temperature)
+        if not edit and reading is not None:
+            reading = {
+                "value": temperature_c(cast("TemperatureType", reading)),
+                "unit": "C",
+            }
+        _quantity(
+            form,
+            "temperature",
+            reading,
+            "C",
+            "units.temperature",
+            ("C", "F") if edit else (),
+        )
+
+
+def _dose(acid: str) -> FormField:
+    unit = _ACIDS[acid]
+    group = "mass" if unit == "mg" else "volume"
+    return _number("amount", unit, f"units.{group}.{unit}")
+
+
+def action_form(action: AvailableAction, stage: str) -> FormDefinition:
+    """Describe inputs using parameters supplied by the executor."""
+    params = action.parameters
+    form: FormDefinition = {"schema": [], "data": {}}
+    match action.action_type:
+        case "measurement":
+            metric = params["metric"]
+            if metric == "density":
+                return density_form(
+                    cast("list[InstrumentProfile]", params["instruments"]),
+                    selected=cast("str | None", params["default_density_instrument"]),
+                )
+            if metric == "mash_water_volume":
+                return mash_water_form(
+                    suggested_volume=cast(
+                        "TemperedVolumeType | None", params.get("suggested_volume")
+                    )
+                )
+            if metric == "volume":
+                _volume(
+                    form,
+                    "value",
+                    params.get("suggested_volume"),
+                    temperature=params.get("default_temperature")
+                    if stage in {"cooling", "transfer"}
+                    else None,
+                )
+            elif metric == "temperature":
+                _quantity(form, "value", None, "C", "units.temperature")
+            else:
+                form["schema"].append(_number("value"))
+        case "portioned_addition" | "transfer" | "top_up_water":
+            if action.action_type != "portioned_addition" or params.get("manual"):
+                _volume(
+                    form,
+                    "volume",
+                    params.get("recommended_top_up_volume"),
+                    temperature=params["default_temperature"],
+                )
+            if action.action_type == "transfer":
+                form["schema"].append(
+                    field("fermentation_device_id", {"text": {}}, required=False)
+                )
+        case "recipe_addition":
+            form["schema"].append(
+                _select(
+                    _INDEX,
+                    {
+                        str(i): "brew.journal.fields.recipe_addition_index"
+                        for i in cast(
+                            "tuple[int, ...]", params["recipe_addition_indices"]
+                        )
+                    },
+                )
+            )
+        case "acid_addition":
+            form["schema"].extend(
+                (
+                    _select(
+                        "ingredient",
+                        {acid: f"brew.acids.{acid}.title" for acid in _ACIDS},
+                    ),
+                    {
+                        "name": "amount",
+                        "depends_on": "ingredient",
+                        "alternatives": [
+                            {"value": acid, "field": _dose(acid)} for acid in _ACIDS
+                        ],
+                    },
+                )
+            )
+            form["resets"] = [{"field": "ingredient", "targets": ["amount"]}]
+        case "boil_conditions":
+            return boil_conditions_form(params)
+        case "note":
+            form["schema"].append(field("text", {"text": {"multiline": True}}))
+    return form
+
+
+def add_time(form: FormDefinition, moment: datetime, zone: ZoneInfo) -> None:
+    """Use HA local wall time for the shared datetime selector."""
+    form["schema"].insert(0, field("occurred_at", {"datetime": {}}))
+    form["data"]["occurred_at"] = (
+        moment.astimezone(zone).replace(tzinfo=None).isoformat(timespec="seconds")
+    )
+
+
+def edit_form(
+    entry: Mapping[str, object],
+    profiles: Mapping[str, InstrumentProfile],
+    checkpoints: tuple[str | None, ...],
+    zone: ZoneInfo,
+) -> FormDefinition:
+    """Describe editable fields using the original reading and units."""
+    kind = entry["type"]
+    form: FormDefinition = {"schema": [], "data": {}}
+    if kind == "boil_conditions":
+        form = boil_conditions_form(entry)
+    elif kind in _VOLUME_FACTS:
+        _volume(form, "volume", entry["volume"], edit=True)
+    elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
+        form["schema"].append(_dose(cast("str", entry["ingredient"])))
+        form["data"]["amount"] = cast("Mapping[str, float]", entry["amount"])["value"]
+    elif kind == "measurement":
+        metric = entry["metric"]
+        if metric in {"volume", "mash_water_volume"}:
+            _volume(form, "value", entry["value"], edit=True)
+        elif metric == "density":
+            form = density_form(
+                profiles.values(), selected=cast("str", entry["instrument"])
+            )
+            form["schema"] = [
+                control
+                for control in form["schema"]
+                if control["name"] != "temperature"
+            ]
+            form["resets"] = [
+                {
+                    "field": "instrument",
+                    "targets": ["value", "temperature", "temperature_unit"],
+                }
+            ]
+            form["data"]["value"] = cast("Mapping[str, float]", entry["value"])["value"]
+            _quantity(
+                form,
+                "temperature",
+                entry["temperature"],
+                "C",
+                "units.temperature",
+                ("C", "F"),
+            )
+        elif metric == "temperature":
+            _quantity(
+                form, "value", entry["value"], "C", "units.temperature", ("C", "F")
+            )
+        else:
+            _quantity(form, "value", entry["value"], "pH", "units.acidity")
+        if len(checkpoints) > 1:
+            form["schema"].append(
+                _select(
+                    "checkpoint",
+                    {
+                        point
+                        or "intermediate": f"brew.checkpoints.{point or 'intermediate'}.title"
+                        for point in checkpoints
+                    },
+                )
+            )
+            form["data"]["checkpoint"] = cast(
+                "str", entry.get("checkpoint", "intermediate")
+            )
+    form["schema"].append(
+        field("text", {"text": {"multiline": True}}, required=kind == "note")
+    )
+    if "text" in entry:
+        form["data"]["text"] = cast("str", entry["text"])
+    add_time(
+        form, datetime.fromisoformat(cast("str", entry["occurred_at"]).upper()), zone
+    )
+    return form
+
+
+def _reading(
+    values: Mapping[str, object], name: str, unit: object
+) -> dict[str, object]:
+    value = values.get(name)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+    ):
+        raise ValueError(f"Expected a finite {name}")
+    return {"value": value, "unit": unit}
+
+
+def _tempered(values: Mapping[str, object], name: str) -> dict[str, object]:
+    return {
+        "volume": _reading(values, name, values.get(f"{name}_unit", "l")),
+        "temperature": _reading(
+            values, "temperature", values.get("temperature_unit", "C")
+        ),
+    }
+
+
+def _density(
+    values: Mapping[str, object], profiles: Mapping[str, InstrumentProfile]
+) -> dict[str, object]:
+    instrument = values.get("instrument")
+    if not isinstance(instrument, str) or instrument not in profiles:
+        raise ValueError("Expected an available instrument")
+    return {
+        "instrument": instrument,
+        "value": _reading(values, "value", profiles[instrument]["unit"]),
+        "temperature": _reading(
+            values, "temperature", values.get("temperature_unit", "C")
+        ),
+    }
+
+
+def _measurement_payload(
+    params: Mapping[str, object], stage: str, values: Mapping[str, object]
+) -> dict[str, object]:
+    match params["metric"]:
+        case "volume" if stage == "boil":
+            return {"value": _reading(values, "value", "l")}
+        case "mash_water_volume":
+            return dict(mash_water_from_form(values))
+        case "volume":
+            return {"value": _tempered(values, "value")}
+        case "density":
+            return _density(
+                values,
+                {
+                    p["name"]: p
+                    for p in cast("list[InstrumentProfile]", params["instruments"])
+                },
+            )
+        case "temperature":
+            return {"value": _reading(values, "value", "C")}
+        case _:
+            return {"value": _reading(values, "value", "pH")}
+
+
+def action_payload(
+    action: AvailableAction, stage: str, values: Mapping[str, object]
+) -> dict[str, object]:
+    """Convert component values to a domain command."""
+    params = action.parameters
+    if values.keys() - {
+        control["name"] for control in action_form(action, stage)["schema"]
+    }:
+        raise ValueError("Unexpected action fields")
+    match action.action_type:
+        case "measurement":
+            return _measurement_payload(params, stage, values)
+        case "portioned_addition" | "top_up_water" | "transfer":
+            if action.action_type == "portioned_addition" and not params.get("manual"):
+                return {}
+            result: dict[str, object] = {"volume": _tempered(values, "volume")}
+            if action.action_type == "transfer" and values.get(
+                "fermentation_device_id"
+            ):
+                result["fermentation_device_id"] = values["fermentation_device_id"]
+            return result
+        case "acid_addition":
+            ingredient = values.get("ingredient")
+            if not isinstance(ingredient, str) or ingredient not in _ACIDS:
+                raise ValueError("Expected an acid form")
+            return {
+                "ingredient": ingredient,
+                "amount": _reading(values, "amount", _ACIDS[ingredient]),
+            }
+        case "recipe_addition":
+            index = values.get(_INDEX)
+            if not isinstance(index, str) or index not in map(
+                str, cast("tuple[int, ...]", params["recipe_addition_indices"])
+            ):
+                raise ValueError("Expected an available recipe position")
+            return {_INDEX: int(index)}
+        case "boil_conditions":
+            return dict(boil_conditions_from_form(values))
+        case "note":
+            return {"text": values.get("text")}
+        case _:
+            return dict(values)
+
+
+def edit_payload(
+    entry: Mapping[str, object],
+    values: Mapping[str, object],
+    profiles: Mapping[str, InstrumentProfile],
+    form: FormDefinition,
+) -> dict[str, object]:
+    """Build one patch from all editable values in the form."""
+    if (
+        values.keys() - {control["name"] for control in form["schema"]}
+        or "occurred_at" in values
+    ):
+        raise ValueError("Unexpected correction fields")
+    kind = entry["type"]
+    result: dict[str, object] = {"text": values.get("text") or None}
+    if kind == "boil_conditions":
+        result.update(boil_conditions_from_form(values))
+    elif kind in _VOLUME_FACTS:
+        result["volume"] = _tempered(values, "volume")
+    elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
+        result["amount"] = _reading(
+            values, "amount", _ACIDS[cast("str", entry["ingredient"])]
+        )
+    elif kind == "measurement":
+        metric = entry["metric"]
+        if metric in {"volume", "mash_water_volume"}:
+            result["value"] = _tempered(values, "value")
+        elif metric == "density":
+            result.update(_density(values, profiles))
+        else:
+            result["value"] = _reading(
+                values,
+                "value",
+                values.get("value_unit", "C" if metric == "temperature" else "pH"),
+            )
+        if "checkpoint" in values:
+            result["checkpoint"] = (
+                None if values["checkpoint"] == "intermediate" else values["checkpoint"]
+            )
+    return {key: value for key, value in result.items() if value != entry.get(key)}

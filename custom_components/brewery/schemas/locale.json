@@ -44,6 +44,21 @@
       "description": "Подписи единиц для отображения.",
       "type": "object",
       "properties": {
+        "temperature": {
+          "type": "object",
+          "properties": {
+            "C": { "$ref": "#/$defs/message" },
+            "F": { "$ref": "#/$defs/message" }
+          },
+          "required": ["C", "F"],
+          "additionalProperties": false
+        },
+        "acidity": {
+          "type": "object",
+          "properties": { "pH": { "$ref": "#/$defs/message" } },
+          "required": ["pH"],
+          "additionalProperties": false
+        },
         "power": {
           "type": "object",
           "properties": {
@@ -99,7 +114,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["power", "recipe_target", "mass", "volume"],
+      "required": ["power", "recipe_target", "mass", "volume", "temperature", "acidity"],
       "additionalProperties": false
     },
     "process": {
@@ -290,8 +305,8 @@
         "checkpoints": {
           "description": "Граничные точки замера; отсутствие поля означает промежуточный замер.",
           "$ref": "#/$defs/title_map",
-          "required": ["start", "end"],
-          "maxProperties": 2
+          "required": ["start", "end", "intermediate"],
+          "maxProperties": 3
         },
         "ingredient_kinds": {
           "description": "Виды ингредиентов из журнала.",
@@ -328,6 +343,10 @@
               "description": "Поля редактирования и просмотра записей журнала.",
               "$ref": "#/$defs/message_map",
               "required": [
+                "value_unit",
+                "volume_unit",
+                "temperature_unit",
+                "recipe_addition_index",
                 "occurred_at",
                 "stage",
                 "value",
@@ -344,7 +363,7 @@
                 "fermentation_device_id",
                 "text"
               ],
-              "maxProperties": 15
+              "maxProperties": 19
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",

@@ -30,6 +30,8 @@
     }
   },
   "units": {
+    "temperature": { "C": "°C", "F": "°F" },
+    "acidity": { "pH": "pH" },
     "power": {
       "W": "W"
     },
@@ -364,6 +366,9 @@
       }
     },
     "checkpoints": {
+      "intermediate": {
+        "title": "Intermediate"
+      },
       "start": {
         "title": "Start"
       },
@@ -424,6 +429,10 @@
         }
       },
       "fields": {
+        "value_unit": "Reading unit",
+        "volume_unit": "Volume unit",
+        "temperature_unit": "Temperature unit",
+        "recipe_addition_index": "Recipe ingredient",
         "occurred_at": "Time of event",
         "stage": "Stage",
         "value": "Value",

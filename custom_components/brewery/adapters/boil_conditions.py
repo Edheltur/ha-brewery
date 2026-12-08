@@ -63,7 +63,7 @@ def boil_conditions_form(
     }
 
 
-def boil_conditions_from_form(values: FormValues) -> BoilConditions:
+def boil_conditions_from_form(values: Mapping[str, object]) -> BoilConditions:
     """Convert the explicit lid choice and validate the resulting command."""
     position = values.get("lid_open")
     if position not in ("open", "closed"):

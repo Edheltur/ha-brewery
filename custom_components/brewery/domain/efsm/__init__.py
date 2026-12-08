@@ -347,6 +347,16 @@ class ProcessExecutor[Context, Payload, Result]:
             "Measurement context is unavailable in the pinned process"
         )
 
+    def historical_actions(
+        self, state: StageState, *, facts: Mapping[str, object]
+    ) -> tuple[Action, ...]:
+        """List applicable internal actions in process order."""
+        return tuple(
+            action
+            for action in self._stage_commands(state).values()
+            if not _is_transition(action) and self._applies(action, facts)
+        )
+
     def historical_action(
         self,
         state: StageState,

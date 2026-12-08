@@ -30,6 +30,8 @@
     }
   },
   "units": {
+    "temperature": { "C": "°C", "F": "°F" },
+    "acidity": { "pH": "pH" },
     "power": {
       "W": "Вт"
     },
@@ -364,6 +366,9 @@
       }
     },
     "checkpoints": {
+      "intermediate": {
+        "title": "Промежуточный"
+      },
       "start": {
         "title": "Начало"
       },
@@ -424,6 +429,10 @@
         }
       },
       "fields": {
+        "value_unit": "Единица показания",
+        "volume_unit": "Единица объёма",
+        "temperature_unit": "Единица температуры",
+        "recipe_addition_index": "Ингредиент рецепта",
         "occurred_at": "Время события",
         "stage": "Этап",
         "value": "Значение",

@@ -7,6 +7,18 @@
     }
   },
   "exceptions": {
+    "brew_unavailable": {
+      "message": "Brew storage is unavailable"
+    },
+    "brew_not_started": {
+      "message": "The batch has no started brew"
+    },
+    "brew_action_unavailable": {
+      "message": "The brew action is unavailable"
+    },
+    "invalid_brew_input": {
+      "message": "Check the brew action inputs"
+    },
     "invalid_document": {
       "message": "Invalid BeerJSON at {path}"
     },

@@ -1,0 +1,178 @@
+"""Run card commands in the storage worker and return committed projections."""
+
+# ruff: noqa: TID252
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from ..documents.brew_journal import BrewJournal
+from ..domain.efsm import (
+    AvailableTransition,
+    CommandUnavailable,
+    StageExitConfirmationRequired,
+    StageState,
+)
+from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
+from ..domain.storage.sqlite import RevisionConflictError
+from .brew_forms import action_payload, edit_form, edit_payload
+from .brew_state import historical_view, profiles_for, project, started
+
+if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
+    from ..documents.schema_loader import DocumentLoader
+    from ..domain.storage.sqlite import DocumentStore, StoredDocument
+    from ..models.generated.batch import Batch
+
+
+def _instant(value: str) -> datetime:
+    timestamp = datetime.fromisoformat(value.upper())
+    if timestamp.utcoffset() is None or value[10:11].upper() != "T":
+        raise ValueError("An ISO 8601 timestamp with an explicit offset is required")
+    return timestamp
+
+
+def run_brew_command(
+    store: DocumentStore, loader: DocumentLoader, msg: dict[str, Any], zone: ZoneInfo
+) -> dict[str, object]:
+    """Apply one command at the supplied revision or return the current view."""
+    prepared: dict[str, object] = {}
+
+    def prepare_result(document: StoredDocument[Batch]) -> None:
+        # A failed derivation must leave the journal and revision untouched.
+        prepared.update(project(journal, loader, document, now, zone))
+
+    journal = BrewJournal(store, loader, {}, prepare_result=prepare_result)
+    batch_id = msg["batch_id"]
+    current = journal.read(batch_id)
+    now = datetime.now(UTC)
+    command = msg["type"].rsplit("/", 1)[-1]
+
+    if command in {"get", "subscribe"}:
+        return project(journal, loader, current, now, zone)
+    if command == "historical_actions":
+        return historical_view(
+            journal, current, msg["stage"], _instant(msg["occurred_at"]), now, zone
+        )
+
+    revision = msg["expected_revision"]
+    if current.revision != revision:
+        return {
+            "outcome": "revision_conflict",
+            "state": project(journal, loader, current, now, zone),
+        }
+
+    try:
+        _mutate(journal, loader, current, msg, now, zone)
+    except RevisionConflictError:
+        current = journal.read(batch_id)
+        return {
+            "outcome": "revision_conflict",
+            "state": project(journal, loader, current, datetime.now(UTC), zone),
+        }
+    except StageExitConfirmationRequired as error:
+        return {
+            "outcome": "confirmation_required",
+            "skipped_actions": list(error.actions),
+            "state": project(journal, loader, current, now, zone),
+        }
+
+    return {"outcome": "applied", "state": prepared}
+
+
+def _mutate(
+    journal: BrewJournal,
+    loader: DocumentLoader,
+    current: StoredDocument[Batch],
+    msg: dict[str, Any],
+    now: datetime,
+    zone: ZoneInfo,
+) -> StoredDocument[Batch]:
+    batch = current.payload
+    brew = started(batch)
+    batch_id = batch["id"]
+    revision = current.revision
+    command = msg["type"].rsplit("/", 1)[-1]
+    values = msg.get("values", {})
+    if command == "execute":
+        stage = restore_stage(brew).stage
+        for offered in journal.commands(batch, observed_at=now):
+            if offered.name == msg["action"]:
+                break
+        else:
+            raise CommandUnavailable("Unknown command")
+        if isinstance(offered, AvailableTransition):
+            if values:
+                raise ValueError("A transition takes no input")
+            payload = {}
+        elif offered.command is not None:
+            payload = action_payload(offered.command, stage, values)
+        else:
+            raise CommandUnavailable("Command is unavailable")
+        return journal.execute(
+            batch_id,
+            msg["action"],
+            payload,
+            expected_revision=revision,
+            occurred_at=now,
+            confirm_skips=msg.get("confirm_skips", False),
+        )
+    elif command == "correct_entry":
+        entry = next(
+            (entry for entry in brew["journal"] if entry["id"] == msg["entry_id"]),
+            None,
+        )
+        if entry is None:
+            raise ValueError("Unknown journal entry")
+        profiles = profiles_for(loader, brew)
+        time = _instant(entry["occurred_at"])
+        state = StageState(entry["stage"], time)
+        checkpoints = (
+            journal.measurement_checkpoints(batch, state, entry["metric"])
+            if (
+                entry["type"] == "measurement"
+                and entry["metric"] in {"volume", "density"}
+            )
+            else ()
+        )
+        form = edit_form(entry, profiles, checkpoints, zone)
+        occurred_at = _instant(msg["occurred_at"]) if "occurred_at" in msg else None
+        return journal.correct_entry(
+            batch_id,
+            msg["entry_id"],
+            edit_payload(entry, values, profiles, form),
+            expected_revision=revision,
+            occurred_at=occurred_at,
+            observed_at=now,
+        )
+    elif command == "delete_entry":
+        return journal.delete_entry(
+            batch_id, msg["entry_id"], expected_revision=revision, observed_at=now
+        )
+    elif command == "add_historical":
+        moment = _instant(msg["occurred_at"])
+        intervals = stage_intervals(brew, list(brew["journal"]), observed_at=now)
+        state = historical_stage(intervals, msg["stage"], moment)
+        action = next(
+            (
+                action
+                for action in journal.historical_commands(
+                    batch, state, occurred_at=moment
+                )
+                if action.name == msg["action"]
+            ),
+            None,
+        )
+        if action is None:
+            raise CommandUnavailable("Historical action is unavailable")
+        return journal.add_historical(
+            batch_id,
+            state.stage,
+            action.name,
+            action_payload(action, state.stage, values),
+            expected_revision=revision,
+            occurred_at=moment,
+            observed_at=now,
+        )
+    else:
+        raise ValueError("Unknown brew command")

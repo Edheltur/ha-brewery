@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..domain.calculations.brew_context import build_brew_context
-from ..domain.efsm import CommandUnavailable, ProcessExecutor
+from ..domain.efsm import AvailableAction, CommandUnavailable, ProcessExecutor
 from ..domain.efsm.boil_conditions import BoilConditionsHandler
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.journal_corrections import (
     corrected_entry,
     historical_action_fields,
+    historical_parameters,
     historical_stage,
     stage_intervals,
     validate_note,
@@ -54,9 +55,12 @@ class BrewJournal:
         handlers: Mapping[
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ],
+        *,
+        prepare_result: Callable[[StoredDocument[Batch]], None] | None = None,
     ) -> None:
         self._store = store
         self._loader = loader
+        self._prepare_result = prepare_result
         self._handlers: dict[
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ] = {
@@ -85,21 +89,74 @@ class BrewJournal:
         """Report command availability and the revision it was computed from."""
         if observed_at is None:
             observed_at = datetime.now(UTC)
+        current = self.read(batch_id)
+        return StoredDocument(
+            self.commands(current.payload, observed_at=observed_at), current.revision
+        )
+
+    def read(self, batch_id: str) -> StoredDocument[Batch]:
+        """Read a started batch and its revision together."""
         current = self._store.read(_BATCH, batch_id)
         if current is None:
             raise BrewNotStartedError(batch_id)
         batch = self._loader.batch_payload(current.payload)
+        self._started_brew(batch)
+        return StoredDocument(batch, current.revision)
+
+    def commands(
+        self, batch: Batch, *, observed_at: datetime
+    ) -> tuple[CommandAvailability, ...]:
+        """Inspect the same batch used for the rest of the projection."""
         brew = self._started_brew(batch)
         state = restore_stage(brew)
         executor = ProcessExecutor(brew["process"], self._handlers)
-        commands = executor.inspect_commands(
+        return executor.inspect_commands(
             state,
             batch,
             observed_at=observed_at,
             facts=build_brew_context(batch),
             confirmed=confirmed_operations(brew, state.stage),
         )
-        return StoredDocument(commands, current.revision)
+
+    def historical_commands(
+        self, batch: Batch, state: StageState, *, occurred_at: datetime
+    ) -> list[AvailableAction]:
+        """Offer missing facts independently of current-stage prerequisites."""
+        brew = self._started_brew(batch)
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        confirmed = confirmed_operations(brew, state.stage)
+        commands: list[AvailableAction] = []
+        for action in executor.historical_actions(
+            state, facts=build_brew_context(batch)
+        ):
+            kind, name = action["type"], action["name"]
+            parameters: Mapping[str, object] | None
+            if kind == "confirm_operation":
+                parameters = None if name in confirmed else {}
+            else:
+                parameters = historical_parameters(
+                    action, state, batch, self._handlers[kind], occurred_at=occurred_at
+                )
+            if parameters is not None:
+                commands.append(AvailableAction(name, kind, parameters))
+        if state.stage in {"completed", "cancelled"}:
+            commands.append(AvailableAction("add_note", "note", {}))
+        return commands
+
+    def measurement_checkpoints(
+        self, batch: Batch, state: StageState, metric: str
+    ) -> tuple[str | None, ...]:
+        """Read applicable checkpoints for a correction on its original stage."""
+        brew = self._started_brew(batch)
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        return tuple(
+            action["parameters"].get("checkpoint")
+            for action in executor.historical_actions(
+                state, facts=build_brew_context(batch)
+            )
+            if action["type"] == "measurement"
+            and action["parameters"]["metric"] == metric
+        )
 
     def execute(
         self,
@@ -315,4 +372,7 @@ class BrewJournal:
         stored = self._store.update(
             _BATCH, batch["id"], updated, expected_revision=expected_revision
         )
-        return StoredDocument(updated, stored.revision)
+        document = StoredDocument(updated, stored.revision)
+        if self._prepare_result is not None:
+            self._prepare_result(document)
+        return document

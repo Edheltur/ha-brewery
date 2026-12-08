@@ -91,9 +91,9 @@ const rows = computed<FormRow[]>((previous) =>
             select: {
               ...selector.select,
               mode: !field.required && !selector.select.multiple ? "dropdown" : undefined,
-              options: selector.select.options.map(({ value, label_key }) => ({
+              options: selector.select.options.map(({ value, label_key, label }) => ({
                 value,
-                label: translateDynamic(label_key) ?? "",
+                label: label ?? translateDynamic(label_key) ?? "",
               })),
             },
           }
