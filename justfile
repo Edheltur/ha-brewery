@@ -60,7 +60,7 @@ test: contracts test-backend test-frontend
 
 # Validate schemas, catalogs, examples and translations.
 contracts:
-    uv run --no-sync python scripts/validate_catalogs.py
+    uv run --no-sync python -m scripts.validate_catalogs
 
 # Run Python source tests.
 test-backend: generate

@@ -64,6 +64,8 @@ beforeAll(() => {
     "ha-list-base",
     "ha-list-item-base",
     "ha-list-item-button",
+    "ha-selector",
+    "ha-selector-select",
   ]) {
     customElements.define(tag, class extends HTMLElement {});
   }
@@ -1116,6 +1118,25 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           revision,
           recipe_revision: recipeRevision,
           water_plan_status: status,
+          start_form: {
+            data: {},
+            schema: [
+              {
+                name: "instrument",
+                label_key: "brew.journal.fields.instrument",
+                selector: {
+                  select: {
+                    options: [
+                      {
+                        value: "refractometer_brix_atc_32",
+                        label_key: "instruments.refractometer_brix_atc_32.title",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
           edit_form: {
             schema: planningSchema,
             data: {
@@ -1307,6 +1328,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 
   await click("Start brew");
+  await confirm();
   await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
   expect(root.textContent).toContain("The water plan is out of date.");
   expect((button("Start brew") as HTMLButtonElement).disabled).toBe(true);
@@ -1314,12 +1336,20 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
 
   await calculateAndAccept();
   await click("Start brew");
+  const instrument = root.querySelector("ha-selector")!;
+  instrument.dispatchEvent(
+    new CustomEvent("value-changed", {
+      detail: { value: "refractometer_brix_atc_32" },
+    }),
+  );
+  await confirm();
   await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/start",
     batch_id: "batch-1",
     expected_revision: 5,
     expected_recipe_revision: 2,
+    instrument: "refractometer_brix_atc_32",
   });
 });
 

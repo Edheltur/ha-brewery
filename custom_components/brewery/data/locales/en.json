@@ -1,4 +1,34 @@
 {
+  "instruments": {
+    "refractometer_brix_atc_32": {
+      "title": "RHB-32 ATC",
+      "description": "Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+    },
+    "as2_0_10": {
+      "title": "AS-2 0–10%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "as2_10_20": {
+      "title": "AS-2 10–20%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "as3_0_25": {
+      "title": "AS-3 0–25%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "hydrometer_sg_20c": {
+      "title": "Vinoferm 013.007.0",
+      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F). Use with samples up to 40 °C. The instrument and sample temperatures must differ by no more than 15 °C."
+    },
+    "stevenson_reeves_s1500": {
+      "title": "Stevenson Reeves S1500",
+      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F)."
+    },
+    "kegland_kl25072": {
+      "title": "KegLand Saber KL25072",
+      "description": "Use the Brix scale. Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+    }
+  },
   "units": {
     "recipe_target": {
       "sg": "SG",
@@ -681,6 +711,12 @@
     }
   },
   "ui": {
+    "density": {
+      "temperature_outside_correction": "The sample temperature is outside the correction range.",
+      "reading_outside_table": "The reading is outside the correction table.",
+      "invalid_corrected_density": "The corrected density is outside the physical range.",
+      "outside_recommended_temperature": "Sample temperature is outside the recommended range."
+    },
     "deletion": {
       "recipe": "Delete recipe",
       "batch": "Delete batch",

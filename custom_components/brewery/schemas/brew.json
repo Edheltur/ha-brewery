@@ -32,6 +32,7 @@
       "title": "StartedBrew",
       "description": "Начатая варка.",
       "required": [
+        "instruments",
         "started_at",
         "recipe",
         "process",
@@ -54,6 +55,11 @@
         "planned_at": {
           "$ref": "#/$defs/planned_at"
         },
+        "instruments": {
+          "type": "array",
+          "items": {"$ref": "instruments.json#/$defs/profile"}
+        },
+        "default_density_instrument": {"$ref": "name.json"},
         "started_at": {
           "type": "string",
           "format": "date-time",
@@ -1027,6 +1033,7 @@
           "to": "completed"
         }
       ],
+      "instruments": [],
       "started_at": "2026-11-27T09:00:00+05:00",
       "planned_at": "2026-11-27T10:00:00+05:00"
     }

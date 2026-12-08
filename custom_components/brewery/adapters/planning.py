@@ -11,6 +11,7 @@ from ..documents.batch_planning import (
     DirectWaterCalculation,
     InverseWaterCalculation,
 )
+from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..domain.calculations.water_volumes import WaterVolumeDefaults
 from ..domain.storage.sqlite import RevisionConflictError
@@ -18,6 +19,7 @@ from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
     TemperedVolume,
 )
+from .instruments import instrument_field
 
 if TYPE_CHECKING:
     from ..documents.batch_planning import WaterCalculation
@@ -142,6 +144,14 @@ def _get(
             result["recipe_name"] = recipe.payload["beerjson"]["name"]
             result["recipe_revision"] = recipe.revision
             result["water_plan_status"] = planning.water_plan_status(batch).value
+            result["start_form"] = {
+                "schema": [
+                    instrument_field(
+                        instrument_profiles(loader).values(), required=False
+                    )
+                ],
+                "data": {},
+            }
             result["edit_form"] = _form(
                 (
                     TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C)
@@ -270,6 +280,7 @@ def run_planning_command(
                     batch_id,
                     expected_revision=revision,
                     expected_recipe_revision=msg["expected_recipe_revision"],
+                    instrument=msg.get("instrument"),
                 )
             )
     raise AssertionError(f"Unknown planning command {msg['type']}")

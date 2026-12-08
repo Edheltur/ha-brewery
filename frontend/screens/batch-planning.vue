@@ -40,7 +40,7 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const entry = ref<"date" | "volumes" | "direct" | "inverse">();
+const entry = ref<"date" | "volumes" | "direct" | "inverse" | "start">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const running = ref(false);
 const busy = computed(() => running.value || attempt.value?.phase === "pending");
@@ -138,6 +138,7 @@ function ionRows(vessel: NonNullable<Preview["mash"]>) {
 
 const form = computed<FormDefinition | undefined>(() => {
   if (!id) return createForm.value;
+  if (entry.value === "start") return batch.value?.start_form;
   const edit = batch.value?.edit_form;
   if (!edit || !entry.value) return undefined;
   if (entry.value === "date" || entry.value === "volumes") {
@@ -263,6 +264,10 @@ function repeatCreate() {
 }
 
 function submit(values: FormValues) {
+  if (entry.value === "start") {
+    start(values);
+    return;
+  }
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
     const current = batch.value;
@@ -331,7 +336,7 @@ function accept() {
   });
 }
 
-function start() {
+function start(values: FormValues) {
   const current = batch.value;
   if (!current || current.recipe_revision === undefined || reloadRequired.value || !canStart.value)
     return;
@@ -341,8 +346,10 @@ function start() {
       type: "brewery/batches/start",
       ...revision(current),
       expected_recipe_revision,
+      ...(typeof values.instrument === "string" ? { instrument: values.instrument } : {}),
     });
     batch.value = result;
+    entry.value = undefined;
   });
 }
 </script>
@@ -480,7 +487,7 @@ function start() {
           >
             {{ i18n.t("water.actions.calculate_dosages") }}
           </button>
-          <button type="button" :disabled="pending || !canStart" @click="start">
+          <button type="button" :disabled="pending || !canStart" @click="entry = 'start'">
             {{ i18n.t("ui.planning.start") }}
           </button>
         </div>

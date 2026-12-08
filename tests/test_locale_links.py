@@ -18,6 +18,7 @@ class LocaleLinksTest(unittest.TestCase):
     def setUp(self) -> None:
         self.catalogs = {
             "salts.json": {"salts": [{"name": "test_salt"}]},
+            "instruments.json": {"profiles": []},
             "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
             "process.json": {
                 "stages": [
@@ -48,6 +49,7 @@ class LocaleLinksTest(unittest.TestCase):
         }
         self.locale = {
             "salts": {"test_salt": {"title": "test"}},
+            "instruments": {},
             "water_profiles": {"test_profile": {"title": "test"}},
             "process": {
                 "stages": {
@@ -147,6 +149,7 @@ class LocaleCatalogTest(unittest.TestCase):
             filename: read_json(DATA / filename)
             for filename in (
                 "salts.json",
+                "instruments.json",
                 "water_profiles.json",
                 "process.json",
                 "bjcp-2021.json",

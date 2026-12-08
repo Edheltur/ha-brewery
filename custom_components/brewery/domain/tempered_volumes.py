@@ -1,12 +1,12 @@
 """Normalize measured liquid volumes using the density of water."""
 
-from math import floor
 from typing import TYPE_CHECKING, ReadOnly, TypedDict, final
 
 from ..models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
     TemperatureUnitType,
     VolumeUnitType,
 )
+from .interpolation import linear
 from .quantities import Volume, _finite_number, _QuantityInput, temperature_c
 
 if TYPE_CHECKING:
@@ -126,17 +126,14 @@ _WATER_DENSITY = (
     0.95693,
 )
 MAX_TEMPERATURE_C = len(_WATER_DENSITY) - 1
+_TEMPERATURE_AXIS = tuple(range(MAX_TEMPERATURE_C + 1))
 
 
 def _density(temperature_c: float) -> float:
     temperature_c = _finite_number(temperature_c)
     if not 0 <= temperature_c <= MAX_TEMPERATURE_C:
         raise ValueError("Expected a water temperature between 0 and 102 °C")
-    lower = floor(temperature_c)
-    density = _WATER_DENSITY[lower]
-    if temperature_c == lower:
-        return density
-    return density + (temperature_c - lower) * (_WATER_DENSITY[lower + 1] - density)
+    return linear(_TEMPERATURE_AXIS, _WATER_DENSITY, temperature_c)
 
 
 def recalculate_volume_l(

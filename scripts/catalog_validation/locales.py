@@ -137,6 +137,7 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
     location = f"data/locales/{language}.json"
     for filename, collection, section in (
         ("salts.json", "salts", "salts"),
+        ("instruments.json", "profiles", "instruments"),
         ("water_profiles.json", "profiles", "water_profiles"),
     ):
         expected = {entry["name"] for entry in catalogs[filename][collection]}

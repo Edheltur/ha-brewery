@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/instruments.json",
+  "title": "InstrumentCatalog",
+  "type": "object",
+  "properties": {
+    "profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/catalog_profile"
+      }
+    },
+    "tables": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "name.json"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/table"
+      }
+    }
+  },
+  "required": [
+    "profiles"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "range": {
+      "title": "InstrumentRange",
+      "type": "object",
+      "properties": {
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "title": "InstrumentProfile",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "name.json"
+        },
+        "metric": {
+          "const": "density"
+        },
+        "principle": {
+          "enum": [
+            "hydrometer",
+            "refractometer"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "sg",
+            "brix"
+          ]
+        },
+        "reading": {
+          "$ref": "#/$defs/range"
+        },
+        "resolution": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "accuracy_class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recommended_c": {
+          "$ref": "#/$defs/range"
+        },
+        "correction": {
+          "$ref": "#/$defs/correction"
+        },
+        "wcf": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "maximum_sample_c": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "metric",
+        "principle",
+        "unit",
+        "reading",
+        "resolution",
+        "recommended_c",
+        "correction",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
+    "table": {
+      "title": "TableCorrection",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "table"
+        },
+        "range_c": {
+          "$ref": "#/$defs/range"
+        },
+        "reference_c": {
+          "type": "number"
+        },
+        "temperatures_c": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "readings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number"
+          }
+        },
+        "offsets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "required": [
+        "type",
+        "range_c",
+        "reference_c",
+        "temperatures_c",
+        "offsets"
+      ],
+      "additionalProperties": false
+    },
+    "correction": {
+      "oneOf": [
+        {
+          "title": "NoneCorrection",
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "none"
+            },
+            "reference_c": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "title": "AtcCorrection",
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "atc"
+            },
+            "range_c": {
+              "$ref": "#/$defs/range"
+            }
+          },
+          "required": [
+            "type",
+            "range_c"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/table"
+        }
+      ]
+    },
+    "catalog_profile": {
+      "title": "CatalogInstrumentProfile",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/profile/properties/name"
+        },
+        "metric": {
+          "$ref": "#/$defs/profile/properties/metric"
+        },
+        "principle": {
+          "$ref": "#/$defs/profile/properties/principle"
+        },
+        "unit": {
+          "$ref": "#/$defs/profile/properties/unit"
+        },
+        "reading": {
+          "$ref": "#/$defs/profile/properties/reading"
+        },
+        "resolution": {
+          "$ref": "#/$defs/profile/properties/resolution"
+        },
+        "accuracy_class": {
+          "$ref": "#/$defs/profile/properties/accuracy_class"
+        },
+        "recommended_c": {
+          "$ref": "#/$defs/profile/properties/recommended_c"
+        },
+        "correction": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/correction"
+            },
+            {
+              "$ref": "name.json"
+            }
+          ]
+        },
+        "wcf": {
+          "$ref": "#/$defs/profile/properties/wcf"
+        },
+        "sources": {
+          "$ref": "#/$defs/profile/properties/sources"
+        },
+        "maximum_sample_c": {
+          "$ref": "#/$defs/profile/properties/maximum_sample_c"
+        }
+      },
+      "required": [
+        "name",
+        "metric",
+        "principle",
+        "unit",
+        "reading",
+        "resolution",
+        "recommended_c",
+        "correction",
+        "sources"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

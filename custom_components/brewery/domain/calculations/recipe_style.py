@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from math import isclose
 from typing import TYPE_CHECKING, Literal, cast
 
+from ..density import extract_from_sg  # noqa: TID252
+
 if TYPE_CHECKING:
     from ...models.generated.bjcp import BjcpCatalog, ColorInterval, Style  # noqa: TID252
     from ...models.generated.recipe import RecipeStyleType, RecipeType  # noqa: TID252
@@ -53,7 +55,7 @@ def _convert_boundary(value: float, unit: str) -> float:
     match unit:
         case "plato" | "brix":
             # ASBC sucrose conversion for recipe targets in extract units.
-            return ((135.997 * value - 630.272) * value + 1111.14) * value - 616.868
+            return extract_from_sg(value)
         case "EBC":
             return value * 1.97
         case _:

@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+from custom_components.brewery.documents.schema_loader import DocumentLoader
+
 from .locales import check_locales
 from .process import check_process_bindings, check_process_links
 from .schemas import CATALOG_SCHEMAS, PACKAGE, load_validators, read_json
@@ -75,6 +77,12 @@ def main(package: Path = PACKAGE) -> int:
         for error in validators[schema].iter_errors(catalogs[filename])
     ]
     if not errors:
+        try:
+            DocumentLoader(package / "schemas").instruments(
+                (package / "data" / "instruments.json").read_text(encoding="utf-8")
+            )
+        except ValueError as error:
+            errors.append(f"instruments.json: {error}")
         errors.extend(check_catalog_links(catalogs))
         errors.extend(check_process_links(catalogs["process.json"]))
         errors.extend(

@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/vue";
 import { createLocalization, type Catalog, type LocalizationState } from "@ha-brewery/localization";
+import { computed } from "nanostores";
 import { watch } from "vue";
 import type { Localization } from "./domain/models/models.jsonschema";
 
@@ -13,7 +14,20 @@ const loaders = Object.fromEntries(
 export type BreweryLocalization = LocalizationState<Localization>;
 
 export function createBreweryLocalization() {
-  return createLocalization<Localization>(loaders, "en");
+  const localization = createLocalization<Localization>(loaders, "en");
+  return {
+    ...localization,
+    state: computed(localization.state, (locale): BreweryLocalization => ({
+      ...locale,
+      translateDynamic: (key, values) => {
+        const match = /^instruments\.([a-z0-9_]+)\.(title|description)$/.exec(key);
+        if (!match) return locale.translateDynamic(key, values);
+        return (
+          locale.translateOptional(key, values) ?? (match[2] === "title" ? match[1] : undefined)
+        );
+      },
+    })),
+  };
 }
 
 export function useI18n(language: () => string | undefined) {
