@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from custom_components.brewery.domain.density import index_profiles
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 
 from .locales import check_locales
 from .process import check_process_bindings, check_process_links
@@ -12,10 +12,6 @@ from .schemas import CATALOG_SCHEMAS, PACKAGE, load_validators, read_json
 
 def check_catalog_links(catalogs):
     """Check catalog rules spanning multiple entries or documents."""
-    try:
-        index_profiles(catalogs["instruments.json"]["profiles"])
-    except ValueError as error:
-        yield f"instruments.json: {error}"
     bjcp = catalogs["bjcp-2021.json"]
     profiles = catalogs["water_profiles.json"]
     salts = catalogs["salts.json"]
@@ -81,6 +77,12 @@ def main(package: Path = PACKAGE) -> int:
         for error in validators[schema].iter_errors(catalogs[filename])
     ]
     if not errors:
+        try:
+            DocumentLoader(package / "schemas").instruments(
+                (package / "data" / "instruments.json").read_text(encoding="utf-8")
+            )
+        except ValueError as error:
+            errors.append(f"instruments.json: {error}")
         errors.extend(check_catalog_links(catalogs))
         errors.extend(check_process_links(catalogs["process.json"]))
         errors.extend(

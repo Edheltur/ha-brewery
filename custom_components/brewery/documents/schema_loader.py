@@ -3,6 +3,7 @@
 # Relative imports keep the same module usable from the source tree and release ZIP.
 # ruff: noqa: TID252
 from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
-    from ..models.generated.instruments import InstrumentCatalog
+    from ..models.generated.instruments import InstrumentCatalog, InstrumentProfile
     from ..models.generated.process import Process
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
@@ -320,11 +321,24 @@ class DocumentLoader:
         """Read a brewery process document."""
         return cast("Process", self._load(document, "process.json"))
 
-    def instruments(self, document: str) -> InstrumentCatalog:
-        """Read and validate the bundled instrument catalog."""
+    def instruments(self, document: str) -> dict[str, InstrumentProfile]:
+        """Resolve catalog tables into independently snapshotable profiles."""
         catalog = cast("InstrumentCatalog", self._load(document, "instruments.json"))
-        index_profiles(catalog["profiles"])
-        return catalog
+        tables = catalog.get("tables", {})
+        profiles: list[InstrumentProfile] = []
+        used_tables: set[str] = set()
+        for profile in catalog["profiles"]:
+            correction = profile["correction"]
+            if isinstance(correction, str):
+                if correction not in tables:
+                    raise ValueError(f"Unknown correction table {correction!r}")
+                used_tables.add(correction)
+                correction = deepcopy(tables[correction])
+            profiles.append({**profile, "correction": correction})
+        unused = tables.keys() - used_tables
+        if unused:
+            raise ValueError(f"Unused correction tables: {sorted(unused)}")
+        return index_profiles(profiles)
 
     def water_profiles(self, document: str) -> WaterProfileCatalog:
         """Read the water profiles catalog."""

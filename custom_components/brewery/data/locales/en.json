@@ -3,6 +3,18 @@
     "refractometer_brix_atc_32": {
       "title": "RHB-32 ATC",
       "description": "Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+    },
+    "as2_0_10": {
+      "title": "AS-2 0–10%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "as2_10_20": {
+      "title": "AS-2 10–20%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
+    },
+    "as3_0_25": {
+      "title": "AS-3 0–25%",
+      "description": "Read at the top of the meniscus. Recommended sample temperature is 18–22 °C."
     }
   },
   "units": {

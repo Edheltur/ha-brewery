@@ -3,8 +3,6 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..domain.density import index_profiles  # noqa: TID252
-
 if TYPE_CHECKING:
     from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
     from .schema_loader import DocumentLoader
@@ -14,8 +12,7 @@ _CATALOG = Path(__file__).resolve().parents[1] / "data" / "instruments.json"
 
 def instrument_profiles(loader: DocumentLoader) -> dict[str, InstrumentProfile]:
     """Read the current catalog at the point where a profile can be selected."""
-    catalog = loader.instruments(_CATALOG.read_text(encoding="utf-8"))
-    return index_profiles(catalog["profiles"])
+    return loader.instruments(_CATALOG.read_text(encoding="utf-8"))
 
 
 def select_instrument(loader: DocumentLoader, name: str) -> InstrumentProfile:

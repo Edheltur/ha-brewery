@@ -1,4 +1,4 @@
-"""Check normalization with bundled ATC and synthetic correction tables."""
+"""Check real instrument profiles and synthetic correction edge cases."""
 
 from pathlib import Path
 from unittest import TestCase
@@ -37,6 +37,11 @@ _PROFILE: InstrumentProfile = {
 }
 
 
+def _bundled_profiles() -> dict[str, InstrumentProfile]:
+    data = Path("custom_components/brewery/data/instruments.json")
+    return DocumentLoader().instruments(data.read_text(encoding="utf-8"))
+
+
 class DensityTest(TestCase):
     def test_synthetic_table_reports_distinct_unavailable_results(self) -> None:
         for value, celsius, reason in (
@@ -72,30 +77,26 @@ class DensityTest(TestCase):
         )
 
     def test_atc_boundaries_and_wort_factor(self) -> None:
-        data = Path("custom_components/brewery/data/instruments.json")
-        for profile in DocumentLoader().instruments(data.read_text())["profiles"]:
-            with self.subTest(profile=profile["name"]):
-                reading = {"unit": "brix", "value": 12.48}
-                sg = gravity_sg(12, "plato")
-                assert sg is not None
-                self.assertAlmostEqual(sg, 1.048, delta=0.0005)
-                for celsius in (10, 30):
-                    self.assertEqual(
-                        normalize_density(
-                            reading, {"unit": "C", "value": celsius}, profile
-                        ),
-                        NormalizedDensity(sg),
-                    )
-                self.assertEqual(
-                    normalize_density(reading, {"unit": "C", "value": 30.1}, profile),
-                    DensityUnavailable.TEMPERATURE,
-                )
-                with self.assertRaisesRegex(ValueError, "instrument scale"):
-                    normalize_density(
-                        {"unit": "sg", "value": 1.05},
-                        {"unit": "C", "value": 20},
-                        profile,
-                    )
+        profile = _bundled_profiles()["refractometer_brix_atc_32"]
+        reading = {"unit": "brix", "value": 12.48}
+        sg = gravity_sg(12, "plato")
+        assert sg is not None
+        self.assertAlmostEqual(sg, 1.048, delta=0.0005)
+        for celsius in (10, 30):
+            self.assertEqual(
+                normalize_density(reading, {"unit": "C", "value": celsius}, profile),
+                NormalizedDensity(sg),
+            )
+        self.assertEqual(
+            normalize_density(reading, {"unit": "C", "value": 30.1}, profile),
+            DensityUnavailable.TEMPERATURE,
+        )
+        with self.assertRaisesRegex(ValueError, "instrument scale"):
+            normalize_density(
+                {"unit": "sg", "value": 1.05},
+                {"unit": "C", "value": 20},
+                profile,
+            )
 
     def test_form_and_result_project_instrument_contract(self) -> None:
         form = density_form([_PROFILE], selected=_PROFILE["name"])
@@ -131,3 +132,64 @@ class DensityTest(TestCase):
                 "warning_key": "ui.density.outside_recommended_temperature",
             },
         )
+
+    def test_gost_overlap_uses_same_correction_on_all_three_scales(self) -> None:
+        profiles = _bundled_profiles()
+        for name in ("as2_0_10", "as2_10_20", "as3_0_25"):
+            for celsius, fahrenheit, corrected in ((15, 59, 9.76), (25, 77, 10.30)):
+                with self.subTest(name=name, celsius=celsius):
+                    sg = gravity_sg(corrected, "plato")
+                    assert sg is not None
+                    reading = {"unit": "brix", "value": 10}
+                    profile = profiles[name]
+                    self.assertEqual(
+                        normalize_density(
+                            reading, {"unit": "C", "value": celsius}, profile
+                        ),
+                        NormalizedDensity(sg),
+                    )
+                    self.assertEqual(
+                        normalize_density(
+                            reading, {"unit": "F", "value": fahrenheit}, profile
+                        ),
+                        NormalizedDensity(sg),
+                    )
+
+    def test_gost_uses_inclusive_axes_and_full_scale_at_calibration(self) -> None:
+        profile = _bundled_profiles()["as3_0_25"]
+        for reading, celsius, corrected in (
+            (5, 15, 4.79),
+            (25, 25, 25.33),
+            (12.5, 15.5, 12.275),
+            (0, 20, 0),
+        ):
+            with self.subTest(reading=reading, celsius=celsius):
+                sg = gravity_sg(corrected, "plato")
+                assert sg is not None
+                result = normalize_density(
+                    {"unit": "brix", "value": reading},
+                    {"unit": "C", "value": celsius},
+                    profile,
+                )
+                assert isinstance(result, NormalizedDensity)
+                self.assertAlmostEqual(result.sg, sg, places=12)
+        for reading, celsius, reason in (
+            (4.99, 15, DensityUnavailable.TABLE),
+            (10, 14.99, DensityUnavailable.TEMPERATURE),
+            (10, 25.01, DensityUnavailable.TEMPERATURE),
+        ):
+            with self.subTest(reading=reading, celsius=celsius):
+                self.assertEqual(
+                    normalize_density(
+                        {"unit": "brix", "value": reading},
+                        {"unit": "C", "value": celsius},
+                        profile,
+                    ),
+                    reason,
+                )
+        with self.assertRaisesRegex(ValueError, "instrument scale"):
+            normalize_density(
+                {"unit": "brix", "value": 25.01},
+                {"unit": "C", "value": 20},
+                profile,
+            )

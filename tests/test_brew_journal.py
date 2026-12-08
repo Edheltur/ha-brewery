@@ -842,6 +842,19 @@ class BrewJournalTest(TestCase):
             self.assertIsNone(recommendation())
             density(1.06, "sg", 68, "F")
             self.assertAlmostEqual(recommendation(), 4)
+            submit(
+                "measure_density",
+                {
+                    "instrument": "as2_0_10",
+                    "value": {"unit": "brix", "value": 4.99},
+                    "temperature": {"unit": "C", "value": 15},
+                },
+            )
+            self.assertIsNone(recommendation())
+            brew = self._read_brew()
+            measurement = brew["journal"][-1]
+            self.assertEqual(measurement["value"], {"unit": "brix", "value": 4.99})
+            self.assertNotIn("sg", measurement)
             with patch(
                 "custom_components.brewery.documents.instruments._CATALOG",
                 self.path.with_name("empty_instruments.json"),
