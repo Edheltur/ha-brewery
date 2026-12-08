@@ -3,13 +3,19 @@
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
 import json
+from contextlib import suppress
 from functools import cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+from zoneinfo import ZoneInfo
 
 import probatio
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.util.hass_dict import HassKey
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
@@ -20,6 +26,7 @@ from ..documents.batch_planning import (
     WaterVolumesRequiredError,
 )
 from ..documents.beerjson_import import load_recipes
+from ..documents.brew_journal import BrewNotStartedError
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -35,7 +42,9 @@ from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
 from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_volumes import UnsupportedMashError
+from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
+from .brew_commands import run_brew_command
 from .planning import BatchNotFoundError, run_planning_command
 
 if TYPE_CHECKING:
@@ -437,6 +446,93 @@ async def _async_planning(
 _admin_planning = websocket_api.require_admin(_async_planning)
 
 
+def _brew_signal(batch_id: str) -> str:
+    return f"brewery_brew_committed_{batch_id}"
+
+
+@websocket_api.async_response
+async def _async_brew(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    storage = hass.data.get(STORAGE)
+    if storage is None:
+        _send_error(
+            connection, msg_id, "brew_unavailable", "Brew storage is unavailable"
+        )
+        return
+
+    signal = _brew_signal(msg["batch_id"])
+    subscribing = msg["type"] == "brewery/brews/subscribe"
+    pending: dict[str, Any] | None = None
+    last_revision: int | None = None
+
+    @callback
+    def send_state(state: dict[str, Any]) -> None:
+        nonlocal pending, last_revision
+        if last_revision is None:
+            if pending is None or state["revision"] > pending["revision"]:
+                pending = state
+        elif state["revision"] > last_revision:
+            last_revision = state["revision"]
+            connection.send_event(msg_id, state)
+
+    if subscribing:
+        connection.subscriptions[msg_id] = async_dispatcher_connect(
+            hass, signal, send_state
+        )
+
+    def unsubscribe() -> None:
+        with suppress(KeyError):
+            connection.subscriptions.pop(msg_id)()
+
+    try:
+        time_zone = hass.config.time_zone
+        result = await storage.async_run(
+            lambda store: run_brew_command(store, _loader(), msg, ZoneInfo(time_zone))
+        )
+    except BrewNotStartedError:
+        unsubscribe()
+        _send_error(
+            connection, msg_id, "brew_not_started", "The batch has no started brew"
+        )
+        return
+    except CommandUnavailable:
+        unsubscribe()
+        _send_error(
+            connection,
+            msg_id,
+            "brew_action_unavailable",
+            "The brew action is unavailable",
+        )
+        return
+    except ValueError, OverflowError:
+        unsubscribe()
+        _send_error(
+            connection, msg_id, "invalid_brew_input", "Check the brew action inputs"
+        )
+        return
+    except BaseException:
+        unsubscribe()
+        raise
+
+    if subscribing:
+        if msg_id not in connection.subscriptions:
+            return
+        initial = max(result, pending or result, key=lambda state: state["revision"])
+        last_revision = cast("int", initial["revision"])
+        connection.send_result(msg_id)
+        connection.send_event(msg_id, initial)
+        pending = None
+    else:
+        if result.get("outcome") == "applied":
+            async_dispatcher_send(hass, signal, result["state"])
+        connection.send_result(msg_id, result)
+
+
+_admin_brew = websocket_api.require_admin(_async_brew)
+
+
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
     calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
@@ -446,6 +542,15 @@ def _command_schemas() -> dict[str, VolDictType]:
             raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
         return value
 
+    forms_path = _SCHEMA.with_name("forms.json")
+    forms = json.loads(forms_path.read_text(encoding="utf-8"))
+    form_values = Draft202012Validator({**forms, "$ref": "#/$defs/FormValues"})
+
+    def validate_form_values(value: object) -> object:
+        if not form_values.is_valid(value):
+            raise probatio.Invalid("Expected declarative form values")
+        return value
+
     fields = {
         ("type", "string"): str,
         ("type", "integer"): int,
@@ -453,6 +558,7 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "number"): probatio.Any(int, float),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
+        ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
     }
     schemas: dict[str, VolDictType] = {}
     for command, contract in definitions["Commands"]["properties"].items():
@@ -499,6 +605,13 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_water_plan": _async_planning,
         "brewery/batches/accept_water_plan": _admin_planning,
         "brewery/batches/start": _admin_planning,
+        "brewery/brews/get": _async_brew,
+        "brewery/brews/subscribe": _async_brew,
+        "brewery/brews/historical_actions": _async_brew,
+        "brewery/brews/execute": _admin_brew,
+        "brewery/brews/correct_entry": _admin_brew,
+        "brewery/brews/delete_entry": _admin_brew,
+        "brewery/brews/add_historical": _admin_brew,
     }
     schemas = await hass.async_add_executor_job(_command_schemas)
     if schemas.keys() != handlers.keys():

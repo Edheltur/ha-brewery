@@ -13,6 +13,8 @@ from ..domain.tempered_volumes import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from ..models.generated.forms import FormDefinition, FormValues
     from ..models.generated.tempered_volume import TemperedVolumeType
 
@@ -63,7 +65,7 @@ def mash_water_form(
     }
 
 
-def mash_water_from_form(values: FormValues) -> dict[str, TemperedVolumeType]:
+def mash_water_from_form(values: Mapping[str, object]) -> dict[str, TemperedVolumeType]:
     """Build the journal command from explicitly submitted liters and Celsius."""
     volume = values.get("volume")
     temperature = values.get("temperature")

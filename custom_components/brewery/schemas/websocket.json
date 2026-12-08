@@ -2,9 +2,316 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "BrewMutation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {"enum": ["applied", "revision_conflict"]},
+            "state": {"$ref": "#/$defs/BrewState"}
+          },
+          "required": ["outcome", "state"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "outcome": {"enum": ["confirmation_required"]},
+            "state": {"$ref": "#/$defs/BrewState"},
+            "skipped_actions": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": ["outcome", "state", "skipped_actions"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "BrewHistoricalAction": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "action_type": {"type": "string"},
+        "parameters": {"type": "object", "additionalProperties": true},
+        "form": {"$ref": "forms.json#/$defs/FormDefinition"}
+      },
+      "required": ["name", "action_type", "parameters", "form"],
+      "additionalProperties": false
+    },
+    "BrewHistoricalActions": {
+      "type": "object",
+      "properties": {
+        "revision": {"type": "integer"},
+        "stage": {"type": "string"},
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/BrewHistoricalAction"}}
+      },
+      "required": ["revision", "stage", "actions"],
+      "additionalProperties": false
+    },
+    "BrewActionTiming": {
+      "type": "object",
+      "properties": {
+        "due_at": { "type": ["string", "null"] },
+        "timing": { "oneOf": [{ "$ref": "process.json#/$defs/timing" }, { "type": "null" }] },
+        "recipe_addition_index": { "type": ["integer", "null"] }
+      },
+      "required": ["due_at", "timing", "recipe_addition_index"],
+      "additionalProperties": false
+    },
+    "BrewDensityProjection": {
+      "type": "object",
+      "properties": {
+        "sg": { "type": "number" },
+        "warning_key": { "type": "string" },
+        "reason_key": { "type": "string" }
+      },
+      "oneOf": [{ "required": ["sg"] }, { "required": ["reason_key"] }],
+      "additionalProperties": false
+    },
+    "BrewCommand": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["action"]},
+            "name": {"type": "string"},
+            "action_type": {"type": "string"},
+            "parameters": {"type": "object", "additionalProperties": true},
+            "form": {"$ref": "forms.json#/$defs/FormDefinition"},
+            "timing": { "type": "array", "items": { "$ref": "#/$defs/BrewActionTiming" } },
+          "hints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {"type": "string"},
+                  "args": {"type": "object", "additionalProperties": true}
+                },
+                "required": ["key", "args"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["kind", "name", "action_type", "parameters", "form", "hints", "timing"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["transition"]},
+            "name": {"type": "string"},
+            "to": {"type": "string"},
+            "skipped_actions": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": ["kind", "name", "to", "skipped_actions"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "BrewSparge": {
+      "type": "object",
+      "properties": {
+        "added_l": {"type": "number"},
+        "planned_l": {"type": "number"},
+        "remaining_l": {"type": "number"}
+      },
+      "required": ["added_l", "planned_l", "remaining_l"],
+      "additionalProperties": false
+    },
+    "BrewJournalEntry": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "oneOf": [
+            {"$ref": "brew.json#/$defs/transition"},
+            {"$ref": "brew.json#/$defs/measurement"},
+            {"$ref": "brew.json#/$defs/ingredient_added"},
+            {"$ref": "brew.json#/$defs/boil_conditions"},
+            {"$ref": "brew.json#/$defs/water_addition"},
+            {"$ref": "brew.json#/$defs/transfer"},
+            {"$ref": "brew.json#/$defs/note"},
+            {"$ref": "brew.json#/$defs/operation_completed"}
+          ]
+        },
+        "form": {"$ref": "forms.json#/$defs/FormDefinition"},
+        "can_delete": {"type": "boolean"},
+        "volume_at_20_c_l": {"type": "number"},
+        "ingredient": {"oneOf": [{"type": "object", "additionalProperties": true}, {"type": "null"}]},
+        "boil_seconds": {"type": "number"},
+        "density": {"$ref": "#/$defs/BrewDensityProjection"}
+      },
+      "required": ["entry", "form", "can_delete"],
+      "additionalProperties": false
+    },
+    "BrewJournalStage": {
+      "type": "object",
+      "properties": {
+        "stage": {"type": "string"},
+        "entered_at": {"type": "string"},
+        "duration_seconds": {"oneOf": [{"type": "number"}, {"type": "null"}]},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/BrewJournalEntry"}}
+      },
+      "required": ["stage", "entered_at", "duration_seconds", "entries"],
+      "additionalProperties": false
+    },
+    "BrewState": {
+      "type": "object",
+      "properties": {
+        "batch_id": {"type": "string"},
+        "revision": {"type": "integer"},
+        "stage": {"type": "string"},
+        "stage_started_at": {"type": "string"},
+        "started_at": {"type": "string"},
+        "observed_at": {"type": "string"},
+        "time_zone": {"type": "string"},
+        "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
+        "sparge": {"oneOf": [{"$ref": "#/$defs/BrewSparge"}, {"type": "null"}]},
+        "transferred_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},
+        "residual_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},
+        "journal": {"type": "array", "items": {"$ref": "#/$defs/BrewJournalStage"}}
+      },
+      "required": [
+        "batch_id",
+        "revision",
+        "stage",
+        "stage_started_at",
+        "started_at",
+        "observed_at",
+        "time_zone",
+        "commands",
+        "sparge",
+        "transferred_l",
+        "residual_l",
+        "journal"
+      ],
+      "additionalProperties": false
+    },
     "Commands": {
       "type": "object",
       "properties": {
+        "brewery/brews/get": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"batch_id": {"type": "string"}},
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewState"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/subscribe": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"batch_id": {"type": "string"}},
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/historical_actions": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "stage": {"type": "string"},
+                "occurred_at": {"type": "string"}
+              },
+              "required": ["batch_id", "stage", "occurred_at"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewHistoricalActions"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/execute": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "action": {"type": "string"},
+                "values": {"$ref": "forms.json#/$defs/FormValues"},
+                "confirm_skips": {"type": "boolean"}
+              },
+              "required": ["batch_id", "expected_revision", "action"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/correct_entry": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "entry_id": {"type": "string"},
+                "occurred_at": {"type": "string"},
+                "values": {"$ref": "forms.json#/$defs/FormValues"}
+              },
+              "required": ["batch_id", "expected_revision", "entry_id", "values"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/delete_entry": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "entry_id": {"type": "string"}
+              },
+              "required": ["batch_id", "expected_revision", "entry_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/add_historical": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "stage": {"type": "string"},
+                "action": {"type": "string"},
+                "occurred_at": {"type": "string"},
+                "values": {"$ref": "forms.json#/$defs/FormValues"}
+              },
+              "required": ["batch_id", "expected_revision", "stage", "action", "occurred_at"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/recipes/preview": {
           "type": "object",
           "properties": {
@@ -354,7 +661,14 @@
         "brewery/batches/preview_scaling",
         "brewery/batches/preview_water_plan",
         "brewery/batches/accept_water_plan",
-        "brewery/batches/start"
+        "brewery/batches/start",
+        "brewery/brews/get",
+        "brewery/brews/subscribe",
+        "brewery/brews/historical_actions",
+        "brewery/brews/execute",
+        "brewery/brews/correct_entry",
+        "brewery/brews/delete_entry",
+        "brewery/brews/add_historical"
       ],
       "additionalProperties": false
     },

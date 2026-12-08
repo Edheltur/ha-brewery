@@ -77,3 +77,25 @@ export async function checkBatchPlanningCommands(hass: HomeAssistant) {
   });
   return { ids, schema: form.schema, edit: result.edit_form?.data, mashTemperature };
 }
+
+export async function checkBrewCommands(hass: HomeAssistant) {
+  const state = await callBreweryWS(hass, { type: "brewery/brews/get", batch_id: "batch" });
+  const result = await callBreweryWS(hass, {
+    type: "brewery/brews/execute",
+    batch_id: state.batch_id,
+    expected_revision: state.revision,
+    action: "measure_volume",
+    values: { value: 0 },
+  });
+  const revision: number = result.state.revision;
+  const skipped: string[] =
+    result.outcome === "confirmation_required" ? result.skipped_actions : [];
+  // @ts-expect-error Journal edits must include an expected revision.
+  await callBreweryWS(hass, {
+    type: "brewery/brews/correct_entry",
+    batch_id: state.batch_id,
+    entry_id: "entry",
+    values: { value: 0 },
+  });
+  return { revision, skipped };
+}

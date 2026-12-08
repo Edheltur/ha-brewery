@@ -164,6 +164,29 @@ def validate_note(entry: Mapping[str, object]) -> None:
             raise ValueError("A note requires text")
 
 
+def historical_parameters(
+    action: Action,
+    state: StageState,
+    batch: Batch,
+    handler: ActionHandler[Batch, Mapping[str, object], Mapping[str, object]],
+    *,
+    occurred_at: datetime,
+) -> Mapping[str, object] | None:
+    """Offer historical fields without live progress gating or suggested doses."""
+    match action["type"]:
+        case "portioned_addition":
+            return {
+                "manual": True,
+                "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
+            }
+        case "top_up_water":
+            return {
+                "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"},
+            }
+        case _:
+            return handler.offer(action, state, batch, observed_at=occurred_at)
+
+
 def historical_action_fields(
     action: Action,
     state: StageState,
@@ -177,7 +200,9 @@ def historical_action_fields(
     kind = action["type"]
     parameters: Mapping[str, object] = {}
     if kind == "recipe_addition":
-        offered = handler.offer(action, state, batch, observed_at=occurred_at)
+        offered = historical_parameters(
+            action, state, batch, handler, occurred_at=occurred_at
+        )
         if offered is None:
             raise ValueError("No matching recipe addition remains")
         parameters = offered

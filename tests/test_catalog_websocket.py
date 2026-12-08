@@ -1,6 +1,9 @@
 import asyncio
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from sqlite3 import OperationalError
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,13 +12,18 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.auth.models import User
-from homeassistant.components.websocket_api import ActiveConnection
+from homeassistant.components.websocket_api import (
+    ActiveConnection,
+    async_register_command,
+)
+from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
 
 from custom_components import brewery
+from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.domain.storage.sqlite import DocumentStore
-from scripts.catalog_validation.schemas import SCHEMAS
+from scripts.catalog_validation.schemas import SCHEMAS, load_validators
 
 
 class CatalogWebSocketTest(IsolatedAsyncioTestCase):
@@ -958,3 +966,562 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 ]
                 self.assertEqual(accepted["revision"], created["revision"] + 1)
                 self.assertEqual(current["water_plan_status"], "accepted")
+
+    async def _start_brew_for_ws(
+        self, *, sparge: float = 0, recipe_id: str | None = None
+    ) -> dict[str, Any]:
+        if recipe_id is None:
+            recipe_id = await self._import_plannable_recipe()
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-07T10:00:00Z",
+                mash_water_volume=10.1,
+                sparge_water_volume=sparge,
+                sparge_water_reserve_volume=2,
+            )
+        )["result"]
+        return (
+            await self._batch_command(
+                "start",
+                batch_id=created["batch"]["id"],
+                expected_revision=created["revision"],
+                expected_recipe_revision=1,
+            )
+        )["result"]
+
+    async def test_brew_subscription_conflict_and_commit(self) -> None:
+        started = await self._start_brew_for_ws(sparge=5.5)
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+        for action in ("start_mashing", "finish_mashing"):
+            changed = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+            )
+            revision = changed["result"]["state"]["revision"]
+        phone, phone_replies = self.client, self.replies
+        tablet = self._connect(admin=True)
+        tablet_replies = self.replies
+        tablet.async_handle(
+            {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
+        )
+
+        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
+            message = await asyncio.wait_for(queue.get(), 5)
+            return message if isinstance(message, dict) else json.loads(message)
+
+        self.assertTrue((await receive(tablet_replies))["success"])
+        initial = (await receive(tablet_replies))["event"]
+        self.assertEqual(initial["revision"], revision)
+        [portion] = [
+            command
+            for command in initial["commands"]
+            if command["name"] == "add_sparge_water"
+        ]
+        self.assertEqual(portion["form"]["schema"], [])
+        self.assertEqual(portion["parameters"]["volume"]["temperature"]["value"], 80)
+        request = {
+            "type": "brewery/brews/execute",
+            "batch_id": batch_id,
+            "action": "add_sparge_water",
+            "expected_revision": revision,
+        }
+        original_transaction = DocumentStore.transaction
+
+        @contextmanager
+        def fail_commit(store: DocumentStore) -> Iterator[None]:
+            with original_transaction(store):
+                yield
+                raise OperationalError("simulated commit failure")
+
+        with patch.object(DocumentStore, "transaction", fail_commit):
+            phone.async_handle({"id": phone.last_id + 1, **request})
+            self.assertFalse((await receive(phone_replies))["success"])
+        self.assertTrue(tablet_replies.empty())
+
+        phone.async_handle({"id": phone.last_id + 1, **request})
+        reply = (await receive(phone_replies))["result"]
+        self.assertEqual(reply["outcome"], "applied")
+        event = (await receive(tablet_replies))["event"]
+        self.assertEqual(event, reply["state"])
+        validator = load_validators()["websocket.json"]
+        validator.evolve(
+            schema={**validator.schema, "$ref": "#/$defs/BrewState"}
+        ).validate(event)
+        self.assertEqual(event["revision"], revision + 1)
+        self.assertAlmostEqual(event["sparge"]["added_l"], 1.947, places=3)
+
+        tablet.async_handle({"id": 2, **request})
+        stale = (await receive(tablet_replies))["result"]
+        self.assertEqual(stale["outcome"], "revision_conflict")
+        self.assertEqual(stale["state"]["revision"], event["revision"])
+        lautering = stale["state"]["journal"][-1]
+        [portion_entry] = [
+            row
+            for row in lautering["entries"]
+            if row["entry"]["type"] == "sparge_water_added"
+        ]
+        self.assertEqual(portion_entry["entry"]["volume"]["volume"]["value"], 2)
+        self.assertTrue(tablet_replies.empty())
+        tablet.async_handle_close()
+
+    async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def execute(action: str, **values: object) -> dict[str, Any]:
+            return (
+                await command(
+                    "execute",
+                    action=action,
+                    expected_revision=revision,
+                    values=values,
+                    confirm_skips=True,
+                )
+            )["result"]["state"]
+
+        for action in (
+            "start_mashing",
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+        ):
+            state = await execute(action)
+            revision = state["revision"]
+        self.assertIsNone(state["transferred_l"])
+        [start_volume] = [
+            action
+            for action in state["commands"]
+            if action["name"] == "measure_start_volume"
+        ]
+        self.assertEqual(
+            [field["name"] for field in start_volume["form"]["schema"]], ["value"]
+        )
+        state = await execute("measure_start_volume", value=0)
+        revision = state["revision"]
+        record = state["journal"][-1]["entries"][-1]
+        measurement = record["entry"]
+        self.assertEqual(
+            measurement["value"],
+            {
+                "volume": {"value": 0, "unit": "l"},
+                "temperature": {"value": 100, "unit": "C"},
+            },
+        )
+        self.assertEqual(record["volume_at_20_c_l"], 0)
+        edit = {"entry_id": measurement["id"], "expected_revision": revision}
+        invalid = await command(
+            "correct_entry",
+            **edit,
+            values={
+                "value": 12,
+                "value_unit": "l",
+                "temperature": 103,
+                "temperature_unit": "C",
+                "checkpoint": "end",
+            },
+        )
+        self.assertEqual(invalid["error"]["code"], "invalid_brew_input")
+        self.assertEqual((await command("get"))["result"]["revision"], revision)
+        overflowed = await command(
+            "correct_entry",
+            **edit,
+            values={
+                "value": 1e308,
+                "value_unit": "gal",
+                "temperature": 20,
+                "temperature_unit": "C",
+                "checkpoint": "end",
+            },
+        )
+        self.assertEqual(overflowed["error"]["code"], "invalid_brew_input")
+        self.assertEqual((await command("get"))["result"]["revision"], revision)
+        corrected = (
+            await command(
+                "correct_entry",
+                **edit,
+                values={
+                    "value": 12,
+                    "value_unit": "l",
+                    "temperature": 68,
+                    "temperature_unit": "F",
+                    "checkpoint": "end",
+                },
+            )
+        )["result"]["state"]
+        revision = corrected["revision"]
+        row = corrected["journal"][-1]["entries"][-1]
+        self.assertEqual(row["entry"]["occurred_at"], measurement["occurred_at"])
+        self.assertEqual(row["entry"]["checkpoint"], "end")
+        self.assertEqual(row["form"]["data"]["temperature_unit"], "F")
+        self.assertAlmostEqual(row["volume_at_20_c_l"], 12)
+        stale = (await command("correct_entry", **edit, values={}))["result"]
+        self.assertEqual(stale["outcome"], "revision_conflict")
+        self.assertEqual(stale["state"]["revision"], revision)
+
+        state = await execute("finish_boil")
+        revision = state["revision"]
+        state = await execute("measure_temperature", value=18)
+        revision = state["revision"]
+        state = await execute("finish_cooling")
+        revision = state["revision"]
+        transfer = next(
+            action
+            for action in state["commands"]
+            if action["name"] == "record_transfer"
+        )
+        self.assertEqual(transfer["form"]["data"]["temperature"], 18)
+        state = await execute("record_transfer", volume=7, temperature=18)
+        revision = state["revision"]
+        self.assertGreater(state["transferred_l"], 7)
+        self.assertIsNone(state["residual_l"])
+        state = await execute("measure_residual", value=0, temperature=18)
+        revision = state["revision"]
+        self.assertEqual(state["residual_l"], 0)
+
+        historical = (
+            await command(
+                "historical_actions",
+                stage="lautering",
+                occurred_at=next(
+                    s["entered_at"]
+                    for s in state["journal"]
+                    if s["stage"] == "lautering"
+                ),
+            )
+        )["result"]
+        self.assertEqual(historical["revision"], revision)
+        [sparge] = [
+            action
+            for action in historical["actions"]
+            if action["name"] == "add_sparge_water"
+        ]
+        self.assertEqual(sparge["form"]["data"]["temperature"], 80)
+        state = (
+            await command(
+                "add_historical",
+                expected_revision=revision,
+                stage="lautering",
+                action="add_sparge_water",
+                occurred_at=next(
+                    s["entered_at"]
+                    for s in state["journal"]
+                    if s["stage"] == "lautering"
+                ),
+                values={"volume": 2, "temperature": 70},
+            )
+        )["result"]["state"]
+        lautering = next(s for s in state["journal"] if s["stage"] == "lautering")
+        transition, addition = lautering["entries"]
+        self.assertFalse(transition["can_delete"])
+        self.assertTrue(addition["can_delete"])
+        self.assertEqual(addition["entry"]["volume"]["temperature"]["value"], 70)
+        removed = (
+            await command(
+                "delete_entry",
+                expected_revision=state["revision"],
+                entry_id=addition["entry"]["id"],
+            )
+        )["result"]["state"]
+        self.assertEqual(
+            next(s for s in removed["journal"] if s["stage"] == "lautering")["entries"],
+            [transition],
+        )
+
+    async def test_brew_subscription_keeps_latest_revision_and_unsubscribes(
+        self,
+    ) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id, revision = started["batch"]["id"], started["revision"]
+        writer, writer_replies = self.client, self.replies
+        first = self._connect(admin=True)
+        first_replies = self.replies
+        second = self._connect(admin=True)
+        second_replies = self.replies
+        async_register_command(self.hass, handle_unsubscribe_events)
+        storage = self.hass.data[STORAGE]
+        run = storage.async_run
+        captured, release = asyncio.Event(), asyncio.Event()
+        pause_next = True
+
+        async def hold_reply(operation: Any) -> Any:
+            nonlocal pause_next
+            pause = pause_next
+            pause_next = False
+            result = await run(operation)
+            if pause:
+                captured.set()
+                await asyncio.wait_for(release.wait(), 10)
+            return result
+
+        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
+            message = await asyncio.wait_for(queue.get(), 5)
+            return message if isinstance(message, dict) else json.loads(message)
+
+        def execute(action: str, expected_revision: int) -> None:
+            writer.async_handle(
+                {
+                    "id": writer.last_id + 1,
+                    "type": "brewery/brews/execute",
+                    "batch_id": batch_id,
+                    "action": action,
+                    "expected_revision": expected_revision,
+                    "confirm_skips": True,
+                }
+            )
+
+        subscribe = {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
+        with patch.object(storage, "async_run", side_effect=hold_reply):
+            first.async_handle(dict(subscribe))
+            await asyncio.wait_for(captured.wait(), 5)
+            execute("start_mashing", revision)
+            state = (await receive(writer_replies))["result"]["state"]
+            self.assertEqual(state["revision"], revision + 1)
+            self.assertTrue(first_replies.empty())
+            release.set()
+            self.assertTrue((await receive(first_replies))["success"])
+            self.assertEqual((await receive(first_replies))["event"], state)
+
+            second.async_handle(dict(subscribe))
+            self.assertTrue((await receive(second_replies))["success"])
+            self.assertEqual(
+                (await receive(second_replies))["event"]["revision"], revision + 1
+            )
+            execute("finish_mashing", revision + 1)
+            state = (await receive(writer_replies))["result"]["state"]
+            self.assertEqual(state["stage"], "lautering")
+            self.assertEqual((await receive(first_replies))["event"], state)
+            self.assertEqual((await receive(second_replies))["event"], state)
+
+            captured.clear()
+            release.clear()
+            pause_next = True
+            execute("finish_lautering", revision + 2)
+            older_reply_id = writer.last_id
+            await asyncio.wait_for(captured.wait(), 5)
+            execute("start_boil", revision + 3)
+            state = (await receive(writer_replies))["result"]["state"]
+            self.assertEqual(state["revision"], revision + 4)
+            self.assertEqual((await receive(first_replies))["event"], state)
+            self.assertEqual((await receive(second_replies))["event"], state)
+            release.set()
+            older = await receive(writer_replies)
+            self.assertEqual(older["id"], older_reply_id)
+            self.assertEqual(older["result"]["state"]["revision"], revision + 3)
+
+            first.async_handle(
+                {"id": 2, "type": "unsubscribe_events", "subscription": 1}
+            )
+            self.assertTrue((await receive(first_replies))["success"])
+            self.assertFalse(first.subscriptions)
+            execute("finish_boil", revision + 4)
+            state = (await receive(writer_replies))["result"]["state"]
+            self.assertEqual((await receive(second_replies))["event"], state)
+            self.assertTrue(first_replies.empty())
+            self.assertTrue(second_replies.empty())
+            first.async_handle_close()
+            second.async_handle_close()
+
+    async def test_brew_available_history_and_hop_timing(self) -> None:
+        recipe = {
+            name: value for name, value in self.original.items() if name != "mash"
+        }
+        recipe["boil"] = {"boil_time": {"value": 60, "unit": "min"}}
+        recipe["ingredients"] = {
+            **recipe["ingredients"],
+            "hop_additions": [
+                {
+                    "name": name,
+                    "alpha_acid": {"value": 5, "unit": "%"},
+                    "amount": {"value": 15, "unit": "g"},
+                    "timing": {
+                        "use": "add_to_boil",
+                        "time": {"value": minutes, "unit": "min"},
+                    },
+                }
+                for name, minutes in (("Cascade", 60), ("Centennial", 10))
+            ],
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        started = await self._start_brew_for_ws(
+            recipe_id=imported["result"]["recipe"]["id"]
+        )
+        batch_id, revision = started["batch"]["id"], started["revision"]
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def execute(action: str, **values: object) -> dict[str, Any]:
+            nonlocal revision
+            state = (
+                await command(
+                    "execute",
+                    action=action,
+                    expected_revision=revision,
+                    values=values,
+                    confirm_skips=True,
+                )
+            )["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def historical(stage: str, occurred_at: str) -> list[dict[str, Any]]:
+            result = (
+                await command(
+                    "historical_actions", stage=stage, occurred_at=occurred_at
+                )
+            )["result"]
+            self.assertEqual(result["revision"], revision)
+            return result["actions"]
+
+        def hop_indices(action: dict[str, Any]) -> list[str]:
+            [field] = [
+                field
+                for field in action["form"]["schema"]
+                if field["name"] == "recipe_addition_index"
+            ]
+            return [
+                option["value"] for option in field["selector"]["select"]["options"]
+            ]
+
+        state = await execute("weigh_grain")
+        preparation_at = state["started_at"]
+        refused = await command(
+            "historical_actions", stage="boil", occurred_at=preparation_at
+        )
+        self.assertEqual(refused["error"]["code"], "invalid_brew_input")
+        self.assertNotIn(
+            "weigh_grain",
+            {
+                action["name"]
+                for action in await historical("preparation", preparation_at)
+            },
+        )
+        for action in (
+            "start_mashing",
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+        ):
+            state = await execute(action)
+        boil_at = state["stage_started_at"]
+        [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
+        self.assertEqual(hop_indices(hop), ["0", "1"])
+        self.assertEqual(
+            [row["recipe_addition_index"] for row in hop["timing"]], [0, 1]
+        )
+
+        state = await execute("add_hop", recipe_addition_index="0")
+        [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
+        self.assertEqual(hop_indices(hop), ["1"])
+        self.assertEqual([row["recipe_addition_index"] for row in hop["timing"]], [1])
+        [offered] = [
+            action
+            for action in await historical("boil", boil_at)
+            if action["name"] == "add_hop"
+        ]
+        self.assertEqual(hop_indices(offered), ["1"])
+
+        await execute("finish_boil")
+        state = await execute("measure_temperature", value=18)
+        early_at = state["journal"][-1]["entries"][-1]["entry"]["occurred_at"]
+        await execute("measure_temperature", value=25)
+        [measurement] = [
+            action
+            for action in await historical("cooling", early_at)
+            if action["name"] == "measure_volume"
+        ]
+        self.assertEqual(measurement["form"]["data"]["temperature"], 18)
+        state = (
+            await command(
+                "add_historical",
+                stage="cooling",
+                action="measure_volume",
+                occurred_at=early_at,
+                expected_revision=revision,
+                values={"value": 10, "temperature": 18},
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        [volume] = [
+            row["entry"]
+            for row in state["journal"][-1]["entries"]
+            if row["entry"].get("metric") == "volume"
+        ]
+        self.assertEqual(volume["value"]["temperature"], {"value": 18, "unit": "C"})
+
+        await execute("finish_cooling")
+        state = await execute("finish_brew")
+        [transition] = [row["entry"] for row in state["journal"][-1]["entries"]]
+        previous = datetime.fromisoformat(state["journal"][-2]["entered_at"])
+        current = datetime.fromisoformat(transition["occurred_at"])
+        corrected_at = (previous + (current - previous) / 2).isoformat()
+        delete = await command(
+            "delete_entry", entry_id=transition["id"], expected_revision=revision
+        )
+        self.assertEqual(delete["error"]["code"], "invalid_brew_input")
+        state = (
+            await command(
+                "correct_entry",
+                entry_id=transition["id"],
+                occurred_at=corrected_at,
+                expected_revision=revision,
+                values={},
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        self.assertEqual(state["journal"][-1]["entered_at"], corrected_at)
+        self.assertEqual(
+            state["journal"][-1]["entries"][0]["entry"]["id"], transition["id"]
+        )
+        [note] = await historical("completed", corrected_at)
+        self.assertEqual(note["name"], "add_note")
+        state = (
+            await command(
+                "add_historical",
+                stage="completed",
+                action="add_note",
+                occurred_at=corrected_at,
+                expected_revision=revision,
+                values={"text": "Brew complete"},
+            )
+        )["result"]["state"]
+        self.assertEqual(
+            state["journal"][-1]["entries"][-1]["entry"]["text"], "Brew complete"
+        )
+
+        started = await self._start_brew_for_ws()
+        batch_id, revision = started["batch"]["id"], started["revision"]
+        state = await execute("cancel_brew")
+        cancelled_at = state["stage_started_at"]
+        [note] = await historical("cancelled", cancelled_at)
+        self.assertEqual(note["name"], "add_note")
+        state = (
+            await command(
+                "add_historical",
+                stage="cancelled",
+                action="add_note",
+                occurred_at=cancelled_at,
+                expected_revision=revision,
+                values={"text": "Brew cancelled"},
+            )
+        )["result"]["state"]
+        self.assertEqual(
+            state["journal"][-1]["entries"][-1]["entry"]["text"], "Brew cancelled"
+        )

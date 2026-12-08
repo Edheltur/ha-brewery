@@ -7,6 +7,18 @@
     }
   },
   "exceptions": {
+    "brew_unavailable": {
+      "message": "Хранилище варок недоступно"
+    },
+    "brew_not_started": {
+      "message": "Варка ещё не начата"
+    },
+    "brew_action_unavailable": {
+      "message": "Действие варки недоступно"
+    },
+    "invalid_brew_input": {
+      "message": "Проверьте введённые данные"
+    },
     "invalid_document": {
       "message": "Ошибка BeerJSON по пути {path}"
     },
