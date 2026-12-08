@@ -284,8 +284,8 @@
         "measurements": {
           "description": "Виды замеров из brew.json.",
           "$ref": "#/$defs/title_map",
-          "required": ["volume", "density", "ph", "temperature"],
-          "maxProperties": 4
+          "required": ["volume", "density", "ph", "temperature", "mash_water_volume"],
+          "maxProperties": 5
         },
         "checkpoints": {
           "description": "Граничные точки замера; отсутствие поля означает промежуточный замер.",

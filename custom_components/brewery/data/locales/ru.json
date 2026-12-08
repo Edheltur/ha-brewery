@@ -90,6 +90,9 @@
       "mashing": {
         "title": "Затирание",
         "commands": {
+          "confirm_mash_water": {
+            "title": "Подтвердить заторную воду"
+          },
           "add_malt": {
             "title": "Внести солод"
           },
@@ -132,6 +135,9 @@
       "boil": {
         "title": "Кипячение",
         "commands": {
+          "measure_start_density": {
+            "title": "Записать плотность в начале кипячения"
+          },
           "measure_start_volume": {
             "title": "Записать объём начала кипа"
           },
@@ -155,6 +161,9 @@
           },
           "add_top_up_water": {
             "title": "Долить воду"
+          },
+          "measure_end_density": {
+            "title": "Записать плотность в конце кипячения"
           },
           "measure_end_volume": {
             "title": "Записать объём конца кипа"
@@ -343,6 +352,9 @@
       },
       "density": {
         "title": "Плотность"
+      },
+      "mash_water_volume": {
+        "title": "Объём заторной воды"
       },
       "ph": {
         "title": "pH"

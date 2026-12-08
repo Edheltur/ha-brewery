@@ -90,6 +90,9 @@
       "mashing": {
         "title": "Mashing",
         "commands": {
+          "confirm_mash_water": {
+            "title": "Confirm mash water"
+          },
           "add_malt": {
             "title": "Add malt"
           },
@@ -132,6 +135,9 @@
       "boil": {
         "title": "Boiling",
         "commands": {
+          "measure_start_density": {
+            "title": "Record pre-boil gravity"
+          },
           "measure_start_volume": {
             "title": "Record pre-boil volume"
           },
@@ -155,6 +161,9 @@
           },
           "add_top_up_water": {
             "title": "Top up with water"
+          },
+          "measure_end_density": {
+            "title": "Record end-of-boil gravity"
           },
           "measure_end_volume": {
             "title": "Record post-boil volume"
@@ -343,6 +352,9 @@
       },
       "density": {
         "title": "Gravity"
+      },
+      "mash_water_volume": {
+        "title": "Mash water volume"
       },
       "ph": {
         "title": "pH"

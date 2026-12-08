@@ -302,7 +302,7 @@
                   "type": "object",
                   "properties": {
                     "metric": {
-                      "const": "volume"
+                      "enum": ["volume", "density"]
                     },
                     "checkpoint": {
                       "enum": [
@@ -321,9 +321,9 @@
                   "properties": {
                     "metric": {
                       "enum": [
-                        "density",
                         "ph",
-                        "temperature"
+                        "temperature",
+                        "mash_water_volume"
                       ]
                     }
                   },

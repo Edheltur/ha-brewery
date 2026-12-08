@@ -52,7 +52,11 @@ def _pre_top_up_readings(
             continue
         if volume is None and entry["metric"] == "volume" and "checkpoint" not in entry:
             volume = entry
-        elif density is None and entry["metric"] == "density":
+        elif (
+            density is None
+            and entry["metric"] == "density"
+            and "checkpoint" not in entry
+        ):
             density = entry
         if volume is not None and density is not None:
             return volume, density

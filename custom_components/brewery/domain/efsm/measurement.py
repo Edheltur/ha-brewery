@@ -7,6 +7,11 @@ from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     wort_temperature_default,
 )
+from custom_components.brewery.domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+    with_temperature,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -42,6 +47,19 @@ class MeasurementHandler:
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
         parameters: Mapping[str, object] = action["parameters"]
+        if parameters["metric"] == "mash_water_volume":
+            plan = context.get("water_plan", {})
+            defaults: dict[str, object] = {
+                "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"}
+            }
+            if "mash_water_volume" in plan:
+                liters = TemperedVolume(plan["mash_water_volume"]).liters_at(
+                    REFERENCE_TEMPERATURE_C
+                )
+                defaults["suggested_volume"] = with_temperature(
+                    {"value": liters, "unit": "l"}, REFERENCE_TEMPERATURE_C
+                )
+            return {**parameters, **defaults}
         if parameters["metric"] == "density":
             brew = context["brew"]
             if "recipe_id" in brew:
@@ -102,6 +120,10 @@ class MeasurementHandler:
         if payload.keys() - {"value", "instrument", "temperature"}:
             raise ValueError("Unexpected measurement payload fields")
         measurement: Mapping[str, object] = action["parameters"]
+        if measurement["metric"] == "mash_water_volume" and payload.keys() != {"value"}:
+            raise ValueError(
+                "Expected the confirmed mash water volume with temperature"
+            )
         if measurement["metric"] == "volume" and state.stage == "boil":
             if payload.keys() != {"value"}:
                 raise ValueError("Expected a boil volume without temperature")
