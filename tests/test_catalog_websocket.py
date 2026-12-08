@@ -12,7 +12,10 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.auth.models import User
-from homeassistant.components.websocket_api import ActiveConnection, async_register_command
+from homeassistant.components.websocket_api import (
+    ActiveConnection,
+    async_register_command,
+)
 from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
@@ -1237,7 +1240,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [transition],
         )
 
-    async def test_brew_subscription_keeps_latest_revision_and_unsubscribes(self) -> None:
+    async def test_brew_subscription_keeps_latest_revision_and_unsubscribes(
+        self,
+    ) -> None:
         started = await self._start_brew_for_ws()
         batch_id, revision = started["batch"]["id"], started["revision"]
         writer, writer_replies = self.client, self.replies
