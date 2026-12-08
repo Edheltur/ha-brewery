@@ -64,6 +64,11 @@ function resolveFields(schema: FormDefinition["schema"], draft: FormValues): For
   });
 }
 
+function selectorType({ selector }: FormField) {
+  if ("select" in selector && selector.select.multiple) return "multiple-select";
+  return Object.keys(selector)[0];
+}
+
 export function validFormDefinition({ schema, data, resets = [] }: FormDefinition): boolean {
   const fields = new Map(schema.map((field) => [field.name, field]));
   if (fields.size !== schema.length) return false;
@@ -82,15 +87,19 @@ export function validFormDefinition({ schema, data, resets = [] }: FormDefinitio
   for (const field of schema) {
     if (!("depends_on" in field)) {
       if (field.visible && !fields.has(field.visible.field)) return false;
+      if ("boolean" in field.selector && typeof data[field.name] !== "boolean") return false;
       continue;
     }
     controllers.add(field.depends_on);
     const options = optionsFor(field.depends_on);
     const values = new Set<string>();
     if (!options || !field.alternatives.length) return false;
+    const type = selectorType(field.alternatives[0].field);
+    if (type === "boolean") return false;
     for (const alternative of field.alternatives) {
       if (
         alternative.field.name !== field.name ||
+        selectorType(alternative.field) !== type ||
         !options.has(alternative.value) ||
         values.has(alternative.value) ||
         (alternative.field.visible && !fields.has(alternative.field.visible.field))
@@ -104,12 +113,14 @@ export function validFormDefinition({ schema, data, resets = [] }: FormDefinitio
     if (!optionsFor(field) || !targets.length || new Set(targets).size !== targets.length) {
       return false;
     }
-    if (targets.some((target) => !fields.has(target) || controllers.has(target))) return false;
+    for (const target of targets) {
+      const definition = fields.get(target);
+      if (!definition || controllers.has(target)) return false;
+      if ("selector" in definition && "boolean" in definition.selector) return false;
+    }
   }
 
-  return resolveFields(schema, data).every(
-    ({ name, selector }) => !("boolean" in selector) || typeof data[name] === "boolean",
-  );
+  return true;
 }
 
 export function visibleFields(schema: FormDefinition["schema"], draft: FormValues) {

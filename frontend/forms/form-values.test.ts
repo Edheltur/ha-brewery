@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { gravitySample, preparation, waterVolumes } from "./examples";
 import { collectValues, validFormDefinition, parseDecimal } from "./form-values";
+import type { FormField } from "./models.jsonschema";
 
 describe("form confirmation", () => {
   it("keeps precise quantities and zero and rejects a cleared required number", () => {
@@ -96,6 +97,52 @@ describe("decimal input", () => {
 
 describe("dependent fields", () => {
   const { schema, data } = gravitySample;
+
+  const dependent = schema.find((field) => "depends_on" in field)!;
+  const [sg, brix] = dependent.alternatives;
+  const withAlternatives = (first: FormField["selector"], second: FormField["selector"]) => ({
+    schema: schema.map((field) =>
+      field === dependent
+        ? {
+            ...dependent,
+            alternatives: [
+              { ...sg, field: { ...sg.field, selector: first } },
+              { ...brix, field: { ...brix.field, selector: second } },
+            ] satisfies typeof dependent.alternatives,
+          }
+        : field,
+    ),
+    data: {},
+  });
+
+  it("rejects number/text alternatives even without a reset", () => {
+    const definition = withAlternatives({ text: {} }, brix.field.selector);
+    expect(validFormDefinition({ ...definition, data: { scale: "brix", gravity: 12.5 } })).toBe(
+      false,
+    );
+  });
+
+  it("rejects alternatives that change select cardinality", () => {
+    const options = [{ value: "x", label_key: "ui.fields.unit" }];
+    expect(
+      validFormDefinition(
+        withAlternatives({ select: { options } }, { select: { options, multiple: true } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects dependent switches even with no initial selection", () => {
+    expect(validFormDefinition(withAlternatives({ boolean: {} }, { boolean: {} }))).toBe(false);
+  });
+
+  it.each(["conditioning", "prechiller"])("rejects selective clearing of switch %s", (target) => {
+    expect(
+      validFormDefinition({
+        ...preparation,
+        resets: [{ field: "chiller", targets: [target] }],
+      }),
+    ).toBe(false);
+  });
 
   it("uses only the selected definition and ignores inapplicable drafts in conditions", () => {
     const fields: typeof schema = [
