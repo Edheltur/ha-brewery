@@ -1045,6 +1045,71 @@ class BrewJournalTest(TestCase):
             )
             self.assertIsNone(boil_boundary_readings(brew, "end"))
 
+    def test_boil_start_pair_survives_partial_repeats_after_addition(self) -> None:
+        start = _FIRST.replace(hour=12, minute=0)
+        after_addition = start + timedelta(minutes=31)
+        initial_volume = {"value": {"value": 25, "unit": "l"}}
+        repeated_volume = {"value": {"value": 27, "unit": "l"}}
+        initial_density = {
+            "instrument": "test_hydrometer",
+            "value": {"value": 1.050, "unit": "sg"},
+            "temperature": {"value": 20, "unit": "C"},
+        }
+        repeated_density = {
+            **initial_density,
+            "value": {"value": 1.046, "unit": "sg"},
+        }
+        with open_document_store(self.path) as store:
+            self._submit_boil_command(store, "start_mash", {})
+            self._submit_boil_command(store, "start_boil", {})
+            for name, payload, occurred_at in (
+                ("measure_start_volume", initial_volume, start),
+                (
+                    "measure_start_density",
+                    initial_density,
+                    start + timedelta(minutes=1),
+                ),
+                (
+                    "add_top_up_water",
+                    {"volume": _tempered(2, 20)},
+                    start + timedelta(minutes=30),
+                ),
+                ("measure_start_volume", repeated_volume, after_addition),
+                ("measure_start_density", repeated_density, after_addition),
+            ):
+                self._submit_boil_command(store, name, payload, occurred_at=occurred_at)
+
+        brew = self._read_brew()
+        journal = brew["journal"]
+        addition, last_volume, last_density = journal[-3:]
+        for late in (last_volume, last_density):
+            with self.subTest(late=late):
+                brew["journal"] = [*journal[:-2], late]
+                pair = boil_boundary_readings(brew, "start")
+                assert pair is not None
+                self.assertEqual(pair[0].to_dict(), _tempered(25, 100))
+                self.assertAlmostEqual(pair[1].sg, 1.050)
+
+        # Both repeated readings at the same instant are later in journal order.
+        addition["occurred_at"] = after_addition.astimezone(
+            timezone(timedelta(hours=5))
+        ).isoformat()
+        brew["journal"] = journal
+        pair = boil_boundary_readings(brew, "start")
+        assert pair is not None
+        self.assertEqual(pair[0].to_dict(), _tempered(27, 100))
+        self.assertAlmostEqual(pair[1].sg, 1.046)
+
+        # Moving the addition between the initial readings breaks the initial pair.
+        addition["occurred_at"] = (start + timedelta(seconds=30)).isoformat()
+        brew["journal"] = [*journal[:-2], last_density]
+        self.assertIsNone(boil_boundary_readings(brew, "start"))
+
+        # At equal times append order still keeps opposite sides apart.
+        addition["occurred_at"] = after_addition.isoformat()
+        brew["journal"] = [*journal[:-5], last_density, addition, last_volume]
+        self.assertIsNone(boil_boundary_readings(brew, "start"))
+
     def test_boil_conditions_are_atomic_and_suggested_in_observation_order(
         self,
     ) -> None:
@@ -1135,7 +1200,12 @@ class BrewJournalTest(TestCase):
                 submit(zero, later)
 
     def _submit_boil_command(
-        self, store: DocumentStore, name: str, payload: Mapping[str, object]
+        self,
+        store: DocumentStore,
+        name: str,
+        payload: Mapping[str, object],
+        *,
+        occurred_at: datetime = _FIRST,
     ) -> None:
         current = store.read("batch", self.batch_id)
         assert current is not None
@@ -1144,7 +1214,7 @@ class BrewJournalTest(TestCase):
             name,
             payload,
             expected_revision=current.revision,
-            occurred_at=_FIRST,
+            occurred_at=occurred_at,
         )
 
     def _start_boil_with_volume(self, store: DocumentStore) -> None:

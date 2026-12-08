@@ -45,9 +45,10 @@ def boil_boundary_readings(
     density: Measurement2 | None = None
     for _, _, entry in sorted(timeline, reverse=True):
         if entry["type"] != "measurement":
-            # A complete start pair remains historical evidence from before an addition.
-            if checkpoint == "end" or volume is not None or density is not None:
+            if checkpoint == "end":
                 return None
+            volume = None
+            density = None
             continue
         if entry.get("checkpoint") != checkpoint:
             continue
