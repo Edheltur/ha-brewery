@@ -76,6 +76,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             ][0]
             for kind in ("recipe", "batch")
         }
+        examples["batch"]["water_plan"].pop("calculated_profiles_mg_l")
         legacy = {
             kind: StoredDocument(
                 {key: value for key, value in examples[kind].items() if key != "id"}
@@ -87,6 +88,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with open_document_store(path):
             pass
         with closing(sqlite3.connect(path, autocommit=False)) as connection, connection:
+            connection.execute("PRAGMA user_version = 3")
             connection.executemany(
                 "INSERT INTO documents VALUES (?, ?, ?, ?)",
                 [
@@ -121,6 +123,10 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                 for kind, payload in examples.items()
             }
 
+        examples["batch"]["water_plan"] = {
+            **examples["batch"]["water_plan"],
+            "calculated_profiles_mg_l": None,
+        }
         expected = {
             kind: StoredDocument(payload, legacy[kind].revision)
             for kind, payload in examples.items()
@@ -129,8 +135,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with patch.dict(
             sqlite._MIGRATIONS,
             {
-                4: partial(restore_id, kind="recipe"),
-                5: partial(restore_id, kind="batch"),
+                5: partial(restore_id, kind="recipe"),
+                6: partial(restore_id, kind="batch"),
             },
         ):
             for opening in ("migration", "reopen"):
@@ -141,7 +147,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                     self.assertTrue(await async_unload_entry(self.hass, self.entry))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (6,))
 
         backup = path.with_suffix(".sqlite3.v3.bak")
         self.assertTrue(backup.is_file())
@@ -177,14 +183,14 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             connection.execute("UPDATE documents SET payload = '{}'")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {4: migrate}),
+            patch.dict(sqlite._MIGRATIONS, {5: migrate}),
             self.assertRaises(DocumentValidationError),
         ):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (4,))
         with open_document_store(path) as store:
             document = store.read("recipe", "id")
             self.assertIsNotNone(document)
