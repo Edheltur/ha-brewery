@@ -1184,6 +1184,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         after = await report()
         self.assertEqual(correction["state"]["revision"], revision + 1)
         self.assertEqual(after["revision"], revision + 1)
+        journal_state = (await command("get"))["result"]
+        self.assertEqual(
+            (journal_state["batch_id"], journal_state["revision"]),
+            (after["batch_id"], after["revision"]),
+        )
+        self.assertEqual(
+            [
+                view["entry"]["id"]
+                for view in journal_state["journal"][-1]["entries"]
+                if view["entry"]["id"] in {volume["id"], top_up["id"], density["id"]}
+            ],
+            [volume["id"], top_up["id"], density["id"]],
+        )
         self.assertEqual(after["volumes"]["boil_top_up_l"], 2)
         self.assertIsNone(after["volumes"]["boil_end_l"])
         self.assertEqual(
@@ -1192,6 +1205,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertIsNone(after["extract"]["boil_end"]["mass_kg"])
         self.assertIsNone(after["extract"]["boil_end"]["efficiency_pct"])
+        self.assertIn(
+            {
+                "conclusion": "extract_mass",
+                "point": "boil_end",
+                "reason": "unusable_pair",
+                "subject": "boil_end_readings",
+            },
+            after["conclusion_issues"],
+        )
 
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)

@@ -29,6 +29,8 @@ class SampleWcf:
     refractometer_entry_id: str
     wcf: float
     sg_difference: float
+    hydrometer_plato: float
+    refractometer_brix_before_wcf: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,11 @@ class ProfileWcf:
     def average(self) -> float:
         """Return the arithmetic mean."""
         return mean(sample.wcf for sample in self.samples)
+
+    @property
+    def delta(self) -> float:
+        """Return observed mean minus applied correction factor."""
+        return self.average - self.applied_wcf
 
     @property
     def minimum(self) -> float:
@@ -157,7 +164,14 @@ def _sample_wcf(
     wcf = optical / plato
     if not isfinite(wcf):
         return None
-    return SampleWcf(hydrometer["id"], refractometer["id"], wcf, optical_sg - hydro_sg)
+    return SampleWcf(
+        hydrometer["id"],
+        refractometer["id"],
+        wcf,
+        optical_sg - hydro_sg,
+        plato,
+        optical,
+    )
 
 
 def wort_correction_factors(brew: StartedBrew) -> tuple[ProfileWcf, ...]:
