@@ -19,3 +19,20 @@ third-party materials or grant rights in them.
 
 Other third-party material, if present, remains subject to its applicable
 terms.
+
+## Historical water profile photographs
+
+The following photographs are packaged in the card. Each has been cropped,
+reduced in size, and re-encoded as WebP. Their licenses apply independently
+of the project license.
+
+| File | Photograph and source | Author | License | Wikipedia article |
+| --- | --- | --- | --- | --- |
+| `pilsen.webp` | [Great Synagogue, Plzeň](https://commons.wikimedia.org/wiki/File:Great_Synagogue_in_Pilsen-2010.jpg) | Tamorlan | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [Plzeň](https://en.wikipedia.org/wiki/Plze%C5%88) |
+| `burton_historic.webp` | [Market Hall, Burton upon Trent](https://commons.wikimedia.org/wiki/File:Market_Hall,_Burton_upon_Trent_01.jpg) | HJ Mitchell | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | — |
+| `london.webp` | [Houses of Parliament, London](https://commons.wikimedia.org/wiki/File:Houses_of_Parliament_in_2022_%28cropped%29.jpg) | Terry Ott (photograph), Cakelot1 (source crop) | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [London](https://en.wikipedia.org/wiki/London) |
+| `dublin.webp` | [O’Connell Bridge, Dublin](https://commons.wikimedia.org/wiki/File:O%27Connell_Bridge_%2825748548914%29.jpg) | Charles Nadeau | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [Dublin](https://en.wikipedia.org/wiki/Dublin) |
+| `munich.webp` | [Nymphenburg Palace, Munich](https://commons.wikimedia.org/wiki/File:Schloss_Nymphenburg_M%C3%BCnich.jpg) | Pixelteufel | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [Munich](https://en.wikipedia.org/wiki/Munich) |
+| `edinburgh.webp` | [Edinburgh Castle from Prince's Street](https://commons.wikimedia.org/wiki/File:Edinburgh_Castle_from_Prince%27s_Street.jpg) | Jdforrester (James D. Forrester) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | — |
+| `dortmund_historic.webp` | [Old Port Authority, Dortmund](https://commons.wikimedia.org/wiki/File:Dortmund_-_Altes_Hafenamt_-_Flickr_-_Rutger_van_der_Maar.jpg) | Rutger van der Maar | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | — |
+| `vienna.webp` | [Karlskirche, Vienna](https://commons.wikimedia.org/wiki/File:Karlskirche_Wien_September_2016.jpg) | Felix König | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [Vienna](https://en.wikipedia.org/wiki/Vienna) |

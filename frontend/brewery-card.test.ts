@@ -952,14 +952,31 @@ it("copies a chosen profile into editable targets and saves zero separately from
     water: {
       targets: { magnesium: 10 },
       author: [
-        { name: "Mash water", values: { sulfate: 70 } },
-        { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 } },
+        { name: "Mash water", values: { sulfate: 70 }, diagnostics: {} },
+        { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} },
       ],
       catalog: [
         {
           name: "pale_hoppy",
+          kind: "functional",
+          styles: [],
+          diagnostics: { ratio: 3, chloride_sulfate: 200 },
           values: { sulfate: 150, chloride: 50, calcium: 100 },
           matches_style: true,
+        },
+        {
+          name: "pilsen",
+          kind: "historical",
+          styles: [{ edition: 2021, code: "3A", name: "Czech Pale Lager" }],
+          diagnostics: { total: 817, alkalinity: 10.722, chloride_sulfate: 700 },
+          values: {
+            calcium: 51,
+            magnesium: 5,
+            sodium: 0,
+            chloride: 0,
+            sulfate: 700,
+            bicarbonate: 61,
+          },
         },
       ],
     },
@@ -995,45 +1012,58 @@ it("copies a chosen profile into editable targets and saves zero separately from
     user: { is_admin: true },
   };
   await vi.waitFor(() =>
-    expect(root.querySelector("ha-dropdown")?.textContent).toContain("Подходит стилю"),
+    expect(root.querySelector(".picker")?.textContent).toContain("Совпадает код BJCP"),
   );
-  await vi.waitFor(() => expect(root.querySelector("ha-dropdown")).not.toBeNull());
-  const dropdown = root.querySelector("ha-dropdown")!;
-  const editor = dropdown.closest("ha-expansion-panel")!;
+  const picker = root.querySelector(".picker")!;
+  const editor = picker.closest("ha-expansion-panel")!;
   expect(editor.expanded).toBe(false);
   editor.expanded = true;
-  const apply = editor.querySelector("ha-button")!;
+  const apply = () => editor.querySelector("ha-button")!.click();
   const choose = async (label: string) => {
-    const item = Array.from(dropdown.querySelectorAll("ha-dropdown-item")).find((option) =>
-      option.textContent!.includes(label),
+    const item = [...picker.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes(label),
     )!;
-    dropdown.dispatchEvent(new CustomEvent("wa-select", { detail: { item } }));
+    item.click();
     await nextTick();
+    expect(item.getAttribute("aria-pressed")).toBe("true");
     return item;
   };
   const ion = (name: string) => editor.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
-  expect(dropdown.querySelectorAll("h4")).toHaveLength(2);
+  const preview = () => picker.querySelector(".preview")!;
+  const readings = () =>
+    [...preview().querySelectorAll(".reading")].map(
+      (reading) => reading.lastElementChild!.textContent,
+    );
+  const metrics = () => [...preview().querySelectorAll("dd")].map((reading) => reading.textContent);
   expect(editor.querySelectorAll("form input")).toHaveLength(6);
 
-  const sparge = await choose("Sparge water");
-  expect(sparge.querySelector(".composition")?.textContent).toContain("SO₄²⁻ 40,5");
-  expect(sparge.querySelector(".composition")?.textContent).toContain("Na⁺ 0");
-  expect(sparge.querySelector(".composition")?.textContent).not.toContain("Mg²⁺");
-  expect(sparge.textContent?.match(/мг\/л/g)).toHaveLength(1);
-  expect(dropdown.querySelector("button")?.textContent?.trim()).toBe("Sparge water");
+  const city = await choose("Чешский светлый лагер");
+  expect(preview().querySelector("strong")?.textContent).toBe(
+    city.querySelector("strong")?.textContent,
+  );
+  expect(readings()).toEqual(["51 мг/л", "5 мг/л", "0 мг/л", "0 мг/л", "700 мг/л", "61 мг/л"]);
+  expect(metrics()).toEqual(["817 мг/л", "—", "10,7 мг/л CaCO₃", "700 мг/л"]);
+  const image = city.querySelector("img")!;
+  image.dispatchEvent(new Event("error"));
+  await nextTick();
+  expect(city.querySelector("img")).toBeNull();
+  expect(city.getAttribute("aria-pressed")).toBe("true");
+  await choose("Sparge water");
+  expect(readings()).toEqual(["—", "—", "0 мг/л", "—", "40,5 мг/л", "—"]);
+  expect(metrics()).toEqual(["—", "—", "—", "—"]);
   expect(ion("calcium").labels?.[0].textContent).toBe("Кальций Ca²⁺");
   expect(ion("sulfate").value).toBe("");
   expect(ion("magnesium").value).toBe("10");
-  apply.click();
+  apply();
   await nextTick();
   expect(ion("sulfate").value).toBe("40.5");
   expect(ion("sodium").value).toBe("0");
-  const selectedProfile = await choose("Подходит стилю");
-  const selectedTitle = selectedProfile.querySelector("strong")?.textContent;
+  const selectedProfile = await choose("Совпадает код BJCP");
+  const selectedTitle = selectedProfile.querySelector(".visually-hidden")?.textContent;
   expect(selectedTitle).toBeTruthy();
   expect(selectedTitle).not.toBe("pale_hoppy");
   expect(ion("sulfate").value).toBe("40.5");
-  apply.click();
+  apply();
   await nextTick();
   expect(ion("sulfate").value).toBe("150");
   expect(ion("magnesium").value).toBe("");
@@ -1058,8 +1088,8 @@ it("copies a chosen profile into editable targets and saves zero separately from
   editor.expanded = true;
   await nextTick();
   expect(purchases?.expanded).toBe(false);
-  expect(selectedProfile.getAttribute("aria-current")).toBe("true");
-  expect(dropdown.querySelector("button")?.textContent).toBe(selectedTitle);
+  expect(selectedProfile.getAttribute("aria-pressed")).toBe("true");
+  expect(preview().querySelector("strong")?.textContent).toBe(selectedTitle);
   expect(ion("sulfate").value).toBe("120,5");
   editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>

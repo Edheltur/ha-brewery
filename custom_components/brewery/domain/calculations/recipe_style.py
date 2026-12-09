@@ -29,12 +29,20 @@ class StyleRange:
 
 def find_bjcp_style(catalog: BjcpCatalog, style: RecipeStyleType) -> Style | None:
     """Identify a recipe style in the supplied BJCP catalogue."""
+    match, _ = resolve_bjcp_style(catalog, style)
+    return match
+
+
+def resolve_bjcp_style(
+    catalog: BjcpCatalog, style: RecipeStyleType
+) -> tuple[Style | None, str | None]:
+    """Resolve the specific style and the independently usable water-profile code."""
     guide = style["style_guide"]
     if re.search(r"\bbjcp\b", guide, re.IGNORECASE) is None:
-        return None
+        return None, None
     edition = re.search(r"\b\d{4}\b", guide)
     if edition and int(edition[0]) != catalog["edition"]:
-        return None
+        return None, None
 
     name = style["name"].strip().casefold()
     number = style.get("category_number")
@@ -46,9 +54,13 @@ def find_bjcp_style(catalog: BjcpCatalog, style: RecipeStyleType) -> Style | Non
         code = f"{number}{letter}".casefold()
         styles = [entry for entry in styles if entry["code"].casefold() == code]
         if len(styles) == 1:
-            return styles[0]
+            return styles[0], styles[0]["code"]
     matches = [entry for entry in styles if entry["name"].casefold() == name]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) == 1:
+        return matches[0], matches[0]["code"]
+    if number is not None and letter and styles:
+        return None, styles[0]["code"]
+    return None, None
 
 
 def _convert_boundary(value: float, unit: str) -> float:

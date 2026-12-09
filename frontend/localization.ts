@@ -13,6 +13,21 @@ const loaders = Object.fromEntries(
 
 export type BreweryLocalization = LocalizationState<Localization>;
 
+export function translateBjcpStyle(
+  i18n: BreweryLocalization,
+  { edition, code, name }: { edition: number; code: string; name: string },
+) {
+  const nameKey = name
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  return (
+    i18n.translateOptional(`bjcp.styles.${edition}.${code.toLowerCase()}.${nameKey}.title`) ?? name
+  );
+}
+
 export function createBreweryLocalization() {
   const localization = createLocalization<Localization>(loaders, "en");
   return {
