@@ -307,3 +307,88 @@ class BrewReportTest(TestCase):
                 self.assertIsNone(extract.fermenters_estimate.efficiency_pct)
                 self.assertIsNone(extract.boil_extract_balance_kg)
                 self.assertIsNone(extract.boil_added_extract_kg)
+
+    def test_late_hop_preserves_end_volume_but_invalidates_extract_pair(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": _quantity(5, "%"),
+                "amount": _quantity(15, "g"),
+                "timing": {"use": "add_to_boil", "time": _quantity(0, "min")},
+            }
+        ]
+        journal = brew["journal"]
+        index = next(
+            i
+            for i, entry in enumerate(journal)
+            if entry["type"] == "transition" and entry["stage"] == "boil"
+        )
+        journal.insert(
+            index,
+            _entry(
+                132,
+                "boil",
+                "ingredient_added",
+                id="late_hop",
+                ingredient_kind="hop",
+                recipe_addition_index=0,
+            ),
+        )
+        report = self._report(raw)
+        self.assertAlmostEqual(report.volumes.boil_end_l, 22)
+        self.assertAlmostEqual(report.volumes.evaporation_balance_l, 5)
+        self.assertIsNone(report.extract.boil_end.mass_kg)
+        self.assertIsNone(report.extract.boil_end.efficiency_pct)
+
+    def test_end_readings_across_dilution_are_not_an_extract_pair(self) -> None:
+        raw = _batch()
+        end_volume = next(
+            entry
+            for entry in raw["brew"]["journal"]
+            if entry.get("checkpoint") == "end"
+            and entry["stage"] == "boil"
+            and entry.get("metric") == "volume"
+        )
+        end_volume["occurred_at"] = (_START + timedelta(minutes=99)).isoformat()
+        report = self._report(raw)
+        self.assertIsNone(report.volumes.boil_end_l)
+        self.assertIsNotNone(report.extract.boil_end.density)
+        self.assertIsNone(report.extract.boil_end.mass_kg)
+        self.assertIsNone(report.extract.boil_end.efficiency_pct)
+
+    def test_volume_balance_survives_without_boundary_density(self) -> None:
+        for liters, evaporation, extract in (
+            (30, -3, None),
+            (0, 27, 0),
+            (None, None, None),
+        ):
+            with self.subTest(liters=liters):
+                raw = _batch()
+                journal = raw["brew"]["journal"]
+                density = next(
+                    entry
+                    for entry in journal
+                    if entry.get("metric") == "density"
+                    and entry.get("checkpoint") == "end"
+                )
+                density.pop("checkpoint")
+                volume = next(
+                    entry
+                    for entry in journal
+                    if entry.get("metric") == "volume"
+                    and entry.get("checkpoint") == "end"
+                    and entry["stage"] == "boil"
+                )
+                if liters is None:
+                    journal.remove(volume)
+                else:
+                    volume["value"] = _volume(liters, 20)
+                report = self._report(raw)
+                self.assertEqual(report.volumes.boil_end_l, liters)
+                self.assertAlmostEqual(
+                    report.volumes.evaporation_balance_l, evaporation
+                )
+                self.assertIsNone(report.extract.boil_end.density)
+                self.assertEqual(report.extract.boil_end.mass_kg, extract)

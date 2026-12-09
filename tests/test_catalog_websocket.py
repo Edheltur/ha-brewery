@@ -1058,6 +1058,56 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.client, self.replies = admin
 
+        revision = changed["revision"]
+        for action in ("finish_mashing", "finish_lautering", "start_boil"):
+            await execute(action)
+        top_up_values = {"volume": 2, "temperature": 20}
+        top_up = (await execute("add_top_up_water", **top_up_values))["journal"][-1][
+            "entries"
+        ][-1]["entry"]
+        volume = (await execute("measure_end_volume", value=22))["journal"][-1][
+            "entries"
+        ][-1]["entry"]
+        density = (
+            await execute(
+                "measure_end_density",
+                value=1.054,
+                temperature=20,
+                instrument="hydrometer_sg_20c",
+            )
+        )["journal"][-1]["entries"][-1]["entry"]
+        before = await report()
+        self.assertEqual(before["revision"], revision)
+        self.assertGreater(before["volumes"]["boil_end_l"], 0)
+        self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
+
+        volume_at = datetime.fromisoformat(volume["occurred_at"])
+        density_at = datetime.fromisoformat(density["occurred_at"])
+        between = volume_at + (density_at - volume_at) / 2
+        self.assertLess(volume_at, between)
+        self.assertLess(between, density_at)
+        correction = (
+            await command(
+                "correct_entry",
+                entry_id=top_up["id"],
+                expected_revision=revision,
+                occurred_at=between.isoformat(),
+                values=top_up_values,
+            )
+        )["result"]
+        self.assertEqual(correction["outcome"], "applied")
+        after = await report()
+        self.assertEqual(correction["state"]["revision"], revision + 1)
+        self.assertEqual(after["revision"], revision + 1)
+        self.assertEqual(after["volumes"]["boil_top_up_l"], 2)
+        self.assertIsNone(after["volumes"]["boil_end_l"])
+        self.assertEqual(
+            after["extract"]["boil_end"]["density"],
+            before["extract"]["boil_end"]["density"],
+        )
+        self.assertIsNone(after["extract"]["boil_end"]["mass_kg"])
+        self.assertIsNone(after["extract"]["boil_end"]["efficiency_pct"])
+
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)
         batch_id = started["batch"]["id"]

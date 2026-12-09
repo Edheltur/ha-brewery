@@ -17,6 +17,7 @@ from ..tempered_volumes import (
 )
 from .addition_timing import duration_seconds
 from .extract_yield import extract_potential_kg
+from .journal import current_end_volume_l
 from .journal_corrections import stage_intervals
 from .report_measurements import (
     actual_mash_water,
@@ -274,7 +275,6 @@ def _cooling_rate(points: list[TemperaturePoint]) -> float | None:
 def _volumes(
     brew: StartedBrew,
     start: BoilCheckpoint,
-    end: BoilCheckpoint,
     grain_kg: float | None,
     boil_seconds: float | None,
     *,
@@ -305,7 +305,8 @@ def _volumes(
         if pre_boil_water is not None and mash is not None
         else None
     )
-    start_l, end_l = _liters(start.volume), _liters(end.volume)
+    start_l = _liters(start.volume)
+    end_l = current_end_volume_l(brew, "boil", invalidated_by="top_up_water_added")
     transferred = (
         transferred_volume_l(brew)
         if any(entry["type"] == "transfer" for entry in brew["journal"])
@@ -454,7 +455,7 @@ def _extract_balance(
         volumes.boil_start_l, early_density if start.paired else None
     )
     kettle_mass = _measurement_mass(
-        volumes.boil_end_l, kettle_density if end.paired else None
+        _liters(end.volume), kettle_density if end.paired else None
     )
     transfer_mass = _measurement_mass(volumes.transferred_l, final_density)
     wort_water_kg = None
@@ -514,7 +515,6 @@ def calculate_brew_report(
     volumes, pre_boil_water = _volumes(
         brew,
         start,
-        end,
         potential.grain_kg,
         next(
             (
