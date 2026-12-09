@@ -223,6 +223,78 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                         },
                     )
 
+    async def test_water_matches_bjcp_code_without_confirming_an_ambiguous_style(
+        self,
+    ) -> None:
+        profiles = json.loads(
+            (SCHEMAS.parent / "data" / "water_profiles.json").read_text(
+                encoding="utf-8"
+            )
+        )["profiles"]
+        for name, category, letter, guide, water_code, confirmed in (
+            ("Rye IPA", 21, "B", "BJCP 2021", "21B", False),
+            ("Kellerbier", 27, "A", "BJCP 2021", "27A", False),
+            ("Rye IPA", 21, "B", "BJCP 2015", None, False),
+            ("Kellerbier", 27, "A", "BJCP 2015", None, False),
+            ("Rye IPA", 21, "B", "Other 2021", None, False),
+            ("Rye IPA", 21, "Z", "BJCP 2021", None, False),
+            ("Rye IPA", 21, "", "BJCP 2021", None, False),
+            ("Specialty IPA: Rye IPA", 21, "B", "BJCP 2021", "21B", True),
+        ):
+            with self.subTest(name=name, letter=letter, guide=guide):
+                recipe = {
+                    **self.original,
+                    "style": {
+                        "name": name,
+                        "category": "Beer",
+                        "category_number": category,
+                        **({"style_letter": letter} if letter else {}),
+                        "style_guide": guide,
+                        "type": "beer",
+                    },
+                    "ibu_estimate": {"value": {"value": 55, "unit": "IBUs"}},
+                }
+                imported = (
+                    await self._command(
+                        "import", document=self._document(recipe), position=0
+                    )
+                )["result"]
+                read = (await self._command("get", recipe_id=imported["recipe"]["id"]))[
+                    "result"
+                ]
+                matching_profiles = {
+                    profile["name"]
+                    for profile in read["water"]["catalog"]
+                    if profile.get("matches_style")
+                }
+                if water_code is None:
+                    self.assertEqual(matching_profiles, set())
+                else:
+                    self.assertTrue(matching_profiles)
+                    self.assertEqual(
+                        matching_profiles,
+                        {
+                            profile["name"]
+                            for profile in profiles
+                            if water_code in profile["bjcp_styles"]
+                        },
+                    )
+                if confirmed:
+                    self.assertEqual(read["bjcp_style"]["name"], name)
+                    self.assertIn(
+                        {
+                            "metric": "ibu",
+                            "code": "21B",
+                            "min": 50,
+                            "max": 75,
+                            "outside": False,
+                        },
+                        read["style_ranges"],
+                    )
+                else:
+                    self.assertNotIn("bjcp_style", read)
+                    self.assertNotIn("style_ranges", read)
+
     async def test_water_targets_survive_reimport_and_distinguish_zero_from_clear(
         self,
     ) -> None:

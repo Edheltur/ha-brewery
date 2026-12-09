@@ -39,7 +39,7 @@ from ..documents.recipe_water import (
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
-from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
+from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
 from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_volumes import UnsupportedMashError
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.bjcp import BjcpCatalog, Style
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
@@ -86,12 +86,12 @@ def _water_profiles() -> WaterProfileCatalog:
 
 
 def _water_options(
-    recipe: Recipe, match: Style | None, edition: int | None
+    recipe: Recipe, style_code: str | None, edition: int | None
 ) -> RecipeWaterOptions:
     beerjson = recipe["beerjson"]
     profiles = _water_profiles()
     if edition != profiles["bjcp_edition"]:
-        match = None
+        style_code = None
     bjcp = _bjcp_catalog()
     styles: dict[str, list[str]] = {}
     if bjcp["edition"] == profiles["bjcp_edition"]:
@@ -117,7 +117,7 @@ def _water_options(
             "values": values,
             "diagnostics": water_diagnostics(values),
         }
-        if match is not None and match["code"] in profile["bjcp_styles"]:
+        if style_code is not None and style_code in profile["bjcp_styles"]:
             option["matches_style"] = True
         catalog.append(option)
     return {
@@ -152,10 +152,11 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     style = beerjson.get("style")
     match = None
     edition = None
+    style_code = None
     if style is not None:
         bjcp = _bjcp_catalog()
         edition = bjcp["edition"]
-        match = find_bjcp_style(bjcp, style)
+        match, style_code = resolve_bjcp_style(bjcp, style)
         if match is not None:
             confirmed: RecipeBjcpStyle = {
                 "edition": edition,
@@ -165,7 +166,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             if "official_url" in match:
                 confirmed["official_url"] = match["official_url"]
             result["bjcp_style"] = confirmed
-    result["water"] = _water_options(document.payload, match, edition)
+    result["water"] = _water_options(document.payload, style_code, edition)
     if match is not None:
         ranges = recipe_style_ranges(beerjson, match)
         if ranges:
