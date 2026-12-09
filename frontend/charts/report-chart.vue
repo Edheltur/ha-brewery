@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import { computed, ref, useTemplateRef, watchEffect } from "vue";
+import type { ApexOptions } from "apexcharts";
+import { samplePchip, type ChartPoint } from "./pchip";
+
+type Annotation = Readonly<{ value: number; label?: string }>;
+
+const props = defineProps<{
+  points: readonly ChartPoint[];
+  mode: "line" | "stepline" | "scatter" | "pchip";
+  locale: string;
+  dark: boolean;
+  title: string;
+  xLabel: string;
+  yLabel: string;
+  valuesLabel: string;
+  unavailableLabel: string;
+  color?: string;
+  xAnnotations?: readonly Annotation[];
+  yAnnotations?: readonly Annotation[];
+}>();
+
+const host = useTemplateRef<HTMLDivElement>("host");
+const failed = ref(false);
+const numbers = computed(
+  () => new Intl.NumberFormat(props.locale, { maximumSignificantDigits: 21 }),
+);
+const axisNumbers = computed(
+  () => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 3 }),
+);
+const samples = computed(() => props.points.filter((point) => point.y !== null));
+
+watchEffect(
+  (onCleanup) => {
+    failed.value = false;
+    const container = host.value;
+    if (!container || !samples.value.length) return;
+
+    const mode = props.mode;
+    const name = props.title;
+    const points = props.points.map(({ x, y }) => ({ x, y }));
+    const color = props.color ?? "var(--primary-color, #147d81)";
+    const foreground = "var(--primary-text-color, currentColor)";
+    const axisLabel = axisNumbers.value.format;
+    const annotationLabel = ({ label }: Annotation) =>
+      label === undefined
+        ? undefined
+        : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+    const options: ApexOptions = {
+      chart: {
+        type: mode === "scatter" ? "scatter" : "line",
+        height: 224,
+        background: "transparent",
+        foreColor: foreground,
+        animations: { enabled: false },
+        accessibility: { enabled: false },
+        toolbar: { show: false },
+        zoom: { enabled: false, allowMouseWheelZoom: false },
+        selection: { enabled: false },
+      },
+      series:
+        mode === "pchip"
+          ? [
+              { name, type: "line", data: samplePchip(points) },
+              { name, type: "scatter", data: points.filter(({ y }) => y !== null) },
+            ]
+          : [{ name, data: points }],
+      colors: [color, color],
+      stroke: { curve: mode === "stepline" ? "stepline" : "straight", width: 2 },
+      markers: { size: mode === "pchip" ? [0, 4] : 4 },
+      dataLabels: { enabled: false },
+      tooltip: { enabled: false },
+      legend: { show: false },
+      grid: { borderColor: "var(--divider-color, #888)" },
+      theme: { mode: props.dark ? "dark" : "light" },
+      xaxis: { type: "numeric", labels: { formatter: (value) => axisLabel(Number(value)) } },
+      yaxis: { labels: { formatter: axisLabel } },
+      annotations: {
+        xaxis: props.xAnnotations?.map((mark) => ({
+          x: mark.value,
+          borderColor: foreground,
+          label: annotationLabel(mark),
+        })),
+        yaxis: props.yAnnotations?.map((mark) => ({
+          y: mark.value,
+          borderColor: foreground,
+          label: annotationLabel(mark),
+        })),
+      },
+    };
+
+    const mount = container.ownerDocument.createElement("div");
+    container.append(mount);
+    let disposed = false;
+    let destroy: (() => void) | undefined;
+    onCleanup(() => {
+      disposed = true;
+      destroy?.();
+      mount.remove();
+    });
+
+    void import("./apex")
+      .then(async ({ default: ApexCharts }) => {
+        if (disposed) return;
+        const chart = new ApexCharts(mount, options);
+        try {
+          await chart.render();
+        } catch (error) {
+          chart.destroy();
+          throw error;
+        }
+        if (disposed) chart.destroy();
+        else destroy = () => chart.destroy();
+      })
+      .catch(() => {
+        if (!disposed) failed.value = true;
+      });
+  },
+  { flush: "post" },
+);
+</script>
+
+<template>
+  <figure class="report-chart">
+    <figcaption>{{ title }}</figcaption>
+    <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
+    <p v-if="failed" role="status">{{ unavailableLabel }}</p>
+    <details v-if="samples.length">
+      <summary>{{ valuesLabel }}</summary>
+      <table>
+        <caption>
+          {{ title }}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ xLabel }}</th>
+            <th scope="col">{{ yLabel }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(sample, index) in samples" :key="index">
+            <td>{{ numbers.format(sample.x) }}</td>
+            <td>{{ sample.y === null ? "" : numbers.format(sample.y) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+  </figure>
+</template>
+
+<style scoped>
+.report-chart {
+  margin: 0;
+  min-inline-size: 0;
+}
+.plot {
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  text-align: start;
+}
+th,
+td {
+  padding: 0.25rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+</style>

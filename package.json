@@ -11,6 +11,7 @@
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.4",
     "@vue/content-mapper": "4.0.0-alpha.7",
+    "apexcharts": "8.10.0",
     "happy-dom": "21.0.4",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",

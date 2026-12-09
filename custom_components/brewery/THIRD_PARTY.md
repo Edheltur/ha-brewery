@@ -20,6 +20,47 @@ third-party materials or grant rights in them.
 Other third-party material, if present, remains subject to its applicable
 terms.
 
+## Report chart dependencies
+
+ApexCharts.js 8.10.0 supplies the `line` entry (line, stepline and scatter)
+and the read-only `features/annotations` module, with shared Apex Commons
+runtime code inside the upstream build. See the [Apex Commons package
+notice](https://www.npmjs.com/package/apex-commons/v/0.11.1). The release archive carries the
+ApexCharts package notice in `frontend/THIRD-PARTY-LICENSES.md`. These
+components remain under the [Apex license](https://apexcharts.com/license/)
+and [Terms of Use](https://apexcharts.com/legal/terms/). This public, free
+project uses the Open-Source Project Exception for redistribution. End
+users' own use remains subject to the applicable Apex license. This
+integration uses Community features without Premium modules or keys.
+
+### MIT notices embedded in ApexCharts
+
+- `@yr/monotone-cubic-spline` — Copyright (c) 2015 yr.no
+- `svg.pathmorphing.js` — Copyright (c) 2014 Fuzzy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### SVG path rounding
+
+Copyright (C) 2014 Yona Appletree. ApexCharts includes the SVG path
+rounding function under the Apache License, Version 2.0. See
+[Apache-2.0.txt](licenses/Apache-2.0.txt) for the license text.
+
 ## Historical water profile photographs
 
 The following photographs are packaged in the card. Each has been cropped,
