@@ -8,6 +8,31 @@ export type JournalEntry = JournalStage["entries"][number];
 export type BrewCommand = BrewState["commands"][number];
 export type BrewAction = Extract<BrewCommand, { kind: "action" }>;
 
+type Quantity = { value: number; unit: string };
+type TemperedVolume = { volume: Quantity; temperature: Quantity };
+
+function isQuantity(value: unknown): value is Quantity {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "value" in value &&
+    typeof value.value === "number" &&
+    "unit" in value &&
+    typeof value.unit === "string"
+  );
+}
+
+export function isTemperedVolume(value: unknown): value is TemperedVolume {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "volume" in value &&
+    isQuantity(value.volume) &&
+    "temperature" in value &&
+    isQuantity(value.temperature)
+  );
+}
+
 export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone: string) {
   const format = createQuantityFormatter(i18n, hass.language, hass.locale?.number_format);
   const localize = i18n.translateOptional;
@@ -30,15 +55,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     value: unknown,
     context: "source" | "ingredientDose" | "spargeRemainder" = "source",
   ) {
-    if (
-      !value ||
-      typeof value !== "object" ||
-      !("value" in value) ||
-      typeof value.value !== "number" ||
-      !("unit" in value) ||
-      typeof value.unit !== "string"
-    )
-      return;
+    if (!isQuantity(value)) return;
     const unit =
       value.unit === "C" || value.unit === "F"
         ? i18n.t(`units.temperature.${value.unit}`)
@@ -60,11 +77,21 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     );
   }
 
-  function volumeAtReference(liters: number) {
+  function temperedVolume(pair: TemperedVolume, context: "calculatedWater" | "measuredVolume") {
     return i18n.t("brew.messages.volume_at_reference", {
-      volume: format.quantity({ value: liters, unit: "l" }, "measuredVolume") ?? "",
-      temperature: i18n.t("units.temperature.C") ?? "",
+      volume: format.quantity(pair.volume, context) ?? "",
+      temperature: quantity(pair.temperature) ?? "",
     });
+  }
+
+  function volumeAtReference(
+    liters: number,
+    context: "calculatedWater" | "measuredVolume" = "measuredVolume",
+  ) {
+    return temperedVolume(
+      { volume: { value: liters, unit: "l" }, temperature: { value: 20, unit: "C" } },
+      context,
+    );
   }
 
   function hint(key: string, args: Record<string, unknown>) {
@@ -109,6 +136,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     quantity,
     command,
     volumeAtReference,
+    temperedVolume,
     hint,
     timing,
     stage: (name: string) => localize(`process.stages.${name}.title`) ?? name,

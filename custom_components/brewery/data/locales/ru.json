@@ -504,7 +504,7 @@
       "revision_conflict": "Варка изменилась после открытия. Обновите данные и повторите попытку.",
       "missing_fermentation": "Устройство брожения не привязано.",
       "disconnected": "Нет связи с Home Assistant. Для изменений нужно обновить состояние варки.",
-      "volume_at_reference": "{volume} при 20 {temperature}",
+      "volume_at_reference": "{volume} при {temperature}",
       "invalid_local_time": "Укажите существующее и однозначное время в часовом поясе Home Assistant."
     }
   },

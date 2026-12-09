@@ -4,7 +4,7 @@ import BreweryForm from "../forms/brewery-form.vue";
 import type { FormValues } from "../forms/models.jsonschema";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
-import { brewDisplay, type BrewAction, type BrewCommand } from "./brew-display";
+import { brewDisplay, isTemperedVolume, type BrewAction, type BrewCommand } from "./brew-display";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
@@ -89,8 +89,8 @@ function choose(command: BrewCommand) {
     <p>
       {{
         i18n.t("brew.messages.sparge_progress", {
-          actual: display.volumeAtReference(state.sparge.added_l) ?? "",
-          planned: display.volumeAtReference(state.sparge.planned_l) ?? "",
+          actual: display.volumeAtReference(state.sparge.added_l, "calculatedWater") ?? "",
+          planned: display.volumeAtReference(state.sparge.planned_l, "calculatedWater") ?? "",
         })
       }}
     </p>
@@ -159,14 +159,16 @@ function choose(command: BrewCommand) {
         <p
           v-if="
             command.action_type === 'top_up_water' &&
-            typeof command.parameters.recommended_top_up_volume === 'object' &&
-            command.parameters.recommended_top_up_volume &&
-            'volume' in command.parameters.recommended_top_up_volume
+            isTemperedVolume(command.parameters.recommended_top_up_volume)
           "
         >
           {{
             i18n.t("brew.messages.recommended_top_up", {
-              amount: display.quantity(command.parameters.recommended_top_up_volume.volume) ?? "",
+              amount:
+                display.temperedVolume(
+                  command.parameters.recommended_top_up_volume,
+                  "calculatedWater",
+                ) ?? "",
             })
           }}
         </p>

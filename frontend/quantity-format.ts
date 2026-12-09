@@ -14,6 +14,7 @@ const fractionDigits = {
   fermentable: { mg: -3, g: 0, kg: 3 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
+  calculatedWater: { l: 2 },
   measuredVolume: { l: 1, ml: -2 },
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
@@ -99,6 +100,7 @@ export function createQuantityFormatter(
     if (
       context !== "recipeTarget" &&
       context !== "measuredVolume" &&
+      context !== "calculatedWater" &&
       value !== 0 &&
       Math.abs(value) < 0.5 / 10 ** digits
     ) {

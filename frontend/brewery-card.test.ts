@@ -2198,7 +2198,7 @@ function brewFixture(
       (item) => item.textContent?.trim() === label,
     );
   async function click(label: string) {
-    await vi.waitFor(() => expect(button(label)).toBeDefined());
+    await vi.waitFor(() => expect(button(label), label).toBeDefined());
     button(label)!.click();
     await nextTick();
   }
@@ -2233,26 +2233,28 @@ function brewFixture(
   };
 }
 
+const spargeCommands: BrewState["commands"] = [
+  {
+    kind: "action",
+    name: "add_sparge_water",
+    action_type: "portioned_addition",
+    parameters: {
+      volume: { volume: { value: 2, unit: "l" }, temperature: { value: 80, unit: "C" } },
+    },
+    form: { schema: [], data: {} },
+    hints: [],
+    timing: [],
+  },
+  {
+    kind: "transition",
+    name: "finish_lautering",
+    to: "pre_boil",
+    skipped_actions: ["add_sparge_water"],
+  },
+];
+
 it("records a planned sparge portion with one tap and confirms skipped operations against the same revision", async () => {
-  const commands: BrewState["commands"] = [
-    {
-      kind: "action",
-      name: "add_sparge_water",
-      action_type: "portioned_addition",
-      parameters: {
-        volume: { volume: { value: 2, unit: "l" }, temperature: { value: 80, unit: "C" } },
-      },
-      form: { schema: [], data: {} },
-      hints: [],
-      timing: [],
-    },
-    {
-      kind: "transition",
-      name: "finish_lautering",
-      to: "pre_boil",
-      skipped_actions: ["add_sparge_water"],
-    },
-  ];
+  const commands = spargeCommands;
   const initial = brewSnapshot({ commands });
   const afterPortion = brewSnapshot({
     revision: 2,
@@ -2273,6 +2275,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   await fixture.open();
   await fixture.click("Add 2 L of water");
   await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
+  expect(fixture.root.textContent).toContain("1.95 L at 20 °C");
   expect(fixture.root.querySelector("form")).toBeNull();
   expect(fixture.callWS).toHaveBeenCalledWith({
     type: "brewery/brews/execute",
@@ -2346,16 +2349,26 @@ const volumeRow: BrewState["journal"][number]["entries"][number] = {
 };
 
 it("keeps the original overlap instant and atomically submits volume and temperature after a rejected edit", async () => {
+  const neighbor = structuredClone(volumeRow);
+  neighbor.entry.id = "neighbor";
+  neighbor.entry.occurred_at = "2026-10-25T01:00:00Z";
   const original = brewSnapshot({
     stage: "cooling",
     journal: [
-      { stage: "cooling", entered_at: brewStart, duration_seconds: 7200, entries: [volumeRow] },
+      {
+        stage: "cooling",
+        entered_at: brewStart,
+        duration_seconds: 7200,
+        entries: [volumeRow, neighbor],
+      },
     ],
   });
   let reject = true;
   const moved = structuredClone(original);
   moved.revision++;
-  moved.journal[0]!.entries[0]!.entry.occurred_at = "2026-10-25T02:00:00Z";
+  const edited = moved.journal[0]!.entries.shift()!;
+  edited.entry.occurred_at = "2026-10-25T02:00:00Z";
+  moved.journal[0]!.entries.push(edited);
   const fixture = brewFixture(original, () => {
     if (reject) throw { code: "invalid_brew_input" };
     return { outcome: "applied", state: moved };
@@ -2364,7 +2377,10 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   onTestFinished(() => warn.mockRestore());
   await fixture.open();
   await fixture.click("Brew log");
-  const row = () => fixture.root.querySelector<HTMLElement>(".entry-content")!;
+  const row = () =>
+    [...fixture.root.querySelectorAll<HTMLElement>(".entry-content")].find(
+      (element) => element.querySelector("time")?.dateTime !== neighbor.entry.occurred_at,
+    )!;
   await vi.waitFor(() => expect(row()?.textContent).toContain("0 L · 80 °C"));
   expect(row().textContent).toContain("0 L at 20 °C");
   row().click();
@@ -2407,26 +2423,38 @@ it("keeps the original overlap instant and atomically submits volume and tempera
     values: { value: 0, temperature: 81.5 },
   });
   await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
-  expect(row().querySelector("time")?.dateTime).toBe("2026-10-25T02:00:00Z");
+  expect(
+    [...fixture.root.querySelectorAll<HTMLTimeElement>(".entry-content time")].map(
+      (time) => time.dateTime,
+    ),
+  ).toEqual([neighbor.entry.occurred_at, edited.entry.occurred_at]);
 
   row().click();
   await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
   fixture.enter("value", "2,12547");
-  fixture.push({ ...moved, revision: 3 });
+  const deleted = structuredClone(moved);
+  deleted.revision++;
+  deleted.journal[0]!.entries.pop();
+  fixture.push(deleted);
   await vi.waitFor(() => expect(fixture.button("Save entry")).toHaveProperty("disabled", true));
   expect(fixture.input("value").value).toBe("2,12547");
+  const sends = fixture.callWS.mock.calls.length;
+  fixture.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(fixture.callWS.mock.calls).toHaveLength(sends);
   await fixture.click("Cancel");
+  expect(row()).toBeUndefined();
   expect(fixture.root.querySelector("form")).toBeNull();
 });
 
 it("uses the chosen historical instant to offer actions, and confirms deletion separately", async ({
   onTestFinished,
 }) => {
+  const coolingStart = "2026-10-24T23:45:00Z";
   const snapshot = brewSnapshot({
     stage: "completed",
     stage_started_at: "2026-10-25T01:45:00Z",
     journal: [
-      { stage: "cooling", entered_at: brewStart, duration_seconds: 6300, entries: [volumeRow] },
+      { stage: "cooling", entered_at: coolingStart, duration_seconds: 7200, entries: [volumeRow] },
       {
         stage: "completed",
         entered_at: "2026-10-25T01:45:00Z",
@@ -2449,6 +2477,19 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
   });
   const showDialog = manageDeleteDialog(onTestFinished);
   const fixture = brewFixture(snapshot, (request) => {
+    if (request.type === "brewery/brews/historical_actions" && request.stage === "cooling")
+      return {
+        revision: 2,
+        stage: "cooling",
+        actions: [
+          {
+            name: "measure_volume",
+            action_type: "measurement",
+            parameters: {},
+            form: volumeRow.form,
+          },
+        ],
+      };
     if (request.type === "brewery/brews/historical_actions")
       return {
         revision: 1,
@@ -2474,8 +2515,15 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
         ],
       };
     const state = structuredClone(snapshot);
-    state.revision = request.type === "brewery/brews/delete_entry" ? 3 : 2;
-    if (state.revision === 3) state.journal[0]!.entries = [];
+    state.revision =
+      request.type === "brewery/brews/delete_entry" ? 4 : request.stage === "cooling" ? 3 : 2;
+    if (state.revision >= 3) {
+      const reading = structuredClone(volumeRow);
+      reading.entry.id = "historical";
+      reading.entry.occurred_at = coolingStart;
+      state.journal[0]!.entries.unshift(reading);
+    }
+    if (state.revision === 4) state.journal[0]!.entries.pop();
     return { outcome: "applied", state };
   });
   await fixture.open();
@@ -2520,7 +2568,29 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
   await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
 
   cooling!.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
-  cooling!.querySelector<HTMLElement>(".entry-content")!.click();
+  cooling!.querySelector<HTMLElement>("ha-button")!.click();
+  await fixture.click("Choose action");
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/historical_actions",
+    batch_id: "batch-1",
+    stage: "cooling",
+    occurred_at: coolingStart,
+  });
+  await fixture.click("Measure wort volume");
+  fixture.enter("value", "2,12547");
+  await fixture.click("Save entry");
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/add_historical",
+    batch_id: "batch-1",
+    expected_revision: 2,
+    stage: "cooling",
+    occurred_at: coolingStart,
+    action: "measure_volume",
+    values: { value: 2.12547, temperature: 80 },
+  });
+  await vi.waitFor(() => expect(cooling!.querySelectorAll(".entry-content")).toHaveLength(2));
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  cooling!.querySelectorAll<HTMLElement>(".entry-content")[1]!.click();
   await fixture.click("Delete entry");
   await vi.waitFor(() => expect(showDialog()).toBeTruthy());
   expect(
@@ -2530,9 +2600,232 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
     batch_id: "batch-1",
-    expected_revision: 2,
+    expected_revision: 3,
     entry_id: "zero",
   });
-  await vi.waitFor(() => expect(cooling!.querySelector(".entry-content")).toBeNull());
+  await vi.waitFor(() => expect(cooling!.querySelectorAll(".entry-content")).toHaveLength(1));
   expect(terminal?.secondary).toContain("03:45");
+});
+
+it("isolates a late subscription to batch A after opening batch B", async () => {
+  const closeA = vi.fn(async () => {});
+  const closeB = vi.fn(async () => {});
+  const ackA = Promise.withResolvers<typeof closeA>();
+  const ackB = Promise.withResolvers<typeof closeB>();
+  const events = new Map<string, (state: BrewState) => void>();
+  const subscribeMessage = vi.fn(
+    (callback: (state: BrewState) => void, request: { batch_id: string }) => {
+      events.set(request.batch_id, callback);
+      return request.batch_id === "batch-1" ? ackA.promise : ackB.promise;
+    },
+  );
+  const callWS = vi.fn(async () => []);
+  const navigation = createCardNavigation();
+  navigation.push({ name: "brew", batchId: "batch-1" });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(Card, {
+    hass: {
+      language: "en",
+      callWS,
+      user: { is_admin: true },
+      connection: Object.assign(new EventTarget(), { connected: true, subscribeMessage }),
+    },
+    navigation,
+    back: navigation.back,
+  });
+  app.mount(root);
+  onTestFinished(() => app.unmount());
+  await vi.waitFor(() => expect(events.has("batch-1")).toBe(true));
+  navigation.push({ name: "brew", batchId: "batch-2" });
+  await vi.waitFor(() => expect(events.has("batch-2")).toBe(true));
+  ackB.resolve(closeB);
+  events.get("batch-2")!(brewSnapshot({ batch_id: "batch-2", stage: "pre_boil" }));
+  await vi.waitFor(() => expect(root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  events.get("batch-1")!(brewSnapshot({ revision: 99 }));
+  ackA.resolve(closeA);
+  await vi.waitFor(() => expect(closeA).toHaveBeenCalledOnce());
+  expect(root.querySelector("h3")?.textContent).toBe("Pre-boil");
+  expect(subscribeMessage.mock.calls.map(([, request]) => request)).toEqual([
+    { type: "brewery/brews/subscribe", batch_id: "batch-1" },
+    { type: "brewery/brews/subscribe", batch_id: "batch-2" },
+  ]);
+  expect(closeB).not.toHaveBeenCalled();
+  expect(
+    callWS.mock.calls.every(
+      (args: unknown[]) => !(args[0] as { type: string }).type.startsWith("brewery/brews/"),
+    ),
+  ).toBe(true);
+  navigation.replace({ name: "catalog" });
+  await vi.waitFor(() => expect(closeB).toHaveBeenCalledOnce());
+});
+
+it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", async () => {
+  const ack = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const fixture = brewFixture(brewSnapshot({ commands: spargeCommands }), () => ack.promise);
+  await fixture.open();
+  await vi.waitFor(() => expect(fixture.button("Add 2 L of water")).toBeDefined());
+  const button = fixture.button("Add 2 L of water")!;
+  button.click();
+  button.click();
+  const writes = () =>
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
+  expect(writes()).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: "batch-1",
+        action: "add_sparge_water",
+        expected_revision: 1,
+      },
+    ],
+  ]);
+  fixture.push(brewSnapshot({ revision: 3, stage: "pre_boil", sparge: null }));
+  await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  ack.resolve({
+    outcome: "applied",
+    state: brewSnapshot({ revision: 2, commands: spargeCommands }),
+  });
+  await vi.waitFor(() => expect(fixture.button("Brew log")).toHaveProperty("disabled", false));
+  expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
+  expect(writes()).toHaveLength(1);
+  fixture.card.remove();
+  expect(fixture.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("keeps skip confirmation tied to its revision when a concurrent event arrives", async () => {
+  const ack = Promise.withResolvers<{
+    outcome: "confirmation_required";
+    state: BrewState;
+    skipped_actions: string[];
+  }>();
+  const initial = brewSnapshot({ commands: spargeCommands });
+  const fixture = brewFixture(initial, () => ack.promise);
+  await fixture.open();
+  await fixture.click("Finish lautering and sparging");
+  ack.resolve({
+    outcome: "confirmation_required",
+    state: initial,
+    skipped_actions: ["add_sparge_water"],
+  });
+  await vi.waitFor(() => expect(fixture.button("Finish stage")).toHaveProperty("disabled", false));
+  fixture.push(brewSnapshot({ revision: 2, stage: "pre_boil", sparge: null }));
+  await vi.waitFor(() => expect(fixture.button("Finish stage")).toHaveProperty("disabled", true));
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
+  ).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: "batch-1",
+        action: "finish_lautering",
+        expected_revision: 1,
+      },
+    ],
+  ]);
+  expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
+  await fixture.click("Cancel");
+  expect(fixture.button("Finish stage")).toBeUndefined();
+  fixture.card.remove();
+  expect(fixture.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("renders the rounded top-up recommendation from the pair and sends full precision", async () => {
+  const reading = { value: 2.12547, unit: "l" };
+  const temperature = { value: 20, unit: "C" };
+  const snapshot = brewSnapshot({
+    stage: "boil",
+    sparge: null,
+    commands: [
+      {
+        kind: "action",
+        name: "add_top_up_water",
+        action_type: "top_up_water",
+        parameters: { recommended_top_up_volume: { volume: reading, temperature } },
+        form: {
+          schema: [
+            {
+              name: "volume",
+              label_key: "brew.journal.fields.volume",
+              required: true,
+              selector: { number: { mode: "box", step: "any", unit_of_measurement: "l" } },
+            },
+            {
+              name: "temperature",
+              label_key: "brew.journal.fields.temperature",
+              required: true,
+              selector: { number: { mode: "box", step: "any", unit_of_measurement: "C" } },
+            },
+          ],
+          data: { volume: reading.value, temperature: temperature.value },
+        },
+        hints: [],
+        timing: [],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => ({
+    outcome: "applied",
+    state: { ...snapshot, revision: 2 },
+  }));
+  await fixture.open();
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 20 °C"));
+  const changed = structuredClone(snapshot);
+  changed.revision++;
+  const action = changed.commands[0]!;
+  if (action.kind !== "action") throw new Error("Expected top-up action");
+  action.parameters.recommended_top_up_volume = {
+    volume: reading,
+    temperature: { value: 68, unit: "F" },
+  };
+  fixture.push(changed);
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 68 °F"));
+  fixture.push({ ...snapshot, revision: 3 });
+  await fixture.click("Top up with water");
+  expect(fixture.input("volume").value).toBe("2.12547");
+  await fixture.click("Confirm");
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    expected_revision: 3,
+    action: "add_top_up_water",
+    values: { volume: 2.12547, temperature: 20 },
+  });
+});
+
+it("advances only the current working stage and keeps the terminal time fixed", async ({
+  onTestFinished,
+}) => {
+  const stage = { stage: "cooling", entered_at: brewStart, duration_seconds: 10, entries: [] };
+  const fixture = brewFixture(brewSnapshot({ stage: "cooling" }), () => undefined);
+  await fixture.open();
+  await fixture.click("Brew log");
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  fixture.push(brewSnapshot({ stage: "cooling", revision: 2, journal: [stage] }));
+  await nextTick();
+  const panels = () =>
+    [...fixture.root.querySelectorAll("ha-expansion-panel")].map((panel) => panel.secondary);
+  expect(panels()).toEqual(["10 sec"]);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(panels()).toEqual(["12 sec"]);
+  fixture.push(
+    brewSnapshot({
+      stage: "completed",
+      revision: 3,
+      journal: [
+        { ...stage, duration_seconds: 13 },
+        { stage: "completed", entered_at: brewObserved, duration_seconds: null, entries: [] },
+      ],
+    }),
+  );
+  await nextTick();
+  const finished = panels();
+  expect(finished[0]).toBe("13 sec");
+  expect(finished[1]).toContain("04:00");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(panels()).toEqual(finished);
 });
