@@ -1317,6 +1317,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         revision = changed["revision"]
         for action in ("finish_mashing", "finish_lautering", "start_boil"):
             await execute(action)
+        await execute("measure_start_volume", value=25)
         top_up_values = {"volume": 2, "temperature": 20}
         top_up = (await execute("add_top_up_water", **top_up_values))["journal"][-1][
             "entries"
@@ -1334,6 +1335,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["journal"][-1]["entries"][-1]["entry"]
         before = await report()
         self.assertEqual(before["revision"], revision)
+        self.assertGreater(before["volumes"]["evaporation_balance_l"], 0)
         self.assertGreater(before["volumes"]["boil_end_l"], 0)
         self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
 
@@ -1355,6 +1357,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         after = await report()
         self.assertEqual(correction["state"]["revision"], revision + 1)
         self.assertEqual(after["revision"], revision + 1)
+        journal_state = (await command("get"))["result"]
+        self.assertEqual(
+            (journal_state["batch_id"], journal_state["revision"]),
+            (after["batch_id"], after["revision"]),
+        )
+        self.assertEqual(
+            [
+                view["entry"]["id"]
+                for view in journal_state["journal"][-1]["entries"]
+                if view["entry"]["id"] in {volume["id"], top_up["id"], density["id"]}
+            ],
+            [volume["id"], top_up["id"], density["id"]],
+        )
         self.assertEqual(after["volumes"]["boil_top_up_l"], 2)
         self.assertIsNone(after["volumes"]["boil_end_l"])
         self.assertEqual(
@@ -1363,6 +1378,26 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertIsNone(after["extract"]["boil_end"]["mass_kg"])
         self.assertIsNone(after["extract"]["boil_end"]["efficiency_pct"])
+        self.assertIn(
+            {
+                "conclusion": "extract_mass",
+                "point": "boil_end",
+                "reason": "unusable_pair",
+                "subject": "boil_end_readings",
+            },
+            after["conclusion_issues"],
+        )
+
+        self.assertIsNone(after["volumes"]["evaporation_balance_l"])
+        self.assertIn(
+            {
+                "conclusion": "evaporation_balance",
+                "point": "boil_end",
+                "reason": "missing_fact",
+                "subject": "boil_end_volume",
+            },
+            after["conclusion_issues"],
+        )
 
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)

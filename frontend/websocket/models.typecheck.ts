@@ -103,6 +103,18 @@ export async function checkBrewCommands(hass: HomeAssistant) {
 export async function checkBrewReportCommand(hass: HomeAssistant) {
   const report = await callBreweryWS(hass, { type: "brewery/brews/report", batch_id: "batch" });
   const extractMass: number | null = report.extract.fermenters_estimate.mass_kg;
+  const yieldPerKg: number | null = report.extract.boil_end.extract_kg_per_kg;
+  const delta: number | null = report.extract.brewhouse_efficiency_delta_pp;
+  type Issue = (typeof report.conclusion_issues)[number];
+  const reason: Issue["reason"] = "wort_changed_after_boil";
+  const waterConclusion: Issue = {
+    conclusion: "mash_water_ratio",
+    point: "mashing",
+    reason: "missing_fact",
+    subject: "mash_water",
+  };
+  // @ts-expect-error Reason codes are a closed union.
+  const unknownReason: Issue["reason"] = "missing";
   const cooling: number[] = report.cooling.map((point) => point.temperature_c);
   await callBreweryWS(hass, {
     type: "brewery/brews/report",
@@ -110,5 +122,5 @@ export async function checkBrewReportCommand(hass: HomeAssistant) {
     // @ts-expect-error The read command has no revision precondition.
     expected_revision: 3,
   });
-  return { extractMass, cooling };
+  return { extractMass, yieldPerKg, delta, reason, waterConclusion, unknownReason, cooling };
 }

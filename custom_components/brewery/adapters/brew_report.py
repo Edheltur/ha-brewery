@@ -27,6 +27,7 @@ def report_result(
             "samples": [asdict(sample) for sample in group.samples],
             "count": group.count,
             "average": group.average,
+            "delta": group.delta,
             "minimum": group.minimum,
             "maximum": group.maximum,
         }

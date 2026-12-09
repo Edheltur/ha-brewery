@@ -2,13 +2,12 @@
 
 # ruff: noqa: TID252
 
-from dataclasses import dataclass
 from datetime import datetime
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
 from ..density import extract_from_sg, gravity_sg, index_profiles
-from ..density_pairs import ProfileWcf, wort_correction_factors
+from ..density_pairs import wort_correction_factors
 from ..quantities import Mass, Volume, is_mass, temperature_c
 from ..tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -19,138 +18,39 @@ from .addition_timing import duration_seconds
 from .extract_yield import extract_potential_kg
 from .journal import current_end_volume_l
 from .journal_corrections import stage_intervals
+from .report_availability import report_issues
 from .report_measurements import (
     actual_mash_water,
     boil_checkpoint,
     journal_order,
     normalize_observation,
 )
+from .report_models import (
+    BrewReport as BrewReport,
+)
+from .report_models import (
+    Density,
+    DensityPoint,
+    ExtractBalance,
+    ExtractPoint,
+    PhPoint,
+    RecipeExtract,
+    TemperaturePoint,
+)
+from .report_models import (
+    StageDuration as StageDuration,
+)
+from .report_models import (
+    VolumeBalance as VolumeBalance,
+)
 from .transfer import current_residual_l, transferred_volume_l
 
 if TYPE_CHECKING:
     from ...models.generated.batch import Batch
     from ...models.generated.brew import BoilConditions, IngredientAdded, StartedBrew
+    from ...models.generated.vendor.beerjson.measureable_units import VolumeType
     from ...models.generated.vendor.beerjson.recipe import RecipeType
     from .report_measurements import BoilCheckpoint
-
-
-@dataclass(frozen=True, slots=True)
-class VolumeBalance:
-    """Measured volumes in liters at 20 °C and their derived ratios."""
-
-    mash_water_l: float | None
-    sparge_water_l: float | None
-    boil_top_up_l: float | None
-    total_water_l: float | None
-    boil_start_l: float | None
-    boil_end_l: float | None
-    transferred_l: float | None
-    residual_l: float | None
-    planned_transfer_l: float | None
-    transfer_delta_l: float | None
-    water_yield_pct: float | None
-    mash_water_l_per_kg: float | None
-    water_l_per_transferred_l: float | None
-    pre_boil_volume_difference_l: float | None
-    post_boil_volume_difference_l: float | None
-    transferred_wort_pct: float | None
-    evaporation_balance_l: float | None
-    evaporation_l_per_hour: float | None
-    evaporation_pct_per_hour: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class Density:
-    """Comparable SG 20/20 and degrees Plato."""
-
-    sg: float
-    plato: float
-
-
-@dataclass(frozen=True, slots=True)
-class ExtractPoint:
-    """Extract derived from a compatible pair or homogeneous-wort estimate."""
-
-    density: Density | None
-    mass_kg: float | None
-    potential_kg: float | None
-    efficiency_pct: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class ExtractBalance:
-    """Water losses and extract quantities derived from measured wort."""
-
-    boil_start: ExtractPoint
-    boil_end: ExtractPoint
-    fermenters_estimate: ExtractPoint
-    grain_kg: float | None
-    estimated_pre_boil_water_loss_kg: float | None
-    estimated_pre_boil_water_loss_kg_per_kg: float | None
-    unrecovered_mash_extract_kg: float | None
-    pre_boil_extract_kg_per_kg: float | None
-    boil_added_extract_kg: float | None
-    boil_extract_balance_kg: float | None
-    extract_left_out_of_fermenters_kg: float | None
-    target_density: Density | None
-    final_density_delta: Density | None
-
-
-@dataclass(frozen=True, slots=True)
-class StageDuration:
-    """Actual elapsed time and the pinned plan, when available."""
-
-    stage: str
-    entered_at: str
-    elapsed_seconds: float
-    finished: bool
-    planned_seconds: int | None
-    delta_seconds: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class TemperaturePoint:
-    """A cooling temperature at the recorded observation time."""
-
-    occurred_at: str
-    temperature_c: float
-
-
-@dataclass(frozen=True, slots=True)
-class PhPoint:
-    """An actual pH observation."""
-
-    occurred_at: str
-    stage: str
-    ph: float
-
-
-@dataclass(frozen=True, slots=True)
-class DensityPoint:
-    """An observation with an independently normalized result."""
-
-    occurred_at: str
-    stage: str
-    density: Density | None
-
-
-@dataclass(frozen=True, slots=True)
-class BrewReport:
-    """Actual balances, observations and time series for one brew revision."""
-
-    stage: str
-    elapsed_seconds: float
-    stages: list[StageDuration]
-    volumes: VolumeBalance
-    extract: ExtractBalance
-    use_prechiller: bool | None
-    cooling_c_per_minute: float | None
-    cooling: list[TemperaturePoint]
-    ph: list[PhPoint]
-    density: list[DensityPoint]
-    additions: list[IngredientAdded]
-    boil_conditions: list[BoilConditions]
-    wcf: tuple[ProfileWcf, ...]
 
 
 def _difference(left: float | None, right: float | None) -> float | None:
@@ -177,6 +77,22 @@ def _target_density(recipe: RecipeType) -> Density | None:
     if target is None:
         return None
     return _density(gravity_sg(target["value"], target["unit"]))
+
+
+def _cooling_target(recipe: RecipeType) -> float | None:
+    boil = recipe.get("boil")
+    steps = boil.get("boil_steps", []) if boil is not None else []
+    if not steps:
+        return None
+    final_step = steps[-1]
+    if "chilling_type" not in final_step or "end_temperature" not in final_step:
+        return None
+    return temperature_c(final_step["end_temperature"])
+
+
+def _planned_efficiency(recipe: RecipeType) -> float | None:
+    value = recipe["efficiency"]["brewhouse"]["value"]
+    return value if isfinite(value) and value >= 0 else None
 
 
 def _measurement_mass(volume: float | None, density: Density | None) -> float | None:
@@ -272,6 +188,13 @@ def _cooling_rate(points: list[TemperaturePoint]) -> float | None:
     return _ratio(first.temperature_c - last.temperature_c, elapsed.total_seconds(), 60)
 
 
+def _planned_liters(amount: VolumeType | None) -> float | None:
+    if amount is None:
+        return None
+    liters = Volume(amount).magnitude_in("l")
+    return liters if isfinite(liters) and liters >= 0 else None
+
+
 def _volumes(
     brew: StartedBrew,
     start: BoilCheckpoint,
@@ -313,8 +236,12 @@ def _volumes(
         else None
     )
     residual = current_residual_l(brew)
-    planned = Volume(brew["recipe"]["beerjson"]["batch_size"]).magnitude_in("l")
-    planned_transfer = planned if planned >= 0 else None
+    recipe = brew["recipe"]["beerjson"]
+    planned_transfer = _planned_liters(recipe["batch_size"])
+    boil = recipe.get("boil")
+    planned_boil_start = (
+        _planned_liters(boil.get("pre_boil_size")) if boil is not None else None
+    )
     evaporation = (
         start_l + fsum(top_up_values[len(top_up_before_start) :]) - end_l
         if start_l is not None and end_l is not None
@@ -327,6 +254,8 @@ def _volumes(
         boil_top_up_l=top_up,
         total_water_l=water,
         boil_start_l=start_l,
+        planned_boil_start_l=planned_boil_start,
+        boil_start_delta_l=_difference(start_l, planned_boil_start),
         boil_end_l=end_l,
         transferred_l=transferred,
         residual_l=residual,
@@ -344,16 +273,6 @@ def _volumes(
     ), pre_boil_water
 
 
-@dataclass(frozen=True, slots=True)
-class _RecipeExtract:
-    grain_kg: float | None
-    mash_potential_kg: float | None
-    kettle_potential_kg: float | None
-    transferred_potential_kg: float | None
-    boil_added_kg: float | None
-    changed_after_boil: bool
-
-
 def _sum_known(values: list[float | None]) -> float | None:
     if None in values:
         return None
@@ -362,7 +281,7 @@ def _sum_known(values: list[float | None]) -> float | None:
 
 def _recipe_extract(
     brew: StartedBrew, start: BoilCheckpoint, end: BoilCheckpoint
-) -> _RecipeExtract:
+) -> RecipeExtract:
     additions = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     confirmed = {
         entry["recipe_addition_index"]: (time, index, entry["stage"])
@@ -374,7 +293,8 @@ def _recipe_extract(
     fermenters: list[float | None] = []
     boil_added: list[float | None] = []
     grain: list[float | None] = []
-    changed_after_boil = False
+    changed_after_boil = unconfirmed_mash = unconfirmed_later = False
+    grain_applicable = False
     for index, addition in enumerate(additions):
         amount = addition["amount"]
         fact = confirmed.get(index)
@@ -387,10 +307,13 @@ def _recipe_extract(
                 use is None and addition["type"] == "grain"
             )
             if early:
+                unconfirmed_mash = True
                 mash.append(None)
                 if addition["type"] == "grain":
                     grain.append(None)
+                    grain_applicable = True
             else:
+                unconfirmed_later = True
                 boil_added.append(None)
                 if use is None or (
                     timing.get("time", {}).get("value") == 0
@@ -409,6 +332,7 @@ def _recipe_extract(
             mash.append(potential)
             kettle.append(potential)
             if addition["type"] == "grain":
+                grain_applicable |= amount["value"] > 0
                 grain.append(
                     Mass(amount).magnitude_in("kg") if is_mass(amount) else None
                 )
@@ -421,7 +345,7 @@ def _recipe_extract(
         elif stage in {"cooling", "transfer"} and potential != 0:
             changed_after_boil = True
 
-    return _RecipeExtract(
+    return RecipeExtract(
         _sum_known(grain) if grain else None,
         _sum_known(mash) if mash else None,
         _sum_known(kettle) if kettle else None,
@@ -430,13 +354,21 @@ def _recipe_extract(
         if start.order is not None and end.order is not None
         else None,
         changed_after_boil,
+        unconfirmed_mash,
+        unconfirmed_later,
+        grain_applicable,
     )
 
 
 def _point(
-    density: Density | None, mass: float | None, potential: float | None
+    density: Density | None,
+    mass: float | None,
+    potential: float | None,
+    grain_kg: float | None,
 ) -> ExtractPoint:
-    return ExtractPoint(density, mass, potential, _ratio(mass, potential, 100))
+    return ExtractPoint(
+        density, mass, potential, _ratio(mass, potential, 100), _ratio(mass, grain_kg)
+    )
 
 
 def _extract_balance(
@@ -445,7 +377,7 @@ def _extract_balance(
     end: BoilCheckpoint,
     volumes: VolumeBalance,
     pre_boil_water: float | None,
-    recipe_extract: _RecipeExtract,
+    recipe_extract: RecipeExtract,
 ) -> ExtractBalance:
     early_density = _density(start.density.sg) if start.density is not None else None
     kettle_density = _density(end.density.sg) if end.density is not None else None
@@ -474,15 +406,21 @@ def _extract_balance(
         wort_water_kg,
     )
     boil_change = _difference(kettle_mass, early_mass)
-    target = _target_density(brew["recipe"]["beerjson"])
+    recipe = brew["recipe"]["beerjson"]
+    target = _target_density(recipe)
+    planned_efficiency = _planned_efficiency(recipe)
+    grain_kg = recipe_extract.grain_kg
+    fermenters = _point(
+        final_density, transfer_mass, recipe_extract.transferred_potential_kg, grain_kg
+    )
     return ExtractBalance(
-        boil_start=_point(early_density, early_mass, recipe_extract.mash_potential_kg),
+        boil_start=_point(
+            early_density, early_mass, recipe_extract.mash_potential_kg, grain_kg
+        ),
         boil_end=_point(
-            kettle_density, kettle_mass, recipe_extract.kettle_potential_kg
+            kettle_density, kettle_mass, recipe_extract.kettle_potential_kg, grain_kg
         ),
-        fermenters_estimate=_point(
-            final_density, transfer_mass, recipe_extract.transferred_potential_kg
-        ),
+        fermenters_estimate=fermenters,
         grain_kg=recipe_extract.grain_kg,
         estimated_pre_boil_water_loss_kg=water_loss_kg,
         estimated_pre_boil_water_loss_kg_per_kg=_ratio(
@@ -501,6 +439,10 @@ def _extract_balance(
         )
         if final_density is not None and target is not None
         else None,
+        planned_brewhouse_efficiency_pct=planned_efficiency,
+        brewhouse_efficiency_delta_pp=_difference(
+            fermenters.efficiency_pct, planned_efficiency
+        ),
     )
 
 
@@ -527,18 +469,36 @@ def calculate_brew_report(
         no_sparge_planned=sparge is not None and sparge["volume"]["value"] == 0,
     )
     cooling, ph, densities, additions, boiling = _observations(brew)
+    extract = _extract_balance(brew, start, end, volumes, pre_boil_water, potential)
+    wcf = wort_correction_factors(brew)
+    cooling_rate = _cooling_rate(cooling)
+    clarifications = batch.get("clarifications", {})
     return BrewReport(
         current,
         elapsed,
         stages,
         volumes,
-        _extract_balance(brew, start, end, volumes, pre_boil_water, potential),
-        batch.get("clarifications", {}).get("use_prechiller"),
-        _cooling_rate(cooling),
+        extract,
+        clarifications.get("use_prechiller"),
+        clarifications.get("chiller_type"),
+        _cooling_target(brew["recipe"]["beerjson"]),
+        cooling_rate,
         cooling,
         ph,
         densities,
         additions,
         boiling,
-        wort_correction_factors(brew),
+        wcf,
+        report_issues(
+            brew,
+            current,
+            (start, end),
+            stages,
+            volumes,
+            extract,
+            potential,
+            cooling,
+            cooling_rate,
+            wcf,
+        ),
     )
