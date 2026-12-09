@@ -50,15 +50,15 @@ function openCompletedReport(batchId: string, recipeName: string | undefined, re
   else navigation.push(report);
 }
 
-function openBrewReport(replace: boolean) {
+function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   const { screen: origin, entries, cursor } = navigation.state.get();
   if (origin.name !== "brew") return;
   const next = entries[cursor + 1]?.screen;
   const hasForwardReport = next?.name === "report" && next.batchId === origin.batchId;
   const report = { ...origin, name: "report" as const };
-  // Keep the brew entry when Back restores it from its already open report.
-  if (!replace) navigation.push(report, hasForwardReport);
-  else if (!hasForwardReport) navigation.replace(report);
+  if (hasForwardReport && reason === "alreadyCompleted") return;
+  if (hasForwardReport || reason === "manual") navigation.push(report, hasForwardReport);
+  else navigation.replace(report);
 }
 
 provideRecipeScreenUi(() => props.hass);

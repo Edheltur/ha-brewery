@@ -3433,6 +3433,71 @@ it("system Back restores the brew screen after its interim report becomes final"
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
 });
 
+it("finishing on the brew screen after system Back reuses the forward report entry", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  onTestFinished(() => history.replaceState(original, ""));
+
+  const active = brewSnapshot({
+    stage: "transfer",
+    commands: [{ kind: "transition", name: "finish_brew", to: "completed", skipped_actions: [] }],
+  });
+  const completed = brewSnapshot({ stage: "completed", revision: 2 });
+  let report = brewReport(1, { stage: "transfer" });
+  const fixture = brewFixture(active, ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    if (type === "brewery/brews/execute") {
+      report = brewReport(2);
+      fixture.push(completed);
+      return { outcome: "applied", state: completed };
+    }
+    throw new Error(String(type));
+  });
+  fixture.card.setConfig({ navigation_history: true });
+  await fixture.open();
+  const brewPosition = history.state;
+  await fixture.click("Brew report");
+  const reportPosition = history.state;
+  const length = history.length;
+  const expectFinalReport = () =>
+    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Interim report"),
+  );
+
+  history.back();
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew day"));
+  expect(history.state).toEqual(brewPosition);
+  await fixture.click("Finish brew day");
+  await vi.waitFor(expectFinalReport);
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
+  ).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: active.batch_id,
+        expected_revision: 1,
+        action: "finish_brew",
+      },
+    ],
+  ]);
+  expect(history.state).toEqual(reportPosition);
+  expect(history.length).toBe(length);
+
+  history.back();
+  await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
+  expect(fixture.root.querySelector(".report")).toBeNull();
+  expect(history.state).toEqual(brewPosition);
+
+  history.forward();
+  await vi.waitFor(expectFinalReport);
+  expect(history.state).toEqual(reportPosition);
+  history.go(-3);
+  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+});
+
 it("isolates an outstanding report read after navigating to another batch", async ({
   onTestFinished,
 }) => {
