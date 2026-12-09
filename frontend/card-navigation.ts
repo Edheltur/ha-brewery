@@ -3,8 +3,13 @@ import { atom, map, readonlyType } from "nanostores";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
-type Planning = { name: "planning"; recipeId: string; batchId?: string };
-type BrewScreen = { name: "brew" | "journal"; batchId: string };
+type Planning = { name: "planning"; recipeId: string; batchId?: string; reportOnOpen?: boolean };
+type BrewScreen = {
+  name: "brew" | "journal" | "report";
+  batchId: string;
+  recipeId?: string;
+  recipeName?: string;
+};
 type Screen =
   | { name: "catalog" }
   | { name: "import" }
@@ -164,12 +169,18 @@ export function createCardNavigation() {
         },
       };
     },
-    openPlanning(recipeId: string, batchId?: string) {
+    openPlanning(recipeId: string, batchId?: string, reportOnOpen = false) {
       const { entries, cursor } = navigation.state.get();
       const next = entries[cursor + 1]?.screen;
       const reuseNext =
-        next?.name === "planning" && next.recipeId === recipeId && next.batchId === batchId;
-      navigation.push({ name: "planning", recipeId, batchId }, reuseNext);
+        next?.name === "planning" &&
+        next.recipeId === recipeId &&
+        next.batchId === batchId &&
+        Boolean(next.reportOnOpen) === reportOnOpen;
+      navigation.push(
+        { name: "planning", recipeId, batchId, ...(reportOnOpen ? { reportOnOpen } : {}) },
+        reuseNext,
+      );
     },
     creation(key: number, screen: Planning) {
       const existing = creations.get(key);

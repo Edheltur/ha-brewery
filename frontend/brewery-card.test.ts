@@ -8,6 +8,8 @@ import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import type { BrewState } from "./websocket/models.jsonschema";
 
+import type { BrewReport } from "./screens/use-brew-report";
+
 class FileUpload extends HTMLElement {
   value?: File;
   disabled = false;
@@ -2210,8 +2212,9 @@ function brewFixture(
         ];
       case "brewery/batches/get":
         return {
-          batch: { id: "batch-1", brew: { started_at: brewStart } },
+          batch: { id: "batch-1", brew: { started_at: brewStart, recipe: stout.recipe } },
           revision: snapshot.revision,
+          completed_brew: snapshot.stage === "completed",
         };
       default:
         return respond(request);
@@ -2236,9 +2239,13 @@ function brewFixture(
     button(label)!.click();
     await nextTick();
   }
-  async function open() {
+  async function openBatch() {
     await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    await nextTick();
+  }
+  async function open() {
+    await openBatch();
     await click(language === "ru" ? "Открыть варку" : "Open brew");
   }
   function push(state: BrewState) {
@@ -2258,6 +2265,7 @@ function brewFixture(
     button,
     click,
     open,
+    openBatch,
     push,
     socket,
     subscribers,
@@ -2510,7 +2518,13 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
     ],
   });
   const showDialog = manageDeleteDialog(onTestFinished);
+  let reportRevision = 1;
   const fixture = brewFixture(snapshot, (request) => {
+    if (request.type === "brewery/brews/report") {
+      const report = brewReport(reportRevision);
+      report.volumes.transferred_l = reportRevision === 4 ? 18 : 0;
+      return report;
+    }
     if (request.type === "brewery/brews/historical_actions" && request.stage === "cooling")
       return {
         revision: 2,
@@ -2560,7 +2574,7 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
     if (state.revision === 4) state.journal[0]!.entries.pop();
     return { outcome: "applied", state };
   });
-  await fixture.open();
+  await fixture.openBatch();
   await fixture.click("Brew log");
   await vi.waitFor(() =>
     expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
@@ -2639,6 +2653,18 @@ it("uses the chosen historical instant to offer actions, and confirms deletion s
   });
   await vi.waitFor(() => expect(cooling!.querySelectorAll(".entry-content")).toHaveLength(1));
   expect(terminal?.secondary).toContain("03:45");
+
+  reportRevision = 4;
+  fixture.push({ ...snapshot, revision: 4 });
+  await vi.waitFor(() => expect(fixture.button("‹ Back")).toHaveProperty("disabled", false));
+  await fixture.click("‹ Back");
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report tbody td:nth-child(3)")?.textContent).toBe("18 L"),
+  );
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/report"),
+  ).toHaveLength(2);
 });
 
 it("isolates a late subscription to batch A after opening batch B", async () => {
@@ -2916,6 +2942,7 @@ it("creates a named recipe from a live completed brew and opens it in Russian", 
   const fixture = brewFixture(
     brewSnapshot(),
     ({ type, recipe_id }) => {
+      if (type === "brewery/brews/report") return brewReport(2);
       if (type === "brewery/batches/create_recipe") return created.promise;
       if (type === "brewery/recipes/get" && recipe_id === "refined") {
         return {
@@ -2935,6 +2962,7 @@ it("creates a named recipe from a live completed brew and opens it in Russian", 
   await vi.waitFor(() => expect(fixture.button("Экспорт плана партии в BeerJSON")).toBeTruthy());
   expect(fixture.button(label)).toBeUndefined();
   fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
+  await fixture.click("Детали партии");
   await fixture.click(label);
   const selector = () => fixture.root.querySelector("ha-selector")!;
   await vi.waitFor(() =>
@@ -2973,6 +3001,7 @@ it.each(["success", "rejection", "uncertain", "other screen"] as const)(
     };
     let creates = 0;
     const fixture = brewFixture(brewSnapshot({ stage: "completed" }), ({ type }) => {
+      if (type === "brewery/brews/report") return brewReport(1);
       if (type === "brewery/batches/create_recipe")
         return ++creates === 1 ? reply.promise : refined;
       if (type === "brewery/recipes/get") return refined;
@@ -2987,7 +3016,8 @@ it.each(["success", "rejection", "uncertain", "other screen"] as const)(
       fixture.card.remove();
       document.body.append(fixture.card);
     };
-    await fixture.open();
+    await fixture.openBatch();
+    await fixture.click("Batch details");
     await fixture.click(label);
     await vi.waitFor(() => expect(selector()?.disabled).toBe(false));
     enter("Refined stout");
@@ -3003,14 +3033,15 @@ it.each(["success", "rejection", "uncertain", "other screen"] as const)(
     expect(selector()).toBeNull();
 
     if (outcome === "other screen") {
-      await fixture.click("‹ Back");
-      await vi.waitFor(() => expect(fixture.button("Open brew")).toBeTruthy());
+      await fixture.click("‹ Back to catalog");
+      await vi.waitFor(() => expect(fixture.button("Batch details")).toBeTruthy());
       reply.resolve(refined);
-      await vi.waitFor(() => expect(fixture.button("Open recipe")).toBeTruthy());
-      expect(fixture.button("Open brew")).toBeTruthy();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fixture.button("Batch details")).toBeTruthy();
       expect(
         fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/recipes/get"),
       ).toBe(false);
+      await fixture.click("Batch details");
       await fixture.click("Open recipe");
     } else if (outcome === "rejection") {
       reply.reject({ code: "invalid_recipe_name" });
@@ -3150,4 +3181,243 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
   expect(callWS.mock.calls.map(([request]) => request.type)).not.toContain(
     "brewery/batches/set_water_volumes",
   );
+});
+
+function brewReport(revision: number, overrides: Partial<BrewReport> = {}): BrewReport {
+  const unknown = {
+    density: null,
+    mass_kg: null,
+    potential_kg: null,
+    efficiency_pct: null,
+    extract_kg_per_kg: null,
+  };
+  return {
+    batch_id: "batch-1",
+    revision,
+    observed_at: brewObserved,
+    stage: "completed",
+    elapsed_seconds: 3600,
+    stages: [
+      {
+        stage: "boil",
+        entered_at: brewStart,
+        elapsed_seconds: 3600,
+        finished: true,
+        planned_seconds: 3300,
+        delta_seconds: 300,
+      },
+    ],
+    chiller_type: null,
+    cooling_target_c: null,
+    use_prechiller: null,
+    cooling_c_per_minute: null,
+    cooling: [],
+    ph: [],
+    density: [],
+    additions: [],
+    boil_conditions: [],
+    wcf: [],
+    conclusion_issues: [
+      {
+        conclusion: "total_water",
+        point: "mashing",
+        reason: "missing_fact",
+        subject: "mash_water",
+      },
+      {
+        conclusion: "mash_water_ratio",
+        point: "mashing",
+        reason: "missing_fact",
+        subject: "mash_water",
+      },
+      {
+        conclusion: "observed_wcf",
+        point: "wort",
+        reason: "not_applicable",
+        subject: "wcf_samples",
+      },
+      { conclusion: "cooling_rate", point: "cooling", reason: "future_stage", subject: "stage" },
+    ],
+    volumes: {
+      mash_water_l: null,
+      sparge_water_l: null,
+      boil_top_up_l: null,
+      total_water_l: null,
+      boil_start_l: 20,
+      planned_boil_start_l: 20,
+      boil_start_delta_l: 0,
+      boil_end_l: 21,
+      transferred_l: 0,
+      residual_l: null,
+      planned_transfer_l: 19,
+      transfer_delta_l: -19,
+      water_yield_pct: null,
+      mash_water_l_per_kg: null,
+      water_l_per_transferred_l: null,
+      pre_boil_volume_difference_l: null,
+      post_boil_volume_difference_l: 21,
+      transferred_wort_pct: 0,
+      evaporation_balance_l: -1,
+      evaporation_l_per_hour: -1,
+      evaporation_pct_per_hour: -5,
+    },
+    extract: {
+      planned_brewhouse_efficiency_pct: 75,
+      brewhouse_efficiency_delta_pp: null,
+      boil_start: { ...unknown, mass_kg: 2.4 },
+      boil_end: { ...unknown, mass_kg: 3, potential_kg: 2.5, efficiency_pct: 120 },
+      fermenters_estimate: unknown,
+      grain_kg: 5,
+      estimated_pre_boil_water_loss_kg: null,
+      estimated_pre_boil_water_loss_kg_per_kg: null,
+      unrecovered_mash_extract_kg: null,
+      pre_boil_extract_kg_per_kg: 0.48,
+      boil_added_extract_kg: 1.6,
+      boil_extract_balance_kg: -1,
+      extract_left_out_of_fermenters_kg: null,
+      target_density: { sg: 1.052, plato: 12.9 },
+      final_density_delta: null,
+    },
+    ...overrides,
+  };
+}
+
+it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
+  const snapshot = brewSnapshot({
+    stage: "completed",
+    journal: [
+      {
+        stage: "boil",
+        entered_at: brewStart,
+        duration_seconds: 3600,
+        entries: [
+          {
+            entry: {
+              id: "note",
+              type: "note",
+              stage: "boil",
+              occurred_at: brewStart,
+              text: "Boil sample",
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, ({ type }) => {
+    if (type === "brewery/brews/report") return brewReport(1);
+    throw new Error(String(type));
+  });
+  await fixture.openBatch();
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(6));
+  expect(
+    [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
+  ).toEqual([
+    "Results",
+    "Analytical completeness",
+    "Timing",
+    "Volume balance",
+    "Efficiency and extract",
+  ]);
+  expect(fixture.root.querySelector(".report header h3")?.textContent).toBe(
+    stout.recipe.beerjson.name,
+  );
+  const [results, completeness, , volumes, extract] = [
+    ...fixture.root.querySelectorAll(".report section"),
+  ];
+  const cells = [...results.querySelectorAll("tbody tr:first-child td")].map(
+    (cell) => cell.textContent,
+  );
+  expect(cells).toEqual(["19 L", "0 L", "-19 L"]);
+  expect(completeness.querySelectorAll("li")).toHaveLength(1);
+  expect(completeness.textContent).toContain("Missing data (mash water)");
+  expect(volumes.textContent).toContain("-1 L");
+  expect(extract.textContent).toContain("120 %");
+  expect(extract.querySelector<HTMLElement>(".marker")?.style.insetInlineStart).toBe(
+    "83.33333333333333%",
+  );
+  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(false);
+  await fixture.click("Expand all stages");
+  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(true);
+  expect(fixture.root.querySelector("ha-expansion-panel")?.textContent).toContain("Boil sample");
+  expect(fixture.root.querySelector("form")).toBeNull();
+  await fixture.click("‹ Back");
+  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+});
+
+it("loads an analytical snapshot, ignores stale revisions and retries a refused report", async () => {
+  const reports: ReturnType<typeof Promise.withResolvers<BrewReport>>[] = [];
+  const fixture = brewFixture(
+    brewSnapshot(),
+    ({ type }) => {
+      if (type !== "brewery/brews/report") throw new Error(String(type));
+      const reply = Promise.withResolvers<BrewReport>();
+      reports.push(reply);
+      return reply.promise;
+    },
+    "ru",
+  );
+  await fixture.open();
+  await fixture.click("Отчёт о варке");
+  await vi.waitFor(() => expect(reports).toHaveLength(1));
+  fixture.push(brewSnapshot({ revision: 2 }));
+  await vi.waitFor(() => expect(reports).toHaveLength(2));
+  reports[0]!.resolve(brewReport(1));
+  await nextTick();
+  expect(fixture.root.querySelector(".report")).toBeNull();
+  reports[1]!.reject(new Error("report unavailable"));
+  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  await fixture.click("Повторить");
+  await vi.waitFor(() => expect(reports).toHaveLength(3));
+  reports[2]!.resolve(brewReport(2, { stage: "lautering" }));
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report")?.textContent).toContain("Промежуточный отчёт"),
+  );
+  await fixture.click("Журнал варки");
+  fixture.push(brewSnapshot({ revision: 3 }));
+  await fixture.click("‹ Назад");
+  await vi.waitFor(() => expect(reports).toHaveLength(4));
+  reports[3]!.resolve(brewReport(3, { stage: "lautering", elapsed_seconds: 600 }));
+  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+});
+
+it("isolates an outstanding report read after navigating to another batch", async ({
+  onTestFinished,
+}) => {
+  const reportA = Promise.withResolvers<BrewReport>();
+  const reportB = Promise.withResolvers<BrewReport>();
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
+    if (type === "brewery/brews/get") return brewSnapshot({ batch_id });
+    if (type === "brewery/brews/report")
+      return batch_id === "batch-1" ? reportA.promise : reportB.promise;
+    return [];
+  });
+  const navigation = createCardNavigation();
+  navigation.push({ name: "report", batchId: "batch-1", recipeName: "Batch A" });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(Card, {
+    hass: { language: "en", callWS },
+    navigation,
+    back: navigation.back,
+  });
+  app.mount(root);
+  onTestFinished(() => app.unmount());
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-1" }),
+  );
+  navigation.push({ name: "report", batchId: "batch-2", recipeName: "Batch B" });
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-2" }),
+  );
+  reportB.resolve(brewReport(1, { batch_id: "batch-2" }));
+  await vi.waitFor(() =>
+    expect(root.querySelector(".report header h3")?.textContent).toBe("Batch B"),
+  );
+  reportA.resolve(brewReport(1));
+  await nextTick();
+  expect(root.querySelector(".report header h3")?.textContent).toBe("Batch B");
 });

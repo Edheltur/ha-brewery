@@ -15,13 +15,20 @@ const props = defineProps<{
   canBack: boolean;
   recipeCreation: RecipeCreation;
 }>();
-const emit = defineEmits<{ back: []; openJournal: [batchId: string] }>();
+const emit = defineEmits<{
+  back: [];
+  openJournal: [batchId: string];
+  openReport: [replace: boolean];
+}>();
 const { hass, i18n } = useRecipeScreenUi();
 const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
 const exportPending = ref(false);
 const pending = computed(() => Boolean(editor.value?.blocked || exportPending.value));
 defineExpose({ pending });
+watch([() => state.value?.stage, live, pending], ([stage, connected, blocked]) => {
+  if (!props.journal && stage === "completed" && connected && !blocked) emit("openReport", true);
+});
 
 const elapsed = ref<number>();
 watch(
@@ -85,6 +92,13 @@ async function mutate(request: BrewRequest) {
         :disabled="!live || editor?.blocked"
         @pending="exportPending = $event"
       />
+      <ha-button
+        v-if="!journal && live && state.stage !== 'completed'"
+        :disabled="pending"
+        @click="emit('openReport', false)"
+      >
+        {{ i18n.t("brew.report.title") }}
+      </ha-button>
       <ha-button v-if="!journal" :disabled="pending" @click="emit('openJournal', batchId)">
         {{ i18n.t("brew.journal.title") }}
       </ha-button>

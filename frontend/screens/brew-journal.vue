@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef } from "vue";
+import BrewJournalFact from "./brew-journal-fact.vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { confirmDeletion, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { breweryWsError, callBreweryWS } from "../websocket/home-assistant";
 import type { BrewState, Commands } from "../websocket/models.jsonschema";
-import { brewDisplay, type JournalEntry, type JournalStage } from "./brew-display";
+import { journalDisplay, type JournalEntry, type JournalStage } from "./brew-display";
 import { planningTimestamp } from "./planning-date";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
@@ -17,7 +18,7 @@ const props = defineProps<{
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
 const { hass, i18n } = useRecipeScreenUi();
-const display = computed(() => brewDisplay(i18n.value, hass.value!, props.state.time_zone));
+const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
 type HistoricalAction = Commands["brewery/brews/historical_actions"]["result"]["actions"][number];
 type Anchor = { stage: string; revision: number; zone: string };
 type Draft = Anchor &
@@ -255,71 +256,6 @@ function rows(stage: JournalStage) {
   retained.splice(current.index, 0, current.row);
   return retained;
 }
-
-function label(row: JournalEntry) {
-  const { entry } = row;
-  const t = i18n.value.translateDynamic;
-  if (entry.type === "transition") return display.value.stage(entry.to);
-  if (entry.type === "operation_completed") return display.value.command(entry.stage, entry.action);
-  if (entry.type === "measurement")
-    return [
-      t(`brew.measurements.${entry.metric}.title`),
-      "checkpoint" in entry && entry.checkpoint
-        ? t(`brew.checkpoints.${entry.checkpoint}.title`)
-        : undefined,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  return t(`brew.journal.types.${entry.type}.title`);
-}
-
-function facts(row: JournalEntry) {
-  const { entry } = row;
-  const { quantity } = display.value;
-  const t = i18n.value.translateDynamic;
-  const volume = (v: { volume: unknown; temperature: unknown }) => [
-    quantity(v.volume),
-    quantity(v.temperature),
-  ];
-  switch (entry.type) {
-    case "measurement":
-      if ("volume" in entry.value) return volume(entry.value);
-      return [
-        quantity(entry.value),
-        "temperature" in entry ? quantity(entry.temperature) : undefined,
-        "instrument" in entry ? t(`instruments.${entry.instrument}.title`) : undefined,
-        row.density && "sg" in row.density
-          ? quantity({ value: row.density.sg, unit: "sg" })
-          : undefined,
-        row.density?.warning_key ? t(row.density.warning_key) : undefined,
-        row.density && "reason_key" in row.density && row.density.reason_key
-          ? t(row.density.reason_key)
-          : undefined,
-      ];
-    case "transfer":
-      return [...volume(entry.volume), entry.fermentation_device_id];
-    case "sparge_water_added":
-    case "top_up_water_added":
-      return volume(entry.volume);
-    case "boil_conditions":
-      return [
-        quantity({ value: entry.power_w, unit: "W" }),
-        entry.lid_open === undefined
-          ? undefined
-          : t(`brew.journal.fields.lid_position_${entry.lid_open ? "open" : "closed"}`),
-      ];
-    case "ingredient_added":
-      return entry.ingredient_kind === "acid"
-        ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount)]
-        : [
-            row.ingredient?.name,
-            quantity(row.ingredient?.amount, "ingredientDose"),
-            row.boil_seconds === undefined ? undefined : display.value.duration(row.boil_seconds),
-          ];
-    default:
-      return [];
-  }
-}
 </script>
 
 <template>
@@ -352,9 +288,9 @@ function facts(row: JournalEntry) {
           v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id && hass"
           :ref="setEditor"
         >
-          <h4>{{ label(draft.row) }}</h4>
-          <p v-if="facts(draft.row).some(Boolean)">
-            {{ facts(draft.row).filter(Boolean).join(" · ") }}
+          <h4>{{ display.label(draft.row) }}</h4>
+          <p v-if="display.facts(draft.row).some(Boolean)">
+            {{ display.facts(draft.row).filter(Boolean).join(" · ") }}
           </p>
           <BreweryForm
             :definition="draft.row.form"
@@ -390,13 +326,7 @@ function facts(row: JournalEntry) {
           :disabled="hass?.user?.is_admin ? blocked || !live : undefined"
           @click="hass?.user?.is_admin && edit(stage, row, position)"
         >
-          <time :datetime="row.entry.occurred_at">{{ display.time(row.entry.occurred_at) }}</time>
-          <strong>{{ label(row) }}</strong>
-          <span v-if="facts(row).some(Boolean)">{{ facts(row).filter(Boolean).join(" · ") }}</span>
-          <span v-if="row.volume_at_20_c_l !== undefined">{{
-            display.volumeAtReference(row.volume_at_20_c_l)
-          }}</span>
-          <span v-if="row.entry.text" class="note">{{ row.entry.text }}</span>
+          <BrewJournalFact :row="row" :display="display" />
         </component>
       </li>
     </ol>
@@ -504,14 +434,6 @@ button.entry-content {
 }
 button.entry-content:disabled {
   cursor: default;
-}
-.entry time {
-  color: var(--secondary-text-color);
-  font-size: 0.875em;
-  display: block;
-}
-.note {
-  white-space: pre-wrap;
 }
 h4 {
   margin: 0.5rem 0;
