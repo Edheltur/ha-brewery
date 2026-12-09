@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
     from ..models.generated.batch import Batch  # noqa: TID252
-    from ..models.generated.recipe import Recipe  # noqa: TID252
+    from ..models.generated.recipe import Recipe, RecipeType, TargetIons  # noqa: TID252
     from .schema_loader import DocumentLoader
 
 _RECIPE = "recipe"
@@ -52,10 +52,19 @@ class RecipeCatalog:
     def import_new(self, document: str, position: int) -> StoredDocument[Recipe]:
         """Save the selected recipe under a new catalog ID."""
         beerjson = import_recipe(document, position, loader=self._loader)
-        recipe_id = str(uuid4())
-        recipe = self._loader.recipe_payload({"id": recipe_id, "beerjson": beerjson})
         with self._store.transaction():
-            self._store.insert(_RECIPE, recipe_id, recipe)
+            return self.insert_new(beerjson)
+
+    def insert_new(
+        self, beerjson: RecipeType, *, target_ions: TargetIons | None = None
+    ) -> StoredDocument[Recipe]:
+        """Validate and insert a recipe within the caller's transaction."""
+        recipe_id = str(uuid4())
+        payload: dict[str, object] = {"id": recipe_id, "beerjson": beerjson}
+        if target_ions is not None:
+            payload["target_ions"] = target_ions
+        recipe = self._loader.recipe_payload(payload)
+        self._store.insert(_RECIPE, recipe_id, recipe)
         return StoredDocument(recipe, revision=1)
 
     def reimport(

@@ -774,6 +774,15 @@
     }
   },
   "ui": {
+    "export": {
+      "recipe": "Export BeerJSON",
+      "batch_plan": "Export batch plan as BeerJSON",
+      "completed_batch": "Export refined BeerJSON",
+      "create": "Create recipe from batch",
+      "name": "New recipe name",
+      "open_recipe": "Open recipe",
+      "create_uncertain": "The connection was interrupted. Check the recipe catalog before trying again."
+    },
     "density": {
       "measure_with_another_instrument": "Measure with another instrument",
       "temperature_outside_correction": "The sample temperature is outside the correction range.",

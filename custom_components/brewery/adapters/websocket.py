@@ -4,6 +4,7 @@
 # ruff: noqa: TID252
 import json
 from contextlib import suppress
+from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -20,10 +21,16 @@ from homeassistant.util.hass_dict import HassKey
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from ..documents.batch_planning import (
+    BatchPlanning,
     BatchStartedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
     WaterVolumesRequiredError,
+)
+from ..documents.beerjson_export import (
+    export_batch,
+    export_recipe,
+    is_completed_brew,
 )
 from ..documents.beerjson_import import load_recipes
 from ..documents.brew_journal import BrewNotStartedError
@@ -45,6 +52,7 @@ from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
+from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
 from .planning import BatchNotFoundError, run_planning_command
 
@@ -56,6 +64,7 @@ if TYPE_CHECKING:
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
+        BeerJsonExport,
         CatalogWaterProfileOption,
         RecipeBjcpStyle,
         RecipePreview,
@@ -387,6 +396,102 @@ async def _async_get(
     connection.send_result(msg["id"], result)
 
 
+class BrewNotCompletedError(ValueError):
+    """Creating a recipe requires a completed brew."""
+
+
+class InvalidRecipeNameError(ValueError):
+    """The proposed recipe name is blank."""
+
+
+class RecipeScaleOutdatedError(ValueError):
+    """The saved batch volumes and recipe scale no longer agree."""
+
+
+def _export_command(
+    store: DocumentStore, msg: dict[str, Any]
+) -> BeerJsonExport | RecipeResult:
+    loader = _loader()
+    catalog = _catalog(store)
+    name = None
+    with store.transaction():
+        if msg["type"] == "brewery/recipes/export":
+            source = catalog.read(msg["recipe_id"])
+            if source is None:
+                raise RecipeNotFoundError(msg["recipe_id"])
+            exported = export_recipe(source.payload, loader=loader)
+        else:
+            planning = BatchPlanning(store, loader)
+            source_batch = planning.read(msg["batch_id"])
+            if source_batch is None:
+                raise BatchNotFoundError(msg["batch_id"])
+            batch = source_batch.payload
+            if msg["type"] == "brewery/batches/create_recipe":
+                if not is_completed_brew(batch):
+                    raise BrewNotCompletedError
+                name = cast("str", msg["name"]).strip()
+                if not name:
+                    raise InvalidRecipeNameError
+            planned = "recipe_id" in batch["brew"]
+            if planned and planning.scaling_outdated(
+                batch, planning.original_recipe(batch)
+            ):
+                raise RecipeScaleOutdatedError
+            exported = export_batch(
+                batch,
+                planning.recipe(batch) if planned else None,
+                profiles=planning.calculated_water_profiles(batch) if planned else None,
+                observed_at=datetime.now(UTC),
+                loader=loader,
+            )
+        recipe = exported.document["beerjson"]["recipes"][0]
+        if name is not None:
+            return _recipe_result(
+                catalog.insert_new(
+                    {**recipe, "name": name}, target_ions=exported.target_ions
+                )
+            )
+        return {"name": recipe["name"], "document": dumps(exported.document)}
+
+
+@websocket_api.async_response
+async def _async_export(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    try:
+        result = await storage.async_run(partial(_export_command, msg=msg))
+    except BatchNotFoundError:
+        _send_error(connection, msg["id"], "batch_not_found", "Batch was not found")
+    except RecipeNotFoundError:
+        _send_error(connection, msg["id"], "recipe_not_found", "Recipe was not found")
+    except RecipeScaleOutdatedError:
+        _send_error(
+            connection,
+            msg["id"],
+            "recipe_scale_outdated",
+            "Review the water volumes and confirm the recipe scale",
+        )
+    except BrewNotCompletedError:
+        _send_error(
+            connection, msg["id"], "brew_not_completed", "Complete the brew first"
+        )
+    except InvalidRecipeNameError:
+        _send_error(connection, msg["id"], "invalid_recipe_name", "Enter a recipe name")
+    except DocumentValidationError as error:
+        _invalid_document(connection, msg["id"], error)
+    except ValueError, OverflowError:
+        _send_error(
+            connection, msg["id"], "export_failed", "Could not prepare BeerJSON"
+        )
+    else:
+        connection.send_result(msg["id"], result)
+
+
+_admin_export = websocket_api.require_admin(_async_export)
+
+
 _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     BatchNotFoundError: ("batch_not_found", "Batch was not found"),
     BatchStartedError: ("batch_started", "The brew has already started"),
@@ -618,6 +723,9 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/list": _async_list,
         "brewery/recipes/delete": _async_delete_recipe,
         "brewery/recipes/get": _async_get,
+        "brewery/recipes/export": _async_export,
+        "brewery/batches/export": _async_export,
+        "brewery/batches/create_recipe": _admin_export,
         "brewery/batches/create_form": _async_planning,
         "brewery/batches/list": _async_planning,
         "brewery/batches/get": _async_planning,

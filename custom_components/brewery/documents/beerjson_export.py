@@ -46,6 +46,12 @@ def export_recipe(recipe: Recipe, *, loader: DocumentLoader) -> RecipeExport:
     return _export(recipe, None, None, None, loader)
 
 
+def is_completed_brew(batch: Batch) -> bool:
+    """Whether the brew has reached its completed stage."""
+    brew = batch["brew"]
+    return "recipe" in brew and restore_stage(brew).stage == "completed"
+
+
 def export_batch(
     batch: Batch,
     effective_recipe: Recipe | None,
@@ -64,7 +70,7 @@ def export_batch(
     if "recipe" in brew:
         effective_recipe = brew["recipe"]
         profiles = batch.get("water_plan", {}).get("calculated_profiles_mg_l")
-        if restore_stage(brew).stage == "completed":
+        if is_completed_brew(batch):
             report = calculate_brew_report(batch, brew, observed_at)
     if effective_recipe is None:
         raise ValueError("A planned batch requires its effective recipe")

@@ -8,6 +8,7 @@ import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeWater from "./recipe-water.vue";
+import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -26,7 +27,8 @@ type Load =
 
 const sending = ref(false);
 const savingWater = ref(false);
-const busy = computed(() => sending.value || savingWater.value);
+const exportPending = ref(false);
+const busy = computed(() => sending.value || savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const load = shallowRef<Load>({ phase: "idle" });
@@ -145,10 +147,17 @@ function waterSaved(result: RecipeResult) {
       :i18n="i18n"
     />
     <div v-if="load.phase === 'ready'" class="planning-actions">
-      <ha-button v-if="hass?.user?.is_admin" @click="emit('plan')">
+      <ha-button v-if="hass?.user?.is_admin" :disabled="pending" @click="emit('plan')">
         {{ i18n.t("ui.planning.create") }}
       </ha-button>
     </div>
+    <RecipeExportActions
+      v-if="recipe"
+      source="recipe"
+      :id="id"
+      :disabled="sending || savingWater || deletePending || confirming"
+      @pending="exportPending = $event"
+    />
     <RecipeWater
       v-if="load.phase === 'ready' && load.recipe.water"
       :key="id"

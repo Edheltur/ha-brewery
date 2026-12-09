@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStore } from "@nanostores/vue";
-import type { BatchCreation } from "../card-navigation";
+import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
@@ -19,6 +19,7 @@ import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import RecipeShopping from "./recipe-shopping.vue";
+import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -34,6 +35,7 @@ const props = defineProps<{
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
+  recipeCreation?: RecipeCreation;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string];
@@ -52,7 +54,11 @@ const entry = ref<"date" | "volumes" | "direct" | "inverse" | "start">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const running = ref(false);
 const shopping = ref(false);
-const busy = computed(() => running.value || shopping.value || attempt.value?.phase === "pending");
+const exportPending = ref(false);
+const busy = computed(
+  () =>
+    running.value || shopping.value || exportPending.value || attempt.value?.phase === "pending",
+);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
@@ -373,8 +379,13 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       return;
     }
     failure.value = await breweryWsError(client, error);
-    if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated") {
-      reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
+    if (
+      errorCode === "planning_conflict" ||
+      errorCode === "water_plan_outdated" ||
+      errorCode === "recipe_scale_outdated"
+    ) {
+      if (errorCode !== "recipe_scale_outdated")
+        reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
       entry.value = undefined;
       quote.value = undefined;
       try {
@@ -396,6 +407,10 @@ watch(
   },
   { immediate: true },
 );
+
+function refreshAfterExport(error: unknown) {
+  void run(() => Promise.reject(error), true);
+}
 
 function revision(current: Batch) {
   return { batch_id: current.batch.id, expected_revision: current.revision };
@@ -566,6 +581,16 @@ function start(values: FormValues) {
     <button v-if="reloadRequired && !pending" type="button" @click="run(read)">
       {{ i18n.t("ui.actions.retry") }}
     </button>
+    <RecipeExportActions
+      v-if="batch && !reloadRequired"
+      source="batch"
+      :id="batch.batch.id"
+      :creation="recipeCreation"
+      :completed="batch.completed_brew"
+      :disabled="running || shopping || deletePending || confirming"
+      @pending="exportPending = $event"
+      @scale-outdated="refreshAfterExport"
+    />
     <template v-if="!reloadRequired">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>

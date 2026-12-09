@@ -7,6 +7,18 @@
     }
   },
   "exceptions": {
+    "brew_not_completed": {
+      "message": "Сначала завершите варку"
+    },
+    "invalid_recipe_name": {
+      "message": "Введите имя рецепта"
+    },
+    "recipe_scale_outdated": {
+      "message": "Проверьте объёмы воды и подтвердите масштаб рецепта"
+    },
+    "export_failed": {
+      "message": "Не удалось подготовить BeerJSON"
+    },
     "brew_unavailable": {
       "message": "Хранилище варок недоступно"
     },

@@ -774,6 +774,15 @@
     }
   },
   "ui": {
+    "export": {
+      "recipe": "Экспорт BeerJSON",
+      "batch_plan": "Экспорт плана партии в BeerJSON",
+      "completed_batch": "Экспорт уточнённого BeerJSON",
+      "create": "Создать рецепт из партии",
+      "name": "Имя нового рецепта",
+      "open_recipe": "Открыть рецепт",
+      "create_uncertain": "Связь прервалась. Проверьте каталог рецептов перед повторной попыткой."
+    },
     "density": {
       "measure_with_another_instrument": "Измерить другим прибором",
       "temperature_outside_correction": "Температура пробы вне диапазона коррекции.",

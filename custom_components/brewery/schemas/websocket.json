@@ -666,6 +666,55 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/recipes/export": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" }
+              },
+              "required": ["recipe_id"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BeerJsonExport" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/export": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" }
+              },
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BeerJsonExport" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/create_recipe": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": { "type": "string" },
+                "name": { "type": "string" }
+              },
+              "required": ["batch_id", "name"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/RecipeResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/batches/create_form": {
           "type": "object",
           "properties": {
@@ -883,6 +932,9 @@
         "brewery/recipes/set_water_targets",
         "brewery/recipes/list",
         "brewery/recipes/get", "brewery/recipes/delete",
+        "brewery/recipes/export",
+        "brewery/batches/export",
+        "brewery/batches/create_recipe",
         "brewery/batches/create_form",
         "brewery/batches/list",
         "brewery/batches/get", "brewery/batches/delete",
@@ -1010,6 +1062,16 @@
       "required": ["targets", "author", "catalog"],
       "additionalProperties": false
     },
+    "BeerJsonExport": {
+      "title": "BeerJsonExport",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "document": { "type": "string", "description": "Сериализованный валидный документ BeerJSON." }
+      },
+      "required": ["name", "document"],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",
@@ -1051,6 +1113,7 @@
         "batch": { "$ref": "batch.json" },
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
+        "completed_brew": { "type": "boolean" },
         "recipe_name": { "type": "string" },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
         "scaling_outdated": { "type": "boolean" },

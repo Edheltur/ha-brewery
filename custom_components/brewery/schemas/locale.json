@@ -772,6 +772,20 @@
           "required": ["title", "malt", "hop", "yeast", "send", "sending", "unavailable", "added", "failed"],
           "maxProperties": 9
         },
+        "export": {
+          "type": "object",
+          "properties": {
+            "recipe": { "type": "string" },
+            "batch_plan": { "type": "string" },
+            "completed_batch": { "type": "string" },
+            "create": { "type": "string" },
+            "name": { "type": "string" },
+            "open_recipe": { "type": "string" },
+            "create_uncertain": { "type": "string" }
+          },
+          "required": ["recipe", "batch_plan", "completed_batch", "create", "name", "create_uncertain", "open_recipe"],
+          "additionalProperties": false
+        },
         "deletion": {
           "type": "object",
           "properties": {
@@ -928,7 +942,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion"],
+      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export"],
       "additionalProperties": false
     }
   },
