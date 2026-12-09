@@ -279,27 +279,31 @@ class BrewReportTest(TestCase):
     def test_unconfirmed_late_fermentable_preserves_independent_measurements(
         self,
     ) -> None:
-        raw = _batch()
-        additions = raw["brew"]["recipe"]["beerjson"]["ingredients"][
-            "fermentable_additions"
-        ]
-        additions.append(
-            {
-                "name": "Sugar",
-                "type": "sugar",
-                "amount": _quantity(500, "g"),
-                "timing": {"use": "add_to_boil"},
-                "yield": {"fine_grind": _quantity(100, "%")},
-                "color": _quantity(0, "EBC"),
-            }
-        )
         baseline = self._report(_batch()).extract
-        extract = self._report(raw).extract
-        self.assertEqual(extract.boil_start, baseline.boil_start)
-        self.assertEqual(extract.boil_end.mass_kg, baseline.boil_end.mass_kg)
-        self.assertEqual(
-            extract.fermenters_estimate.mass_kg, baseline.fermenters_estimate.mass_kg
-        )
-        self.assertIsNone(extract.boil_end.efficiency_pct)
-        self.assertIsNone(extract.fermenters_estimate.efficiency_pct)
-        self.assertIsNone(extract.boil_extract_balance_kg)
+        for kind in ("sugar", "dry extract"):
+            with self.subTest(kind=kind):
+                raw = _batch()
+                additions = raw["brew"]["recipe"]["beerjson"]["ingredients"][
+                    "fermentable_additions"
+                ]
+                additions.append(
+                    {
+                        "name": kind,
+                        "type": kind,
+                        "amount": _quantity(500, "g"),
+                        "timing": {"use": "add_to_boil"},
+                        "yield": {"fine_grind": _quantity(100, "%")},
+                        "color": _quantity(0, "EBC"),
+                    }
+                )
+                extract = self._report(raw).extract
+                self.assertEqual(extract.boil_start, baseline.boil_start)
+                self.assertEqual(extract.boil_end.mass_kg, baseline.boil_end.mass_kg)
+                self.assertEqual(
+                    extract.fermenters_estimate.mass_kg,
+                    baseline.fermenters_estimate.mass_kg,
+                )
+                self.assertIsNone(extract.boil_end.efficiency_pct)
+                self.assertIsNone(extract.fermenters_estimate.efficiency_pct)
+                self.assertIsNone(extract.boil_extract_balance_kg)
+                self.assertIsNone(extract.boil_added_extract_kg)
