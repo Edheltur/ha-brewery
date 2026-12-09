@@ -73,11 +73,13 @@ provideRecipeScreenUi(() => props.hass);
     :recipe-id="screen.recipeId"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
+    :recipe-creation="
+      screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
+    "
     :deletion="navigation.deletion(screen)"
     :can-back="current.canBack"
     @back="back()"
     @catalog="returnToCatalog"
-    @open-recipe="(id) => navigation.push({ name: 'recipe', id })"
     @open-brew="(batchId) => navigation.push({ name: 'brew', batchId })"
   />
   <BrewScreen
@@ -85,10 +87,10 @@ provideRecipeScreenUi(() => props.hass);
     ref="active"
     :key="current.key"
     :batch-id="screen.batchId"
+    :recipe-creation="navigation.recipeCreation(screen.batchId, current.key)"
     :journal="screen.name === 'journal'"
     :can-back="current.canBack"
     @back="back()"
-    @open-recipe="(id) => navigation.push({ name: 'recipe', id })"
     @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
   />
 </template>

@@ -780,6 +780,7 @@
       "completed_batch": "Export refined BeerJSON",
       "create": "Create recipe from batch",
       "name": "New recipe name",
+      "open_recipe": "Open recipe",
       "create_uncertain": "The connection was interrupted. Check the recipe catalog before trying again."
     },
     "density": {

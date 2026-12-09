@@ -1,6 +1,6 @@
 import { createNavigation } from "@ha-brewery/navigation";
 import { atom, map, readonlyType } from "nanostores";
-import { callBreweryWS, type HomeAssistant } from "./websocket/home-assistant";
+import { callBreweryWS, wsErrorCode, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
 type Planning = { name: "planning"; recipeId: string; batchId?: string };
@@ -28,11 +28,28 @@ const createRejections = new Set([
   "invalid_planning",
 ]);
 
+type RecipeAttempt =
+  | { phase: "pending" | "uncertain"; name: string }
+  | { phase: "failed"; name: string; error: unknown }
+  | { phase: "created"; id: string };
+
+const recipeCreateRejections = new Set<unknown>([
+  "unauthorized",
+  "invalid_format",
+  "catalog_unavailable",
+  "batch_not_found",
+  "brew_not_completed",
+  "invalid_recipe_name",
+  "invalid_document",
+  "export_failed",
+]);
+
 export function createCardNavigation() {
   const navigation = createNavigation<Screen>({ name: "catalog" });
 
   const deletions = map<Record<string, DeleteOutcome | undefined>>();
   const creations = new Map<number, Creation>();
+  const recipeCreations = map<Record<string, RecipeAttempt | undefined>>();
   navigation.state.listen(({ entries }, previous) => {
     if (entries === previous?.entries) return;
     for (const [key, creation] of creations) {
@@ -90,6 +107,47 @@ export function createCardNavigation() {
 
   return {
     ...navigation,
+    recipeCreation(batchId: string, origin: number) {
+      function open() {
+        const attempt = recipeCreations.get()[batchId];
+        if (attempt?.phase !== "created" || navigation.state.get().key !== origin) return;
+        navigation.push({ name: "recipe", id: attempt.id });
+        if (navigation.state.get().key !== origin) recipeCreations.setKey(batchId, undefined);
+      }
+
+      return {
+        state: readonlyType(recipeCreations),
+        open,
+        dismiss() {
+          if (recipeCreations.get()[batchId]?.phase === "failed")
+            recipeCreations.setKey(batchId, undefined);
+        },
+        async create(client: HomeAssistant, name: string) {
+          const attempt = recipeCreations.get()[batchId];
+          if (attempt && attempt.phase !== "failed") return;
+          recipeCreations.setKey(batchId, { phase: "pending", name });
+          let id: string;
+          try {
+            const result = await callBreweryWS(client, {
+              type: "brewery/batches/create_recipe",
+              batch_id: batchId,
+              name: name.trim(),
+            });
+            id = result.recipe.id;
+          } catch (error) {
+            recipeCreations.setKey(
+              batchId,
+              recipeCreateRejections.has(wsErrorCode(error))
+                ? { phase: "failed", name, error }
+                : { phase: "uncertain", name },
+            );
+            return;
+          }
+          recipeCreations.setKey(batchId, { phase: "created", id });
+          open();
+        },
+      };
+    },
     deletion(screen: Screen) {
       const key =
         screen.name === "recipe"
@@ -149,3 +207,5 @@ export type CardNavigation = ReturnType<typeof createCardNavigation>;
 export type BatchCreation = ReturnType<CardNavigation["creation"]>;
 
 export type CardDeletion = ReturnType<CardNavigation["deletion"]>;
+
+export type RecipeCreation = ReturnType<CardNavigation["recipeCreation"]>;

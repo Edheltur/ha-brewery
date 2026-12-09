@@ -780,9 +780,10 @@
             "completed_batch": { "type": "string" },
             "create": { "type": "string" },
             "name": { "type": "string" },
+            "open_recipe": { "type": "string" },
             "create_uncertain": { "type": "string" }
           },
-          "required": ["recipe", "batch_plan", "completed_batch", "create", "name", "create_uncertain"],
+          "required": ["recipe", "batch_plan", "completed_batch", "create", "name", "create_uncertain", "open_recipe"],
           "additionalProperties": false
         },
         "deletion": {

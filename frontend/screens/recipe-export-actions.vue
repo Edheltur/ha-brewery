@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, shallowRef } from "vue";
+import { useStore } from "@nanostores/vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import type { RecipeCreation } from "../card-navigation";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
-import {
-  breweryWsError,
-  callBreweryWS,
-  wsErrorCode,
-  type HomeAssistant,
-} from "../websocket/home-assistant";
+import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -15,46 +12,50 @@ const props = defineProps<{
   id: string;
   completed?: boolean;
   disabled?: boolean;
+  creation?: RecipeCreation;
 }>();
-const emit = defineEmits<{ pending: [pending: boolean]; created: [id: string] }>();
+const emit = defineEmits<{ pending: [pending: boolean]; scaleOutdated: [error: unknown] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const pending = ref(false);
+const downloading = ref(false);
 const editing = ref(false);
-const uncertain = ref(false);
+const attempts = props.creation ? useStore(props.creation.state) : undefined;
+const attempt = computed(() => attempts?.value[props.id]);
+const pending = computed(() => downloading.value || attempt.value?.phase === "pending");
+const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
 const failure = shallowRef<CatalogFailure>();
+const createFailure = shallowRef<CatalogFailure>();
 let disposed = false;
 onScopeDispose(() => (disposed = true));
 
-const form: FormDefinition = {
-  schema: [{ name: "name", label_key: "ui.export.name", required: true, selector: { text: {} } }],
-  data: {},
-};
+const schema: FormDefinition["schema"] = [
+  { name: "name", label_key: "ui.export.name", required: true, selector: { text: {} } },
+];
+const form = computed<FormDefinition>(() => {
+  const data: FormValues = {};
+  if (attempt.value?.phase === "failed") data.name = attempt.value.name;
+  return { schema, data };
+});
 
-async function run<T>(
-  command: (client: HomeAssistant) => Promise<T>,
-  creating = false,
-): Promise<T | undefined> {
+watch(
+  () => attempt.value,
+  async (current, _, onCleanup) => {
+    createFailure.value = undefined;
+    if (current?.phase !== "failed") return;
+    let active = true;
+    onCleanup(() => (active = false));
+    const localized = await breweryWsError(hass.value, current.error);
+    if (active) createFailure.value = localized;
+  },
+  { immediate: true },
+);
+
+async function download() {
   const client = hass.value;
   if (!client || props.disabled || pending.value) return;
-  pending.value = true;
+  downloading.value = true;
   emit("pending", true);
   failure.value = undefined;
   try {
-    const result = await command(client);
-    return disposed ? undefined : result;
-  } catch (error) {
-    if (!disposed) {
-      if (creating && typeof wsErrorCode(error) !== "string") uncertain.value = true;
-      else failure.value = await breweryWsError(client, error);
-    }
-  } finally {
-    pending.value = false;
-    if (!disposed) emit("pending", false);
-  }
-}
-
-async function download() {
-  await run(async (client) => {
     const result = await (props.source === "recipe"
       ? callBreweryWS(client, { type: "brewery/recipes/export", recipe_id: props.id })
       : callBreweryWS(client, { type: "brewery/batches/export", batch_id: props.id }));
@@ -71,18 +72,26 @@ async function download() {
       // Android WebView reads the Blob asynchronously after the download callback.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
-  });
+  } catch (error) {
+    if (!disposed) {
+      if (wsErrorCode(error) === "recipe_scale_outdated") emit("scaleOutdated", error);
+      else failure.value = await breweryWsError(client, error);
+    }
+  } finally {
+    downloading.value = false;
+    if (!disposed) emit("pending", false);
+  }
 }
 
-async function create(values: FormValues) {
-  const name = typeof values.name === "string" ? values.name.trim() : "";
-  if (!props.completed || !hass.value?.user?.is_admin || uncertain.value) return;
-  const result = await run(
-    (client) =>
-      callBreweryWS(client, { type: "brewery/batches/create_recipe", batch_id: props.id, name }),
-    true,
-  );
-  if (result && !disposed) emit("created", result.recipe.id);
+function create(values: FormValues) {
+  const client = hass.value;
+  if (!props.completed || !client?.user?.is_admin || props.disabled || pending.value) return;
+  if (typeof values.name === "string") void props.creation?.create(client, values.name);
+}
+
+function cancel() {
+  editing.value = false;
+  props.creation?.dismiss();
 }
 </script>
 
@@ -100,28 +109,43 @@ async function create(values: FormValues) {
       }}
     </ha-button>
     <ha-button
-      v-if="completed && hass?.user?.is_admin && !editing && !uncertain"
+      v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
       :disabled="disabled || pending"
       @click="editing = true"
     >
       {{ i18n.t("ui.export.create") }}
     </ha-button>
+    <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
+      {{ i18n.t("ui.export.open_recipe") }}
+    </ha-button>
   </div>
   <BreweryForm
-    v-if="editing && completed && hass?.user?.is_admin && !uncertain"
+    v-if="
+      formVisible &&
+      completed &&
+      hass?.user?.is_admin &&
+      (!attempt || attempt.phase === 'failed' || attempt.phase === 'pending')
+    "
     :definition="form"
     :hass="hass"
     :i18n="i18n"
     :pending="disabled || pending"
     :confirm-label="i18n.t('ui.export.create')"
     @confirm="create"
-    @cancel="editing = false"
+    @cancel="cancel"
   />
-  <ha-alert v-if="uncertain || failure" alert-type="error" role="alert">
+  <p v-if="attempt?.phase === 'pending' && !formVisible" role="status">
+    {{ i18n.t("ui.states.loading") }}
+  </p>
+  <ha-alert
+    v-if="attempt?.phase === 'uncertain' || createFailure || failure"
+    alert-type="error"
+    role="alert"
+  >
     {{
-      uncertain
+      attempt?.phase === "uncertain"
         ? i18n.t("ui.export.create_uncertain")
-        : (failure?.message ?? i18n.t("ui.catalog.request_failed"))
+        : (createFailure?.message ?? failure?.message ?? i18n.t("ui.catalog.request_failed"))
     }}
   </ha-alert>
 </template>

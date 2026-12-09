@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useStore } from "@nanostores/vue";
-import type { BatchCreation } from "../card-navigation";
+import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
@@ -35,10 +35,10 @@ const props = defineProps<{
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
+  recipeCreation?: RecipeCreation;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string];
-  openRecipe: [id: string];
   back: [];
   catalog: [uncertain?: boolean];
 }>();
@@ -379,8 +379,13 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       return;
     }
     failure.value = await breweryWsError(client, error);
-    if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated") {
-      reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
+    if (
+      errorCode === "planning_conflict" ||
+      errorCode === "water_plan_outdated" ||
+      errorCode === "recipe_scale_outdated"
+    ) {
+      if (errorCode !== "recipe_scale_outdated")
+        reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
       entry.value = undefined;
       quote.value = undefined;
       try {
@@ -402,6 +407,10 @@ watch(
   },
   { immediate: true },
 );
+
+function refreshAfterExport(error: unknown) {
+  void run(() => Promise.reject(error), true);
+}
 
 function revision(current: Batch) {
   return { batch_id: current.batch.id, expected_revision: current.revision };
@@ -576,10 +585,11 @@ function start(values: FormValues) {
       v-if="batch && !reloadRequired"
       source="batch"
       :id="batch.batch.id"
+      :creation="recipeCreation"
       :completed="batch.completed_brew"
       :disabled="running || shopping || deletePending || confirming"
       @pending="exportPending = $event"
-      @created="emit('openRecipe', $event)"
+      @scale-outdated="refreshAfterExport"
     />
     <template v-if="!reloadRequired">
       <div v-if="uncertainCreate">
