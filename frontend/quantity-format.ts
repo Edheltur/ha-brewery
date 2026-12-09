@@ -20,6 +20,7 @@ const fractionDigits = {
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
+  brewReport: { l: 1, sg: 3, plato: 1, "%": 1, pp: 1, kg: 2, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 
@@ -42,6 +43,14 @@ export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labe
     case "unit":
     case "each":
       return i18n.t("ui.catalog.pieces");
+    case "pp":
+      return i18n.t("brew.report.pp");
+    case "l/kg":
+      return i18n.t("brew.report.l_per_kg");
+    case "l/l":
+      return i18n.t("brew.report.l_per_l");
+    case "kg/kg":
+      return i18n.t("brew.report.kg_per_kg");
     case "mg/l":
       return i18n.t("water.fields.concentration_unit") ?? unit;
     case "mg/l CaCO₃":
@@ -104,6 +113,7 @@ export function createQuantityFormatter(
     // Keep a dose visible when its normal display step would round it to zero.
     if (
       context !== "recipeTarget" &&
+      context !== "brewReport" &&
       context !== "measuredVolume" &&
       context !== "calculatedWater" &&
       value !== 0 &&
@@ -132,9 +142,10 @@ export function createQuantityFormatter(
   }
 
   return {
-    quantity(amount: Quantity | null | undefined, context: QuantityContext) {
+    quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
-      return withUnit(number(amount.value, amount.unit, context), amount.unit);
+      const text = number(amount.value, amount.unit, context);
+      return withUnit(signed && amount.value > 0 ? "+" + text : text, amount.unit);
     },
     range(min: number, max: number, unit: string, context: QuantityContext) {
       return withUnit(`${number(min, unit, context)}–${number(max, unit, context)}`, unit);

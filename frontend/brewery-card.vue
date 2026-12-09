@@ -4,6 +4,7 @@ import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { CardNavigation } from "./card-navigation";
 import type { HomeAssistant } from "./websocket/home-assistant";
+import BrewReportScreen from "./screens/brew-report-screen.vue";
 import BrewScreen from "./screens/brew-screen.vue";
 import BatchPlanning from "./screens/batch-planning.vue";
 import RecipeCatalog from "./screens/recipe-catalog.vue";
@@ -34,6 +35,32 @@ function returnToCatalog(uncertain = false) {
   navigation.replace({ name: "catalog" });
 }
 
+function openBrew(batchId: string, recipeName?: string) {
+  const origin = navigation.state.get().screen;
+  if (origin.name !== "planning") return;
+  if (origin.reportOnOpen) navigation.replace({ ...origin, reportOnOpen: false });
+  navigation.push({ name: "brew", batchId, recipeId: origin.recipeId, recipeName });
+}
+
+function openCompletedReport(batchId: string, recipeName: string | undefined, replace: boolean) {
+  const origin = navigation.state.get().screen;
+  if (origin.name !== "planning") return;
+  const report = { name: "report" as const, batchId, recipeId: origin.recipeId, recipeName };
+  if (replace) navigation.replace(report);
+  else navigation.push(report);
+}
+
+function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
+  const { screen: origin, entries, cursor } = navigation.state.get();
+  if (origin.name !== "brew") return;
+  const next = entries[cursor + 1]?.screen;
+  const hasForwardReport = next?.name === "report" && next.batchId === origin.batchId;
+  const report = { ...origin, name: "report" as const };
+  if (hasForwardReport && reason === "alreadyCompleted") return;
+  if (hasForwardReport || reason === "manual") navigation.push(report, hasForwardReport);
+  else navigation.replace(report);
+}
+
 provideRecipeScreenUi(() => props.hass);
 </script>
 
@@ -44,7 +71,7 @@ provideRecipeScreenUi(() => props.hass);
       :delete-uncertain="deleteUncertain"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"
-      @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId)"
+      @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId, true)"
     />
   </KeepAlive>
   <RecipeImport
@@ -73,6 +100,7 @@ provideRecipeScreenUi(() => props.hass);
     :recipe-id="screen.recipeId"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
+    :report-on-open="screen.reportOnOpen"
     :recipe-creation="
       screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
     "
@@ -80,7 +108,8 @@ provideRecipeScreenUi(() => props.hass);
     :can-back="current.canBack"
     @back="back()"
     @catalog="returnToCatalog"
-    @open-brew="(batchId) => navigation.push({ name: 'brew', batchId })"
+    @open-brew="openBrew"
+    @open-completed-report="openCompletedReport"
   />
   <BrewScreen
     v-else-if="screen.name === 'brew' || screen.name === 'journal'"
@@ -92,5 +121,23 @@ provideRecipeScreenUi(() => props.hass);
     :can-back="current.canBack"
     @back="back()"
     @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
+    @open-report="openBrewReport"
+  />
+  <BrewReportScreen
+    v-else-if="screen.name === 'report'"
+    :key="`${current.key}:${screen.batchId}`"
+    :batch-id="screen.batchId"
+    :recipe-name="screen.recipeName"
+    :can-back="current.canBack"
+    :can-open-batch="Boolean(screen.recipeId)"
+    @back="back()"
+    @open-journal="
+      screen.name === 'report' && navigation.push({ name: 'journal', batchId: screen.batchId })
+    "
+    @open-batch="
+      screen.name === 'report' &&
+      screen.recipeId &&
+      navigation.openPlanning(screen.recipeId, screen.batchId)
+    "
   />
 </template>

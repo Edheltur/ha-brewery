@@ -155,3 +155,72 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     },
   };
 }
+
+export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone: string) {
+  const display = brewDisplay(i18n, hass, zone);
+  function label(row: JournalEntry) {
+    const { entry } = row;
+    const t = i18n.translateDynamic;
+    if (entry.type === "transition") return display.stage(entry.to);
+    if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
+    if (entry.type === "measurement")
+      return [
+        t(`brew.measurements.${entry.metric}.title`),
+        "checkpoint" in entry && entry.checkpoint
+          ? t(`brew.checkpoints.${entry.checkpoint}.title`)
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    return t(`brew.journal.types.${entry.type}.title`);
+  }
+
+  function facts(row: JournalEntry) {
+    const { entry } = row;
+    const { quantity } = display;
+    const t = i18n.translateDynamic;
+    const volume = (v: { volume: unknown; temperature: unknown }) => [
+      quantity(v.volume),
+      quantity(v.temperature),
+    ];
+    switch (entry.type) {
+      case "measurement":
+        if ("volume" in entry.value) return volume(entry.value);
+        return [
+          quantity(entry.value),
+          "temperature" in entry ? quantity(entry.temperature) : undefined,
+          "instrument" in entry ? t(`instruments.${entry.instrument}.title`) : undefined,
+          row.density && "sg" in row.density
+            ? quantity({ value: row.density.sg, unit: "sg" })
+            : undefined,
+          row.density?.warning_key ? t(row.density.warning_key) : undefined,
+          row.density && "reason_key" in row.density && row.density.reason_key
+            ? t(row.density.reason_key)
+            : undefined,
+        ];
+      case "transfer":
+        return [...volume(entry.volume), entry.fermentation_device_id];
+      case "sparge_water_added":
+      case "top_up_water_added":
+        return volume(entry.volume);
+      case "boil_conditions":
+        return [
+          quantity({ value: entry.power_w, unit: "W" }),
+          entry.lid_open === undefined
+            ? undefined
+            : t(`brew.journal.fields.lid_position_${entry.lid_open ? "open" : "closed"}`),
+        ];
+      case "ingredient_added":
+        return entry.ingredient_kind === "acid"
+          ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount)]
+          : [
+              row.ingredient?.name,
+              quantity(row.ingredient?.amount, "ingredientDose"),
+              row.boil_seconds === undefined ? undefined : display.duration(row.boil_seconds),
+            ];
+      default:
+        return [];
+    }
+  }
+  return { ...display, label, facts };
+}

@@ -32,13 +32,15 @@ type Preview = Commands["brewery/batches/preview_water_plan"]["result"];
 const props = defineProps<{
   recipeId: string;
   batchId?: string;
+  reportOnOpen?: boolean;
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
   recipeCreation?: RecipeCreation;
 }>();
 const emit = defineEmits<{
-  openBrew: [batchId: string];
+  openBrew: [batchId: string, recipeName?: string];
+  openCompletedReport: [batchId: string, recipeName: string | undefined, replace: boolean];
   back: [];
   catalog: [uncertain?: boolean];
 }>();
@@ -351,11 +353,17 @@ const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
   return brew && "recipe" in brew ? brew.recipe : batch.value?.effective_recipe;
 });
+const recipeName = computed(() => savedRecipe.value?.beerjson.name ?? batch.value?.recipe_name);
 
 async function read(client: HomeAssistant) {
   reloadRequired.value = true;
-  if (id) batch.value = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
-  else
+  if (id) {
+    const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
+    if (disposed) return;
+    batch.value = result;
+    if (props.reportOnOpen && result.completed_brew)
+      emit("openCompletedReport", id, recipeName.value, true);
+  } else
     createForm.value = await callBreweryWS(client, {
       type: "brewery/batches/create_form",
       recipe_id: props.recipeId,
@@ -547,7 +555,7 @@ function start(values: FormValues) {
     entry.value = undefined;
     startedId = result.batch.id;
   }).then(() => {
-    if (startedId && !disposed) emit("openBrew", startedId);
+    if (startedId && !disposed) emit("openBrew", startedId, recipeName.value);
   });
 }
 </script>
@@ -706,9 +714,16 @@ function start(values: FormValues) {
           </button>
         </div>
       </template>
+      <ha-button
+        v-else-if="batch?.completed_brew"
+        :disabled="pending"
+        @click="emit('openCompletedReport', batch.batch.id, recipeName, false)"
+      >
+        {{ i18n.t("brew.report.title") }}
+      </ha-button>
       <template v-else-if="batch">
         <p role="status">{{ i18n.t("ui.planning.started") }}</p>
-        <ha-button :disabled="pending" @click="emit('openBrew', batch.batch.id)">
+        <ha-button :disabled="pending" @click="emit('openBrew', batch.batch.id, recipeName)">
           {{ i18n.t("brew.actions.open") }}
         </ha-button>
       </template>
