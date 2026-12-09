@@ -4,7 +4,7 @@
 
 Диаграммы схем данных доступны на вкладке **Summary** запусков [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
 
-[Задачи разработки](docs/tasks/README.md)
+[UI/UX-дизайн](docs/design/README.md) · [Задачи разработки](docs/tasks/README.md)
 
 ## Лицензия
 
