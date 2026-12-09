@@ -29,6 +29,10 @@ const axisNumbers = computed(
   () => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 3 }),
 );
 const samples = computed(() => props.points.filter((point) => point.y !== null));
+const annotationGroups = computed(() => [
+  { axis: props.xLabel, marks: props.xAnnotations ?? [] },
+  { axis: props.yLabel, marks: props.yAnnotations ?? [] },
+]);
 
 watchEffect(
   (onCleanup) => {
@@ -144,6 +148,14 @@ watchEffect(
           </tr>
         </tbody>
       </table>
+      <dl v-if="annotationGroups.some(({ marks }) => marks.length)">
+        <template v-for="({ axis, marks }, axisIndex) in annotationGroups" :key="axisIndex">
+          <div v-for="(mark, index) in marks" :key="index">
+            <dt>{{ axis }}<template v-if="mark.label"> — {{ mark.label }}</template></dt>
+            <dd>{{ numbers.format(mark.value) }}</dd>
+          </div>
+        </template>
+      </dl>
     </details>
   </figure>
 </template>
