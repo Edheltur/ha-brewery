@@ -2,294 +2,734 @@
   "bjcp_edition": 2021,
   "profiles": [
     {
-      "name": "balanced_amber",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "values": {
-          "calcium": 80,
-          "magnesium": 5,
-          "sodium": 25,
-          "chloride": 75,
-          "sulfate": 80,
-          "bicarbonate": 100
-        },
-        "unit": "mg/l"
-      }
-    },
-    {
-      "name": "balanced_amber_strong",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
+      "name": "pale_malty",
+      "kind": "functional",
+      "bjcp_styles": [
+        "1A",
+        "1B",
+        "1C",
+        "1D",
+        "2A",
+        "4A",
+        "4B",
+        "4C",
+        "9A",
+        "10A",
+        "10C",
+        "18A",
+        "23A",
+        "24A",
+        "24C",
+        "25A",
+        "26C",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "28D",
+        "29A",
+        "29B",
+        "29C",
+        "29D",
+        "30A",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X1",
+        "X3",
+        "X4"
+      ],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 150,
-          "magnesium": 10,
-          "sodium": 80,
-          "chloride": 150,
-          "sulfate": 160,
-          "bicarbonate": 220
+          "calcium": 70,
+          "magnesium": 4,
+          "sodium": 8,
+          "chloride": 101,
+          "sulfate": 55,
+          "bicarbonate": 10
         }
       }
     },
     {
-      "name": "pale_malty",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
+      "name": "balanced_pale",
+      "kind": "functional",
+      "bjcp_styles": [
+        "1A",
+        "1B",
+        "1C",
+        "1D",
+        "2A",
+        "3A",
+        "3B",
+        "4A",
+        "4B",
+        "4C",
+        "5A",
+        "5B",
+        "5C",
+        "10A",
+        "10C",
+        "12B",
+        "18A",
+        "23A",
+        "23D",
+        "23E",
+        "23F",
+        "23G",
+        "24A",
+        "24C",
+        "25A",
+        "25B",
+        "25C",
+        "26A",
+        "26C",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "28D",
+        "29A",
+        "29B",
+        "29C",
+        "29D",
+        "30A",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X1",
+        "X3",
+        "X4",
+        "X5"
+      ],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 60,
+          "calcium": 74,
           "magnesium": 5,
           "sodium": 10,
-          "chloride": 95,
-          "sulfate": 55,
-          "bicarbonate": 0
+          "chloride": 85,
+          "sulfate": 95,
+          "bicarbonate": 10
         }
       }
     },
     {
       "name": "pale_hoppy",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 75,
-          "magnesium": 5,
-          "sodium": 10,
-          "chloride": 50,
-          "sulfate": 150,
-          "bicarbonate": 0
-        }
-      }
-    },
-    {
-      "name": "burton_historic",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 270,
-          "magnesium": 41,
-          "sodium": 113,
-          "chloride": 85,
-          "sulfate": 720,
-          "bicarbonate": 270
-        }
-      }
-    },
-    {
-      "name": "burton_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 187,
-          "magnesium": 41,
-          "sodium": 113,
-          "chloride": 85,
-          "sulfate": 720,
-          "bicarbonate": 20
-        }
-      }
-    },
-    {
-      "name": "dortmund_historic",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "kind": "functional",
       "bjcp_styles": [
-        "5C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 250,
-          "magnesium": 20,
-          "sodium": 10,
-          "chloride": 100,
-          "sulfate": 300,
-          "bicarbonate": 340
-        }
-      }
-    },
-    {
-      "name": "dortmund_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "5C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 155,
-          "magnesium": 23,
-          "sodium": 10,
-          "chloride": 100,
-          "sulfate": 300,
-          "bicarbonate": 53
-        }
-      }
-    },
-    {
-      "name": "dublin",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "15B"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 110,
-          "magnesium": 4,
-          "sodium": 12,
-          "chloride": 19,
-          "sulfate": 53,
-          "bicarbonate": 280
-        }
-      }
-    },
-    {
-      "name": "edinburgh",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 100,
-          "magnesium": 18,
-          "sodium": 20,
-          "chloride": 45,
-          "sulfate": 105,
-          "bicarbonate": 235
-        }
-      }
-    },
-    {
-      "name": "london",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "13C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 100,
-          "magnesium": 5,
-          "sodium": 35,
-          "chloride": 60,
-          "sulfate": 50,
-          "bicarbonate": 265
-        }
-      }
-    },
-    {
-      "name": "munich",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "8A",
-        "8B",
-        "9A"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 82,
-          "magnesium": 20,
-          "sodium": 4,
-          "chloride": 2,
-          "sulfate": 16,
-          "bicarbonate": 320
-        }
-      }
-    },
-    {
-      "name": "munich_decarbonated",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
-        "6A",
-        "4C"
-      ],
-      "ions": {
-        "unit": "mg/l",
-        "values": {
-          "calcium": 40,
-          "magnesium": 20,
-          "sodium": 4,
-          "chloride": 75,
-          "sulfate": 52,
-          "bicarbonate": 29
-        }
-      }
-    },
-    {
-      "name": "pilsen",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
-      "bjcp_styles": [
+        "3A",
         "3B",
-        "4A"
+        "5A",
+        "5B",
+        "5C",
+        "5D",
+        "12A",
+        "12B",
+        "12C",
+        "18B",
+        "21A",
+        "21B",
+        "22A",
+        "25B",
+        "25C",
+        "26A",
+        "26C",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X2",
+        "X5"
       ],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 7,
-          "magnesium": 3,
-          "sodium": 2,
-          "chloride": 5,
-          "sulfate": 5,
+          "calcium": 80,
+          "magnesium": 6,
+          "sodium": 13,
+          "chloride": 64,
+          "sulfate": 148,
+          "bicarbonate": 10
+        }
+      }
+    },
+    {
+      "name": "amber_malty",
+      "kind": "functional",
+      "bjcp_styles": [
+        "2B",
+        "3C",
+        "4C",
+        "6A",
+        "6B",
+        "6C",
+        "7A",
+        "9A",
+        "10B",
+        "10C",
+        "13A",
+        "13B",
+        "14B",
+        "14C",
+        "15A",
+        "17A",
+        "17B",
+        "17C",
+        "17D",
+        "19A",
+        "24B",
+        "24C",
+        "26B",
+        "26D",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30B",
+        "30C",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X3"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 68,
+          "magnesium": 4,
+          "sodium": 16,
+          "chloride": 101,
+          "sulfate": 56,
           "bicarbonate": 25
         }
       }
     },
     {
-      "name": "dusseldorf",
-      "source_url": "https://www.brewersfriend.com/brewing-water-target-profiles/",
+      "name": "balanced_amber",
+      "kind": "functional",
       "bjcp_styles": [
-        "7B"
+        "2B",
+        "3C",
+        "6A",
+        "6B",
+        "7A",
+        "7B",
+        "9A",
+        "10B",
+        "10C",
+        "11A",
+        "11B",
+        "11C",
+        "13B",
+        "14B",
+        "14C",
+        "15A",
+        "17A",
+        "17B",
+        "17D",
+        "19A",
+        "19B",
+        "22D",
+        "23B",
+        "24B",
+        "24C",
+        "25B",
+        "26B",
+        "26D",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30B",
+        "30C",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X3"
       ],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 90,
-          "magnesium": 12,
-          "sodium": 45,
-          "chloride": 82,
-          "sulfate": 65,
-          "bicarbonate": 223
+          "calcium": 72,
+          "magnesium": 5,
+          "sodium": 19,
+          "chloride": 85,
+          "sulfate": 95,
+          "bicarbonate": 25
         }
       }
     },
     {
-      "name": "spirit_of_the_west",
-      "source_url": "https://www.beerandbrewing.com/recipe-westbound-down-spirit-of-the-west",
+      "name": "amber_hoppy",
+      "kind": "functional",
       "bjcp_styles": [
-        "21A"
+        "7B",
+        "11A",
+        "11B",
+        "11C",
+        "12C",
+        "17A",
+        "17D",
+        "18B",
+        "19A",
+        "19B",
+        "21A",
+        "21B",
+        "22A",
+        "22B",
+        "22C",
+        "22D",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X2"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 78,
+          "magnesium": 6,
+          "sodium": 22,
+          "chloride": 65,
+          "sulfate": 149,
+          "bicarbonate": 25
+        }
+      }
+    },
+    {
+      "name": "dark_malty",
+      "kind": "functional",
+      "bjcp_styles": [
+        "2C",
+        "3D",
+        "6B",
+        "6C",
+        "8A",
+        "9A",
+        "9B",
+        "9C",
+        "10B",
+        "10C",
+        "13A",
+        "13B",
+        "13C",
+        "14A",
+        "14B",
+        "14C",
+        "16A",
+        "16B",
+        "16C",
+        "17B",
+        "17C",
+        "20A",
+        "20C",
+        "23C",
+        "24C",
+        "26D",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30B",
+        "30C",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 66,
+          "magnesium": 3,
+          "sodium": 25,
+          "chloride": 102,
+          "sulfate": 56,
+          "bicarbonate": 41
+        }
+      }
+    },
+    {
+      "name": "balanced_dark",
+      "kind": "functional",
+      "bjcp_styles": [
+        "2C",
+        "3D",
+        "6B",
+        "8A",
+        "8B",
+        "9A",
+        "9B",
+        "9C",
+        "10B",
+        "10C",
+        "13A",
+        "13B",
+        "13C",
+        "14A",
+        "14B",
+        "14C",
+        "15B",
+        "15C",
+        "16A",
+        "16B",
+        "16C",
+        "16D",
+        "17A",
+        "17B",
+        "17C",
+        "19C",
+        "20A",
+        "20B",
+        "20C",
+        "23C",
+        "24C",
+        "25B",
+        "26D",
+        "27A",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30B",
+        "30C",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C",
+        "X3"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 71,
+          "magnesium": 4,
+          "sodium": 28,
+          "chloride": 86,
+          "sulfate": 96,
+          "bicarbonate": 40
+        }
+      }
+    },
+    {
+      "name": "dark_hoppy",
+      "kind": "functional",
+      "bjcp_styles": [
+        "8B",
+        "15B",
+        "15C",
+        "16D",
+        "19C",
+        "20A",
+        "20B",
+        "20C",
+        "21B",
+        "28A",
+        "28B",
+        "28C",
+        "29A",
+        "29B",
+        "29C",
+        "30A",
+        "30D",
+        "31A",
+        "31B",
+        "32A",
+        "32B",
+        "33A",
+        "33B",
+        "34A",
+        "34B",
+        "34C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 77,
+          "magnesium": 5,
+          "sodium": 31,
+          "chloride": 65,
+          "sulfate": 149,
+          "bicarbonate": 40
+        }
+      }
+    },
+    {
+      "name": "west_coast_ipa",
+      "kind": "functional",
+      "bjcp_styles": [
+        "21A",
+        "21B",
+        "22A",
+        "X2"
       ],
       "ions": {
         "unit": "mg/l",
         "values": {
           "calcium": 109,
-          "sulfate": 150,
-          "chloride": 89
+          "magnesium": 10,
+          "sodium": 11,
+          "chloride": 59,
+          "sulfate": 236,
+          "bicarbonate": 10
         }
       }
     },
     {
-      "name": "tropical_vibes",
-      "source_url": "https://www.beerandbrewing.com/recipe-swamp-head-tropical-vibes",
+      "name": "hazy_ipa",
+      "kind": "functional",
       "bjcp_styles": [
-        "29A"
+        "21C"
       ],
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 75,
-          "magnesium": 19,
+          "calcium": 105,
+          "magnesium": 6,
           "sodium": 12,
-          "sulfate": 90,
-          "chloride": 104
+          "chloride": 164,
+          "sulfate": 69,
+          "bicarbonate": 10
+        }
+      }
+    },
+    {
+      "name": "pilsen",
+      "kind": "historical",
+      "bjcp_styles": [
+        "3A",
+        "3B"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 4,
+          "magnesium": 1,
+          "sodium": 5,
+          "chloride": 7,
+          "sulfate": 5,
+          "bicarbonate": 12
+        }
+      }
+    },
+    {
+      "name": "burton_historic",
+      "kind": "historical",
+      "bjcp_styles": [
+        "11A",
+        "11B",
+        "11C",
+        "12C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 160,
+          "magnesium": 1,
+          "sodium": 8,
+          "chloride": 65,
+          "sulfate": 300,
+          "bicarbonate": 20
+        }
+      }
+    },
+    {
+      "name": "london",
+      "kind": "historical",
+      "bjcp_styles": [
+        "13A",
+        "13B",
+        "13C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 36,
+          "magnesium": 2,
+          "sodium": 39,
+          "chloride": 61,
+          "sulfate": 46,
+          "bicarbonate": 60
+        }
+      }
+    },
+    {
+      "name": "dublin",
+      "kind": "historical",
+      "bjcp_styles": [
+        "15B",
+        "15C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 17,
+          "magnesium": 1,
+          "sodium": 15,
+          "chloride": 21,
+          "sulfate": 16,
+          "bicarbonate": 40
+        }
+      }
+    },
+    {
+      "name": "munich",
+      "kind": "historical",
+      "bjcp_styles": [
+        "6C",
+        "8A",
+        "9A"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 19,
+          "magnesium": 2,
+          "sodium": 23,
+          "chloride": 34,
+          "sulfate": 9,
+          "bicarbonate": 59
+        }
+      }
+    },
+    {
+      "name": "edinburgh",
+      "kind": "historical",
+      "bjcp_styles": [
+        "14A",
+        "14B",
+        "14C",
+        "17C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 35,
+          "magnesium": 10,
+          "sodium": 25,
+          "chloride": 41,
+          "sulfate": 89,
+          "bicarbonate": 40
+        }
+      }
+    },
+    {
+      "name": "dortmund_historic",
+      "kind": "historical",
+      "bjcp_styles": [
+        "5C"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 99,
+          "magnesium": 13,
+          "sodium": 8,
+          "chloride": 71,
+          "sulfate": 193,
+          "bicarbonate": 21
+        }
+      }
+    },
+    {
+      "name": "vienna",
+      "kind": "historical",
+      "bjcp_styles": [
+        "7A"
+      ],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 26,
+          "magnesium": 12,
+          "sodium": 13,
+          "chloride": 20,
+          "sulfate": 82,
+          "bicarbonate": 35
         }
       }
     }

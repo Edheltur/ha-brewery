@@ -1024,7 +1024,10 @@ it("copies a chosen profile into editable targets and saves zero separately from
   await nextTick();
   expect(ion("sulfate").value).toBe("40.5");
   expect(ion("sodium").value).toBe("0");
-  await choose("Подходит стилю");
+  const selectedProfile = await choose("Подходит стилю");
+  const selectedTitle = selectedProfile.querySelector("strong")?.textContent;
+  expect(selectedTitle).toBeTruthy();
+  expect(selectedTitle).not.toBe("pale_hoppy");
   expect(ion("sulfate").value).toBe("40.5");
   apply.click();
   await nextTick();
@@ -1051,7 +1054,8 @@ it("copies a chosen profile into editable targets and saves zero separately from
   editor.expanded = true;
   await nextTick();
   expect(purchases?.expanded).toBe(false);
-  expect(dropdown.querySelector("button")?.textContent).toBe("Светлое охмелённое");
+  expect(selectedProfile.getAttribute("aria-current")).toBe("true");
+  expect(dropdown.querySelector("button")?.textContent).toBe(selectedTitle);
   expect(ion("sulfate").value).toBe("120,5");
   editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>

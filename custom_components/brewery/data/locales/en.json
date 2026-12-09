@@ -290,56 +290,62 @@
     }
   },
   "water_profiles": {
-    "balanced_amber": {
-      "title": "Balanced amber"
-    },
-    "balanced_amber_strong": {
-      "title": "Balanced amber, higher mineral content"
-    },
     "pale_malty": {
-      "title": "Pale and malty"
+      "title": "Pale malty"
+    },
+    "balanced_pale": {
+      "title": "Pale balanced"
     },
     "pale_hoppy": {
-      "title": "Pale and hoppy"
+      "title": "Pale hoppy"
     },
-    "burton_historic": {
-      "title": "Burton upon Trent, historic"
+    "amber_malty": {
+      "title": "Amber malty"
     },
-    "burton_decarbonated": {
-      "title": "Burton upon Trent, decarbonated"
+    "balanced_amber": {
+      "title": "Amber balanced"
     },
-    "dortmund_historic": {
-      "title": "Dortmund, historic"
+    "amber_hoppy": {
+      "title": "Amber hoppy"
     },
-    "dortmund_decarbonated": {
-      "title": "Dortmund, decarbonated"
+    "dark_malty": {
+      "title": "Dark malty"
     },
-    "dublin": {
-      "title": "Dublin, dry stout"
+    "balanced_dark": {
+      "title": "Dark balanced"
     },
-    "edinburgh": {
-      "title": "Edinburgh, Scottish ale"
+    "dark_hoppy": {
+      "title": "Dark hoppy"
     },
-    "london": {
-      "title": "London, porter"
+    "west_coast_ipa": {
+      "title": "West Coast IPA"
     },
-    "munich": {
-      "title": "Munich, dark lager"
-    },
-    "munich_decarbonated": {
-      "title": "Munich, decarbonated"
+    "hazy_ipa": {
+      "title": "Hazy IPA"
     },
     "pilsen": {
-      "title": "Pilsen, pale lager"
+      "title": "Pilsen"
     },
-    "dusseldorf": {
-      "title": "Düsseldorf, Altbier"
+    "burton_historic": {
+      "title": "Burton upon Trent"
     },
-    "spirit_of_the_west": {
-      "title": "Westbound & Down — Spirit of the West"
+    "london": {
+      "title": "London"
     },
-    "tropical_vibes": {
-      "title": "Swamp Head — Tropical Vibes"
+    "dublin": {
+      "title": "Dublin"
+    },
+    "munich": {
+      "title": "Munich"
+    },
+    "edinburgh": {
+      "title": "Edinburgh"
+    },
+    "dortmund_historic": {
+      "title": "Dortmund"
+    },
+    "vienna": {
+      "title": "Vienna"
     }
   },
   "brew": {
