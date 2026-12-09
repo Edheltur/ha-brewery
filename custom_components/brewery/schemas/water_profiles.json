@@ -22,11 +22,6 @@
             "enum": ["historical", "functional"],
             "description": "Историческая географическая реконструкция или функциональный целевой профиль."
           },
-          "source_url": {
-            "type": "string",
-            "minLength": 1,
-            "format": "uri"
-          },
           "bjcp_styles": {
             "type": "array",
             "items": {
@@ -58,7 +53,6 @@
         "required": [
           "name",
           "kind",
-          "source_url",
           "bjcp_styles",
           "ions"
         ],

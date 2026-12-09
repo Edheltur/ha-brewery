@@ -112,14 +112,21 @@ class DocumentLoaderTest(unittest.TestCase):
         ):
             self.loader.brew(json.dumps(brew))
 
-    def test_checks_uri_and_datetime_formats(self) -> None:
+    def test_reads_water_profiles_without_source_url(self) -> None:
         catalog = json.loads((DATA / "water_profiles.json").read_text())
-        self.loader.water_profiles(json.dumps(catalog))
-        catalog["profiles"][0]["source_url"] = "not a URL"
+        self.assertEqual(self.loader.water_profiles(json.dumps(catalog)), catalog)
+        catalog["profiles"][0]["source_url"] = "https://example.invalid/"
         with self.assertRaisesRegex(
-            DocumentValidationError, r"\$\.profiles\[0\]\.source_url"
+            DocumentValidationError, r"\$\.profiles\[0\]:.*source_url"
         ):
             self.loader.water_profiles(json.dumps(catalog))
+
+    def test_checks_uri_and_datetime_formats(self) -> None:
+        catalog = json.loads((DATA / "bjcp-2021.json").read_text())
+        self.loader.bjcp(json.dumps(catalog))
+        catalog["source_url"] = "not a URL"
+        with self.assertRaisesRegex(DocumentValidationError, r"\$\.source_url"):
+            self.loader.bjcp(json.dumps(catalog))
         with self.assertRaisesRegex(DocumentValidationError, r"\$\.planned_at"):
             self.loader.brew(
                 '{"recipe_id":"test","journal":[],"planned_at":"2026-12-02T10:00:00"}'
