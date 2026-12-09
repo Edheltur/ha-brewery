@@ -325,6 +325,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [
                 {
                     "name": name,
+                    "diagnostics": {
+                        "total": 100 + sulfate,
+                        "ratio": sulfate / 40,
+                        "chloride_sulfate": 40 + sulfate,
+                        "alkalinity": 30 * (50 / 61) - 20 * (50 / (20.04 * 3.5)),
+                    },
                     "values": {
                         "calcium": 20,
                         "magnesium": 0,
@@ -336,6 +342,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 }
                 for name, sulfate in (("Mash", 150), ("Sparge", 0))
             ],
+        )
+        by_name = {profile["name"]: profile for profile in sources["catalog"]}
+        self.assertEqual(by_name["pale_hoppy"]["kind"], "functional")
+        self.assertEqual(by_name["pilsen"]["kind"], "historical")
+        self.assertIn(
+            {"edition": 2021, "code": "3A", "name": "Czech Pale Lager"},
+            by_name["pilsen"]["styles"],
         )
         self.assertTrue(
             any(profile.get("matches_style") for profile in sources["catalog"])

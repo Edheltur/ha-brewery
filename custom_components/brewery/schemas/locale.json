@@ -621,8 +621,8 @@
         "title": { "$ref": "#/$defs/message" },
         "profiles": {
           "$ref": "#/$defs/message_map",
-          "required": ["author", "catalog", "select"],
-          "maxProperties": 3
+          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy"],
+          "maxProperties": 14
         },
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",

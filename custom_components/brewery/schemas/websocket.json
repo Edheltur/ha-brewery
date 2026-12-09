@@ -728,15 +728,43 @@
         { "type": "object", "additionalProperties": false }
       ]
     },
+    "WaterProfileDiagnostics": {
+      "title": "WaterProfileDiagnostics",
+      "type": "object",
+      "properties": {
+        "total": { "type": "number", "minimum": 0 },
+        "ratio": { "type": "number", "minimum": 0 },
+        "alkalinity": { "type": "number" },
+        "chloride_sulfate": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
     "WaterProfileOption": {
       "title": "WaterProfileOption",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "diagnostics": { "$ref": "#/$defs/WaterProfileDiagnostics" },
+        "values": { "$ref": "ions.json" }
+      },
+      "required": ["name", "values", "diagnostics"],
+      "additionalProperties": false
+    },
+    "CatalogWaterProfileOption": {
+      "title": "CatalogWaterProfileOption",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "diagnostics": { "$ref": "#/$defs/WaterProfileDiagnostics" },
         "values": { "$ref": "ions.json" },
+        "kind": { "enum": ["historical", "functional"] },
+        "styles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RecipeBjcpStyle" }
+        },
         "matches_style": { "type": "boolean" }
       },
-      "required": ["name", "values"],
+      "required": ["name", "values", "diagnostics", "kind", "styles"],
       "additionalProperties": false
     },
     "RecipeWaterOptions": {
@@ -745,7 +773,7 @@
       "properties": {
         "targets": { "$ref": "#/$defs/WaterTargetValues" },
         "author": { "type": "array", "items": { "$ref": "#/$defs/WaterProfileOption" } },
-        "catalog": { "type": "array", "items": { "$ref": "#/$defs/WaterProfileOption" } }
+        "catalog": { "type": "array", "items": { "$ref": "#/$defs/CatalogWaterProfileOption" } }
       },
       "required": ["targets", "author", "catalog"],
       "additionalProperties": false

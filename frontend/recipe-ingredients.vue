@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { createQuantityFormatter } from "./quantity-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
-import type { BreweryLocalization } from "./localization";
+import { translateBjcpStyle, type BreweryLocalization } from "./localization";
 
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
@@ -15,16 +15,8 @@ const props = defineProps<{
 const styleName = computed(() => {
   const style = props.bjcpStyle;
   if (!style) return props.recipe.style?.name;
-  const nameKey = style.name
-    .normalize("NFKD")
-    .replace(/\p{Mark}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_|_$/g, "");
-  const translation = props.i18n.translateOptional(
-    `bjcp.styles.${style.edition}.${style.code.toLowerCase()}.${nameKey}.title`,
-  );
-  return translation && translation !== style.name
+  const translation = translateBjcpStyle(props.i18n, style);
+  return translation !== style.name
     ? props.i18n.t("recipe.messages.bjcp_style_with_original", {
         translation,
         original: style.name,

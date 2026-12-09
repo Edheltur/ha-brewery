@@ -645,7 +645,18 @@
     "profiles": {
       "author": "Author’s water",
       "catalog": "Profile catalogue",
-      "select": "Select a profile"
+      "select": "Select a profile",
+      "functional": "Functional profiles",
+      "historical": "Historical profiles",
+      "total": "Total of six ions",
+      "alkalinity": "Residual alkalinity (Kolbach)",
+      "alkalinity_unit": "mg/L CaCO₃",
+      "pale": "Pale",
+      "amber": "Amber",
+      "dark": "Dark",
+      "malty": "Malty",
+      "balanced": "Balanced",
+      "hoppy": "Hoppy"
     },
     "title": "Water treatment",
     "ions": {
@@ -717,7 +728,7 @@
       "no_targets": "No target concentrations are set.",
       "unknown_ion_contribution": "The ion contribution of a salt is unknown.",
       "salt_additions_outdated": "Salt dosages are out of date.",
-      "profile_matches_style": "Matches style"
+      "profile_matches_style": "BJCP code match"
     }
   },
   "tasks": {

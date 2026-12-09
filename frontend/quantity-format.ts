@@ -18,6 +18,7 @@ const fractionDigits = {
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
+  waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 
@@ -40,6 +41,10 @@ export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labe
     case "unit":
     case "each":
       return i18n.t("ui.catalog.pieces");
+    case "mg/l":
+      return i18n.t("water.fields.concentration_unit") ?? unit;
+    case "mg/l CaCO₃":
+      return i18n.t("water.profiles.alkalinity_unit") ?? unit;
     case "pkg":
       return i18n.t("ui.catalog.packages");
     case "mg":

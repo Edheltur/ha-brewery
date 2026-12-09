@@ -41,6 +41,7 @@ from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import find_bjcp_style, recipe_style_ranges
 from ..domain.calculations.salt_optimization import SaltOptimizationError
+from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
@@ -55,11 +56,11 @@ if TYPE_CHECKING:
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
+        CatalogWaterProfileOption,
         RecipeBjcpStyle,
         RecipePreview,
         RecipeResult,
         RecipeWaterOptions,
-        WaterProfileOption,
     )
     from .storage import BreweryStorage
 
@@ -91,12 +92,30 @@ def _water_options(
     profiles = _water_profiles()
     if edition != profiles["bjcp_edition"]:
         match = None
-    catalog: list[WaterProfileOption] = []
+    bjcp = _bjcp_catalog()
+    styles: dict[str, list[str]] = {}
+    if bjcp["edition"] == profiles["bjcp_edition"]:
+        for category in bjcp["categories"]:
+            for style in category["styles"]:
+                styles.setdefault(style["code"], []).append(style["name"])
+    catalog: list[CatalogWaterProfileOption] = []
     for profile in profiles["profiles"]:
         ions = profile["ions"]
-        option: WaterProfileOption = {
+        values = concentrations_mg_l(ions["values"], ions["unit"])
+        option: CatalogWaterProfileOption = {
             "name": profile["name"],
-            "values": concentrations_mg_l(ions["values"], ions["unit"]),
+            "kind": profile["kind"],
+            "styles": [
+                {"edition": profiles["bjcp_edition"], "code": code, "name": names[0]}
+                if len(names) == 1
+                else {"edition": profiles["bjcp_edition"], "code": code, "name": code}
+                for code in profile["bjcp_styles"]
+                if (names := styles.get(code))
+            ]
+            if profile["kind"] == "historical"
+            else [],
+            "values": values,
+            "diagnostics": water_diagnostics(values),
         }
         if match is not None and match["code"] in profile["bjcp_styles"]:
             option["matches_style"] = True
@@ -104,9 +123,13 @@ def _water_options(
     return {
         "targets": recipe_targets_mg_l(recipe),
         "author": [
-            {"name": addition["name"], "values": values}
+            {
+                "name": addition["name"],
+                "values": author_values,
+                "diagnostics": water_diagnostics(author_values),
+            }
             for addition in beerjson["ingredients"].get("water_additions", [])
-            if (values := water_addition_mg_l(addition)) is not None
+            if (author_values := water_addition_mg_l(addition)) is not None
         ],
         "catalog": catalog,
     }

@@ -645,7 +645,18 @@
     "profiles": {
       "author": "Вода автора",
       "catalog": "Справочник профилей",
-      "select": "Выберите профиль"
+      "select": "Выберите профиль",
+      "functional": "Функциональные профили",
+      "historical": "Исторические профили",
+      "total": "Сумма шести ионов",
+      "alkalinity": "Остаточная щёлочность (Кольбах)",
+      "alkalinity_unit": "мг/л CaCO₃",
+      "pale": "Светлое",
+      "amber": "Янтарное",
+      "dark": "Тёмное",
+      "malty": "Солод",
+      "balanced": "Баланс",
+      "hoppy": "Хмель"
     },
     "title": "Водоподготовка",
     "ions": {
@@ -717,7 +728,7 @@
       "no_targets": "Целевые концентрации не заданы.",
       "unknown_ion_contribution": "Вклад соли в концентрации ионов неизвестен.",
       "salt_additions_outdated": "Навески солей устарели.",
-      "profile_matches_style": "Подходит стилю"
+      "profile_matches_style": "Совпадает код BJCP"
     }
   },
   "tasks": {
