@@ -20,7 +20,7 @@ const fractionDigits = {
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
-  brewReport: { l: 1, sg: 3, plato: 1, "%": 1, pp: 1, kg: 2, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
+  brewReport: { l: 1, sg: 3, plato: 1, brix: 1, "%": 1, pp: 1, kg: 2, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 

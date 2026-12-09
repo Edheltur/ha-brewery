@@ -3312,7 +3312,7 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   });
   await fixture.openBatch();
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(6));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(7));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
@@ -3321,6 +3321,7 @@ it("opens a completed catalog batch as an analytical report and returns to the c
     "Timing",
     "Volume balance",
     "Efficiency and extract",
+    "Metrology",
   ]);
   expect(fixture.root.querySelector(".report header h3")?.textContent).toBe(
     stout.recipe.beerjson.name,
@@ -3346,6 +3347,87 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   expect(fixture.root.querySelector("form")).toBeNull();
   await fixture.click("‹ Back");
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+});
+
+it("renders grouped paired readings from matching revisions and removes invalidated pairs", async () => {
+  const observations: BrewState["journal"][number]["entries"] = [
+    {
+      entry: {
+        id: "hydro-1",
+        type: "measurement",
+        stage: "boil",
+        metric: "density",
+        occurred_at: brewStart,
+        instrument: "hydro_a",
+        value: { value: 12.345, unit: "brix" },
+        temperature: { value: 20, unit: "C" },
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    },
+    {
+      entry: {
+        id: "optical-1",
+        type: "measurement",
+        stage: "boil",
+        metric: "density",
+        occurred_at: brewStart,
+        instrument: "optical_a",
+        value: { value: 13.987, unit: "brix" },
+        temperature: { value: 22, unit: "C" },
+        paired_with: "hydro-1",
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    },
+  ];
+  const sample = {
+    hydrometer_entry_id: "hydro-1",
+    refractometer_entry_id: "optical-1",
+    hydrometer_plato: 12.4,
+    refractometer_brix_before_wcf: 13.5,
+    wcf: 1.0887,
+    sg_difference: -0.002,
+  };
+  const group = {
+    hydrometer: "hydro_a",
+    refractometer: "optical_a",
+    applied_wcf: 1.04,
+    average: 1.0887,
+    delta: 0.0487,
+    minimum: 1.0887,
+    maximum: 1.0887,
+    count: 1,
+    samples: [sample],
+  };
+  let report = brewReport(1, { wcf: [group] });
+  const fixture = brewFixture(
+    brewSnapshot({
+      journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: 60, entries: observations }],
+    }),
+    ({ type }) => {
+      if (type === "brewery/brews/report") return report;
+      throw new Error(String(type));
+    },
+    "ru",
+  );
+  await fixture.open();
+  await fixture.click("Отчёт о варке");
+  const section = () => fixture.root.querySelector(".metrology");
+  await vi.waitFor(() => expect(section()?.querySelectorAll(".pairs tbody tr")).toHaveLength(1));
+  expect(section()?.textContent).toContain("12,345");
+  expect(section()?.textContent).toContain("13,987");
+  expect(section()?.textContent).toContain("12,4");
+  expect(section()?.textContent).toContain("13,5");
+  expect(section()?.textContent).toContain("1,0887");
+  expect(section()?.textContent).toContain("-0,002");
+  expect(section()?.querySelectorAll("figure")).toHaveLength(1);
+
+  report = brewReport(2);
+  fixture.push(brewSnapshot({ revision: 2 }));
+  await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений."));
+  expect(section()?.querySelector("figure")).toBeNull();
+  expect(section()?.textContent).not.toContain("12,345");
 });
 
 it("loads an analytical snapshot, ignores stale revisions and retries a refused report", async () => {

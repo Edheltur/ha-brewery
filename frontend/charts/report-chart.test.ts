@@ -11,7 +11,7 @@ class Chart {
   readonly output = document.createElement("span");
   readonly destroy = vi.fn(() => this.output.remove());
 
-  constructor(host: HTMLElement, options: ApexOptions) {
+  constructor(host: HTMLElement, readonly options: ApexOptions) {
     this.output.dataset.testChart = "";
     this.output.hidden = true;
     const series = options.series as { data: { y: number }[] }[];
@@ -116,6 +116,16 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
     "17,25",
   ]);
   expect(card.measurements()).toEqual(["1", "12,5"]);
+  card.chart().rendering.resolve();
+  await flush();
+});
+
+it("passes independent scatter observations and the applied reference to ApexCharts", async () => {
+  const points = [{ x: 1, y: 1.08 }, { x: 2, y: 1.03 }];
+  const card = await ready({ mode: "scatter", points, yAnnotations: [{ value: 1.04 }] });
+  expect(card.chart().options.chart?.type).toBe("scatter");
+  expect(card.chart().options.series).toEqual([{ name: "Cooling", data: points }]);
+  expect(card.chart().options.annotations?.yaxis?.[0]?.y).toBe(1.04);
   card.chart().rendering.resolve();
   await flush();
 });
