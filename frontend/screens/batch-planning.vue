@@ -19,6 +19,7 @@ import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import RecipeShopping from "./recipe-shopping.vue";
+import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -37,6 +38,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string];
+  openRecipe: [id: string];
   back: [];
   catalog: [uncertain?: boolean];
 }>();
@@ -52,7 +54,11 @@ const entry = ref<"date" | "volumes" | "direct" | "inverse" | "start">();
 const quote = shallowRef<{ calculation: Calculation; preview: Preview }>();
 const running = ref(false);
 const shopping = ref(false);
-const busy = computed(() => running.value || shopping.value || attempt.value?.phase === "pending");
+const exportPending = ref(false);
+const busy = computed(
+  () =>
+    running.value || shopping.value || exportPending.value || attempt.value?.phase === "pending",
+);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
@@ -566,6 +572,15 @@ function start(values: FormValues) {
     <button v-if="reloadRequired && !pending" type="button" @click="run(read)">
       {{ i18n.t("ui.actions.retry") }}
     </button>
+    <RecipeExportActions
+      v-if="batch && !reloadRequired"
+      source="batch"
+      :id="batch.batch.id"
+      :completed="batch.completed_brew"
+      :disabled="running || shopping || deletePending || confirming"
+      @pending="exportPending = $event"
+      @created="emit('openRecipe', $event)"
+    />
     <template v-if="!reloadRequired">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>

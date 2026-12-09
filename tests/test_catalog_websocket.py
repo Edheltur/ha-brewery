@@ -590,6 +590,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(current["effective_recipe"], preview["effective"])
         self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
         self.assertFalse(current["scaling_outdated"])
+        exported = (await self._batch_command("export", batch_id=batch_id))["result"]
+        [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
+        self.assertEqual(beerjson["batch_size"], {"value": 14, "unit": "l"})
+        self.assertEqual(
+            beerjson["ingredients"],
+            current["effective_recipe"]["beerjson"]["ingredients"],
+        )
 
         manual = {
             "mash_water_volume": 23,
@@ -647,6 +654,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         self.assertTrue(outdated["scaling_outdated"])
         self.assertNotIn("effective_recipe", outdated)
+        blocked_export = await self._batch_command(
+            "export", batch_id=another_scaled["batch"]["id"]
+        )
+        self.assertEqual(blocked_export["error"]["code"], "recipe_scale_outdated")
+        self.assertNotIn("result", blocked_export)
         for scale_fields in ({}, {"recipe_scale": 1}):
             stale = {
                 **manual,
@@ -1075,6 +1087,165 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 expected_recipe_revision=1,
             )
         )["result"]
+
+    async def test_beerjson_export_and_recipe_creation_use_committed_brew(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        original = (
+            await self._command(
+                "set_water_targets",
+                recipe_id=recipe_id,
+                expected_revision=1,
+                values={"chloride": 50},
+            )
+        )["result"]
+        planned = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-07T10:00:00Z",
+                mash_water_volume=10.1,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=2,
+            )
+        )["result"]
+        batch_id = planned["batch"]["id"]
+
+        async def batch_command(command: str, **fields: object) -> dict:
+            return await self._batch_command(command, batch_id=batch_id, **fields)
+
+        async def export(namespace: str, **fields: object) -> dict:
+            result = (await self._command("export", namespace=namespace, **fields))[
+                "result"
+            ]
+            document = result["document"]
+            preview = await self._command("preview", document=document)
+            self.assertEqual(
+                preview["result"], [{"position": 0, "name": result["name"]}]
+            )
+            envelope = json.loads(document)["beerjson"]
+            self.assertEqual(envelope["version"], 3.0)
+            [recipe] = envelope["recipes"]
+            return recipe
+
+        self.client = self._connect(admin=False)
+        catalog_export = await export("recipes", recipe_id=recipe_id)
+        self.assertIn("chloride", catalog_export["notes"].lower())
+        planned_export = await export("batches", batch_id=batch_id)
+        self.assertIn("HA Brewery — batch plan", planned_export["notes"])
+        denied = await batch_command("create_recipe", name="Refined")
+        self.assertEqual(denied["error"]["code"], "unauthorized")
+        missing = await self._command("export", recipe_id="missing")
+        self.assertEqual(missing["error"]["code"], "recipe_not_found")
+        self.assertNotIn("result", missing)
+
+        self.client = self._connect(admin=True)
+        refused = await batch_command("create_recipe", name="Refined")
+        self.assertEqual(refused["error"]["code"], "brew_not_completed")
+        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        preview = (
+            await batch_command(
+                "preview_water_plan", expected_revision=1, calculation=calculation
+            )
+        )["result"]
+        accepted = (
+            await batch_command(
+                "accept_water_plan",
+                expected_revision=1,
+                calculation=calculation,
+                confirmation=preview["confirmation"],
+            )
+        )["result"]
+        started = (
+            await batch_command(
+                "start",
+                expected_revision=accepted["revision"],
+                expected_recipe_revision=2,
+            )
+        )["result"]
+        revision = started["revision"]
+
+        async def execute(action: str, **values: object) -> None:
+            nonlocal revision
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            revision = reply["result"]["state"]["revision"]
+
+        for action in (
+            "start_mashing",
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+            "finish_boil",
+            "finish_cooling",
+        ):
+            await execute(action)
+        await execute("record_transfer", volume=7, temperature=20)
+        active = await export("batches", batch_id=batch_id)
+        self.assertIn("HA Brewery — batch plan", active["notes"])
+        self.assertEqual(active["batch_size"], planned_export["batch_size"])
+        refused = await batch_command("create_recipe", name="Refined")
+        self.assertEqual(refused["error"]["code"], "brew_not_completed")
+
+        await execute("finish_brew")
+        snapshot = (await batch_command("get"))["result"]
+        self.assertTrue(snapshot["completed_brew"])
+        completed = await export("batches", batch_id=batch_id)
+        self.assertIn("HA Brewery — completed brew", completed["notes"])
+        self.assertEqual(completed["batch_size"], {"value": 7, "unit": "l"})
+        invalid = await batch_command("create_recipe", name="   ")
+        self.assertEqual(invalid["error"]["code"], "invalid_recipe_name")
+        self.assertEqual((await self._command("list"))["result"], [original])
+
+        result = (await batch_command("create_recipe", name="  Уточнённый  "))["result"]
+        new_recipe = result["recipe"]
+        self.assertNotEqual(new_recipe["id"], recipe_id)
+        self.assertEqual(result["revision"], 1)
+        self.assertEqual(new_recipe["beerjson"], {**completed, "name": "Уточнённый"})
+        [water] = completed["ingredients"]["water_additions"]
+        self.assertEqual(
+            new_recipe["target_ions"]["values"]["chloride"], water["chloride"]["value"]
+        )
+        self.assertEqual((await batch_command("get"))["result"], snapshot)
+        origin = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(origin["recipe"], original["recipe"])
+        self.assertEqual(origin["revision"], original["revision"])
+
+        self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
+        await self.hass.async_stop(force=True)
+        await self._start()
+        reopened = (await self._command("get", recipe_id=new_recipe["id"]))["result"]
+        self.assertEqual(reopened["recipe"], new_recipe)
+        self.assertEqual(reopened["revision"], 1)
+
+    async def test_cancelled_batch_exports_plan_and_rejects_recipe_creation(
+        self,
+    ) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        cancelled = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="cancel_brew",
+            expected_revision=started["revision"],
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        reply = await self._batch_command("export", batch_id=batch_id)
+        [recipe] = json.loads(reply["result"]["document"])["beerjson"]["recipes"]
+        self.assertIn("HA Brewery — batch plan", recipe["notes"])
+        refused = await self._batch_command(
+            "create_recipe", batch_id=batch_id, name="Refined"
+        )
+        self.assertEqual(refused["error"]["code"], "brew_not_completed")
+        self.assertEqual(len((await self._command("list"))["result"]), 1)
 
     async def test_brew_report_reads_current_revision_and_recomputes_after_edit(
         self,

@@ -77,6 +77,7 @@ provideRecipeScreenUi(() => props.hass);
     :can-back="current.canBack"
     @back="back()"
     @catalog="returnToCatalog"
+    @open-recipe="(id) => navigation.push({ name: 'recipe', id })"
     @open-brew="(batchId) => navigation.push({ name: 'brew', batchId })"
   />
   <BrewScreen
@@ -87,6 +88,7 @@ provideRecipeScreenUi(() => props.hass);
     :journal="screen.name === 'journal'"
     :can-back="current.canBack"
     @back="back()"
+    @open-recipe="(id) => navigation.push({ name: 'recipe', id })"
     @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
   />
 </template>

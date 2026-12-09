@@ -2863,3 +2863,98 @@ it("advances only the current working stage and keeps the terminal time fixed", 
   await vi.advanceTimersByTimeAsync(3000);
   expect(panels()).toEqual(finished);
 });
+
+it("downloads server BeerJSON unchanged and suppresses downloads on errors", async ({
+  onTestFinished,
+}) => {
+  const document =
+    '{"beerjson":{"version":3.0,"recipes":[{"name":"Dry stout","number":9007199254740993}]}}';
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:beerjson");
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  onTestFinished(() => {
+    createUrl.mockRestore();
+    download.mockRestore();
+  });
+  const result = Promise.withResolvers<{ name: string; document: string }>();
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [stout];
+    if (type === "brewery/batches/list") return [];
+    if (type === "brewery/recipes/get") return stout;
+    if (type === "brewery/recipes/export") return result.promise;
+    throw new Error(type);
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const button = () =>
+    [...root.querySelectorAll<HTMLElement>("ha-button")].find(
+      (element) => element.textContent?.trim() === "Export BeerJSON",
+    )!;
+  await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>("ha-list-item-button")!.click();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
+  button().click();
+  button().click();
+  expect(
+    callWS.mock.calls.filter(([request]) => request.type === "brewery/recipes/export"),
+  ).toHaveLength(1);
+  result.resolve({ name: "Dry/stout", document });
+  await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+  expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout.json" });
+  const [blob] = createUrl.mock.calls[0]!;
+  expect(blob).toBeInstanceOf(Blob);
+  expect((blob as Blob).type).toBe("application/json");
+  expect(await (blob as Blob).text()).toBe(document);
+
+  callWS.mockRejectedValueOnce({ code: "export_failed" });
+  button().click();
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it("creates a named recipe from a live completed brew and opens it in Russian", async () => {
+  const created = Promise.withResolvers<typeof stout>();
+  const label = "Создать рецепт из партии";
+  const fixture = brewFixture(
+    brewSnapshot(),
+    ({ type, recipe_id }) => {
+      if (type === "brewery/batches/create_recipe") return created.promise;
+      if (type === "brewery/recipes/get" && recipe_id === "refined") {
+        return {
+          ...stout,
+          recipe: {
+            ...stout.recipe,
+            id: "refined",
+            beerjson: { ...stout.recipe.beerjson, name: "Уточнённый стаут" },
+          },
+        };
+      }
+      throw new Error(String(type));
+    },
+    "ru",
+  );
+  await fixture.open();
+  await vi.waitFor(() => expect(fixture.button("Экспорт плана партии в BeerJSON")).toBeTruthy());
+  expect(fixture.button(label)).toBeUndefined();
+  fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
+  await fixture.click(label);
+  const selector = () => fixture.root.querySelector("ha-selector")!;
+  await vi.waitFor(() =>
+    expect(selector()).toMatchObject({ label: "Имя нового рецепта", disabled: false }),
+  );
+  selector().dispatchEvent(
+    new CustomEvent("value-changed", { detail: { value: "  Уточнённый стаут  " } }),
+  );
+  const form = fixture.root.querySelector("form")!;
+  form.requestSubmit();
+  form.requestSubmit();
+  expect(
+    fixture.callWS.mock.calls.filter(
+      ([request]) => request.type === "brewery/batches/create_recipe",
+    ),
+  ).toEqual([
+    [{ type: "brewery/batches/create_recipe", batch_id: "batch-1", name: "Уточнённый стаут" }],
+  ]);
+  created.resolve({ ...stout, recipe: { ...stout.recipe, id: "refined" } });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector("h2")?.textContent).toBe("Уточнённый стаут"),
+  );
+});

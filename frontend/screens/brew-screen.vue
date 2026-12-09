@@ -3,16 +3,18 @@ import { computed, ref, useTemplateRef, watch } from "vue";
 import { callBreweryWS } from "../websocket/home-assistant";
 import BrewControls from "./brew-controls.vue";
 import BrewJournal from "./brew-journal.vue";
+import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { useBrewState, type BrewRequest } from "./use-brew-state";
 
 const props = defineProps<{ batchId: string; journal: boolean; canBack: boolean }>();
-const emit = defineEmits<{ back: []; openJournal: [batchId: string] }>();
+const emit = defineEmits<{ back: []; openJournal: [batchId: string]; openRecipe: [id: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
-const pending = computed(() => Boolean(editor.value?.blocked));
+const exportPending = ref(false);
+const pending = computed(() => Boolean(editor.value?.blocked || exportPending.value));
 defineExpose({ pending });
 
 const elapsed = ref<number>();
@@ -67,6 +69,15 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :elapsed="elapsed"
         :mutate="mutate"
+      />
+      <RecipeExportActions
+        v-if="!journal"
+        source="batch"
+        :id="batchId"
+        :completed="state.stage === 'completed'"
+        :disabled="!live || editor?.blocked"
+        @pending="exportPending = $event"
+        @created="emit('openRecipe', $event)"
       />
       <ha-button v-if="!journal" :disabled="pending" @click="emit('openJournal', batchId)">
         {{ i18n.t("brew.journal.title") }}

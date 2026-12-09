@@ -11,6 +11,7 @@ from ..documents.batch_planning import (
     DirectWaterCalculation,
     InverseWaterCalculation,
 )
+from ..documents.beerjson_export import is_completed_brew
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..domain.calculations.brew_context import grain_mass_kg
@@ -152,6 +153,8 @@ def _get(
             raise BatchNotFoundError(batch_id)
         batch = document.payload
         result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
+        if is_completed_brew(batch):
+            result["completed_brew"] = True
         brew = batch["brew"]
         if "recipe_id" in brew:
             recipe = RecipeCatalog(store, loader).read(brew["recipe_id"])

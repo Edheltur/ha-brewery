@@ -7,6 +7,18 @@
     }
   },
   "exceptions": {
+    "brew_not_completed": {
+      "message": "Complete the brew first"
+    },
+    "invalid_recipe_name": {
+      "message": "Enter a recipe name"
+    },
+    "recipe_scale_outdated": {
+      "message": "Review the water volumes and confirm the recipe scale"
+    },
+    "export_failed": {
+      "message": "Could not prepare BeerJSON"
+    },
     "brew_unavailable": {
       "message": "Brew storage is unavailable"
     },
