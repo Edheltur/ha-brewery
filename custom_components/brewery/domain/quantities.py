@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from decimal import Context, Decimal, localcontext
 from math import isfinite
 from types import MappingProxyType
-from typing import ReadOnly, Self, TypedDict, cast, final
+from typing import ReadOnly, Self, TypedDict, TypeIs, cast, final, get_args
 
 from pint import Quantity, UnitRegistry
 
@@ -18,6 +18,14 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
 
 _REGISTRY = UnitRegistry()
 _DECIMAL_REGISTRY = UnitRegistry(non_int_type=Decimal)
+
+
+_MASS_UNITS = frozenset(get_args(MassUnitType.__value__))
+
+
+def is_mass(amount: MassType | VolumeType) -> TypeIs[MassType]:
+    """Distinguish mass from volume in BeerJSON ingredient amounts."""
+    return amount["unit"] in _MASS_UNITS
 
 
 class _QuantityInput[UnitCode: str](TypedDict):

@@ -57,18 +57,19 @@ class PlannedActionTime:
             return None
 
 
-def _seconds(time: TimeType) -> int:
+def duration_seconds(time: TimeType) -> int:
+    """Convert a BeerJSON time to seconds."""
     return time["value"] * _SECONDS[time["unit"]]
 
 
 def _elapsed(timing: Timing | None, duration: TimeType | None) -> int | None:
     if timing is None:
         return None
-    offset = _seconds(timing["offset"])
+    offset = duration_seconds(timing["offset"])
     if timing["relative_to"] == "stage_end":
         if duration is None or duration["value"] < 0:
             return None
-        offset += _seconds(duration)
+        offset += duration_seconds(duration)
     return max(0, offset)
 
 
@@ -114,12 +115,12 @@ def _step_anchor(
             return None
         if "ramp_time" not in step or step["ramp_time"]["value"] < 0:
             return None
-        elapsed += _seconds(step["ramp_time"])
+        elapsed += duration_seconds(step["ramp_time"])
         if index == number and not end:
             break
         if "step_time" not in step or step["step_time"]["value"] < 0:
             return None
-        elapsed += _seconds(step["step_time"])
+        elapsed += duration_seconds(step["step_time"])
     return elapsed
 
 
@@ -145,7 +146,7 @@ def _normalize(recipe: RecipeType, timing: TimingType, phase: Phase) -> Timing |
         anchor = _step_anchor(steps, timing["step"], end=boil)
         if anchor is None:
             return None
-        seconds = _seconds(time)
+        seconds = duration_seconds(time)
         return {
             "relative_to": "stage_start",
             "offset": {

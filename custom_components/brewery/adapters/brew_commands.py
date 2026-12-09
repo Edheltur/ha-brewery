@@ -15,6 +15,7 @@ from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
 from ..domain.storage.sqlite import RevisionConflictError
 from .brew_forms import action_payload, edit_form, edit_payload
+from .brew_report import report_result
 from .brew_state import historical_view, profiles_for, project, started
 
 if TYPE_CHECKING:
@@ -50,6 +51,8 @@ def run_brew_command(
 
     if command in {"get", "subscribe"}:
         return project(journal, loader, current, now, zone)
+    if command == "report":
+        return report_result(current, now)
     if command == "historical_actions":
         return historical_view(
             journal, current, msg["stage"], _instant(msg["occurred_at"]), now, zone

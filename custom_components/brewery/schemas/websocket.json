@@ -184,6 +184,223 @@
       ],
       "additionalProperties": false
     },
+    "BrewReportVolumeBalance": {
+      "type": "object",
+      "properties": {
+        "mash_water_l": {"type": ["number", "null"]},
+        "sparge_water_l": {"type": ["number", "null"]},
+        "boil_top_up_l": {"type": ["number", "null"]},
+        "total_water_l": {"type": ["number", "null"], "description": "Recorded mash, sparge and boil top-up water, in liters at 20 \u00b0C."},
+        "boil_start_l": {"type": ["number", "null"]},
+        "boil_end_l": {"type": ["number", "null"]},
+        "transferred_l": {"type": ["number", "null"]},
+        "residual_l": {"type": ["number", "null"]},
+        "planned_transfer_l": {"type": ["number", "null"]},
+        "transfer_delta_l": {"type": ["number", "null"]},
+        "water_yield_pct": {"type": ["number", "null"]},
+        "mash_water_l_per_kg": {"type": ["number", "null"]},
+        "water_l_per_transferred_l": {"type": ["number", "null"]},
+        "pre_boil_volume_difference_l": {"type": ["number", "null"]},
+        "post_boil_volume_difference_l": {"type": ["number", "null"]},
+        "transferred_wort_pct": {"type": ["number", "null"]},
+        "evaporation_balance_l": {"type": ["number", "null"], "description": "Estimated volume balance. Includes unmeasured additions and losses."},
+        "evaporation_l_per_hour": {"type": ["number", "null"]},
+        "evaporation_pct_per_hour": {"type": ["number", "null"]}
+      },
+      "required": [
+        "mash_water_l",
+        "sparge_water_l",
+        "boil_top_up_l",
+        "total_water_l",
+        "boil_start_l",
+        "boil_end_l",
+        "transferred_l",
+        "residual_l",
+        "planned_transfer_l",
+        "transfer_delta_l",
+        "water_yield_pct",
+        "mash_water_l_per_kg",
+        "water_l_per_transferred_l",
+        "pre_boil_volume_difference_l",
+        "post_boil_volume_difference_l",
+        "transferred_wort_pct",
+        "evaporation_balance_l",
+        "evaporation_l_per_hour",
+        "evaporation_pct_per_hour"
+      ],
+      "additionalProperties": false
+    },
+    "BrewReportDensity": {
+      "type": "object",
+      "properties": {
+        "sg": {"type": "number"},
+        "plato": {"type": "number"}
+      },
+      "required": ["sg", "plato"],
+      "additionalProperties": false
+    },
+    "BrewReportExtractPoint": {
+      "type": "object",
+      "properties": {
+        "density": {"oneOf": [{"$ref": "#/$defs/BrewReportDensity"}, {"type": "null"}]},
+        "mass_kg": {"type": ["number", "null"]},
+        "potential_kg": {"type": ["number", "null"]},
+        "efficiency_pct": {"type": ["number", "null"], "description": "Estimated using the declared recipe extract potential."}
+      },
+      "required": ["density", "mass_kg", "potential_kg", "efficiency_pct"],
+      "additionalProperties": false
+    },
+    "BrewReportExtractBalance": {
+      "type": "object",
+      "properties": {
+        "boil_start": {"$ref": "#/$defs/BrewReportExtractPoint"},
+        "boil_end": {"$ref": "#/$defs/BrewReportExtractPoint"},
+        "fermenters_estimate": {"$ref": "#/$defs/BrewReportExtractPoint", "description": "Assumes homogeneous wort with the final measured density."},
+        "grain_kg": {"type": ["number", "null"]},
+        "estimated_pre_boil_water_loss_kg": {"type": ["number", "null"], "description": "Includes losses to grain and unmeasured equipment losses."},
+        "estimated_pre_boil_water_loss_kg_per_kg": {"type": ["number", "null"]},
+        "unrecovered_mash_extract_kg": {"type": ["number", "null"]},
+        "pre_boil_extract_kg_per_kg": {"type": ["number", "null"]},
+        "boil_added_extract_kg": {"type": ["number", "null"]},
+        "boil_extract_balance_kg": {"type": ["number", "null"], "description": "End extract less start extract and confirmed boil additions."},
+        "extract_left_out_of_fermenters_kg": {"type": ["number", "null"]},
+        "target_density": {"oneOf": [{"$ref": "#/$defs/BrewReportDensity"}, {"type": "null"}]},
+        "final_density_delta": {"oneOf": [{"$ref": "#/$defs/BrewReportDensity"}, {"type": "null"}]}
+      },
+      "required": [
+        "boil_start",
+        "boil_end",
+        "fermenters_estimate",
+        "grain_kg",
+        "estimated_pre_boil_water_loss_kg",
+        "estimated_pre_boil_water_loss_kg_per_kg",
+        "unrecovered_mash_extract_kg",
+        "pre_boil_extract_kg_per_kg",
+        "boil_added_extract_kg",
+        "boil_extract_balance_kg",
+        "extract_left_out_of_fermenters_kg",
+        "target_density",
+        "final_density_delta"
+      ],
+      "additionalProperties": false
+    },
+    "BrewReportStageDuration": {
+      "type": "object",
+      "properties": {
+        "stage": {"type": "string"},
+        "entered_at": {"type": "string"},
+        "elapsed_seconds": {"type": "number"},
+        "finished": {"type": "boolean"},
+        "planned_seconds": {"type": ["integer", "null"]},
+        "delta_seconds": {"type": ["number", "null"]}
+      },
+      "required": ["stage", "entered_at", "elapsed_seconds", "finished", "planned_seconds", "delta_seconds"],
+      "additionalProperties": false
+    },
+    "BrewReportTemperaturePoint": {
+      "type": "object",
+      "properties": {
+        "occurred_at": {"type": "string"},
+        "temperature_c": {"type": "number"}
+      },
+      "required": ["occurred_at", "temperature_c"],
+      "additionalProperties": false
+    },
+    "BrewReportPhPoint": {
+      "type": "object",
+      "properties": {
+        "occurred_at": {"type": "string"},
+        "stage": {"type": "string"},
+        "ph": {"type": "number"}
+      },
+      "required": ["occurred_at", "stage", "ph"],
+      "additionalProperties": false
+    },
+    "BrewReportDensityPoint": {
+      "type": "object",
+      "properties": {
+        "occurred_at": {"type": "string"},
+        "stage": {"type": "string"},
+        "density": {"oneOf": [{"$ref": "#/$defs/BrewReportDensity"}, {"type": "null"}]}
+      },
+      "required": ["occurred_at", "stage", "density"],
+      "additionalProperties": false
+    },
+    "BrewReportSampleWcf": {
+      "type": "object",
+      "properties": {
+        "hydrometer_entry_id": {"type": "string"},
+        "refractometer_entry_id": {"type": "string"},
+        "wcf": {"type": "number"},
+        "sg_difference": {"type": "number"}
+      },
+      "required": ["hydrometer_entry_id", "refractometer_entry_id", "wcf", "sg_difference"],
+      "additionalProperties": false
+    },
+    "BrewReportProfileWcf": {
+      "type": "object",
+      "properties": {
+        "hydrometer": {"type": "string"},
+        "refractometer": {"type": "string"},
+        "applied_wcf": {"type": "number"},
+        "average": {"type": "number"},
+        "minimum": {"type": "number"},
+        "maximum": {"type": "number"},
+        "count": {"type": "integer"},
+        "samples": {"type": "array", "items": {"$ref": "#/$defs/BrewReportSampleWcf"}}
+      },
+      "required": [
+        "hydrometer",
+        "refractometer",
+        "applied_wcf",
+        "average",
+        "minimum",
+        "maximum",
+        "count",
+        "samples"
+      ],
+      "additionalProperties": false
+    },
+    "BrewReport": {
+      "type": "object",
+      "properties": {
+        "batch_id": {"type": "string"},
+        "revision": {"type": "integer"},
+        "observed_at": {"type": "string"},
+        "stage": {"type": "string"},
+        "elapsed_seconds": {"type": "number"},
+        "stages": {"type": "array", "items": {"$ref": "#/$defs/BrewReportStageDuration"}},
+        "volumes": {"$ref": "#/$defs/BrewReportVolumeBalance"},
+        "extract": {"$ref": "#/$defs/BrewReportExtractBalance"},
+        "use_prechiller": {"type": ["boolean", "null"]},
+        "cooling_c_per_minute": {"type": ["number", "null"]},
+        "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
+        "ph": {"type": "array", "items": {"$ref": "#/$defs/BrewReportPhPoint"}},
+        "density": {"type": "array", "items": {"$ref": "#/$defs/BrewReportDensityPoint"}},
+        "additions": {"type": "array", "items": {"$ref": "brew.json#/$defs/ingredient_added"}},
+        "boil_conditions": {"type": "array", "items": {"$ref": "brew.json#/$defs/boil_conditions"}},
+        "wcf": {"type": "array", "items": {"$ref": "#/$defs/BrewReportProfileWcf"}}
+      },
+      "required": [
+        "batch_id",
+        "revision",
+        "observed_at",
+        "stage",
+        "elapsed_seconds",
+        "stages",
+        "volumes",
+        "extract",
+        "use_prechiller",
+        "cooling_c_per_minute",
+        "cooling",
+        "ph",
+        "density",
+        "additions",
+        "boil_conditions",
+        "wcf"
+      ],
+      "additionalProperties": false
+    },
     "Commands": {
       "type": "object",
       "properties": {
@@ -197,6 +414,20 @@
               "additionalProperties": false
             },
             "result": {"$ref": "#/$defs/BrewState"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/report": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"batch_id": {"type": "string"}},
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewReport"}
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -663,6 +894,7 @@
         "brewery/batches/accept_water_plan",
         "brewery/batches/start",
         "brewery/brews/get",
+        "brewery/brews/report",
         "brewery/brews/subscribe",
         "brewery/brews/historical_actions",
         "brewery/brews/execute",
