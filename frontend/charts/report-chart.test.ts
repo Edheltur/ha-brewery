@@ -121,11 +121,19 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
 });
 
 it("passes independent scatter observations and the applied reference to ApexCharts", async () => {
-  const points = [{ x: 1, y: 1.08 }, { x: 2, y: 1.03 }];
+  const points = [{ x: 1, y: 1.08 }, { x: 2, y: 1.09 }];
   const card = await ready({ mode: "scatter", points, yAnnotations: [{ value: 1.04 }] });
   expect(card.chart().options.chart?.type).toBe("scatter");
   expect(card.chart().options.series).toEqual([{ name: "Cooling", data: points }]);
   expect(card.chart().options.annotations?.yaxis?.[0]?.y).toBe(1.04);
+  expect(card.chart().options.stroke?.width).toBe(0);
+  expect(card.chart().options.yaxis).toEqual(
+    expect.objectContaining({ min: expect.any(Number), max: expect.any(Number) }),
+  );
+  const axis = card.chart().options.yaxis;
+  if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");
+  expect(axis.min).toBeLessThan(1.04);
+  expect(axis.max).toBeGreaterThan(1.09);
   card.chart().rendering.resolve();
   await flush();
 });

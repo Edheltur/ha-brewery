@@ -15,6 +15,7 @@ const format = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value!.locale?.number_format),
 );
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const chartLocale = computed(() => hass.value!.language.replaceAll("_", "-"));
 const entries = computed(() =>
   new Map(
     props.state.journal.flatMap((stage) =>
@@ -50,11 +51,7 @@ function source(row: JournalEntry | undefined) {
 
 function context(row: JournalEntry | undefined) {
   if (!row) return "—";
-  return [
-    display.value.stage(row.entry.stage),
-    display.value.label(row),
-    display.value.time(row.entry.occurred_at),
-  ].join(" · ");
+  return [display.value.stage(row.entry.stage), display.value.label(row), display.value.time(row.entry.occurred_at)].join(" · ");
 }
 
 function factor(amount: number, signed = false) {
@@ -87,7 +84,7 @@ function factor(amount: number, signed = false) {
         v-if="points.length"
         :points="points"
         mode="scatter"
-        :locale="hass!.language.replaceAll('_', '-')"
+        :locale="chartLocale"
         :dark="hass?.themes?.darkMode ?? false"
         :title="i18n.t('brew.report.metrology.chart')"
         :x-label="i18n.t('brew.report.metrology.pair')"

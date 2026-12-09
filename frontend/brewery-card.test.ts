@@ -3400,7 +3400,62 @@ it("renders grouped paired readings from matching revisions and removes invalida
     count: 1,
     samples: [sample],
   };
-  let report = brewReport(1, { wcf: [group] });
+  const secondPair = {
+    ...sample,
+    hydrometer_entry_id: "hydro-2",
+    refractometer_entry_id: "optical-2",
+    wcf: 1.06,
+    sg_difference: 0,
+  };
+  const thirdPair = {
+    ...sample,
+    hydrometer_entry_id: "hydro-3",
+    refractometer_entry_id: "optical-3",
+    wcf: 1.02,
+    sg_difference: 0.001,
+  };
+  for (const [hydroId, opticalId, opticalInstrument] of [
+    ["hydro-2", "optical-2", "optical_a"],
+    ["hydro-3", "optical-3", "optical_b"],
+  ] as const) {
+    observations.push(
+      {
+        entry: {
+          id: hydroId,
+          type: "measurement",
+          stage: "boil",
+          metric: "density",
+          occurred_at: brewStart,
+          instrument: "hydro_a",
+          value: { value: 12.4, unit: "brix" },
+          temperature: { value: 20, unit: "C" },
+        },
+        form: { schema: [], data: {} },
+        can_delete: true,
+      },
+      {
+        entry: {
+          id: opticalId,
+          type: "measurement",
+          stage: "boil",
+          metric: "density",
+          occurred_at: brewStart,
+          instrument: opticalInstrument,
+          value: { value: 13.5, unit: "brix" },
+          temperature: { value: 22, unit: "C" },
+          paired_with: hydroId,
+        },
+        form: { schema: [], data: {} },
+        can_delete: true,
+      },
+    );
+  }
+  let report = brewReport(1, {
+    wcf: [
+      { ...group, samples: [sample, secondPair], count: 2, average: 1.07435, delta: 0.03435, minimum: 1.06 },
+      { ...group, refractometer: "optical_b", samples: [thirdPair], average: 1.02, delta: -0.02, minimum: 1.02, maximum: 1.02 },
+    ],
+  });
   const fixture = brewFixture(
     brewSnapshot({
       journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: 60, entries: observations }],
@@ -3414,14 +3469,16 @@ it("renders grouped paired readings from matching revisions and removes invalida
   await fixture.open();
   await fixture.click("Отчёт о варке");
   const section = () => fixture.root.querySelector(".metrology");
-  await vi.waitFor(() => expect(section()?.querySelectorAll(".pairs tbody tr")).toHaveLength(1));
+  await vi.waitFor(() => expect(section()?.querySelectorAll(".pairs tbody tr")).toHaveLength(3));
+  expect(section()?.querySelectorAll(".instrument-group")).toHaveLength(2);
+  expect(section()?.textContent).toContain("1,07435");
   expect(section()?.textContent).toContain("12,345");
   expect(section()?.textContent).toContain("13,987");
   expect(section()?.textContent).toContain("12,4");
   expect(section()?.textContent).toContain("13,5");
   expect(section()?.textContent).toContain("1,0887");
   expect(section()?.textContent).toContain("-0,002");
-  expect(section()?.querySelectorAll("figure")).toHaveLength(1);
+  expect(section()?.querySelectorAll("figure")).toHaveLength(2);
 
   report = brewReport(2);
   fixture.push(brewSnapshot({ revision: 2 }));

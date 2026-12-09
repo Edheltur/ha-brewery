@@ -50,6 +50,14 @@ watchEffect(
       label === undefined
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+    const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
+    const range =
+      mode === "scatter" && referenceValues.length
+        ? [...samples.value.map((point) => point.y!), ...referenceValues]
+        : [];
+    const min = Math.min(...range);
+    const max = Math.max(...range);
+    const padding = Math.max((max - min) * 0.05, Math.abs(min) * 0.001, 0.001);
     const options: ApexOptions = {
       chart: {
         type: mode === "scatter" ? "scatter" : "line",
@@ -70,7 +78,7 @@ watchEffect(
             ]
           : [{ name, data: points }],
       colors: [color, color],
-      stroke: { curve: mode === "stepline" ? "stepline" : "straight", width: 2 },
+      stroke: { curve: mode === "stepline" ? "stepline" : "straight", width: mode === "scatter" ? 0 : 2 },
       markers: { size: mode === "pchip" ? [0, 4] : 4 },
       dataLabels: { enabled: false },
       tooltip: { enabled: false },
@@ -78,7 +86,10 @@ watchEffect(
       grid: { borderColor: "var(--divider-color, #888)" },
       theme: { mode: props.dark ? "dark" : "light" },
       xaxis: { type: "numeric", labels: { formatter: (value) => axisLabel(Number(value)) } },
-      yaxis: { labels: { formatter: axisLabel } },
+      yaxis: {
+        labels: { formatter: axisLabel },
+        ...(range.length ? { min: min - padding, max: max + padding } : {}),
+      },
       annotations: {
         xaxis: props.xAnnotations?.map((mark) => ({
           x: mark.value,
