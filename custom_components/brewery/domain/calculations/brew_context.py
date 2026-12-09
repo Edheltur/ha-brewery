@@ -2,12 +2,9 @@
 
 from copy import deepcopy
 from math import fsum
-from typing import TYPE_CHECKING, Literal, TypeIs, get_args
+from typing import TYPE_CHECKING, Literal
 
-from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
-    MassUnitType,
-)
-from ..quantities import Mass  # noqa: TID252
+from ..quantities import Mass, is_mass  # noqa: TID252
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -27,14 +24,7 @@ if TYPE_CHECKING:
     )
     from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
         MassType,
-        VolumeType,
     )
-
-_MASS_UNITS = frozenset(get_args(MassUnitType.__value__))
-
-
-def _is_mass(amount: MassType | VolumeType) -> TypeIs[MassType]:
-    return amount["unit"] in _MASS_UNITS
 
 
 def _grain_additions(
@@ -43,7 +33,7 @@ def _grain_additions(
     additions = recipe["beerjson"]["ingredients"]["fermentable_additions"]
     for index, addition in enumerate(additions):
         amount = addition["amount"]
-        if addition["type"] == "grain" and _is_mass(amount):
+        if addition["type"] == "grain" and is_mass(amount):
             yield index, addition, amount
 
 

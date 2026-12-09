@@ -606,6 +606,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/accept_water_plan": _admin_planning,
         "brewery/batches/start": _admin_planning,
         "brewery/brews/get": _async_brew,
+        "brewery/brews/report": _async_brew,
         "brewery/brews/subscribe": _async_brew,
         "brewery/brews/historical_actions": _async_brew,
         "brewery/brews/execute": _admin_brew,

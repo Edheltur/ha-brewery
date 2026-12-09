@@ -991,6 +991,73 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
         )["result"]
 
+    async def test_brew_report_reads_current_revision_and_recomputes_after_edit(
+        self,
+    ) -> None:
+        started_brew = await self._start_brew_for_ws()
+        batch_id, revision = started_brew["batch"]["id"], started_brew["revision"]
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def report() -> dict[str, Any]:
+            result = (await command("report"))["result"]
+            validator = load_validators()["websocket.json"]
+            validator.evolve(
+                schema={**validator.schema, "$ref": "#/$defs/BrewReport"}
+            ).validate(result)
+            return result
+
+        admin = self.client, self.replies
+        self.client = self._connect(admin=False)
+        initial = await report()
+        self.assertEqual(initial["revision"], revision)
+        self.assertIsNone(initial["volumes"]["mash_water_l"])
+        self.assertIsNone(initial["extract"]["boil_start"]["mass_kg"])
+        self.client, self.replies = admin
+
+        async def execute(action: str, **values: object) -> dict[str, Any]:
+            nonlocal revision
+            state = (
+                await command(
+                    "execute",
+                    action=action,
+                    expected_revision=revision,
+                    values=values,
+                    confirm_skips=True,
+                )
+            )["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        await execute("start_mashing")
+        state = await execute("confirm_mash_water", volume=0, temperature=20)
+        entry_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        self.assertEqual((await report())["volumes"]["mash_water_l"], 0)
+
+        changed = (
+            await command(
+                "correct_entry",
+                entry_id=entry_id,
+                expected_revision=revision,
+                values={"value": 20, "value_unit": "l", "temperature": 68},
+            )
+        )["result"]["state"]
+        admin = self.client, self.replies
+        self.client = self._connect(admin=False)
+        updated = await report()
+        self.assertEqual(updated["revision"], changed["revision"])
+        self.assertAlmostEqual(updated["volumes"]["mash_water_l"], 19.614, delta=0.002)
+        after_read = (await command("get"))["result"]
+        self.assertEqual(after_read["revision"], changed["revision"])
+        self.assertEqual(
+            [stage["entries"] for stage in after_read["journal"]],
+            [stage["entries"] for stage in changed["journal"]],
+        )
+        self.client, self.replies = admin
+
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)
         batch_id = started["batch"]["id"]

@@ -99,3 +99,16 @@ export async function checkBrewCommands(hass: HomeAssistant) {
   });
   return { revision, skipped };
 }
+
+export async function checkBrewReportCommand(hass: HomeAssistant) {
+  const report = await callBreweryWS(hass, { type: "brewery/brews/report", batch_id: "batch" });
+  const extractMass: number | null = report.extract.fermenters_estimate.mass_kg;
+  const cooling: number[] = report.cooling.map((point) => point.temperature_c);
+  await callBreweryWS(hass, {
+    type: "brewery/brews/report",
+    batch_id: "batch",
+    // @ts-expect-error The read command has no revision precondition.
+    expected_revision: 3,
+  });
+  return { extractMass, cooling };
+}
