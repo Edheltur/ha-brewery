@@ -7,6 +7,7 @@
 - Начинай с указанной задачи в [docs/tasks/](docs/tasks/): прочитай критерии приёмки, зависимости и связанные решения. Порядок задач и правила статусов — в [реестре задач](docs/tasks/README.md).
 - Предметная область и границы MVP — [docs/ha-brewery.md](docs/ha-brewery.md).
 - Архитектурные принципы — [docs/pragmatic-ddd.md](docs/pragmatic-ddd.md).
+- UI/UX-дизайн — [docs/design/README.md](docs/design/README.md) и [реестр пользовательских сценариев](docs/design/scenarios/README.md). При работе над интерфейсом учитывай согласованные дизайн-требования и относящиеся к задаче сценарии; незаполненные разделы не задают требований.
 - Технологические решения — [реестр ADR](docs/adr/technology.md) и связанные документы в [docs/adr/](docs/adr/).
 - Контракты документов и справочники — `custom_components/brewery/schemas/` и `custom_components/brewery/data/`.
 
