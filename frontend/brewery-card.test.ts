@@ -3384,15 +3384,96 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
   await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
 });
 
+it("system Back restores the brew screen after its interim report becomes final", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  const push = vi.spyOn(history, "pushState");
+  onTestFinished(() => {
+    push.mockRestore();
+    history.replaceState(original, "");
+  });
+
+  let report = brewReport(1, { stage: "lautering" });
+  const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    throw new Error(String(type));
+  });
+  fixture.card.setConfig({ navigation_history: true });
+  const heading = () => fixture.root.querySelector("h2")?.textContent;
+  await fixture.open();
+  const brewPosition = history.state;
+  await fixture.click("Brew report");
+  const reportPosition = history.state;
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report")?.textContent).toContain("Interim report"),
+  );
+
+  report = brewReport(2);
+  fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
+  );
+  expect(fixture.root.querySelector(".report header")?.textContent).not.toContain("Interim report");
+
+  history.back();
+  await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
+  expect(heading()).toBe("Brew day");
+  expect(history.state).toEqual(brewPosition);
+  expect(fixture.root.querySelector(".report")).toBeNull();
+
+  history.forward();
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
+  );
+  expect(history.state).toEqual(reportPosition);
+  expect(push).toHaveBeenCalledTimes(3);
+
+  history.go(-3);
+  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+});
+
 it("isolates an outstanding report read after navigating to another batch", async ({
   onTestFinished,
 }) => {
   const reportA = Promise.withResolvers<BrewReport>();
   const reportB = Promise.withResolvers<BrewReport>();
+  function data(batchId: string, liters: number, efficiency: number, note: string) {
+    const report = brewReport(1, { batch_id: batchId });
+    report.volumes.transferred_l = liters;
+    report.extract.fermenters_estimate.efficiency_pct = efficiency;
+    const state = brewSnapshot({
+      batch_id: batchId,
+      stage: "completed",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 3600,
+          entries: [
+            {
+              entry: {
+                id: batchId,
+                type: "note",
+                stage: "boil",
+                occurred_at: brewStart,
+                text: note,
+              },
+              form: { schema: [], data: {} },
+              can_delete: true,
+            },
+          ],
+        },
+      ],
+    });
+    return { report, state };
+  }
+  const a = data("batch-1", 27, 62, "Batch A boil note");
+  const b = data("batch-2", 31, 78, "Batch B boil note");
   const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
-    if (type === "brewery/brews/get") return brewSnapshot({ batch_id });
-    if (type === "brewery/brews/report")
-      return batch_id === "batch-1" ? reportA.promise : reportB.promise;
+    const isA = batch_id === "batch-1";
+    if (type === "brewery/brews/get") return isA ? a.state : b.state;
+    if (type === "brewery/brews/report") return isA ? reportA.promise : reportB.promise;
     return [];
   });
   const navigation = createCardNavigation();
@@ -3413,11 +3494,31 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-2" }),
   );
-  reportB.resolve(brewReport(1, { batch_id: "batch-2" }));
-  await vi.waitFor(() =>
-    expect(root.querySelector(".report header h3")?.textContent).toBe("Batch B"),
+  reportB.resolve(b.report);
+  await vi.waitFor(() => expect(root.querySelector(".report ha-expansion-panel")).toBeTruthy());
+  const expand = [...root.querySelectorAll("ha-button")].find(
+    (button) => button.textContent?.trim() === "Expand all stages",
   );
-  reportA.resolve(brewReport(1));
-  await nextTick();
-  expect(root.querySelector(".report header h3")?.textContent).toBe("Batch B");
+  expect(expand).toBeDefined();
+  expand!.click();
+  function expectBatchB() {
+    const view = root.querySelector(".report");
+    expect(view?.querySelector("header h3")?.textContent).toBe("Batch B");
+    const actual = [
+      ...(view?.querySelectorAll("table:first-of-type tbody tr td:nth-of-type(2)") ?? []),
+    ]
+      .slice(0, 4)
+      .map((cell) => cell.textContent);
+    expect(actual).toEqual(["31 L", "—", "—", "78 %"]);
+    const timeline = view?.querySelector("ha-expansion-panel");
+    expect(timeline?.expanded).toBe(true);
+    expect(timeline?.textContent).toContain("Batch B boil note");
+    expect(view?.textContent).not.toContain("27 L");
+    expect(view?.textContent).not.toContain("62 %");
+    expect(view?.textContent).not.toContain("Batch A boil note");
+  }
+  await vi.waitFor(expectBatchB);
+  reportA.resolve(a.report);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expectBatchB();
 });

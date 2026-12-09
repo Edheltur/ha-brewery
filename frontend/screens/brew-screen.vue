@@ -92,11 +92,7 @@ async function mutate(request: BrewRequest) {
         :disabled="!live || editor?.blocked"
         @pending="exportPending = $event"
       />
-      <ha-button
-        v-if="!journal && live && state.stage !== 'completed'"
-        :disabled="pending"
-        @click="emit('openReport', false)"
-      >
+      <ha-button v-if="!journal && live" :disabled="pending" @click="emit('openReport', false)">
         {{ i18n.t("brew.report.title") }}
       </ha-button>
       <ha-button v-if="!journal" :disabled="pending" @click="emit('openJournal', batchId)">

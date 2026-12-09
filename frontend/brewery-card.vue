@@ -50,6 +50,17 @@ function openCompletedReport(batchId: string, recipeName: string | undefined, re
   else navigation.push(report);
 }
 
+function openBrewReport(replace: boolean) {
+  const { screen: origin, entries, cursor } = navigation.state.get();
+  if (origin.name !== "brew") return;
+  const next = entries[cursor + 1]?.screen;
+  const hasForwardReport = next?.name === "report" && next.batchId === origin.batchId;
+  const report = { ...origin, name: "report" as const };
+  // Keep the brew entry when Back restores it from its already open report.
+  if (!replace) navigation.push(report, hasForwardReport);
+  else if (!hasForwardReport) navigation.replace(report);
+}
+
 provideRecipeScreenUi(() => props.hass);
 </script>
 
@@ -110,14 +121,7 @@ provideRecipeScreenUi(() => props.hass);
     :can-back="current.canBack"
     @back="back()"
     @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
-    @open-report="
-      (replace) => {
-        if (screen.name !== 'brew') return;
-        const report = { ...screen, name: 'report' as const };
-        if (replace) navigation.replace(report);
-        else navigation.push(report);
-      }
-    "
+    @open-report="openBrewReport"
   />
   <BrewReportScreen
     v-else-if="screen.name === 'report'"
