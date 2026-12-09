@@ -18,8 +18,5 @@ third-party materials or grant rights in them.
   these external data sources is to be reviewed separately; this notice
   is not a grant or confirmation of those rights.
 
-The original water profile catalog (`data/water_profiles.json`) and its
-localized titles are project materials covered by MIT-0.
-
 Other third-party material, if present, remains subject to its applicable
 terms.
