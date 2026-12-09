@@ -1,0 +1,380 @@
+"""Build and validate a BeerJSON copy of a recipe or a batch."""
+
+# ruff: noqa: TID252
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime
+from math import floor
+from typing import TYPE_CHECKING
+
+from ..domain.efsm.brew_report import calculate_brew_report
+from ..domain.efsm.journal import restore_stage
+from ..serialization.strict_json import dumps
+from .export_water import ingredient_key, is_preparation_salt, project_water
+from .recipe_water import recipe_targets_mg_l
+
+if TYPE_CHECKING:
+    from ..domain.efsm.brew_report import BrewReport, StageDuration
+    from ..models.generated.batch import Batch, CalculatedProfilesMgL
+    from ..models.generated.recipe import (
+        BoilStepType,
+        MiscellaneousAdditionType,
+        Recipe,
+        RecipeType,
+        TargetIons,
+        TimingType,
+    )
+    from ..models.generated.vendor.beerjson.beer import BeerJsonDocument
+    from ..models.generated.vendor.beerjson.measureable_units import (
+        MassType,
+        VolumeType,
+    )
+    from .schema_loader import DocumentLoader
+
+
+@dataclass(frozen=True, slots=True)
+class RecipeExport:
+    """Validated interchange document and the matching local recipe targets."""
+
+    document: BeerJsonDocument
+    target_ions: TargetIons | None
+    completed_brew: bool
+
+
+def export_recipe(recipe: Recipe, *, loader: DocumentLoader) -> RecipeExport:
+    """Export a catalog recipe with its current local water targets."""
+    return _export(recipe, None, None, None, loader)
+
+
+def export_batch(
+    batch: Batch,
+    effective_recipe: Recipe | None,
+    *,
+    profiles: CalculatedProfilesMgL | None,
+    observed_at: datetime,
+    loader: DocumentLoader,
+) -> RecipeExport:
+    """Export resolved planning inputs or the started brew's pinned recipe.
+
+    Before start, pass BatchPlanning.recipe() and calculated_water_profiles()
+    from the same view of the batch and catalog. Started brews use their snapshots.
+    """
+    brew = batch["brew"]
+    report = None
+    if "recipe" in brew:
+        effective_recipe = brew["recipe"]
+        profiles = batch.get("water_plan", {}).get("calculated_profiles_mg_l")
+        if restore_stage(brew).stage == "completed":
+            report = calculate_brew_report(batch, brew, observed_at)
+    if effective_recipe is None:
+        raise ValueError("A planned batch requires its effective recipe")
+    return _export(effective_recipe, batch, profiles, report, loader)
+
+
+def _export(
+    source: Recipe,
+    batch: Batch | None,
+    profiles: CalculatedProfilesMgL | None,
+    report: BrewReport | None,
+    loader: DocumentLoader,
+) -> RecipeExport:
+    recipe = deepcopy(source["beerjson"])
+    origin = (
+        "catalog recipe"
+        if batch is None
+        else ("completed brew" if report else "batch plan")
+    )
+    notes = [f"HA Brewery — {origin}"]
+    plan = batch.get("water_plan") if batch is not None else None
+    if plan is None and report is not None:
+        plan = {}
+    targets, replaced = project_water(
+        recipe,
+        recipe_targets_mg_l(source),
+        plan,
+        profiles,
+        report.volumes if report is not None else None,
+        notes,
+    )
+    if batch is not None:
+        clarifications = batch.get("clarifications", {})
+        chiller = clarifications.get("chiller_type")
+        if chiller is not None:
+            notes.append(f"Chiller: {chiller}.")
+            _apply_chilling_type(recipe, chiller)
+        if "use_prechiller" in clarifications:
+            notes.append(
+                f"Prechiller: {'yes' if clarifications['use_prechiller'] else 'no'}."
+            )
+        if "grain_conditioning" in clarifications:
+            conditioning = clarifications["grain_conditioning"]
+            notes.append(
+                f"Grain conditioning: {conditioning['value']:g} {conditioning['unit']}."
+            )
+    if report is not None:
+        _apply_report(recipe, report, notes)
+    ingredients = recipe["ingredients"]
+    if replaced and "miscellaneous_additions" in ingredients:
+        ingredients["miscellaneous_additions"] = [
+            addition
+            for addition in ingredients["miscellaneous_additions"]
+            if not (
+                addition["type"] == "water agent"
+                and is_preparation_salt(addition["name"])
+            )
+        ]
+    original = recipe.get("notes")
+    block = "\n".join(notes)
+    recipe["notes"] = f"{original}\n\n{block}" if original else block
+    validated = loader.beerjson(
+        dumps({"beerjson": {"version": 3.0, "recipes": [recipe]}})
+    )
+    return RecipeExport(
+        validated,
+        {"unit": "mg/l", "values": targets} if targets else None,
+        report is not None,
+    )
+
+
+def _boil_remaining(boil: StageDuration, instant: str) -> int | None:
+    start = datetime.fromisoformat(boil.entered_at)
+    elapsed = (datetime.fromisoformat(instant.upper()) - start).total_seconds()
+    if 0 <= elapsed <= boil.elapsed_seconds:
+        return floor(boil.elapsed_seconds - elapsed)
+    return None
+
+
+def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> None:
+    volumes, extract = report.volumes, report.extract
+    transferred = volumes.transferred_l
+    if transferred is not None:
+        recipe["batch_size"] = {"unit": "l", "value": transferred}
+    final = extract.fermenters_estimate
+    if transferred and final.density is not None:
+        recipe["original_gravity"] = {"unit": "sg", "value": final.density.sg}
+    else:
+        notes.append(
+            "Comparable fermenter gravity unavailable. Original gravity retained if present."
+        )
+    if extract.boil_start.efficiency_pct is not None:
+        recipe["efficiency"]["mash"] = {
+            "unit": "%",
+            "value": extract.boil_start.efficiency_pct,
+        }
+    if transferred and final.efficiency_pct is not None:
+        recipe["efficiency"]["brewhouse"] = {"unit": "%", "value": final.efficiency_pct}
+    boil = next(
+        (stage for stage in report.stages if stage.stage == "boil" and stage.finished),
+        None,
+    )
+    if boil is not None:
+        recipe.setdefault("boil", {"boil_time": {"unit": "sec", "value": 0}})
+        recipe["boil"]["boil_time"] = {
+            "unit": "sec",
+            "value": floor(boil.elapsed_seconds),
+        }
+    if "boil" in recipe and volumes.boil_start_l is not None:
+        recipe["boil"]["pre_boil_size"] = {"unit": "l", "value": volumes.boil_start_l}
+
+    boil_steps = recipe.get("boil", {}).get("boil_steps", [])
+    step = _matching_boil_step(boil_steps)
+    _apply_boil_gravity(step, report, notes)
+    # Stage-level pH has no step checkpoint in the current journal.
+    for point in report.ph:
+        notes.append(f"Recorded {point.stage} pH: {point.ph:g}.")
+
+    unambiguous_boil = not boil_steps or step is not None
+    _apply_additions(recipe, report, boil if unambiguous_boil else None, notes)
+    for label, value, unit in (
+        ("Boil start volume", volumes.boil_start_l, "L"),
+        ("Boil end volume", volumes.boil_end_l, "L"),
+        (
+            "Boil top-up water with unknown mineral composition",
+            volumes.boil_top_up_l,
+            "L",
+        ),
+        ("Volume transferred", transferred, "L"),
+        ("Transfer residual", volumes.residual_l, "L"),
+        ("Evaporation balance", volumes.evaporation_balance_l, "L"),
+        ("Kettle efficiency", extract.boil_end.efficiency_pct, "%"),
+    ):
+        notes.append(
+            f"{label}: {value:g} {unit}."
+            if value is not None
+            else f"{label}: unavailable."
+        )
+    conditions = sorted(
+        {(fact["power_w"], fact["lid_open"]) for fact in report.boil_conditions}
+    )
+    for power, open_lid in conditions:
+        notes.append(
+            f"Recorded boil mode: {power:g} W, lid {'open' if open_lid else 'closed'}."
+        )
+    for group in report.wcf:
+        notes.append(
+            f"Wort correction factor: mean {group.average:g}, range {group.minimum:g}–{group.maximum:g} ({group.count} pairs)."
+        )
+
+
+def _matching_boil_step(steps: list[BoilStepType]) -> BoilStepType | None:
+    candidates = [step for step in steps if "chilling_type" not in step]
+    if len(candidates) == 1 and ingredient_key(candidates[0]["name"]) in {
+        "boil",
+        "boiling",
+        "кип",
+        "кипячение",
+    }:
+        return candidates[0]
+    return None
+
+
+def _apply_boil_gravity(
+    step: BoilStepType | None, report: BrewReport, notes: list[str]
+) -> None:
+    start = report.extract.boil_start.density
+    end = report.extract.boil_end.density
+    if step is None:
+        if start is not None:
+            notes.append(f"Recorded boil start gravity: {start.sg:g} SG.")
+        if end is not None:
+            notes.append(f"Recorded boil end gravity: {end.sg:g} SG.")
+        return
+    if start is not None:
+        step["start_gravity"] = {"unit": "sg", "value": start.sg}
+    if end is not None:
+        step["end_gravity"] = {"unit": "sg", "value": end.sg}
+
+
+def _apply_chilling_type(recipe: RecipeType, chiller: str) -> None:
+    steps = recipe.get("boil", {}).get("boil_steps", [])
+    chill_steps = [step for step in steps if "chilling_type" in step]
+    if len(chill_steps) != 1:
+        return
+    if chiller == "immersion":
+        chill_steps[0]["chilling_type"] = "batch"
+    elif chiller in {"counterflow", "plate"}:
+        chill_steps[0]["chilling_type"] = "inline"
+
+
+_ACIDS = {
+    "citric_acid": "Citric acid",
+    "lactic_acid_80_percent": "Lactic acid 80%",
+}
+_ACID_NAMES = frozenset(
+    {
+        "citric_acid",
+        "lactic_acid",
+        "lactic_acid_80%",
+        "lactic_acid_80_%",
+        "lactic_acid_80_percent",
+        "lactic_acid_(80%)",
+        "молочная_кислота_(80%)",
+        "лимонная_кислота",
+        "молочная_кислота",
+        "молочная_кислота_80%",
+        "молочная_кислота_80_%",
+    }
+)
+
+
+def _apply_additions(
+    recipe: RecipeType, report: BrewReport, boil: StageDuration | None, notes: list[str]
+) -> None:
+    ingredients = recipe["ingredients"]
+    misc = ingredients.get("miscellaneous_additions", [])
+    hops = ingredients.get("hop_additions", [])
+    replaced: set[int] = set()
+    actual_acids: list[MiscellaneousAdditionType] = []
+    acid_positions = {
+        index
+        for index, item in enumerate(misc)
+        if item["type"] == "water agent" and ingredient_key(item["name"]) in _ACID_NAMES
+    }
+    ambiguous = False
+    for fact in report.additions:
+        timing: TimingType = {}
+        if fact["stage"] == "boil" and boil is not None:
+            remaining = _boil_remaining(boil, fact["occurred_at"])
+            if remaining is not None:
+                timing = {
+                    "use": "add_to_boil",
+                    "time": {"unit": "sec", "value": remaining},
+                }
+        if fact["ingredient_kind"] == "acid":
+            position = fact.get("recipe_addition_index")
+            if (
+                position is not None
+                and position < len(misc)
+                and misc[position]["type"] == "water agent"
+            ):
+                replaced.add(position)
+            else:
+                ambiguous = True
+            dose = fact["amount"]
+            amount: MassType | VolumeType
+            if dose["unit"] == "mg":
+                amount = {"unit": "mg", "value": dose["value"]}
+            else:
+                amount = {"unit": "ml", "value": dose["value"]}
+            acid: MiscellaneousAdditionType = {
+                "type": "water agent",
+                "name": _ACIDS[fact["ingredient"]],
+                "amount": amount,
+            }
+            if timing:
+                acid["timing"] = timing
+            else:
+                notes.append(
+                    f"Recorded {acid['name']}: {dose['value']:g} {dose['unit']} in {fact['stage']}. Exact step timing unavailable."
+                )
+            actual_acids.append(acid)
+        elif (
+            fact["ingredient_kind"] in {"hop", "miscellaneous"}
+            and fact["stage"] == "boil"
+        ):
+            candidates = hops if fact["ingredient_kind"] == "hop" else misc
+            position = fact["recipe_addition_index"]
+            if position < len(candidates):
+                addition = candidates[position]
+                _apply_addition_timing(
+                    addition["name"],
+                    addition.get("timing", {}),
+                    timing,
+                    fact["occurred_at"],
+                    notes,
+                )
+    if ambiguous and acid_positions - replaced:
+        notes.append(
+            "Unlinked acid doses may overlap planned acids. Potentially duplicate planned doses omitted:"
+        )
+        for index in sorted(acid_positions - replaced):
+            item = misc[index]
+            planned_dose = item["amount"]
+            notes.append(
+                f"{item['name']}: {planned_dose['value']:g} {planned_dose['unit']} (plan)."
+            )
+        replaced.update(acid_positions)
+    if actual_acids:
+        ingredients["miscellaneous_additions"] = [
+            item for index, item in enumerate(misc) if index not in replaced
+        ] + actual_acids
+
+
+def _apply_addition_timing(
+    name: str,
+    original: TimingType,
+    recorded: TimingType,
+    occurred_at: str,
+    notes: list[str],
+) -> None:
+    if (
+        "time" in recorded
+        and original.get("use") == "add_to_boil"
+        and not ({"step", "pH", "specific_gravity"} & original.keys())
+        and not original.get("continuous")
+    ):
+        original["time"] = recorded["time"]
+    else:
+        notes.append(
+            f"Recorded {name} addition during boil at {occurred_at}. Exact step timing unavailable."
+        )

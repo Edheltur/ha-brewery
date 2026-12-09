@@ -1,0 +1,472 @@
+"""Acceptance tests for pure BeerJSON enrichment and reimport."""
+
+import json
+from copy import deepcopy
+from datetime import timedelta
+from unittest import TestCase
+
+from test_brew_report import _START, _batch, _entry, _example, _quantity, _volume
+
+from custom_components.brewery.documents.beerjson_export import (
+    RecipeExport,
+    export_batch,
+    export_recipe,
+)
+from custom_components.brewery.documents.beerjson_import import import_recipe
+from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
+from custom_components.brewery.serialization.strict_json import dumps
+
+_OBSERVED = _START + timedelta(hours=5)
+
+
+def _water_agent(name: str, amount: float, unit: str) -> dict:
+    return {"name": name, "type": "water agent", "amount": _quantity(amount, unit)}
+
+
+def _step(kind: str, volume: float) -> dict:
+    return {
+        "name": kind,
+        "type": kind,
+        "amount": _quantity(volume, "l"),
+        "step_temperature": _quantity(66, "C"),
+        "step_time": _quantity(30, "min"),
+    }
+
+
+def _planned() -> dict:
+    return {
+        "id": "export_batch",
+        "brew": {
+            "recipe_id": "cascade_smash",
+            "planned_at": _START.isoformat(),
+            "journal": [],
+        },
+        "water_plan": {
+            "mash_water_volume": _volume(20, 66),
+            "sparge_water_volume": _volume(10, 78),
+            "sparge_water_reserve_volume": _volume(3, 20),
+            "calculated_profiles_mg_l": None,
+            "salt_additions_basis": "a" * 64,
+            "salt_additions": {
+                "calcium_sulfate_dihydrate": {"mash": _quantity(3, "g")}
+            },
+        },
+    }
+
+
+class BeerJsonExportTest(TestCase):
+    def setUp(self) -> None:
+        self.loader = DocumentLoader()
+
+    def _batch_recipe(self, raw: dict, **profiles: dict) -> RecipeExport:
+        return export_batch(
+            self.loader.batch_payload(raw),
+            self.loader.recipe_payload(_example("recipe")),
+            profiles=profiles or None,
+            observed_at=_OBSERVED,
+            loader=self.loader,
+        )
+
+    def test_planned_export_uses_effective_recipe_and_resolves_each_vessel(
+        self,
+    ) -> None:
+        raw = _example("recipe")
+        raw["target_ions"]["values"] = {"calcium": 80, "sulfate": 100, "bicarbonate": 0}
+        recipe = raw["beerjson"]
+        recipe["notes"] = "Original note."
+        recipe["mash"] = {
+            "name": "Mash",
+            "grain_temperature": _quantity(20, "C"),
+            "mash_steps": [
+                _step("infusion", 16),
+                _step("infusion", 16),
+                _step("sparge", 16),
+            ],
+        }
+        recipe["ingredients"]["miscellaneous_additions"] = [
+            _water_agent("Gypsum", 3, "g"),
+            _water_agent("Calcium sulfate dihydrate (gypsum)", 3, "g"),
+            _water_agent("Сульфат кальция, двуводный (гипс)", 3, "g"),
+            _water_agent("Citric acid", 500, "mg"),
+            _water_agent("Other water agent with gypsum in its name", 1, "g"),
+        ]
+        source = self.loader.recipe_payload(raw)
+        effective = scale_recipe(source, 0.5)
+        batch = self.loader.batch_payload(_planned() | {"recipe_scale": 0.5})
+        before = deepcopy((batch, effective))
+        mash = {
+            "calcium": 79.8,
+            "sulfate": 88,
+            "bicarbonate": 0.2,
+            "magnesium": 5,
+            "chloride": 30,
+            "sodium": 20,
+        }
+        sparge = mash | {"calcium": 84.00001, "sulfate": 95, "bicarbonate": 1}
+        kwargs = {
+            "profiles": {"mash": mash, "sparge": sparge},
+            "observed_at": _OBSERVED,
+            "loader": self.loader,
+        }
+        result = export_batch(batch, effective, **kwargs)
+        [output] = result.document["beerjson"]["recipes"]
+        self.assertFalse(result.completed_brew)
+        self.assertEqual((batch, effective), before)
+        self.assertEqual(result, export_batch(batch, effective, **kwargs))
+        self.assertEqual(
+            import_recipe(dumps(result.document), 0, loader=self.loader), output
+        )
+        self.assertEqual(
+            output["ingredients"]["fermentable_additions"][0]["amount"]["value"], 2.25
+        )
+        mash_water, sparge_water = output["ingredients"]["water_additions"]
+        self.assertAlmostEqual(mash_water["amount"]["value"], 20)
+        self.assertAlmostEqual(sparge_water["amount"]["value"], 10)
+        self.assertEqual(
+            [
+                mash_water[ion]["value"]
+                for ion in ("calcium", "sulfate", "bicarbonate", "magnesium")
+            ],
+            [80, 88, 0, 5],
+        )
+        self.assertEqual(
+            [
+                sparge_water[ion]["value"]
+                for ion in ("calcium", "sulfate", "bicarbonate")
+            ],
+            [84.00001, 100, 0],
+        )
+        self.assertEqual(result.target_ions, source["target_ions"])
+        self.assertEqual(
+            output["mash"]["mash_steps"][:2],
+            effective["beerjson"]["mash"]["mash_steps"][:2],
+        )
+        self.assertAlmostEqual(output["mash"]["mash_steps"][2]["amount"]["value"], 10)
+        self.assertEqual(
+            [item["name"] for item in output["ingredients"]["miscellaneous_additions"]],
+            ["Citric acid", "Other water agent with gypsum in its name"],
+        )
+        self.assertTrue(output["notes"].startswith("Original note.\n\nHA Brewery"))
+        self.assertIn("Original mash salt dose", output["notes"])
+        self.assertIn("different profiles", output["notes"])
+
+    def test_incomplete_targets_keep_imported_water_without_an_accepted_profile(
+        self,
+    ) -> None:
+        raw = _example("recipe")
+        raw["beerjson"]["ingredients"]["water_additions"] = [
+            {
+                "name": "Original",
+                **{
+                    ion: _quantity(1, "ppm")
+                    for ion in (
+                        "calcium",
+                        "sodium",
+                        "chloride",
+                        "magnesium",
+                        "sulfate",
+                        "bicarbonate",
+                    )
+                },
+            }
+        ]
+        source = self.loader.recipe_payload(raw)
+        planned = export_batch(
+            self.loader.batch_payload(_planned()),
+            source,
+            profiles=None,
+            observed_at=_OBSERVED,
+            loader=self.loader,
+        )
+        for result in (export_recipe(source, loader=self.loader), planned):
+            [output] = result.document["beerjson"]["recipes"]
+            self.assertEqual(
+                output["ingredients"]["water_additions"],
+                raw["beerjson"]["ingredients"]["water_additions"],
+            )
+            self.assertEqual(result.target_ions, source["target_ions"])
+            self.assertIn("sulfate 120", output["notes"])
+            self.assertNotIn("Original mash salt dose", output["notes"])
+
+    def test_completed_uses_pinned_recipe_and_actual_report_before_packaging(
+        self,
+    ) -> None:
+        raw = _batch()
+        raw["recipe_scale"] = 0.5
+        raw["brew"]["recipe"]["beerjson"]["ingredients"]["fermentable_additions"][0][
+            "amount"
+        ]["value"] = 4.5
+        raw["brew"]["recipe"]["beerjson"]["batch_size"]["value"] = 28
+        raw["brew"]["recipe"]["beerjson"]["boil"]["boil_time"]["value"] = 90
+        raw["brew"]["recipe"]["beerjson"]["boil"]["boil_steps"] = [
+            {"name": "Boil"},
+            {"name": "Cooling", "chilling_type": "inline"},
+        ]
+        raw["brew"]["recipe"]["beerjson"]["mash"] = {
+            "name": "Mash",
+            "grain_temperature": _quantity(20, "C"),
+            "mash_steps": [_step("infusion", 16), _step("sparge", 10)],
+        }
+        raw["clarifications"]["chiller_type"] = "immersion"
+        result = self._batch_recipe(raw)
+        [output] = result.document["beerjson"]["recipes"]
+        self.assertTrue(result.completed_brew)
+        self.assertAlmostEqual(output["batch_size"]["value"], 20)
+        self.assertEqual(
+            output["ingredients"]["fermentable_additions"][0]["amount"]["value"], 4.5
+        )
+        self.assertAlmostEqual(output["original_gravity"]["value"], 1.054)
+        self.assertAlmostEqual(output["efficiency"]["mash"]["value"], 86.54, delta=0.01)
+        self.assertAlmostEqual(
+            output["efficiency"]["brewhouse"]["value"], 77.94, delta=0.01
+        )
+        self.assertEqual(output["boil"]["boil_time"], _quantity(3600, "sec"))
+        self.assertAlmostEqual(output["boil"]["pre_boil_size"]["value"], 25)
+        self.assertAlmostEqual(
+            output["boil"]["boil_steps"][0]["start_gravity"]["value"], 1.048
+        )
+        self.assertEqual(output["boil"]["boil_steps"][1]["chilling_type"], "batch")
+        self.assertAlmostEqual(output["mash"]["mash_steps"][0]["amount"]["value"], 21)
+        self.assertAlmostEqual(output["mash"]["mash_steps"][1]["amount"]["value"], 8)
+        self.assertIn("Transfer residual: 0 L", output["notes"])
+        self.assertIn(
+            "Boil top-up water with unknown mineral composition: 2 L", output["notes"]
+        )
+
+    def test_noncompleted_brew_ignores_facts_and_uses_pinned_plan(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        brew["recipe"]["beerjson"]["batch_size"]["value"] = 28
+        brew["journal"].pop()
+        for stage in ("transfer", "cancelled"):
+            with self.subTest(stage=stage):
+                if stage == "cancelled":
+                    brew["journal"].append(
+                        _entry(161, "transfer", "transition", id="cancel", to=stage)
+                    )
+                result = self._batch_recipe(raw)
+                [output] = result.document["beerjson"]["recipes"]
+                self.assertFalse(result.completed_brew)
+                self.assertEqual(output["batch_size"]["value"], 28)
+                self.assertEqual(output["original_gravity"]["value"], 1.06)
+                self.assertNotIn("miscellaneous_additions", output["ingredients"])
+                self.assertIn("batch plan", output["notes"])
+                self.assertNotIn("Evaporation", output["notes"])
+
+    def test_missing_facts_preserve_original_and_acid_doses_replace_plan_once(
+        self,
+    ) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        recipe = brew["recipe"]["beerjson"]
+        recipe["ingredients"]["miscellaneous_additions"] = [
+            _water_agent("Citric acid", 1000, "mg"),
+            _water_agent("Lactic acid 80%", 2, "ml"),
+        ]
+        brew["journal"] = [
+            fact
+            for fact in brew["journal"]
+            if fact["type"] != "transfer" and fact.get("metric") != "density"
+        ]
+        first = next(
+            fact for fact in brew["journal"] if fact.get("ingredient_kind") == "acid"
+        )
+        first["recipe_addition_index"] = 0
+        brew["journal"].extend(
+            [
+                _entry(
+                    6,
+                    "mashing",
+                    "ingredient_added",
+                    id="second",
+                    ingredient_kind="acid",
+                    ingredient="citric_acid",
+                    recipe_addition_index=0,
+                    amount=_quantity(300, "mg"),
+                ),
+                _entry(
+                    7,
+                    "mashing",
+                    "ingredient_added",
+                    id="unlinked",
+                    ingredient_kind="acid",
+                    ingredient="lactic_acid_80_percent",
+                    amount=_quantity(1.5, "ml"),
+                ),
+            ]
+        )
+        result = self._batch_recipe(raw)
+        [output] = result.document["beerjson"]["recipes"]
+        self.assertEqual(output["batch_size"], recipe["batch_size"])
+        self.assertEqual(output["original_gravity"], recipe["original_gravity"])
+        self.assertEqual(output["efficiency"], recipe["efficiency"])
+        self.assertEqual(
+            output["ingredients"]["miscellaneous_additions"],
+            [
+                _water_agent("Citric acid", 500, "mg"),
+                _water_agent("Citric acid", 300, "mg"),
+                _water_agent("Lactic acid 80%", 1.5, "ml"),
+            ],
+        )
+        self.assertIn("Potentially duplicate planned doses omitted", output["notes"])
+        self.assertIn("Exact step timing unavailable", output["notes"])
+
+    def test_completed_uses_pinned_water_and_updates_only_unambiguous_boil_timing(
+        self,
+    ) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        recipe = brew["recipe"]["beerjson"]
+        pinned = {
+            "calcium": 79.8,
+            "magnesium": 5,
+            "sodium": 20,
+            "chloride": 30,
+            "sulfate": 88,
+            "bicarbonate": 0.2,
+        }
+        brew["recipe"]["target_ions"]["values"] = {
+            "calcium": 80,
+            "sulfate": 100,
+            "bicarbonate": 0,
+        }
+        raw["water_plan"]["calculated_profiles_mg_l"] = {
+            "mash": pinned,
+            "sparge": pinned,
+        }
+        recipe["ingredients"]["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": _quantity(6, "%"),
+                "amount": _quantity(20, "g"),
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": _quantity(40, "min"),
+                    "duration": _quantity(5, "min"),
+                },
+            }
+        ]
+        brew["journal"].append(
+            _entry(
+                110,
+                "boil",
+                "ingredient_added",
+                id="hop",
+                ingredient_kind="hop",
+                recipe_addition_index=0,
+            )
+        )
+        result = self._batch_recipe(raw, mash=pinned | {"calcium": 10})
+        [output] = result.document["beerjson"]["recipes"]
+        self.assertEqual(
+            result.target_ions["values"], pinned | {"calcium": 80, "bicarbonate": 0}
+        )
+        [hop] = output["ingredients"]["hop_additions"]
+        self.assertEqual(
+            hop["timing"],
+            {
+                "use": "add_to_boil",
+                "time": _quantity(22 * 60, "sec"),
+                "duration": _quantity(5, "min"),
+            },
+        )
+        recipe["boil"]["boil_steps"] = [{"name": "Boil"}]
+        [explicit_boil] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+        self.assertEqual(explicit_boil["ingredients"]["hop_additions"], [hop])
+
+        whirlpool = {
+            "name": "Whirlpool",
+            "start_temperature": _quantity(80, "C"),
+            "step_time": _quantity(20, "min"),
+            "start_gravity": _quantity(1.05, "sg"),
+        }
+        for steps in ([{"name": "First"}, {"name": "Second"}], [whirlpool]):
+            with self.subTest(steps=steps):
+                recipe["boil"]["boil_steps"] = steps
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                self.assertEqual(output["boil"]["boil_steps"], steps)
+                self.assertEqual(
+                    output["ingredients"]["hop_additions"],
+                    recipe["ingredients"]["hop_additions"],
+                )
+                self.assertIn("Recorded boil start gravity: 1.048 SG", output["notes"])
+                self.assertIn("Recorded boil end gravity: 1.054 SG", output["notes"])
+                self.assertIn("Recorded Cascade addition during boil", output["notes"])
+
+    def test_export_version_and_ibu_are_present_in_the_serialized_document(
+        self,
+    ) -> None:
+        raw = _example("recipe")
+        estimate = {"method": "Tinseth", "value": _quantity(35, "IBUs")}
+        raw["beerjson"]["ibu_estimate"] = estimate
+        source = self.loader.recipe_payload(raw)
+        result = export_recipe(source, loader=self.loader)
+        document = json.loads(dumps(result.document))["beerjson"]
+        self.assertEqual(document["version"], 3.0)
+        [recipe] = document["recipes"]
+        self.assertEqual(recipe["ibu_estimate"], estimate)
+
+    def test_unlinked_lactic_doses_replace_localized_plan_without_merging_doses(
+        self,
+    ) -> None:
+        for name in ("Lactic acid (80%)", "Молочная кислота (80%)"):
+            with self.subTest(name=name):
+                raw = _batch()
+                brew = raw["brew"]
+                other = _water_agent("Lactic acid (80%) blend", 1, "ml")
+                brew["recipe"]["beerjson"]["ingredients"]["miscellaneous_additions"] = [
+                    _water_agent(name, 2, "ml"),
+                    other,
+                ]
+                brew["journal"] = [
+                    item
+                    for item in brew["journal"]
+                    if item.get("ingredient_kind") != "acid"
+                ]
+                for minute in (5, 6):
+                    brew["journal"].append(
+                        _entry(
+                            minute,
+                            "mashing",
+                            "ingredient_added",
+                            id=f"acid_{minute}",
+                            ingredient_kind="acid",
+                            ingredient="lactic_acid_80_percent",
+                            amount=_quantity(0.5, "ml"),
+                        )
+                    )
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                dose = _water_agent("Lactic acid 80%", 0.5, "ml")
+                self.assertEqual(
+                    output["ingredients"]["miscellaneous_additions"],
+                    [other, dose, dose],
+                )
+                self.assertIn(f"{name}: 2 ml (plan)", output["notes"])
+
+    def test_catalog_target_preserves_the_original_water_amount(self) -> None:
+        raw = _example("recipe")
+        target = {
+            "calcium": 80,
+            "magnesium": 5,
+            "sodium": 20,
+            "chloride": 30,
+            "sulfate": 88,
+            "bicarbonate": 0,
+        }
+        raw["target_ions"]["values"] = target
+        raw["beerjson"]["ingredients"]["water_additions"] = [
+            {
+                "name": "Original",
+                "amount": _quantity(6, "gal"),
+                **{ion: _quantity(1, "ppm") for ion in target},
+            }
+        ]
+        result = export_recipe(self.loader.recipe_payload(raw), loader=self.loader)
+        [output] = result.document["beerjson"]["recipes"]
+        [water] = output["ingredients"]["water_additions"]
+        self.assertEqual(water["amount"], _quantity(6, "gal"))
+        self.assertEqual(
+            {ion: water[ion] for ion in target},
+            {ion: _quantity(amount, "mg/l") for ion, amount in target.items()},
+        )
