@@ -10,7 +10,12 @@ type Element<Props> = new () => { $props: HTMLAttributes & VNodeProps & Props };
 
 declare global {
   interface HTMLElementTagNameMap {
-    "ha-expansion-panel": HTMLElement & { header: string; expanded: boolean };
+    "ha-expansion-panel": HTMLElement & {
+      header: string;
+      expanded: boolean;
+      noCollapse: boolean;
+      secondary: string;
+    };
     "ha-dialog": HTMLElement & { open: boolean };
     "ha-button": HTMLElement & { disabled: boolean };
     "ha-selector": HTMLElement & {
@@ -47,7 +52,13 @@ declare module "vue" {
       onWaSelect?: (event: CustomEvent<{ item: { value: string } }>) => void;
     }>;
     "ha-dropdown-item": Element<{ value: string; selected: boolean; disabled: boolean }>;
-    "ha-expansion-panel": Element<{ header: string }>;
+    "ha-expansion-panel": Element<{
+      header: string;
+      secondary?: string;
+      expanded?: boolean;
+      noCollapse?: boolean;
+      onExpandedChanged?: (event: CustomEvent<{ expanded: boolean }>) => void;
+    }>;
     "ha-alert": Element<{ alertType: "error" }>;
     "ha-spinner": Element<unknown>;
     "ha-list-base": Element<unknown>;

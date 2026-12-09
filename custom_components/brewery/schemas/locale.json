@@ -291,6 +291,7 @@
     "brew": {
       "type": "object",
       "properties": {
+        "title": { "$ref": "#/$defs/message" },
         "states": {
           "description": "Состояние до запуска EFSM; остальные состояния берутся из process.stages.",
           "$ref": "#/$defs/single_title_map",
@@ -368,13 +369,15 @@
             "actions": {
               "description": "Операции добавления задним числом и исправления.",
               "$ref": "#/$defs/message_map",
-              "required": ["add_entry", "edit_entry", "save_entry"],
-              "maxProperties": 3
+              "required": ["add_entry", "edit_entry", "save_entry", "delete_entry", "choose_action"],
+              "maxProperties": 5
             },
             "title": { "$ref": "#/$defs/message" },
-            "empty": { "$ref": "#/$defs/message" }
+            "empty": { "$ref": "#/$defs/message" },
+            "delete_question": { "$ref": "#/$defs/message" },
+            "no_actions": { "$ref": "#/$defs/message" }
           },
-          "required": ["types", "fields", "actions", "title", "empty"],
+          "required": ["types", "fields", "actions", "title", "empty", "delete_question", "no_actions"],
           "additionalProperties": false
         },
         "fields": {
@@ -406,10 +409,10 @@
           "maxProperties": 21
         },
         "actions": {
-          "description": "Запуск до входа в процесс.",
+          "description": "Действия на экране варки.",
           "$ref": "#/$defs/message_map",
-          "required": ["start_brew"],
-          "maxProperties": 1
+          "required": ["start_brew", "open", "reload", "add_sparge_water", "back"],
+          "maxProperties": 5
         },
         "messages": {
           "description": "Сообщения для описанных сценариев варки; не контракт кодов ошибок WebSocket.",
@@ -438,13 +441,17 @@
             "missing_dilution_inputs",
             "manual_volume_entry",
             "revision_conflict",
-            "missing_fermentation"
+            "missing_fermentation",
+            "disconnected",
+            "volume_at_reference",
+            "invalid_local_time"
           ],
-          "maxProperties": 10,
+          "maxProperties": 13,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "minProperties": 9,
+      "required": ["title"],
+      "minProperties": 10,
       "additionalProperties": false
     },
     "recipe": {

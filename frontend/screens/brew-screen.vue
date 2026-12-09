@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { computed, ref, useTemplateRef, watch } from "vue";
+import { callBreweryWS } from "../websocket/home-assistant";
+import BrewControls from "./brew-controls.vue";
+import BrewJournal from "./brew-journal.vue";
+import RecipeScreen from "./recipe-screen.vue";
+import { useRecipeScreenUi } from "./recipe-screen-ui";
+import { useBrewState, type BrewRequest } from "./use-brew-state";
+
+const props = defineProps<{ batchId: string; journal: boolean; canBack: boolean }>();
+const emit = defineEmits<{ back: []; openJournal: [batchId: string] }>();
+const { hass, i18n } = useRecipeScreenUi();
+const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
+const editor = useTemplateRef<{ blocked: boolean }>("editor");
+const pending = computed(() => Boolean(editor.value?.blocked));
+defineExpose({ pending });
+
+const elapsed = ref<number>();
+watch(
+  [state, live],
+  ([snapshot, connected], _, onCleanup) => {
+    const stage = snapshot?.journal.at(-1);
+    elapsed.value = stage?.duration_seconds ?? undefined;
+    if (!connected || stage?.duration_seconds == null) return;
+    const seconds = stage.duration_seconds;
+    const received = performance.now();
+    const timer = setInterval(() => {
+      elapsed.value = seconds + (performance.now() - received) / 1000;
+    }, 1000);
+    onCleanup(() => clearInterval(timer));
+  },
+  { immediate: true },
+);
+
+async function mutate(request: BrewRequest) {
+  if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
+  const result = await callBreweryWS(hass.value, request);
+  accept(result.state);
+  return result;
+}
+</script>
+
+<template>
+  <RecipeScreen
+    :title="i18n.t(journal ? 'brew.journal.title' : 'brew.title')"
+    :can-back="canBack"
+    :back-disabled="pending"
+    :back-label="i18n.t('brew.actions.back')"
+    :pending="loading"
+    :failure="failure"
+    :requires="journal ? ['expansion', 'dialog'] : []"
+    @back="emit('back')"
+  >
+    <template v-if="state">
+      <BrewJournal
+        v-if="journal"
+        ref="editor"
+        :state="state"
+        :live="live"
+        :elapsed="elapsed"
+        :mutate="mutate"
+      />
+      <BrewControls
+        v-else
+        ref="editor"
+        :state="state"
+        :live="live"
+        :elapsed="elapsed"
+        :mutate="mutate"
+      />
+      <ha-button v-if="!journal" :disabled="pending" @click="emit('openJournal', batchId)">
+        {{ i18n.t("brew.journal.title") }}
+      </ha-button>
+    </template>
+    <template v-if="!live && !loading">
+      <p role="status">{{ i18n.t("brew.messages.disconnected") }}</p>
+      <ha-button @click="refresh">{{ i18n.t("brew.actions.reload") }}</ha-button>
+    </template>
+  </RecipeScreen>
+</template>

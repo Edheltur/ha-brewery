@@ -6,6 +6,16 @@ export interface HomeAssistant {
   states?: Readonly<Record<string, { state: string }>>;
   user?: { is_admin: boolean };
   locale?: { number_format: string; time_format?: "12" | "24" | "language" | "system" };
+  connection?: {
+    connected: boolean;
+    addEventListener(event: "ready" | "disconnected", listener: () => void): void;
+    removeEventListener(event: "ready" | "disconnected", listener: () => void): void;
+    subscribeMessage<T>(
+      callback: (event: T) => void,
+      message: { type: string; [key: string]: unknown },
+      options: { resubscribe: boolean },
+    ): Promise<() => Promise<void>>;
+  };
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
   loadBackendTranslation?(
     category: "exceptions",
