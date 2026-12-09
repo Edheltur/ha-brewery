@@ -18,6 +18,10 @@ Conclusion = Literal[
     "evaporation_balance",
     "evaporation_rate",
     "pre_boil_water_loss",
+    "mash_water_ratio",
+    "total_water",
+    "water_yield",
+    "water_per_transferred_liter",
     "unrecovered_mash_extract",
     "boil_added_extract",
     "boil_extract_balance",
@@ -31,6 +35,7 @@ Reason = Literal[
     "stage_in_progress",
     "missing_fact",
     "unusable_pair",
+    "wort_changed_after_boil",
     "missing_characteristics",
     "zero_denominator",
 ]
@@ -38,6 +43,9 @@ Subject = Literal[
     "stage",
     "boil_start_readings",
     "boil_end_readings",
+    "boil_start_volume",
+    "boil_end_volume",
+    "boil_end_density",
     "transfer_volume",
     "fermenter_density",
     "extract_potential",
@@ -47,10 +55,12 @@ Subject = Literal[
     "planned_efficiency",
     "boil_duration",
     "recipe_water",
+    "mash_water",
+    "sparge_water",
     "cooling_temperatures",
     "wcf_samples",
 ]
-Point = Literal["boil_start", "boil_end", "fermenters", "cooling", "wort"]
+Point = Literal["mashing", "boil_start", "boil_end", "fermenters", "cooling", "wort"]
 Cause = tuple[Reason, Subject]
 
 

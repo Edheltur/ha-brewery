@@ -22,14 +22,19 @@ if TYPE_CHECKING:
     )
 
 
-def _reading_cause(brew: StartedBrew, checkpoint: Literal["start", "end"]) -> Cause:
-    metrics = {
+def _reading_metrics(
+    brew: StartedBrew, checkpoint: Literal["start", "end"]
+) -> set[str]:
+    return {
         entry["metric"]
         for entry in brew["journal"]
         if entry["type"] == "measurement"
         and entry["stage"] == "boil"
         and entry.get("checkpoint") == checkpoint
     }
+
+
+def _reading_cause(metrics: set[str], checkpoint: Literal["start", "end"]) -> Cause:
     subject: Subject = (
         "boil_start_readings" if checkpoint == "start" else "boil_end_readings"
     )
@@ -65,6 +70,7 @@ def report_issues(
     configured = {stage["name"] for stage in brew["process"]["stages"]}
 
     stages_for_point = {
+        "mashing": "mashing",
         "boil_start": "boil",
         "boil_end": "boil",
         "fermenters": "transfer",
@@ -72,7 +78,12 @@ def report_issues(
     }
 
     def add(
-        conclusion: Conclusion, point: Point, available: bool, cause: Cause
+        conclusion: Conclusion,
+        point: Point,
+        available: bool,
+        cause: Cause,
+        *,
+        defer_missing: bool = True,
     ) -> None:
         if available:
             return
@@ -85,7 +96,8 @@ def report_issues(
             elif stage not in visited:
                 cause = "future_stage", "stage"
             elif (
-                not visited[stage]
+                defer_missing
+                and not visited[stage]
                 and point != "boil_start"
                 and cause[0] == "missing_fact"
             ):
@@ -95,12 +107,14 @@ def report_issues(
     start = extract.boil_start
     end = extract.boil_end
     final = extract.fermenters_estimate
-    start_cause = _reading_cause(brew, "start")
-    end_cause = _reading_cause(brew, "end")
+    start_metrics = _reading_metrics(brew, "start")
+    end_metrics = _reading_metrics(brew, "end")
+    start_cause = _reading_cause(start_metrics, "start")
+    end_cause = _reading_cause(end_metrics, "end")
     density_cause: Cause = (
-        ("unusable_pair", "fermenter_density")
+        ("wort_changed_after_boil", "fermenter_density")
         if recipe.changed_after_boil
-        else end_cause
+        else ("missing_fact", "boil_end_density")
     )
     final_cause: Cause = (
         ("missing_fact", "transfer_volume")
@@ -147,6 +161,7 @@ def report_issues(
         "fermenters",
         final.density is not None,
         density_cause,
+        defer_missing=False,
     )
     add(
         "density_deviation",
@@ -155,6 +170,7 @@ def report_issues(
         density_cause
         if final.density is None
         else ("missing_characteristics", "original_gravity"),
+        defer_missing=False,
     )
     add(
         "efficiency_deviation",
@@ -168,12 +184,19 @@ def report_issues(
             else ("missing_characteristics", "planned_efficiency")
         ),
     )
-    evaporation_cause = start_cause if volumes.boil_start_l is None else end_cause
+    evaporation_cause: Cause = (
+        "missing_fact",
+        "boil_start_volume" if volumes.boil_start_l is None else "boil_end_volume",
+    )
+    volume_recorded = "volume" in (
+        start_metrics if volumes.boil_start_l is None else end_metrics
+    )
     add(
         "evaporation_balance",
         "boil_end",
         volumes.evaporation_balance_l is not None,
         evaporation_cause,
+        defer_missing=not volume_recorded,
     )
     add(
         "evaporation_rate",
@@ -185,12 +208,49 @@ def report_issues(
             "zero_denominator" if visited.get("boil") else "stage_in_progress",
             "boil_duration",
         ),
+        defer_missing=not volume_recorded,
+    )
+    mash_water_cause: Cause = ("missing_fact", "mash_water")
+    water_cause: Cause = (
+        mash_water_cause
+        if volumes.mash_water_l is None
+        else ("missing_fact", "sparge_water")
+    )
+    add(
+        "mash_water_ratio",
+        "mashing",
+        volumes.mash_water_l_per_kg is not None,
+        mash_water_cause
+        if recipe.grain_applicable and volumes.mash_water_l is None
+        else grain_cause,
+    )
+    add("total_water", "boil_end", volumes.total_water_l is not None, water_cause)
+    transfer_cause: Cause = (
+        ("missing_fact", "transfer_volume")
+        if volumes.transferred_l is None
+        else ("zero_denominator", "transfer_volume")
+    )
+    add(
+        "water_yield",
+        "fermenters",
+        volumes.water_yield_pct is not None,
+        water_cause
+        if volumes.total_water_l is None
+        else ("zero_denominator", "recipe_water")
+        if volumes.total_water_l == 0
+        else transfer_cause,
+    )
+    add(
+        "water_per_transferred_liter",
+        "fermenters",
+        volumes.water_l_per_transferred_l is not None,
+        water_cause if volumes.total_water_l is None else transfer_cause,
     )
     add(
         "pre_boil_water_loss",
         "boil_start",
         extract.estimated_pre_boil_water_loss_kg is not None,
-        start_cause if start.mass_kg is None else ("missing_fact", "recipe_water"),
+        start_cause if start.mass_kg is None else water_cause,
     )
     add(
         "unrecovered_mash_extract",

@@ -1146,6 +1146,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         revision = changed["revision"]
         for action in ("finish_mashing", "finish_lautering", "start_boil"):
             await execute(action)
+        await execute("measure_start_volume", value=25)
         top_up_values = {"volume": 2, "temperature": 20}
         top_up = (await execute("add_top_up_water", **top_up_values))["journal"][-1][
             "entries"
@@ -1163,6 +1164,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["journal"][-1]["entries"][-1]["entry"]
         before = await report()
         self.assertEqual(before["revision"], revision)
+        self.assertGreater(before["volumes"]["evaporation_balance_l"], 0)
         self.assertGreater(before["volumes"]["boil_end_l"], 0)
         self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
 
@@ -1211,6 +1213,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "point": "boil_end",
                 "reason": "unusable_pair",
                 "subject": "boil_end_readings",
+            },
+            after["conclusion_issues"],
+        )
+
+        self.assertIsNone(after["volumes"]["evaporation_balance_l"])
+        self.assertIn(
+            {
+                "conclusion": "evaporation_balance",
+                "point": "boil_end",
+                "reason": "missing_fact",
+                "subject": "boil_end_volume",
             },
             after["conclusion_issues"],
         )

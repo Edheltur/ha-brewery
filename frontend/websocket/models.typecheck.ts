@@ -106,7 +106,13 @@ export async function checkBrewReportCommand(hass: HomeAssistant) {
   const yieldPerKg: number | null = report.extract.boil_end.extract_kg_per_kg;
   const delta: number | null = report.extract.brewhouse_efficiency_delta_pp;
   type Issue = (typeof report.conclusion_issues)[number];
-  const reason: Issue["reason"] = "unusable_pair";
+  const reason: Issue["reason"] = "wort_changed_after_boil";
+  const waterConclusion: Issue = {
+    conclusion: "mash_water_ratio",
+    point: "mashing",
+    reason: "missing_fact",
+    subject: "mash_water",
+  };
   // @ts-expect-error Reason codes are a closed union.
   const unknownReason: Issue["reason"] = "missing";
   const cooling: number[] = report.cooling.map((point) => point.temperature_c);
@@ -116,5 +122,5 @@ export async function checkBrewReportCommand(hass: HomeAssistant) {
     // @ts-expect-error The read command has no revision precondition.
     expected_revision: 3,
   });
-  return { extractMass, yieldPerKg, delta, reason, unknownReason, cooling };
+  return { extractMass, yieldPerKg, delta, reason, waterConclusion, unknownReason, cooling };
 }
