@@ -9,6 +9,7 @@ const props = defineProps<{
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
+  backLabel?: string;
   blockActions?: boolean;
   requires?: readonly HaComponentGroup[];
 }>();
@@ -33,7 +34,7 @@ const loading = computed(
     :aria-busy="loading || i18n.status === 'switching'"
   >
     <ha-button v-if="canBack" :disabled="backDisabled" appearance="plain" @click="emit('back')"
-      >‹ {{ i18n.t("ui.catalog.back") }}</ha-button
+      >‹ {{ backLabel ?? i18n.t("ui.catalog.back") }}</ha-button
     >
     <div v-if="title" class="heading">
       <h2>{{ title }}</h2>

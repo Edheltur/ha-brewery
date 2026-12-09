@@ -4,7 +4,13 @@ import { callBreweryWS, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
 type Planning = { name: "planning"; recipeId: string; batchId?: string };
-type Screen = { name: "catalog" } | { name: "import" } | { name: "recipe"; id: string } | Planning;
+type BrewScreen = { name: "brew" | "journal"; batchId: string };
+type Screen =
+  | { name: "catalog" }
+  | { name: "import" }
+  | { name: "recipe"; id: string }
+  | Planning
+  | BrewScreen;
 type CreateRequest = Commands["brewery/batches/create"]["request"];
 type Attempt = { request: CreateRequest; phase: "pending" | "uncertain" };
 

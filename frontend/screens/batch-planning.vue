@@ -35,7 +35,11 @@ const props = defineProps<{
   deletion: CardDeletion;
   creation: BatchCreation;
 }>();
-const emit = defineEmits<{ back: []; catalog: [uncertain?: boolean] }>();
+const emit = defineEmits<{
+  openBrew: [batchId: string];
+  back: [];
+  catalog: [uncertain?: boolean];
+}>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
@@ -516,6 +520,7 @@ function start(values: FormValues) {
   if (!current || current.recipe_revision === undefined || reloadRequired.value || !canStart.value)
     return;
   const expected_recipe_revision = current.recipe_revision;
+  let startedId: string | undefined;
   void run(async (client) => {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/start",
@@ -525,6 +530,9 @@ function start(values: FormValues) {
     });
     batch.value = result;
     entry.value = undefined;
+    startedId = result.batch.id;
+  }).then(() => {
+    if (startedId && !disposed) emit("openBrew", startedId);
   });
 }
 </script>
@@ -673,7 +681,12 @@ function start(values: FormValues) {
           </button>
         </div>
       </template>
-      <p v-else-if="batch" role="status">{{ i18n.t("ui.planning.started") }}</p>
+      <template v-else-if="batch">
+        <p role="status">{{ i18n.t("ui.planning.started") }}</p>
+        <ha-button :disabled="pending" @click="emit('openBrew', batch.batch.id)">
+          {{ i18n.t("brew.actions.open") }}
+        </ha-button>
+      </template>
       <template v-if="form && planningVolumes && hass?.user?.is_admin">
         <ha-button :disabled="pending" @click="previewScale(true)">
           {{ i18n.t("ui.planning.restore_original_volumes") }}

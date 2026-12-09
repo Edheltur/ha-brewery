@@ -4,6 +4,7 @@ import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { CardNavigation } from "./card-navigation";
 import type { HomeAssistant } from "./websocket/home-assistant";
+import BrewScreen from "./screens/brew-screen.vue";
 import BatchPlanning from "./screens/batch-planning.vue";
 import RecipeCatalog from "./screens/recipe-catalog.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
@@ -76,5 +77,16 @@ provideRecipeScreenUi(() => props.hass);
     :can-back="current.canBack"
     @back="back()"
     @catalog="returnToCatalog"
+    @open-brew="(batchId) => navigation.push({ name: 'brew', batchId })"
+  />
+  <BrewScreen
+    v-else-if="screen.name === 'brew' || screen.name === 'journal'"
+    ref="active"
+    :key="current.key"
+    :batch-id="screen.batchId"
+    :journal="screen.name === 'journal'"
+    :can-back="current.canBack"
+    @back="back()"
+    @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
   />
 </template>

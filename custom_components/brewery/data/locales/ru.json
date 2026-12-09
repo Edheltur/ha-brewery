@@ -343,6 +343,7 @@
     }
   },
   "brew": {
+    "title": "Варочный день",
     "states": {
       "planned": {
         "title": "Запланирована"
@@ -452,10 +453,14 @@
       "actions": {
         "add_entry": "Добавить запись",
         "edit_entry": "Редактировать запись",
-        "save_entry": "Сохранить запись"
+        "save_entry": "Сохранить запись",
+        "delete_entry": "Удалить запись",
+        "choose_action": "Выбрать действие"
       },
       "title": "Журнал варки",
-      "empty": "Записей пока нет."
+      "empty": "Записей пока нет.",
+      "delete_question": "Удалить эту запись журнала?",
+      "no_actions": "На это время нет доступных действий."
     },
     "fields": {
       "planned_at": "Плановое начало",
@@ -481,7 +486,11 @@
       "cooling_rate": "Скорость охлаждения"
     },
     "actions": {
-      "start_brew": "Начать варку"
+      "start_brew": "Начать варку",
+      "open": "Открыть варку",
+      "reload": "Обновить",
+      "add_sparge_water": "Внести промывочную воду",
+      "back": "Назад"
     },
     "messages": {
       "sparge_progress": "Внесено промывочной воды: {actual} из {planned}",
@@ -493,7 +502,10 @@
       "missing_dilution_inputs": "Для расчёта долива нужны дополнительные замеры.",
       "manual_volume_entry": "Введите объём вручную.",
       "revision_conflict": "Варка изменилась после открытия. Обновите данные и повторите попытку.",
-      "missing_fermentation": "Устройство брожения не привязано."
+      "missing_fermentation": "Устройство брожения не привязано.",
+      "disconnected": "Нет связи с Home Assistant. Для изменений нужно обновить состояние варки.",
+      "volume_at_reference": "{volume} при 20 {temperature}",
+      "invalid_local_time": "Укажите существующее и однозначное время в часовом поясе Home Assistant."
     }
   },
   "recipe": {

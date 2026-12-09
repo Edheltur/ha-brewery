@@ -343,6 +343,7 @@
     }
   },
   "brew": {
+    "title": "Brew day",
     "states": {
       "planned": {
         "title": "Planned"
@@ -452,10 +453,14 @@
       "actions": {
         "add_entry": "Add entry",
         "edit_entry": "Edit entry",
-        "save_entry": "Save entry"
+        "save_entry": "Save entry",
+        "delete_entry": "Delete entry",
+        "choose_action": "Choose action"
       },
       "title": "Brew log",
-      "empty": "No entries yet."
+      "empty": "No entries yet.",
+      "delete_question": "Delete this journal entry?",
+      "no_actions": "No actions are available at this time."
     },
     "fields": {
       "planned_at": "Planned start",
@@ -481,7 +486,11 @@
       "cooling_rate": "Cooling rate"
     },
     "actions": {
-      "start_brew": "Start brew"
+      "start_brew": "Start brew",
+      "open": "Open brew",
+      "reload": "Reload",
+      "add_sparge_water": "Add sparge water",
+      "back": "Back"
     },
     "messages": {
       "sparge_progress": "Sparge water added: {actual} of {planned}",
@@ -493,7 +502,10 @@
       "missing_dilution_inputs": "More measurements are needed to calculate dilution.",
       "manual_volume_entry": "Enter the volume manually.",
       "revision_conflict": "The brew changed since you opened it. Reload and try again.",
-      "missing_fermentation": "No fermentation device is linked."
+      "missing_fermentation": "No fermentation device is linked.",
+      "disconnected": "Home Assistant is disconnected. Changes are paused until the brew is refreshed.",
+      "volume_at_reference": "{volume} at 20 {temperature}",
+      "invalid_local_time": "Choose an unambiguous time in the Home Assistant time zone."
     }
   },
   "recipe": {

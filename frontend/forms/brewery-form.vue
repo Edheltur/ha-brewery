@@ -18,8 +18,9 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   confirmDisabled?: boolean;
+  confirmLabel?: string;
   compact?: boolean;
-  showDatetimeTimeZone?: boolean;
+  showDatetimeTimeZone?: boolean | string;
   errors?: Readonly<Record<string, string>>;
 }>();
 const emit = defineEmits<{
@@ -31,6 +32,13 @@ const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
   props.i18n.translateDynamic(key, values);
 const id = useId();
+const datetimeTimeZone = computed(() =>
+  typeof props.showDatetimeTimeZone === "string"
+    ? props.showDatetimeTimeZone
+    : props.showDatetimeTimeZone
+      ? props.hass.config?.time_zone
+      : undefined,
+);
 const validDefinition = computed(() => validFormDefinition(props.definition));
 // Revisions invalidate events from controls replaced by a selection change or reset.
 const revisions = shallowRef<Record<string, number>>({});
@@ -282,15 +290,8 @@ function confirm() {
           @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
         />
         <div :id="`${id}-${row.field.name}-help`" class="field-help">
-          <small
-            v-if="
-              showDatetimeTimeZone &&
-              row.control === 'date' &&
-              row.type === 'datetime-local' &&
-              hass.config?.time_zone
-            "
-          >
-            {{ hass.config.time_zone }}
+          <small v-if="datetimeTimeZone && row.control === 'date' && row.type === 'datetime-local'">
+            {{ datetimeTimeZone }}
           </small>
           <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
           <div v-if="errorMessage(row.field.name)" class="error" role="alert">
@@ -306,7 +307,7 @@ function confirm() {
         {{ t("ui.actions.cancel") }}
       </button>
       <button v-if="validDefinition" type="submit" :disabled="!ready || pending || confirmDisabled">
-        {{ t("ui.actions.confirm") }}
+        {{ confirmLabel ?? t("ui.actions.confirm") }}
       </button>
     </div>
   </form>
