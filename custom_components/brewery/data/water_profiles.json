@@ -724,12 +724,12 @@
       "ions": {
         "unit": "mg/l",
         "values": {
-          "calcium": 0,
-          "magnesium": 0,
-          "sodium": 0,
-          "chloride": 0,
-          "sulfate": 0,
-          "bicarbonate": 0
+          "calcium": 99,
+          "magnesium": 13,
+          "sodium": 8,
+          "chloride": 71,
+          "sulfate": 193,
+          "bicarbonate": 21
         }
       }
     },
