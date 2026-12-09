@@ -1,0 +1,199 @@
+// @vitest-environment happy-dom
+import type { ApexOptions } from "apexcharts";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createApp, h, nextTick, shallowRef } from "vue";
+import ReportChart from "./report-chart.vue";
+
+const charts: Chart[] = [];
+
+class Chart {
+  readonly rendering = Promise.withResolvers<void>();
+  readonly output = document.createElement("span");
+  readonly destroy = vi.fn(() => this.output.remove());
+
+  constructor(host: HTMLElement, options: ApexOptions) {
+    this.output.dataset.testChart = "";
+    this.output.hidden = true;
+    const series = options.series as { data: { y: number }[] }[];
+    this.output.textContent = String(series[0].data[0].y);
+    host.append(this.output);
+    charts.push(this);
+  }
+
+  async render() {
+    await this.rendering.promise;
+    this.output.hidden = false;
+  }
+}
+
+function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}) {
+  const offset = charts.length;
+  const wrapper = document.createElement("div");
+  const root = wrapper.attachShadow({ mode: "open" });
+  document.body.append(wrapper);
+  const props = shallowRef({
+    points: [{ x: 1, y: 12.5 }],
+    mode: "line" as const,
+    locale: "en-US",
+    dark: false,
+    title: "Cooling",
+    xLabel: "Time (min)",
+    yLabel: "Temperature (°C)",
+    valuesLabel: "Exact values",
+    unavailableLabel: "Chart unavailable",
+    ...options,
+  });
+  const app = createApp(() => h(ReportChart, props.value));
+  app.mount(root.appendChild(document.createElement("div")));
+  let mounted = true;
+  function unmount() {
+    if (mounted) app.unmount();
+    mounted = false;
+  }
+  onTestFinished(() => {
+    unmount();
+    wrapper.remove();
+  });
+  return {
+    root,
+    unmount,
+    chart: (index = 0) => charts[offset + index],
+    change: (value: number) => {
+      props.value = { ...props.value, points: [{ x: 1, y: value }] };
+    },
+    visibleChart: () => root.querySelector("[data-test-chart]:not([hidden])")?.textContent,
+    measurements: () => Array.from(root.querySelectorAll("tbody td"), (cell) => cell.textContent),
+    failure: () => root.querySelector('[role="status"]')?.textContent,
+  };
+}
+
+async function flush() {
+  await nextTick();
+  await vi.dynamicImportSettled();
+  await nextTick();
+}
+
+it("does not construct a chart when unmounted before the deferred import resolves", async () => {
+  const loading = Promise.withResolvers<void>();
+  const imported = Promise.withResolvers<void>();
+  vi.doMock("./apex", async () => {
+    loading.resolve();
+    await imported.promise;
+    return { default: Chart };
+  });
+  const before = charts.length;
+  const card = mount();
+  await loading.promise;
+  card.unmount();
+  imported.resolve();
+  await flush();
+  expect(charts).toHaveLength(before);
+  expect(card.root.querySelector("figure")).toBeNull();
+});
+
+async function ready(options?: Parameters<typeof mount>[0]) {
+  vi.doMock("./apex", () => ({ default: Chart }));
+  const card = mount(options);
+  await flush();
+  return card;
+}
+
+it("exposes both annotation axes and exact localized coordinates alongside the measurements", async () => {
+  const card = await ready({
+    locale: "ru-RU",
+    xAnnotations: [{ value: 1.234567, label: "Долив" }],
+    yAnnotations: [{ value: 19.876543, label: "Цель" }, { value: 17.25 }],
+  });
+  const details = card.root.querySelector("details")!;
+  details.open = true;
+  expect(details.closest('[aria-hidden="true"]')).toBeNull();
+  expect(Array.from(details.querySelectorAll("dt, dd"), (node) => node.textContent)).toEqual([
+    "Time (min) — Долив",
+    "1,234567",
+    "Temperature (°C) — Цель",
+    "19,876543",
+    "Temperature (°C)",
+    "17,25",
+  ]);
+  expect(card.measurements()).toEqual(["1", "12,5"]);
+  card.chart().rendering.resolve();
+  await flush();
+});
+
+it("cleans up a replaced pending render without replacing the new chart", async () => {
+  const card = await ready();
+  const old = card.chart();
+  card.change(18.25);
+  await flush();
+  card.chart(1).rendering.resolve();
+  await flush();
+  expect(card.visibleChart()).toBe("18.25");
+  old.rendering.resolve();
+  await flush();
+  expect(old.destroy).toHaveBeenCalledTimes(1);
+  expect(old.output.isConnected).toBe(false);
+  expect(card.visibleChart()).toBe("18.25");
+  expect(card.measurements()).toEqual(["1", "18.25"]);
+});
+
+it("cleans up when a render settles after unmount", async () => {
+  const card = await ready();
+  const chart = card.chart();
+  card.unmount();
+  expect(chart.output.isConnected).toBe(false);
+  chart.rendering.resolve();
+  await flush();
+  expect(chart.destroy).toHaveBeenCalledTimes(1);
+  expect(card.root.querySelector("[data-test-chart]")).toBeNull();
+});
+
+it("ignores an obsolete render failure after a newer chart succeeds", async () => {
+  const card = await ready();
+  const old = card.chart();
+  card.change(20.25);
+  await flush();
+  card.chart(1).rendering.resolve();
+  await flush();
+  old.rendering.reject(new Error("Obsolete render"));
+  await flush();
+  expect(old.destroy).toHaveBeenCalledTimes(1);
+  expect(card.failure()).toBeUndefined();
+  expect(card.visibleChart()).toBe("20.25");
+  expect(card.measurements()).toEqual(["1", "20.25"]);
+});
+
+it("keeps exact measurements available through a render failure and recovers on new data", async () => {
+  const card = await ready();
+  const bad = card.chart();
+  bad.rendering.reject(new Error("Render failed"));
+  await flush();
+  expect(bad.destroy).toHaveBeenCalledTimes(1);
+  expect(card.failure()).toBe("Chart unavailable");
+  expect(card.visibleChart()).toBeUndefined();
+  expect(card.measurements()).toEqual(["1", "12.5"]);
+
+  card.change(22.75);
+  await flush();
+  card.chart(1).rendering.resolve();
+  await flush();
+  expect(card.failure()).toBeUndefined();
+  expect(card.visibleChart()).toBe("22.75");
+  expect(card.measurements()).toEqual(["1", "22.75"]);
+});
+
+it("destroys the first chart while the second Shadow Root retains its own chart and data", async () => {
+  const first = await ready();
+  const second = await ready({ points: [{ x: 7, y: 25.75 }] });
+  first.chart().rendering.resolve();
+  second.chart().rendering.resolve();
+  await flush();
+  expect(first.visibleChart()).toBe("12.5");
+  expect(second.visibleChart()).toBe("25.75");
+
+  first.unmount();
+  expect(first.chart().destroy).toHaveBeenCalledTimes(1);
+  expect(first.root.querySelector("[data-test-chart]")).toBeNull();
+  expect(second.chart().destroy).not.toHaveBeenCalled();
+  expect(second.visibleChart()).toBe("25.75");
+  expect(second.measurements()).toEqual(["7", "25.75"]);
+});

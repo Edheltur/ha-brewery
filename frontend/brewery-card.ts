@@ -111,3 +111,5 @@ if (!customCards.some((card) => card.type === cardType)) {
     description: "Browse and import BeerJSON recipes.",
   });
 }
+
+export { default as ReportChart } from "./charts/report-chart.vue";
