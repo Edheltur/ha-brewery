@@ -1,0 +1,241 @@
+"""Project prepared water and reconcile the recipe's water targets."""
+
+# ruff: noqa: TID252
+from typing import TYPE_CHECKING, Literal
+
+from ..domain.calculations.mineralization import ION_NAMES
+from ..domain.calculations.water_volumes import liters
+from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from ..domain.efsm.brew_report import VolumeBalance
+    from ..models.generated.batch import CalculatedProfilesMgL, WaterPlan
+    from ..models.generated.ions import Ions
+    from ..models.generated.recipe import RecipeType, WaterAdditionType
+
+type Vessel = Literal["mash", "sparge"]
+
+_SALTS = frozenset(
+    {
+        "calcium_chloride",
+        "calcium_chloride_anhydrous",
+        "calcium_chloride_dihydrate",
+        "calcium_sulfate",
+        "calcium_sulfate_dihydrate",
+        "gypsum",
+        "magnesium_sulfate",
+        "magnesium_sulfate_heptahydrate",
+        "epsom_salt",
+        "sodium_bicarbonate",
+        "baking_soda",
+        "sodium_chloride",
+        "table_salt",
+        "calcium_carbonate",
+        "chalk",
+    }
+)
+
+
+def ingredient_key(name: str) -> str:
+    """Normalize spelling separators for exact ingredient-name matching."""
+    return "_".join(name.casefold().replace("_", " ").replace("-", " ").split())
+
+
+def is_preparation_salt(name: str) -> bool:
+    """Recognize recipe salts by their explicit names."""
+    return ingredient_key(name) in _SALTS
+
+
+def _reconcile(targets: Ions, calculated: Ions) -> Ions:
+    result = targets.copy()
+    for ion in ION_NAMES:
+        if ion not in calculated:
+            continue
+        value = calculated[ion]
+        if ion in targets:
+            target = targets[ion]
+            tolerance = max(1, 0.05 * target)
+            if target - tolerance <= value <= target + tolerance:
+                continue
+        result[ion] = value
+    return result
+
+
+def _water_addition(
+    name: str, profile: Ions, volume: float | None
+) -> WaterAdditionType:
+    result: WaterAdditionType = {
+        "name": name,
+        "calcium": {"unit": "mg/l", "value": profile["calcium"]},
+        "magnesium": {"unit": "mg/l", "value": profile["magnesium"]},
+        "sodium": {"unit": "mg/l", "value": profile["sodium"]},
+        "chloride": {"unit": "mg/l", "value": profile["chloride"]},
+        "sulfate": {"unit": "mg/l", "value": profile["sulfate"]},
+        "bicarbonate": {"unit": "mg/l", "value": profile["bicarbonate"]},
+    }
+    if volume is not None:
+        result["amount"] = liters(volume)
+    return result
+
+
+def _planned_volume(plan: WaterPlan, vessel: Vessel) -> float | None:
+    reading = (
+        plan.get("mash_water_volume")
+        if vessel == "mash"
+        else plan.get("sparge_water_volume")
+    )
+    return (
+        TemperedVolume(reading).liters_at(REFERENCE_TEMPERATURE_C) if reading else None
+    )
+
+
+def _apply_mash_volume(recipe: RecipeType, vessel: Vessel, volume: float) -> None:
+    mash = recipe.get("mash")
+    if mash is None:
+        return
+    steps = [
+        step
+        for step in mash["mash_steps"]
+        if (
+            step["type"] == "sparge"
+            if vessel == "sparge"
+            else step["type"] == "infusion"
+            or (step["type"] != "sparge" and "amount" in step)
+        )
+    ]
+    if len(steps) == 1 and steps[0]["type"] != "temperature":
+        steps[0]["amount"] = liters(volume)
+
+
+def project_water(
+    recipe: RecipeType,
+    targets: Ions,
+    plan: WaterPlan | None,
+    profiles: CalculatedProfilesMgL | None,
+    actual: VolumeBalance | None,
+    notes: list[str],
+) -> tuple[Ions, bool]:
+    """Apply water to the export copy and return local targets and replacement status."""
+    if profiles is None and (plan is not None or targets):
+        notes.append(
+            "Accepted calculated water profile unavailable. Using known recipe targets."
+        )
+    if profiles is not None:
+        notes.append(
+            "Calculated water concentrations describe prepared water before acid and grain."
+        )
+    if plan is None:
+        return targets, _apply_catalog_water(recipe, targets, notes)
+
+    additions: list[WaterAdditionType] = []
+    selected: list[Ions] = []
+    incomplete = False
+    for vessel, profile, volume in _vessel_profiles(
+        recipe, targets, plan, profiles, actual, notes
+    ):
+        selected.append(profile)
+        if len(profile) == len(ION_NAMES):
+            additions.append(
+                _water_addition(f"{vessel.capitalize()} water", profile, volume)
+            )
+        else:
+            incomplete = True
+    if not selected and targets:
+        notes.append(f"Known water targets (mg/L): {_ion_text(targets)}.")
+    if incomplete:
+        notes.append(
+            "Six ion concentrations are required per water addition. Original BeerJSON water retained."
+        )
+    if profiles is not None:
+        _note_salt_doses(plan, notes)
+    if selected and any(profile != selected[0] for profile in selected):
+        notes.append(
+            "Prepared vessels have different profiles. The new recipe retains its original shared targets."
+        )
+    elif selected:
+        targets = selected[0]
+    if additions and not incomplete:
+        recipe["ingredients"]["water_additions"] = additions
+        return targets, True
+    return targets, False
+
+
+def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) -> bool:
+    if not targets:
+        return False
+    notes.append(f"Known water targets (mg/L): {_ion_text(targets)}.")
+    ingredients = recipe["ingredients"]
+    original = ingredients.get("water_additions", [])
+    if len(targets) != len(ION_NAMES):
+        notes.append(
+            "Six ion concentrations are required per water addition. Original BeerJSON water retained."
+        )
+        return False
+    if len(original) > 1:
+        notes.append(
+            "Original water additions retained because their volumes cannot be assigned to one shared target."
+        )
+        return False
+    addition = _water_addition("Recipe water target", targets, None)
+    if original and "amount" in original[0]:
+        addition["amount"] = original[0]["amount"]
+    ingredients["water_additions"] = [addition]
+    return True
+
+
+def _vessel_profiles(
+    recipe: RecipeType,
+    targets: Ions,
+    plan: WaterPlan,
+    profiles: CalculatedProfilesMgL | None,
+    actual: VolumeBalance | None,
+    notes: list[str],
+) -> Iterator[tuple[Vessel, Ions, float | None]]:
+    calculated: CalculatedProfilesMgL = profiles if profiles is not None else {}
+    for vessel in ("mash", "sparge"):
+        planned = _planned_volume(plan, vessel)
+        measured = None
+        if actual is not None:
+            measured = (
+                actual.mash_water_l if vessel == "mash" else actual.sparge_water_l
+            )
+        volume = planned if measured is None else measured
+        if volume is not None:
+            source = "plan" if measured is None else "recorded"
+            notes.append(
+                f"{vessel.capitalize()} water at 20 °C: {volume:g} L ({source})."
+            )
+            _apply_mash_volume(recipe, vessel, volume)
+        elif vessel not in calculated:
+            continue
+        if volume == 0:
+            continue
+        concentration = (
+            calculated.get("mash", {})
+            if vessel == "mash"
+            else calculated.get("sparge", {})
+        )
+        profile = _reconcile(targets, concentration)
+        if profile:
+            notes.append(
+                f"{vessel.capitalize()} export water profile (mg/L): {_ion_text(profile)}."
+            )
+        yield vessel, profile, volume
+
+
+def _note_salt_doses(plan: WaterPlan, notes: list[str]) -> None:
+    for name, doses in sorted(plan.get("salt_additions", {}).items()):
+        for vessel, dose in (
+            ("mash", doses.get("mash")),
+            ("sparge", doses.get("sparge")),
+        ):
+            if dose is not None:
+                notes.append(
+                    f"Original {vessel} salt dose for reference: {name}, {dose['value']:g} {dose['unit']}."
+                )
+
+
+def _ion_text(profile: Ions) -> str:
+    return ", ".join(f"{ion} {profile[ion]:g}" for ion in ION_NAMES if ion in profile)
