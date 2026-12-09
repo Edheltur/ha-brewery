@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
     from ..models.generated.batch import Batch, CalculatedProfilesMgL
     from ..models.generated.recipe import (
+        BoilStepType,
         MiscellaneousAdditionType,
         Recipe,
         RecipeType,
@@ -126,7 +127,7 @@ def _export(
     block = "\n".join(notes)
     recipe["notes"] = f"{original}\n\n{block}" if original else block
     validated = loader.beerjson(
-        dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}})
+        dumps({"beerjson": {"version": 3.0, "recipes": [recipe]}})
     )
     return RecipeExport(
         validated,
@@ -176,12 +177,13 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
         recipe["boil"]["pre_boil_size"] = {"unit": "l", "value": volumes.boil_start_l}
 
     boil_steps = recipe.get("boil", {}).get("boil_steps", [])
-    _apply_boil_gravity(recipe, report)
+    step = _matching_boil_step(boil_steps)
+    _apply_boil_gravity(step, report, notes)
     # Stage-level pH has no step checkpoint in the current journal.
     for point in report.ph:
         notes.append(f"Recorded {point.stage} pH: {point.ph:g}.")
 
-    unambiguous_boil = sum("chilling_type" not in step for step in boil_steps) <= 1
+    unambiguous_boil = not boil_steps or step is not None
     _apply_additions(recipe, report, boil if unambiguous_boil else None, notes)
     for label, value, unit in (
         ("Boil start volume", volumes.boil_start_l, "L"),
@@ -214,22 +216,33 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
         )
 
 
-def _apply_boil_gravity(recipe: RecipeType, report: BrewReport) -> None:
-    extract = report.extract
-    boil_steps = recipe.get("boil", {}).get("boil_steps", [])
-    boil_steps_with_gravity = [
-        step for step in boil_steps if "chilling_type" not in step
-    ]
-    single_boil_step = len(boil_steps_with_gravity) == 1
-    if single_boil_step:
-        step = boil_steps_with_gravity[0]
-        if extract.boil_start.density is not None:
-            step["start_gravity"] = {
-                "unit": "sg",
-                "value": extract.boil_start.density.sg,
-            }
-        if extract.boil_end.density is not None:
-            step["end_gravity"] = {"unit": "sg", "value": extract.boil_end.density.sg}
+def _matching_boil_step(steps: list[BoilStepType]) -> BoilStepType | None:
+    candidates = [step for step in steps if "chilling_type" not in step]
+    if len(candidates) == 1 and ingredient_key(candidates[0]["name"]) in {
+        "boil",
+        "boiling",
+        "кип",
+        "кипячение",
+    }:
+        return candidates[0]
+    return None
+
+
+def _apply_boil_gravity(
+    step: BoilStepType | None, report: BrewReport, notes: list[str]
+) -> None:
+    start = report.extract.boil_start.density
+    end = report.extract.boil_end.density
+    if step is None:
+        if start is not None:
+            notes.append(f"Recorded boil start gravity: {start.sg:g} SG.")
+        if end is not None:
+            notes.append(f"Recorded boil end gravity: {end.sg:g} SG.")
+        return
+    if start is not None:
+        step["start_gravity"] = {"unit": "sg", "value": start.sg}
+    if end is not None:
+        step["end_gravity"] = {"unit": "sg", "value": end.sg}
 
 
 def _apply_chilling_type(recipe: RecipeType, chiller: str) -> None:
@@ -254,6 +267,8 @@ _ACID_NAMES = frozenset(
         "lactic_acid_80%",
         "lactic_acid_80_%",
         "lactic_acid_80_percent",
+        "lactic_acid_(80%)",
+        "молочная_кислота_(80%)",
         "лимонная_кислота",
         "молочная_кислота",
         "молочная_кислота_80%",
@@ -313,19 +328,21 @@ def _apply_additions(
                     f"Recorded {acid['name']}: {dose['value']:g} {dose['unit']} in {fact['stage']}. Exact step timing unavailable."
                 )
             actual_acids.append(acid)
-        elif fact["ingredient_kind"] in {"hop", "miscellaneous"} and timing:
+        elif (
+            fact["ingredient_kind"] in {"hop", "miscellaneous"}
+            and fact["stage"] == "boil"
+        ):
             candidates = hops if fact["ingredient_kind"] == "hop" else misc
             position = fact["recipe_addition_index"]
-            if position >= len(candidates):
-                continue
-            addition = candidates[position]
-            original = addition.get("timing", {})
-            if (
-                original.get("use") == "add_to_boil"
-                and not ({"step", "pH", "specific_gravity"} & original.keys())
-                and not original.get("continuous")
-            ):
-                original["time"] = timing["time"]
+            if position < len(candidates):
+                addition = candidates[position]
+                _apply_addition_timing(
+                    addition["name"],
+                    addition.get("timing", {}),
+                    timing,
+                    fact["occurred_at"],
+                    notes,
+                )
     if ambiguous and acid_positions - replaced:
         notes.append(
             "Unlinked acid doses may overlap planned acids. Potentially duplicate planned doses omitted:"
@@ -341,3 +358,23 @@ def _apply_additions(
         ingredients["miscellaneous_additions"] = [
             item for index, item in enumerate(misc) if index not in replaced
         ] + actual_acids
+
+
+def _apply_addition_timing(
+    name: str,
+    original: TimingType,
+    recorded: TimingType,
+    occurred_at: str,
+    notes: list[str],
+) -> None:
+    if (
+        "time" in recorded
+        and original.get("use") == "add_to_boil"
+        and not ({"step", "pH", "specific_gravity"} & original.keys())
+        and not original.get("continuous")
+    ):
+        original["time"] = recorded["time"]
+    else:
+        notes.append(
+            f"Recorded {name} addition during boil at {occurred_at}. Exact step timing unavailable."
+        )

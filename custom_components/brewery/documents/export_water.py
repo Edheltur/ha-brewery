@@ -34,6 +34,18 @@ _SALTS = frozenset(
         "table_salt",
         "calcium_carbonate",
         "chalk",
+        "calcium_carbonate_(chalk)",
+        "calcium_chloride,_anhydrous",
+        "calcium_sulfate_dihydrate_(gypsum)",
+        "sodium_bicarbonate_(baking_soda)",
+        "sodium_chloride_(table_salt)",
+        "гидрокарбонат_натрия_(пищевая_сода)",
+        "карбонат_кальция_(мел)",
+        "сульфат_кальция,_двуводный_(гипс)",
+        "сульфат_магния,_семиводный",
+        "хлорид_кальция,_безводный",
+        "хлорид_кальция,_двуводный",
+        "хлорид_натрия_(поваренная_соль)",
     }
 )
 

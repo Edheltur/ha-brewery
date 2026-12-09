@@ -1,5 +1,6 @@
 """Acceptance tests for pure BeerJSON enrichment and reimport."""
 
+import json
 from copy import deepcopy
 from datetime import timedelta
 from unittest import TestCase
@@ -85,8 +86,10 @@ class BeerJsonExportTest(TestCase):
         }
         recipe["ingredients"]["miscellaneous_additions"] = [
             _water_agent("Gypsum", 3, "g"),
+            _water_agent("Calcium sulfate dihydrate (gypsum)", 3, "g"),
+            _water_agent("Сульфат кальция, двуводный (гипс)", 3, "g"),
             _water_agent("Citric acid", 500, "mg"),
-            _water_agent("Other water agent", 1, "g"),
+            _water_agent("Other water agent with gypsum in its name", 1, "g"),
         ]
         source = self.loader.recipe_payload(raw)
         effective = scale_recipe(source, 0.5)
@@ -142,7 +145,7 @@ class BeerJsonExportTest(TestCase):
         self.assertAlmostEqual(output["mash"]["mash_steps"][2]["amount"]["value"], 10)
         self.assertEqual(
             [item["name"] for item in output["ingredients"]["miscellaneous_additions"]],
-            ["Citric acid", "Other water agent"],
+            ["Citric acid", "Other water agent with gypsum in its name"],
         )
         self.assertTrue(output["notes"].startswith("Original note.\n\nHA Brewery"))
         self.assertIn("Original mash salt dose", output["notes"])
@@ -368,12 +371,78 @@ class BeerJsonExportTest(TestCase):
                 "duration": _quantity(5, "min"),
             },
         )
-        recipe["boil"]["boil_steps"] = [{"name": "First"}, {"name": "Second"}]
-        [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
-        self.assertEqual(
-            output["ingredients"]["hop_additions"],
-            recipe["ingredients"]["hop_additions"],
-        )
+        recipe["boil"]["boil_steps"] = [{"name": "Boil"}]
+        [explicit_boil] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+        self.assertEqual(explicit_boil["ingredients"]["hop_additions"], [hop])
+
+        whirlpool = {
+            "name": "Whirlpool",
+            "start_temperature": _quantity(80, "C"),
+            "step_time": _quantity(20, "min"),
+            "start_gravity": _quantity(1.05, "sg"),
+        }
+        for steps in ([{"name": "First"}, {"name": "Second"}], [whirlpool]):
+            with self.subTest(steps=steps):
+                recipe["boil"]["boil_steps"] = steps
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                self.assertEqual(output["boil"]["boil_steps"], steps)
+                self.assertEqual(
+                    output["ingredients"]["hop_additions"],
+                    recipe["ingredients"]["hop_additions"],
+                )
+                self.assertIn("Recorded boil start gravity: 1.048 SG", output["notes"])
+                self.assertIn("Recorded boil end gravity: 1.054 SG", output["notes"])
+                self.assertIn("Recorded Cascade addition during boil", output["notes"])
+
+    def test_export_version_and_ibu_are_present_in_the_serialized_document(
+        self,
+    ) -> None:
+        raw = _example("recipe")
+        estimate = {"method": "Tinseth", "value": _quantity(35, "IBUs")}
+        raw["beerjson"]["ibu_estimate"] = estimate
+        source = self.loader.recipe_payload(raw)
+        result = export_recipe(source, loader=self.loader)
+        document = json.loads(dumps(result.document))["beerjson"]
+        self.assertEqual(document["version"], 3.0)
+        [recipe] = document["recipes"]
+        self.assertEqual(recipe["ibu_estimate"], estimate)
+
+    def test_unlinked_lactic_doses_replace_localized_plan_without_merging_doses(
+        self,
+    ) -> None:
+        for name in ("Lactic acid (80%)", "Молочная кислота (80%)"):
+            with self.subTest(name=name):
+                raw = _batch()
+                brew = raw["brew"]
+                other = _water_agent("Lactic acid (80%) blend", 1, "ml")
+                brew["recipe"]["beerjson"]["ingredients"]["miscellaneous_additions"] = [
+                    _water_agent(name, 2, "ml"),
+                    other,
+                ]
+                brew["journal"] = [
+                    item
+                    for item in brew["journal"]
+                    if item.get("ingredient_kind") != "acid"
+                ]
+                for minute in (5, 6):
+                    brew["journal"].append(
+                        _entry(
+                            minute,
+                            "mashing",
+                            "ingredient_added",
+                            id=f"acid_{minute}",
+                            ingredient_kind="acid",
+                            ingredient="lactic_acid_80_percent",
+                            amount=_quantity(0.5, "ml"),
+                        )
+                    )
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                dose = _water_agent("Lactic acid 80%", 0.5, "ml")
+                self.assertEqual(
+                    output["ingredients"]["miscellaneous_additions"],
+                    [other, dose, dose],
+                )
+                self.assertIn(f"{name}: 2 ml (plan)", output["notes"])
 
     def test_catalog_target_preserves_the_original_water_amount(self) -> None:
         raw = _example("recipe")
