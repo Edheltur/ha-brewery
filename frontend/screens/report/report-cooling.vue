@@ -34,13 +34,21 @@ const chiller = computed(() =>
         <dd>{{ value(points[points.length - 1].y, i18n.t("units.temperature.C")) }}</dd>
       </template>
       <dt>{{ i18n.t("brew.fields.cooling_duration") }}</dt>
-      <dd>{{ stage?.finished ? value(stage.elapsed_seconds, i18n.t("brew.report.seconds")) : "—" }}</dd>
+      <dd>
+        {{ stage?.finished ? value(stage.elapsed_seconds, i18n.t("brew.report.seconds")) : "—" }}
+      </dd>
       <dt>{{ i18n.t("brew.fields.cooling_rate") }}</dt>
       <dd>{{ value(report.cooling_c_per_minute, i18n.t("brew.report.c_per_min")) }}</dd>
       <dt>{{ i18n.t("batch.fields.chiller_type") }}</dt>
       <dd>{{ chiller }}</dd>
       <dt>{{ i18n.t("batch.fields.use_prechiller") }}</dt>
-      <dd>{{ report.use_prechiller === null ? "—" : i18n.t(report.use_prechiller ? "brew.report.yes" : "brew.report.no") }}</dd>
+      <dd>
+        {{
+          report.use_prechiller === null
+            ? "—"
+            : i18n.t(report.use_prechiller ? "brew.report.yes" : "brew.report.no")
+        }}
+      </dd>
       <dt>{{ i18n.t("brew.report.cooling_goal") }}</dt>
       <dd>{{ value(report.cooling_target_c, i18n.t("units.temperature.C")) }}</dd>
       <template v-if="points.length === 1">

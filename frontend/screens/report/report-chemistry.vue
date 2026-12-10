@@ -7,7 +7,7 @@ import type { BrewReport } from "../use-brew-report";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import { chemistryEvents, chemistryLine, chemistryObservations } from "./report-chemistry";
 import { useReportFormat } from "./report-format";
-import { relativeSeconds } from "./report-timeline";
+import { relativeSeconds, reportStageColors } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass } = useRecipeScreenUi();
@@ -22,20 +22,11 @@ const density = computed(() =>
 );
 const acids = computed(() => chemistryEvents(props.state.started_at, props.state.journal, "ph"));
 const changes = computed(() => chemistryEvents(props.state.started_at, props.state.journal, "density"));
-const colors: Record<string, string> = {
-  preparation: "#8B949E",
-  mashing: "#9474D4",
-  lautering: "#359B80",
-  pre_boil: "#3784DB",
-  boil: "#D65C79",
-  cooling: "#38BBD5",
-  transfer: "#505866",
-};
 const stages = computed(() =>
   props.report.stages.map((stage) => ({
     value: relativeSeconds(props.state.started_at, stage.entered_at),
     label: display.value.stage(stage.stage),
-    color: colors[stage.stage],
+    color: reportStageColors[stage.stage],
   })),
 );
 const phPoints = computed(() =>
@@ -59,19 +50,23 @@ function eventMarks(events: typeof acids.value) {
 }
 const phAnnotations = computed(() => [...stages.value, ...eventMarks(acids.value)]);
 const densityAnnotations = computed(() => [...stages.value, ...eventMarks(changes.value)]);
-const maxTime = computed(() => props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined);
+const maxTime = computed(() =>
+  props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined,
+);
 const unit = computed(() => i18n.value.t(`units.recipe_target.${scale.value}`));
 const target = computed(() => {
   const expected = props.report.extract.target_density;
   const final = props.report.extract.fermenters_estimate.density;
   if (!expected || !final) return [];
-  const candidates = density.value.filter(({ observation, row }) =>
-    observation.stage === "boil" &&
-    row?.entry.type === "measurement" &&
-    "checkpoint" in row.entry &&
-    row.entry.checkpoint === "end" &&
-    observation.density?.sg === final.sg &&
-    observation.density.plato === final.plato,
+  const candidates = density.value.filter(
+    ({ observation, row }) =>
+      observation.stage === "boil" &&
+      row?.entry.type === "measurement" &&
+      "checkpoint" in row.entry &&
+      row.entry.checkpoint === "end" &&
+      observation.density !== null &&
+      observation.density.sg === final.sg &&
+      observation.density.plato === final.plato,
   );
   const times = new Set(candidates.map(({ x }) => x));
   if (times.size !== 1) return [];
@@ -129,12 +124,12 @@ const target = computed(() => {
     <h3>{{ i18n.t("brew.measurements.density.title") }}</h3>
     <div class="scale" role="group" :aria-label="i18n.t('brew.measurements.density.title')">
       <ha-button
-        :appearance="scale === 'plato' ? 'accent' : 'plain'"
+        :appearance="scale === 'plato' ? 'filled' : 'plain'"
         :aria-pressed="scale === 'plato'"
         @click="scale = 'plato'"
       >°P</ha-button>
       <ha-button
-        :appearance="scale === 'sg' ? 'accent' : 'plain'"
+        :appearance="scale === 'sg' ? 'filled' : 'plain'"
         :aria-pressed="scale === 'sg'"
         @click="scale = 'sg'"
       >SG</ha-button>

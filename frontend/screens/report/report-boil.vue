@@ -17,8 +17,18 @@ const rows = computed(() => {
   const v = props.report.volumes;
   return [
     ["evaporation", v.evaporation_balance_l, "l", true],
-    ["evaporation_rate_volume", v.evaporation_l_per_hour, i18n.value.t("brew.report.l_per_hour"), true],
-    ["evaporation_rate_percent", v.evaporation_pct_per_hour, i18n.value.t("brew.report.pct_per_hour"), true],
+    [
+      "evaporation_rate_volume",
+      v.evaporation_l_per_hour,
+      i18n.value.t("brew.report.l_per_hour"),
+      true,
+    ],
+    [
+      "evaporation_rate_percent",
+      v.evaporation_pct_per_hour,
+      i18n.value.t("brew.report.pct_per_hour"),
+      true,
+    ],
     ["boil_start", v.boil_start_l, "l"],
     ["boil_end", v.boil_end_l, "l"],
     ["top_up", v.boil_top_up_l, "l"],
@@ -27,7 +37,9 @@ const rows = computed(() => {
 function lidLabel(open: boolean | null) {
   return open === null
     ? i18n.value.t("ui.states.unknown")
-    : i18n.value.t(open ? "brew.journal.fields.lid_position_open" : "brew.journal.fields.lid_position_closed");
+    : i18n.value.t(
+        open ? "brew.journal.fields.lid_position_open" : "brew.journal.fields.lid_position_closed",
+      );
 }
 function lidClass(open: boolean | null) {
   return open === null ? "unknown" : open ? "open" : "closed";
@@ -39,13 +51,18 @@ function lidClass(open: boolean | null) {
     <h3>{{ i18n.t("process.stages.boil.title") }}</h3>
     <dl>
       <dt>{{ i18n.t("ui.fields.duration") }}</dt>
-      <dd>{{ stage?.finished ? value(stage.elapsed_seconds, i18n.t("brew.report.seconds")) : "—" }}</dd>
+      <dd>
+        {{ stage?.finished ? value(stage.elapsed_seconds, i18n.t("brew.report.seconds")) : "—" }}
+      </dd>
       <template v-for="[key, amount, unit, signed] in rows" :key="key">
         <dt>{{ i18n.t(`brew.report.${key}`) }}</dt>
         <dd>{{ value(amount, unit, signed) }}</dd>
       </template>
     </dl>
-    <p v-if="report.volumes.evaporation_balance_l !== null && report.volumes.evaporation_balance_l < 0" class="hint">
+    <p
+      v-if="report.volumes.evaporation_balance_l !== null && report.volumes.evaporation_balance_l < 0"
+      class="hint"
+    >
       {{ i18n.t("brew.report.negative_evaporation") }}
     </p>
     <template v-if="timeline?.records.length">

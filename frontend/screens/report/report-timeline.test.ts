@@ -72,6 +72,8 @@ describe("cooling observations", () => {
   });
 
   it("does not merge distinct microsecond observations", () => {
-    expect(relativeSeconds("2026-12-09T05:00:00.123456Z", "2026-12-09T10:00:00.123457+05:00")).toBe(0.000001);
+    expect(
+      relativeSeconds("2026-12-09T05:00:00.123456Z", "2026-12-09T10:00:00.123457+05:00"),
+    ).toBe(0.000001);
   });
 });

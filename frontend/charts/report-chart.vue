@@ -57,7 +57,7 @@ watchEffect(
       label === undefined
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
-    const actualValues = points.flatMap(({ y }) => y === null ? [] : [y]);
+    const actualValues = points.flatMap(({ y }) => (y === null ? [] : [y]));
     const targets = [
       ...(props.yAnnotations ?? []).map(({ value }) => value),
       ...(props.pointAnnotations ?? []).map(({ y }) => y),
@@ -108,11 +108,13 @@ watchEffect(
         type: "numeric",
         min: props.xMin,
         max: props.xMax,
+        title: { text: props.xLabel },
         labels: { formatter: (value) => axisLabel(Number(value)) },
       },
       yaxis: {
         min: min < actualMin ? min : undefined,
         max: max > actualMax ? max : undefined,
+        title: { text: props.yLabel },
         labels: { formatter: axisLabel },
         ...(scatterRange.length ? { min: scatterMin - padding, max: scatterMax + padding } : {}),
       },
@@ -170,7 +172,7 @@ watchEffect(
 
 <template>
   <figure class="report-chart">
-    <figcaption>{{ title }}</figcaption>
+    <figcaption>{{ title }} · {{ yLabel }}</figcaption>
     <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
     <p v-if="failed" role="status">{{ unavailableLabel }}</p>
     <details v-if="samples.length && showValues !== false">

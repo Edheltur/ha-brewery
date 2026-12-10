@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chemistryLine } from "./report-chemistry";
+import type { JournalEntry, JournalStage } from "../brew-display";
+import { chemistryEvents, chemistryLine, chemistryObservations } from "./report-chemistry";
 
 describe("chemistry chart discontinuities", () => {
   const points = [
@@ -48,5 +49,79 @@ describe("chemistry chart discontinuities", () => {
       simultaneous[4],
     ]);
     expect(chemistryLine([], [0])).toEqual([]);
+  });
+});
+
+describe("journal correlation", () => {
+  const start = "2026-12-09T05:00:00Z";
+  const time = "2026-12-09T05:00:10Z";
+  function row(entry: JournalEntry["entry"]): JournalEntry {
+    return { entry, form: { schema: [], data: {} }, can_delete: true };
+  }
+  const acid = row({
+    type: "ingredient_added",
+    ingredient_kind: "acid",
+    ingredient: "citric_acid",
+    amount: { value: 200, unit: "mg" },
+    id: "acid",
+    stage: "mashing",
+    occurred_at: time,
+  });
+  const malt = row({
+    type: "ingredient_added",
+    ingredient_kind: "malt",
+    recipe_addition_index: 0,
+    id: "malt",
+    stage: "mashing",
+    occurred_at: time,
+  });
+  const first = row({
+    type: "measurement",
+    metric: "density",
+    value: { value: 10, unit: "brix" },
+    temperature: { value: 20, unit: "C" },
+    instrument: "refractometer",
+    id: "first",
+    stage: "mashing",
+    occurred_at: time,
+  });
+  const second = row({
+    type: "measurement",
+    metric: "density",
+    value: { value: 11, unit: "plato" },
+    temperature: { value: 20, unit: "C" },
+    instrument: "hydrometer",
+    id: "second",
+    stage: "mashing",
+    occurred_at: "2026-12-09T10:00:10+05:00",
+  });
+  const journal: JournalStage[] = [
+    {
+      stage: "mashing",
+      entered_at: start,
+      duration_seconds: 20,
+      entries: [first, acid, malt, second],
+    },
+  ];
+
+  it("correlates distinct readings at an equal instant in journal order", () => {
+    const observations = chemistryObservations(
+      start,
+      [
+        { stage: "mashing", occurred_at: time, density: null },
+        { stage: "mashing", occurred_at: time, density: { sg: 1.044, plato: 11 } },
+      ],
+      journal,
+      "density",
+    );
+    expect(observations.map(({ row, x }) => [row?.entry.id, x])).toEqual([
+      ["first", 10],
+      ["second", 10],
+    ]);
+  });
+
+  it("selects only the applicable change events for each metric", () => {
+    expect(chemistryEvents(start, journal, "ph").map(({ row }) => row.entry.id)).toEqual(["acid"]);
+    expect(chemistryEvents(start, journal, "density").map(({ row }) => row.entry.id)).toEqual(["malt"]);
   });
 });
