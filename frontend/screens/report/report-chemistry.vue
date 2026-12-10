@@ -18,10 +18,17 @@ const ph = computed(() =>
   chemistryObservations(props.state.started_at, props.report.ph, props.state.journal, "ph"),
 );
 const density = computed(() =>
-  chemistryObservations(props.state.started_at, props.report.density, props.state.journal, "density"),
+  chemistryObservations(
+    props.state.started_at,
+    props.report.density,
+    props.state.journal,
+    "density",
+  ),
 );
 const acids = computed(() => chemistryEvents(props.state.started_at, props.state.journal, "ph"));
-const changes = computed(() => chemistryEvents(props.state.started_at, props.state.journal, "density"));
+const changes = computed(() =>
+  chemistryEvents(props.state.started_at, props.state.journal, "density"),
+);
 const stages = computed(() =>
   props.report.stages.map((stage) => ({
     value: relativeSeconds(props.state.started_at, stage.entered_at),
@@ -37,7 +44,10 @@ const phPoints = computed(() =>
 );
 const densityPoints = computed(() =>
   chemistryLine(
-    density.value.map(({ x, observation }) => ({ x, y: observation.density?.[scale.value] ?? null })),
+    density.value.map(({ x, observation }) => ({
+      x,
+      y: observation.density?.[scale.value] ?? null,
+    })),
     changes.value.map(({ x }) => x),
   ),
 );
@@ -127,12 +137,14 @@ const target = computed(() => {
         :appearance="scale === 'plato' ? 'filled' : 'plain'"
         :aria-pressed="scale === 'plato'"
         @click="scale = 'plato'"
-      >°P</ha-button>
+        >°P</ha-button
+      >
       <ha-button
         :appearance="scale === 'sg' ? 'filled' : 'plain'"
         :aria-pressed="scale === 'sg'"
         @click="scale = 'sg'"
-      >SG</ha-button>
+        >SG</ha-button
+      >
     </div>
     <ReportChart
       v-if="density.some(({ observation }) => observation.density !== null)"
@@ -178,7 +190,10 @@ const target = computed(() => {
         <dt>{{ value(x, i18n.t("brew.report.seconds")) }}</dt>
         <dd>{{ display.label(row) }} · {{ display.facts(row).filter(Boolean).join(" · ") }}</dd>
       </dl>
-      <p v-if="target.length">OG · {{ value(target[0].x, i18n.t("brew.report.seconds")) }} · {{ value(target[0].y, unit) }}</p>
+      <p v-if="target.length">
+        OG · {{ value(target[0].x, i18n.t("brew.report.seconds")) }} ·
+        {{ value(target[0].y, unit) }}
+      </p>
     </details>
   </section>
 </template>

@@ -1,16 +1,6 @@
 import type { ChartPoint } from "../../charts/pchip";
 import type { BrewReport } from "../use-brew-report";
 
-export const reportStageColors: Record<string, string> = {
-  preparation: "#8B949E",
-  mashing: "#9474D4",
-  lautering: "#359B80",
-  pre_boil: "#3784DB",
-  boil: "#D65C79",
-  cooling: "#38BBD5",
-  transfer: "#505866",
-};
-
 type Stage = Pick<BrewReport["stages"][number], "entered_at" | "elapsed_seconds">;
 type BoilCondition = Pick<
   BrewReport["boil_conditions"][number],

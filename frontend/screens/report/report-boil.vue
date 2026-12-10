@@ -60,7 +60,9 @@ function lidClass(open: boolean | null) {
       </template>
     </dl>
     <p
-      v-if="report.volumes.evaporation_balance_l !== null && report.volumes.evaporation_balance_l < 0"
+      v-if="
+        report.volumes.evaporation_balance_l !== null && report.volumes.evaporation_balance_l < 0
+      "
       class="hint"
     >
       {{ i18n.t("brew.report.negative_evaporation") }}
@@ -99,7 +101,9 @@ function lidClass(open: boolean | null) {
               v-for="interval in timeline.lid"
               :key="interval.from"
               :class="lidClass(interval.open)"
-              :style="{ width: (interval.to - interval.from) / stage.elapsed_seconds * 100 + '%' }"
+              :style="{
+                width: ((interval.to - interval.from) / stage.elapsed_seconds) * 100 + '%',
+              }"
             />
           </div>
           <div class="axis" aria-hidden="true">
@@ -147,10 +151,10 @@ function lidClass(open: boolean | null) {
   background: var(--divider-color);
 }
 .closed {
-  background: #D65C79;
+  background: #d65c79;
 }
 .open {
-  background: #359B80;
+  background: #359b80;
 }
 .axis,
 .legend {

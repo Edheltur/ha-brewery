@@ -48,7 +48,10 @@ describe("boil history", () => {
   it("does not assume any setting with no records or extend a boundary record", () => {
     expect(boilTimeline(stage, [])).toEqual({ records: [], power: [], lid: [] });
     const result = boilTimeline(stage, [condition("2026-12-09T05:10:00Z", 0, true)]);
-    expect(result.power).toEqual([{ x: 0, y: null }, { x: 600, y: 0 }]);
+    expect(result.power).toEqual([
+      { x: 0, y: null },
+      { x: 600, y: 0 },
+    ]);
     expect(result.lid).toEqual([{ from: 0, to: 600, open: null }]);
   });
 });
@@ -72,8 +75,8 @@ describe("cooling observations", () => {
   });
 
   it("does not merge distinct microsecond observations", () => {
-    expect(
-      relativeSeconds("2026-12-09T05:00:00.123456Z", "2026-12-09T10:00:00.123457+05:00"),
-    ).toBe(0.000001);
+    expect(relativeSeconds("2026-12-09T05:00:00.123456Z", "2026-12-09T10:00:00.123457+05:00")).toBe(
+      0.000001,
+    );
   });
 });

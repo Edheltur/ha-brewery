@@ -10,7 +10,9 @@ const props = defineProps<{ report: BrewReport }>();
 const { hass } = useRecipeScreenUi();
 const { i18n, value } = useReportFormat();
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "cooling"));
-const points = computed(() => (stage.value ? coolingPoints(stage.value, props.report.cooling) : []));
+const points = computed(() =>
+  stage.value ? coolingPoints(stage.value, props.report.cooling) : [],
+);
 const target = computed(() =>
   props.report.cooling_target_c === null
     ? []

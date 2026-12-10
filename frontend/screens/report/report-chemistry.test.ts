@@ -122,6 +122,8 @@ describe("journal correlation", () => {
 
   it("selects only the applicable change events for each metric", () => {
     expect(chemistryEvents(start, journal, "ph").map(({ row }) => row.entry.id)).toEqual(["acid"]);
-    expect(chemistryEvents(start, journal, "density").map(({ row }) => row.entry.id)).toEqual(["malt"]);
+    expect(chemistryEvents(start, journal, "density").map(({ row }) => row.entry.id)).toEqual([
+      "malt",
+    ]);
   });
 });
