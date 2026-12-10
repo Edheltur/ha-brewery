@@ -3486,16 +3486,31 @@ it("renders each paired reading and invalidates only the broken link in a new re
       ];
     });
   const firstRow = [
-    "#1", "12.4 °P", "Исходное показание: 12.345 °Bx · 20 °C",
-    "13.5 °Bx", "Исходное показание: 13.987 °Bx · 22 °C", "1.0887", "-0.002 SG",
+    "#1",
+    "12.4 °P",
+    "Исходное показание: 12.345 °Bx · 20 °C",
+    "13.5 °Bx",
+    "Исходное показание: 13.987 °Bx · 22 °C",
+    "1.0887",
+    "-0.002 SG",
   ];
   const secondRow = [
-    "#2", "10.2 °P", "Исходное показание: 10.123 °Bx · 20 °C",
-    "10.8 °Bx", "Исходное показание: 11.234 °Bx · 22 °C", "1.06", "0 SG",
+    "#2",
+    "10.2 °P",
+    "Исходное показание: 10.123 °Bx · 20 °C",
+    "10.8 °Bx",
+    "Исходное показание: 11.234 °Bx · 22 °C",
+    "1.06",
+    "0 SG",
   ];
   const thirdRow = [
-    "#1", "14.5 °P", "Исходное показание: 14.456 °Bx · 20 °C",
-    "14.8 °Bx", "Исходное показание: 15.678 °Bx · 22 °C", "1.02", "+0.001 SG",
+    "#1",
+    "14.5 °P",
+    "Исходное показание: 14.456 °Bx · 20 °C",
+    "14.8 °Bx",
+    "Исходное показание: 15.678 °Bx · 22 °C",
+    "1.02",
+    "+0.001 SG",
   ];
   await vi.waitFor(() => expect(groups()).toHaveLength(2));
   const [first, other] = groups();
@@ -3514,8 +3529,12 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return { ...row, entry };
   };
   report = brewReport(2, { wcf: [remainingGroup, otherGroup] });
-  fixture.push(state(2, observations.map((row) => row.entry.id === "optical-1" ? unlink(row) : row)));
-  await vi.waitFor(() => expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]));
+  fixture.push(
+    state(2, observations.map((row) => (row.entry.id === "optical-1" ? unlink(row) : row))),
+  );
+  await vi.waitFor(() =>
+    expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]),
+  );
   expect(groups()).toHaveLength(2);
   const [updated, unaffected] = groups();
   expect(rows(updated!)).toEqual([["#1", ...secondRow.slice(1)]]);

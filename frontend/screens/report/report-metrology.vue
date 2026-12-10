@@ -15,7 +15,6 @@ const format = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value!.locale?.number_format),
 );
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
-
 const entries = computed(
   () =>
     new Map(

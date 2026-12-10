@@ -126,23 +126,26 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
 it.each([
   ["comma_decimal", "1,234.56789", "1,234.568"],
   ["none", "1234.56789", "1234.568"],
-])("uses HA's %s number format for axes, observations and references", async (numberFormat, exact, rounded) => {
-  const card = await ready({
-    locale: "ru-RU",
-    numberFormat,
-    points: [{ x: 1234.56789, y: 1234.56789 }],
-    yAnnotations: [{ value: 1234.56789 }],
-  });
-  expect(card.measurements()).toEqual([exact, exact]);
-  expect(card.root.querySelector("details dd")?.textContent).toBe(exact);
-  const options = card.chart().options;
-  const axis = options.yaxis;
-  if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");
-  expect(options.xaxis?.labels?.formatter?.("1234.56789")).toBe(rounded);
-  expect(axis.labels?.formatter?.(1234.56789)).toBe(rounded);
-  card.chart().rendering.resolve();
-  await flush();
-});
+])(
+  "uses HA's %s number format for axes, observations and references",
+  async (numberFormat, exact, rounded) => {
+    const card = await ready({
+      locale: "ru-RU",
+      numberFormat,
+      points: [{ x: 1234.56789, y: 1234.56789 }],
+      yAnnotations: [{ value: 1234.56789 }],
+    });
+    expect(card.measurements()).toEqual([exact, exact]);
+    expect(card.root.querySelector("details dd")?.textContent).toBe(exact);
+    const options = card.chart().options;
+    const axis = options.yaxis;
+    if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");
+    expect(options.xaxis?.labels?.formatter?.("1234.56789")).toBe(rounded);
+    expect(axis.labels?.formatter?.(1234.56789)).toBe(rounded);
+    card.chart().rendering.resolve();
+    await flush();
+  },
+);
 
 it("passes independent scatter observations and the applied reference to ApexCharts", async () => {
   const points = [
