@@ -11,7 +11,7 @@ import { relativeSeconds, reportStageColors } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass } = useRecipeScreenUi();
-const { i18n, value } = useReportFormat();
+const { i18n, text, value } = useReportFormat();
 const scale = ref<"plato" | "sg">("plato");
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
 const ph = computed(() =>
@@ -63,7 +63,7 @@ const densityAnnotations = computed(() => [...stages.value, ...eventMarks(change
 const maxTime = computed(() =>
   props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined,
 );
-const unit = computed(() => i18n.value.t(`units.recipe_target.${scale.value}`));
+const unit = computed(() => text(`units.recipe_target.${scale.value}`));
 const target = computed(() => {
   const expected = props.report.extract.target_density;
   const final = props.report.extract.fermenters_estimate.density;
@@ -86,7 +86,7 @@ const target = computed(() => {
 
 <template>
   <section>
-    <h3>{{ i18n.t("brew.measurements.ph.title") }}</h3>
+    <h3>{{ text("brew.measurements.ph.title") }}</h3>
     <ReportChart
       v-if="ph.length"
       :points="phPoints"
@@ -94,11 +94,11 @@ const target = computed(() => {
       :locale="hass?.language ?? 'en'"
       :number-format="hass?.locale?.number_format"
       :dark="hass?.themes?.darkMode ?? false"
-      :title="i18n.t('brew.measurements.ph.title')"
-      :x-label="i18n.t('brew.report.chart_time')"
+      :title="text('brew.measurements.ph.title')"
+      :x-label="text('brew.report.chart_time')"
       y-label="pH"
-      :values-label="i18n.t('brew.report.chart_values')"
-      :unavailable-label="i18n.t('ui.states.unavailable')"
+      :values-label="text('brew.report.chart_values')"
+      :unavailable-label="text('ui.states.unavailable')"
       :x-min="0"
       :x-max="maxTime"
       :x-annotations="phAnnotations"
@@ -107,11 +107,11 @@ const target = computed(() => {
     />
     <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <details v-if="ph.length || acids.length">
-      <summary>{{ i18n.t("brew.report.chart_values") }}</summary>
+      <summary>{{ text("brew.report.chart_values") }}</summary>
       <table v-if="ph.length">
         <thead>
           <tr>
-            <th scope="col">{{ i18n.t("brew.report.chart_time") }}</th>
+            <th scope="col">{{ text("brew.report.chart_time") }}</th>
             <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
             <th scope="col">pH</th>
           </tr>
@@ -125,14 +125,14 @@ const target = computed(() => {
         </tbody>
       </table>
       <dl v-for="{ x, row } in acids" :key="row.entry.id">
-        <dt>{{ value(x, i18n.t("brew.report.seconds")) }}</dt>
+        <dt>{{ value(x, text("brew.report.seconds")) }}</dt>
         <dd>{{ display.facts(row).filter(Boolean).join(" · ") }}</dd>
       </dl>
     </details>
   </section>
   <section>
-    <h3>{{ i18n.t("brew.measurements.density.title") }}</h3>
-    <div class="scale" role="group" :aria-label="i18n.t('brew.measurements.density.title')">
+    <h3>{{ text("brew.measurements.density.title") }}</h3>
+    <div class="scale" role="group" :aria-label="text('brew.measurements.density.title')">
       <ha-button
         :appearance="scale === 'plato' ? 'filled' : 'plain'"
         :aria-pressed="scale === 'plato'"
@@ -153,11 +153,11 @@ const target = computed(() => {
       :locale="hass?.language ?? 'en'"
       :number-format="hass?.locale?.number_format"
       :dark="hass?.themes?.darkMode ?? false"
-      :title="i18n.t('brew.measurements.density.title')"
-      :x-label="i18n.t('brew.report.chart_time')"
+      :title="text('brew.measurements.density.title')"
+      :x-label="text('brew.report.chart_time')"
       :y-label="unit"
-      :values-label="i18n.t('brew.report.chart_values')"
-      :unavailable-label="i18n.t('ui.states.unavailable')"
+      :values-label="text('brew.report.chart_values')"
+      :unavailable-label="text('ui.states.unavailable')"
       :x-min="0"
       :x-max="maxTime"
       :x-annotations="densityAnnotations"
@@ -167,11 +167,11 @@ const target = computed(() => {
     />
     <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <details v-if="density.length || changes.length">
-      <summary>{{ i18n.t("brew.report.chart_values") }}</summary>
+      <summary>{{ text("brew.report.chart_values") }}</summary>
       <table v-if="density.length">
         <thead>
           <tr>
-            <th scope="col">{{ i18n.t("brew.report.chart_time") }}</th>
+            <th scope="col">{{ text("brew.report.chart_time") }}</th>
             <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
             <th scope="col">{{ unit }}</th>
             <th scope="col">{{ i18n.t("brew.report.original_reading") }}</th>
@@ -187,11 +187,11 @@ const target = computed(() => {
         </tbody>
       </table>
       <dl v-for="{ x, row } in changes" :key="row.entry.id">
-        <dt>{{ value(x, i18n.t("brew.report.seconds")) }}</dt>
+        <dt>{{ value(x, text("brew.report.seconds")) }}</dt>
         <dd>{{ display.label(row) }} · {{ display.facts(row).filter(Boolean).join(" · ") }}</dd>
       </dl>
       <p v-if="target.length">
-        OG · {{ value(target[0].x, i18n.t("brew.report.seconds")) }} ·
+        OG · {{ value(target[0].x, text("brew.report.seconds")) }} ·
         {{ value(target[0].y, unit) }}
       </p>
     </details>
