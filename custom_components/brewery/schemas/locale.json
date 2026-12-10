@@ -1099,12 +1099,14 @@
           "type": "object",
           "properties": {
             "title": { "$ref": "#/$defs/message" },
+            "current_brew_title": { "$ref": "#/$defs/message" },
+            "no_active_brews": { "$ref": "#/$defs/message" },
             "recipe_count": {
               "$ref": "#/$defs/message",
               "description": "Параметр count — количество рецептов; ICU plural."
             }
           },
-          "required": ["title", "recipe_count"],
+          "required": ["title", "current_brew_title", "no_active_brews", "recipe_count"],
           "additionalProperties": false
         },
         "actions": {

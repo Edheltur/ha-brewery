@@ -8,11 +8,17 @@ import BrewReportScreen from "./screens/brew-report-screen.vue";
 import BrewScreen from "./screens/brew-screen.vue";
 import BatchPlanning from "./screens/batch-planning.vue";
 import RecipeCatalog from "./screens/recipe-catalog.vue";
+import CurrentBrew from "./screens/current-brew.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";
 import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 
-const props = defineProps<{ hass?: HomeAssistant; navigation: CardNavigation; back: () => void }>();
+const props = defineProps<{
+  hass?: HomeAssistant;
+  navigation: CardNavigation;
+  back: () => void;
+  currentBrew?: boolean;
+}>();
 const { navigation } = props;
 const current = useStore(navigation.state);
 const screen = computed(() => current.value.screen);
@@ -33,6 +39,11 @@ watch(
 function returnToCatalog(uncertain = false) {
   deleteUncertain.value = uncertain;
   navigation.replace({ name: "catalog" });
+}
+
+function openCurrentBrew(batchId: string, recipeId: string, recipeName: string) {
+  if (navigation.state.get().screen.name !== "catalog") return;
+  navigation.push({ name: "brew", batchId, recipeId, recipeName });
 }
 
 function openBrew(batchId: string, recipeName?: string) {
@@ -65,9 +76,14 @@ provideRecipeScreenUi(() => props.hass);
 </script>
 
 <template>
+  <CurrentBrew
+    v-if="screen.name === 'catalog' && currentBrew"
+    :auto-open="!current.canForward"
+    @open="openCurrentBrew"
+  />
   <KeepAlive>
     <RecipeCatalog
-      v-if="screen.name === 'catalog'"
+      v-if="screen.name === 'catalog' && !currentBrew"
       :delete-uncertain="deleteUncertain"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"

@@ -36,6 +36,7 @@ class BreweryCard extends HTMLElement {
   #app?: App;
   #hass = shallowRef<HomeAssistant>();
   #navigation = createCardNavigation();
+  #currentBrew: boolean;
   #historyEnabled = false;
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
@@ -59,8 +60,9 @@ class BreweryCard extends HTMLElement {
     else this.#navigation.back();
   };
 
-  constructor() {
+  constructor(currentBrew = false) {
     super();
+    this.#currentBrew = currentBrew;
     this.#root.append(this.#mount);
   }
 
@@ -86,7 +88,12 @@ class BreweryCard extends HTMLElement {
     });
     this.#app = createApp({
       render: () =>
-        h(Card, { hass: this.#hass.value, navigation: this.#navigation, back: this.#back }),
+        h(Card, {
+          hass: this.#hass.value,
+          navigation: this.#navigation,
+          back: this.#back,
+          currentBrew: this.#currentBrew,
+        }),
     });
     this.#app.mount(this.#mount);
     this.#syncHistory();
@@ -109,6 +116,24 @@ if (!customCards.some((card) => card.type === cardType)) {
     type: cardType,
     name: "Brewery",
     description: "Browse and import BeerJSON recipes.",
+  });
+}
+
+class CurrentBrewCard extends BreweryCard {
+  constructor() {
+    super(true);
+  }
+}
+
+const currentBrewType = "brewery-current-brew-card";
+if (!customElements.get(currentBrewType)) {
+  customElements.define(currentBrewType, CurrentBrewCard);
+}
+if (!customCards.some((card) => card.type === currentBrewType)) {
+  customCards.push({
+    type: currentBrewType,
+    name: "Brewery — Current brew",
+    description: "Open an active brew and its report.",
   });
 }
 

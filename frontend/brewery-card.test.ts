@@ -3798,3 +3798,147 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   await new Promise((resolve) => setTimeout(resolve, 0));
   expectBatchB();
 });
+
+function mountCurrent(callWS: HomeAssistant["callWS"], connection?: HomeAssistant["connection"]) {
+  const card = document.createElement("brewery-current-brew-card") as CardElement;
+  card.hass = { language: "en", callWS, connection, user: { is_admin: true } };
+  document.body.append(card);
+  return card;
+}
+
+function currentBatch(batchId: string, started = true) {
+  return {
+    batch_id: batchId,
+    recipe_id: "stout",
+    recipe_name: batchId,
+    planned_at: brewStart,
+    started,
+  };
+}
+
+it("registers the current brew card and excludes planned and terminal batches", async () => {
+  expect(window.customCards).toContainEqual(
+    expect.objectContaining({ type: "brewery-current-brew-card" }),
+  );
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id?: string }) => {
+    if (type === "brewery/batches/list")
+      return [currentBatch("planned", false), currentBatch("done"), currentBatch("cancelled")];
+    if (type === "brewery/brews/get")
+      return brewSnapshot({ batch_id, stage: batch_id === "done" ? "completed" : "cancelled" });
+    throw new Error(type);
+  });
+  const card = mountCurrent(callWS as HomeAssistant["callWS"]);
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
+  expect(callWS).not.toHaveBeenCalledWith({ type: "brewery/brews/get", batch_id: "planned" });
+  expect(callWS).not.toHaveBeenCalledWith({ type: "brewery/recipes/list" });
+});
+
+it("opens the sole active brew without a selection and retains the completed report", async () => {
+  let snapshot = brewSnapshot({
+    stage: "transfer",
+    commands: [{ kind: "transition", name: "finish_brew", to: "completed", skipped_actions: [] }],
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [currentBatch("batch-1")];
+    if (type === "brewery/brews/get") return snapshot;
+    if (type === "brewery/brews/execute") {
+      snapshot = brewSnapshot({ stage: "completed", revision: 2 });
+      return { outcome: "applied", state: snapshot };
+    }
+    if (type === "brewery/brews/report") return brewReport(2);
+    throw new Error(type);
+  });
+  const card = mountCurrent(callWS as HomeAssistant["callWS"]);
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+      (item) => item.textContent?.trim() === label,
+    );
+  await vi.waitFor(() => expect(button("Finish brew day")).toBeTruthy());
+  expect(root.querySelector(".current-brews")).toBeNull();
+  button("Finish brew day")!.click();
+  await vi.waitFor(() => expect(root.querySelector(".report header")?.textContent).toContain("Completed"));
+  expect(root.querySelector(".report header h3")?.textContent).toBe("batch-1");
+  button("‹ Back")!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+});
+
+it("selects independent batches and keeps the selected report when another brew is active", async () => {
+  const snapshots = new Map([
+    ["batch-1", brewSnapshot()],
+    ["batch-2", brewSnapshot({ batch_id: "batch-2" })],
+  ]);
+  const subscribers = new Map<string, Set<(snapshot: BrewState) => void>>();
+  const subscribeMessage = vi.fn(
+    async (callback: (snapshot: BrewState) => void, { batch_id }: { batch_id: string }) => {
+      const callbacks = subscribers.get(batch_id) ?? new Set();
+      subscribers.set(batch_id, callbacks);
+      callbacks.add(callback);
+      callback(snapshots.get(batch_id)!);
+      return async () => {
+        callbacks.delete(callback);
+      };
+    },
+  );
+  const socket = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
+    if (type === "brewery/batches/list") return [currentBatch("batch-1"), currentBatch("batch-2")];
+    if (type === "brewery/brews/get") return snapshots.get(batch_id);
+    if (type === "brewery/brews/report")
+      return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
+    throw new Error(type);
+  });
+  const first = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
+  const second = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
+  const rows = (card: CardElement) =>
+    card.shadowRoot!.querySelectorAll<HTMLElement>(".current-brews ha-list-item-button");
+  await vi.waitFor(() => {
+    expect(rows(first)).toHaveLength(2);
+    expect(rows(second)).toHaveLength(2);
+  });
+  rows(first)[0]!.click();
+  rows(second)[1]!.click();
+  await vi.waitFor(() => {
+    expect(subscribers.get("batch-1")?.size).toBe(1);
+    expect(subscribers.get("batch-2")?.size).toBe(1);
+  });
+  const completed = brewSnapshot({ stage: "completed", revision: 2 });
+  snapshots.set("batch-1", completed);
+  for (const callback of [...subscribers.get("batch-1")!]) callback(completed);
+  await vi.waitFor(() => expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"));
+  expect(second.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  expect(second.shadowRoot!.querySelector(".report")).toBeNull();
+  first.remove();
+  second.remove();
+  await vi.waitFor(() => {
+    expect(subscribers.get("batch-1")?.size).toBe(0);
+    expect(subscribers.get("batch-2")?.size).toBe(0);
+  });
+});
+
+it("does not interpret read failure as an empty list and ignores a stale response after reconnect", async () => {
+  const stale = Promise.withResolvers<unknown>();
+  const list = vi.fn().mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(stale.promise).mockResolvedValue([]);
+  const socket = Object.assign(new EventTarget(), { connected: true, subscribeMessage: vi.fn() });
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return list();
+    throw new Error(type);
+  });
+  const card = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(root.textContent).not.toContain("No active brews");
+  root.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  socket.connected = false;
+  socket.dispatchEvent(new Event("disconnected"));
+  socket.connected = true;
+  socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+  stale.resolve([currentBatch("stale")]);
+  await nextTick();
+  expect(callWS).not.toHaveBeenCalledWith({ type: "brewery/brews/get", batch_id: "stale" });
+  card.remove();
+  socket.dispatchEvent(new Event("ready"));
+  expect(list).toHaveBeenCalledTimes(3);
+});
