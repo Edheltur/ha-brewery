@@ -350,6 +350,7 @@
   },
   "brew": {
     "report": {
+      "original_reading": "Исходное показание",
       "chart_time": "Время от начала (с)",
       "chart_values": "Точные зарегистрированные значения",
       "seconds": "с",

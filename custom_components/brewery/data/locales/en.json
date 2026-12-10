@@ -350,6 +350,7 @@
   },
   "brew": {
     "report": {
+      "original_reading": "Original reading",
       "chart_time": "Elapsed time (s)",
       "chart_values": "Exact recorded values",
       "seconds": "s",

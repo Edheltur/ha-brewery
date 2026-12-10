@@ -4,7 +4,8 @@ import type { ApexOptions } from "apexcharts";
 import { createRegionalNumberFormatter } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
-type Annotation = Readonly<{ value: number; label?: string }>;
+type Annotation = Readonly<{ value: number; label?: string; color?: string }>;
+type PointAnnotation = Readonly<{ x: number; y: number; label?: string }>;
 
 const props = defineProps<{
   points: readonly ChartPoint[];
@@ -23,6 +24,7 @@ const props = defineProps<{
   showValues?: boolean;
   xAnnotations?: readonly Annotation[];
   yAnnotations?: readonly Annotation[];
+  pointAnnotations?: readonly PointAnnotation[];
 }>();
 
 const host = useTemplateRef<HTMLDivElement>("host");
@@ -51,10 +53,19 @@ watchEffect(
     const color = props.color ?? "var(--primary-color, #147d81)";
     const foreground = "var(--primary-text-color, currentColor)";
     const axisLabel = axisNumbers.value.format;
-    const annotationLabel = ({ label }: Annotation) =>
+    const annotationLabel = ({ label }: { label?: string }) =>
       label === undefined
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+    const actualValues = points.flatMap(({ y }) => y === null ? [] : [y]);
+    const targets = [
+      ...(props.yAnnotations ?? []).map(({ value }) => value),
+      ...(props.pointAnnotations ?? []).map(({ y }) => y),
+    ];
+    const actualMin = Math.min(...actualValues);
+    const actualMax = Math.max(...actualValues);
+    const min = Math.min(actualMin, ...targets);
+    const max = Math.max(actualMax, ...targets);
     const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
     const scatterRange =
       mode === "scatter" && referenceValues.length
@@ -100,19 +111,28 @@ watchEffect(
         labels: { formatter: (value) => axisLabel(Number(value)) },
       },
       yaxis: {
+        min: min < actualMin ? min : undefined,
+        max: max > actualMax ? max : undefined,
         labels: { formatter: axisLabel },
         ...(scatterRange.length ? { min: scatterMin - padding, max: scatterMax + padding } : {}),
       },
       annotations: {
         xaxis: props.xAnnotations?.map((mark) => ({
           x: mark.value,
-          borderColor: foreground,
+          borderColor: mark.color ?? foreground,
           label: annotationLabel(mark),
         })),
         yaxis: props.yAnnotations?.map((mark) => ({
           y: mark.value,
-          borderColor: foreground,
+          strokeDashArray: 4,
+          borderColor: mark.color ?? foreground,
           label: annotationLabel(mark),
+        })),
+        points: props.pointAnnotations?.map((mark) => ({
+          x: mark.x,
+          y: mark.y,
+          label: annotationLabel(mark),
+          marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
         })),
       },
     };
