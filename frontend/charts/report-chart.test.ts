@@ -123,6 +123,15 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
   await flush();
 });
 
+it("hides the built-in values only when explicitly disabled while still rendering the chart", async () => {
+  const card = await ready({ showValues: false });
+  card.chart().rendering.resolve();
+  await flush();
+  expect(card.visibleChart()).toBe("12.5");
+  expect(card.root.querySelector("details")).toBeNull();
+  expect(card.measurements()).toEqual([]);
+});
+
 it.each([
   ["comma_decimal", "1,234.56789", "1,234.568"],
   ["none", "1234.56789", "1234.568"],

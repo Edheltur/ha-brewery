@@ -7,25 +7,28 @@ import { samplePchip, type ChartPoint } from "./pchip";
 type Annotation = Readonly<{ value: number; label?: string; color?: string }>;
 type PointAnnotation = Readonly<{ x: number; y: number; label?: string }>;
 
-const props = defineProps<{
-  points: readonly ChartPoint[];
-  mode: "line" | "stepline" | "scatter" | "pchip";
-  locale: string;
-  numberFormat?: string;
-  dark: boolean;
-  title: string;
-  xLabel: string;
-  yLabel: string;
-  valuesLabel: string;
-  unavailableLabel: string;
-  color?: string;
-  xMin?: number;
-  xMax?: number;
-  showValues?: boolean;
-  xAnnotations?: readonly Annotation[];
-  yAnnotations?: readonly Annotation[];
-  pointAnnotations?: readonly PointAnnotation[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    points: readonly ChartPoint[];
+    mode: "line" | "stepline" | "scatter" | "pchip";
+    locale: string;
+    numberFormat?: string;
+    dark: boolean;
+    title: string;
+    xLabel: string;
+    yLabel: string;
+    valuesLabel: string;
+    unavailableLabel: string;
+    color?: string;
+    xMin?: number;
+    xMax?: number;
+    showValues?: boolean;
+    xAnnotations?: readonly Annotation[];
+    yAnnotations?: readonly Annotation[];
+    pointAnnotations?: readonly PointAnnotation[];
+  }>(),
+  { showValues: true },
+);
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
@@ -175,7 +178,7 @@ watchEffect(
     <figcaption>{{ title }} · {{ yLabel }}</figcaption>
     <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
     <p v-if="failed" role="status">{{ unavailableLabel }}</p>
-    <details v-if="samples.length && showValues !== false">
+    <details v-if="samples.length && showValues">
       <summary>{{ valuesLabel }}</summary>
       <table>
         <caption>
