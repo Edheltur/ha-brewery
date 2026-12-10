@@ -78,7 +78,10 @@ watchEffect(
             ]
           : [{ name, data: points }],
       colors: [color, color],
-      stroke: { curve: mode === "stepline" ? "stepline" : "straight", width: mode === "scatter" ? 0 : 2 },
+      stroke: {
+        curve: mode === "stepline" ? "stepline" : "straight",
+        width: mode === "scatter" ? 0 : 2,
+      },
       markers: { size: mode === "pchip" ? [0, 4] : 4 },
       dataLabels: { enabled: false },
       tooltip: { enabled: false },

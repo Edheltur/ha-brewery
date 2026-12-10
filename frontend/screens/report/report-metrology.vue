@@ -16,12 +16,13 @@ const format = computed(() =>
 );
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
 const chartLocale = computed(() => hass.value!.language.replaceAll("_", "-"));
-const entries = computed(() =>
-  new Map(
-    props.state.journal.flatMap((stage) =>
-      stage.entries.map((row) => [row.entry.id, row] as const),
+const entries = computed(
+  () =>
+    new Map(
+      props.state.journal.flatMap((stage) =>
+        stage.entries.map((row) => [row.entry.id, row] as const),
+      ),
     ),
-  ),
 );
 const groups = computed(() =>
   props.report.wcf.map((group) => ({
@@ -51,7 +52,11 @@ function source(row: JournalEntry | undefined) {
 
 function context(row: JournalEntry | undefined) {
   if (!row) return "—";
-  return [display.value.stage(row.entry.stage), display.value.label(row), display.value.time(row.entry.occurred_at)].join(" · ");
+  return [
+    display.value.stage(row.entry.stage),
+    display.value.label(row),
+    display.value.time(row.entry.occurred_at),
+  ].join(" · ");
 }
 
 function factor(amount: number, signed = false) {
@@ -95,9 +100,16 @@ function factor(amount: number, signed = false) {
           { value: group.applied_wcf, label: i18n.t('brew.report.metrology.applied') },
         ]"
       />
-      <div class="pairs" tabindex="0" role="region" :aria-label="i18n.t('brew.report.metrology.pairs')">
+      <div
+        class="pairs"
+        tabindex="0"
+        role="region"
+        :aria-label="i18n.t('brew.report.metrology.pairs')"
+      >
         <table>
-          <caption>{{ i18n.t("brew.report.metrology.pairs") }}</caption>
+          <caption>
+            {{ i18n.t("brew.report.metrology.pairs") }}
+          </caption>
           <thead>
             <tr>
               <th scope="col">{{ i18n.t("brew.report.metrology.pair") }}</th>
@@ -112,12 +124,16 @@ function factor(amount: number, signed = false) {
               <th scope="row">#{{ factor(row.number) }}</th>
               <td>
                 {{ value(row.sample.hydrometer_plato, "plato") }}
-                <div class="hint">{{ i18n.t("brew.report.metrology.source") }}: {{ source(row.hydrometer) }}</div>
+                <div class="hint">
+                  {{ i18n.t("brew.report.metrology.source") }}: {{ source(row.hydrometer) }}
+                </div>
                 <div class="hint">{{ context(row.hydrometer) }}</div>
               </td>
               <td>
                 {{ value(row.sample.refractometer_brix_before_wcf, "brix") }}
-                <div class="hint">{{ i18n.t("brew.report.metrology.source") }}: {{ source(row.refractometer) }}</div>
+                <div class="hint">
+                  {{ i18n.t("brew.report.metrology.source") }}: {{ source(row.refractometer) }}
+                </div>
                 <div class="hint">{{ context(row.refractometer) }}</div>
               </td>
               <td>{{ factor(row.sample.wcf) }}</td>
