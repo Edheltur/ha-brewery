@@ -3865,7 +3865,7 @@ it("opens the sole active brew without a selection and retains the completed rep
   await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
 });
 
-it("selects independent batches and keeps the selected report when another brew is active", async () => {
+it("keeps the selected report and isolates other active brews", async () => {
   const snapshots = new Map([
     ["batch-1", brewSnapshot()],
     ["batch-2", brewSnapshot({ batch_id: "batch-2" })],
@@ -3913,14 +3913,14 @@ it("selects independent batches and keeps the selected report when another brew 
   });
   const completed = brewSnapshot({ stage: "completed", revision: 2 });
   snapshots.set("batch-1", completed);
-  for (const callback of [...subscribers.get("batch-1")!]) callback(completed);
+  for (const callback of subscribers.get("batch-1")!) callback(completed);
   await vi.waitFor(() =>
     expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"),
   );
   expect(second.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
   expect(second.shadowRoot!.querySelector(".report")).toBeNull();
 
-  const lateReportState = [...subscribers.get("batch-1")!][0]!;
+  const lateReportState = subscribers.get("batch-1")!.values().next().value!;
   first.shadowRoot!.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(rows(first)).toHaveLength(1));
   expect(rows(first)[0]!.textContent).toContain("batch-2");
@@ -3938,7 +3938,7 @@ it("selects independent batches and keeps the selected report when another brew 
   });
 });
 
-it("does not interpret read failure as an empty list and ignores a stale response after reconnect", async () => {
+it("shows read errors and ignores stale responses after reconnect", async () => {
   const stale = Promise.withResolvers<unknown>();
   const list = vi
     .fn()
