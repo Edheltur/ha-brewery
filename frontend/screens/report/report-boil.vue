@@ -88,23 +88,28 @@ function lidClass(open: boolean | null) {
           :x-max="stage && stage.elapsed_seconds > 0 ? stage.elapsed_seconds : undefined"
           :show-values="false"
           color="#D65C79"
-        />
+        >
+          <template #plot-footer>
+            <template v-if="stage && stage.elapsed_seconds > 0">
+              <p>{{ i18n.t("brew.journal.fields.lid_open") }}</p>
+              <div class="lid-history" aria-hidden="true">
+                <span
+                  v-for="interval in timeline.lid"
+                  :key="interval.from"
+                  :class="lidClass(interval.open)"
+                  :style="{
+                    width: ((interval.to - interval.from) / stage.elapsed_seconds) * 100 + '%',
+                  }"
+                />
+              </div>
+              <div class="axis" aria-hidden="true">
+                <span>0</span>
+                <span>{{ value(stage.elapsed_seconds, text("brew.report.seconds")) }}</span>
+              </div>
+            </template>
+          </template>
+        </ReportChart>
         <template v-if="stage && stage.elapsed_seconds > 0">
-          <p>{{ i18n.t("brew.journal.fields.lid_open") }}</p>
-          <div class="lid-history" aria-hidden="true">
-            <span
-              v-for="interval in timeline.lid"
-              :key="interval.from"
-              :class="lidClass(interval.open)"
-              :style="{
-                width: ((interval.to - interval.from) / stage.elapsed_seconds) * 100 + '%',
-              }"
-            />
-          </div>
-          <div class="axis" aria-hidden="true">
-            <span>0</span>
-            <span>{{ value(stage.elapsed_seconds, text("brew.report.seconds")) }}</span>
-          </div>
           <div class="legend">
             <span v-for="open in [null, false, true]" :key="String(open)">
               <i :class="lidClass(open)" aria-hidden="true" />{{ lidLabel(open) }}

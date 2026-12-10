@@ -1,5 +1,5 @@
 import type { ChartPoint } from "../../charts/pchip";
-import type { JournalEntry, JournalStage } from "../brew-display";
+import type { JournalEntry, JournalStage, journalDisplay } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
 import { relativeSeconds } from "./report-timeline";
 
@@ -63,4 +63,36 @@ export function chemistryLine(points: readonly ChartPoint[], eventTimes: readonl
     previous = point;
   }
   return result;
+}
+
+/** The backend decides applicability; its ordered observations identify the last end checkpoint. */
+export function ogTarget(
+  observations: ReturnType<typeof chemistryObservations<BrewReport["density"][number]>>,
+  expected: BrewReport["extract"]["target_density"],
+  final: BrewReport["extract"]["fermenters_estimate"]["density"],
+  scale: "plato" | "sg",
+) {
+  if (!expected || !final) return [];
+  // A non-null final density guarantees the last end reading is valid and not
+  // invalidated by a later addition. Never identify it by numerical equality.
+  const point = observations.findLast(
+    ({ observation, row }) =>
+      observation.stage === "boil" &&
+      row?.entry.type === "measurement" &&
+      "checkpoint" in row.entry &&
+      row.entry.checkpoint === "end",
+  );
+  return point?.observation.density
+    ? [{ x: point.x, y: expected[scale], label: "OG" }]
+    : [];
+}
+
+export function chemistryEventLabel(
+  row: JournalEntry,
+  display: Pick<ReturnType<typeof journalDisplay>, "label" | "facts">,
+) {
+  const facts = display.facts(row).filter(Boolean);
+  return row.entry.type === "top_up_water_added"
+    ? [display.label(row), ...facts].filter(Boolean).join(" · ")
+    : facts.join(" · ") || display.label(row);
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watchEffect } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
 import { createRegionalNumberFormatter } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
@@ -32,6 +32,8 @@ const props = withDefaults(
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
+const hasPlotFooter = Boolean(useSlots()["plot-footer"]);
+const plotBounds = ref<{ left: number; width: number }>();
 const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
@@ -47,6 +49,7 @@ const annotationGroups = computed(() => [
 watchEffect(
   (onCleanup) => {
     failed.value = false;
+    plotBounds.value = undefined;
     const container = host.value;
     if (!container || !samples.value.length) return;
 
@@ -146,8 +149,23 @@ watchEffect(
     container.append(mount);
     let disposed = false;
     let destroy: (() => void) | undefined;
+    let mutations: MutationObserver | undefined;
+    let resize: ResizeObserver | undefined;
+    function alignFooter() {
+      if (disposed) return;
+      // The horizontal grid line spans the real numeric plot, not the card.
+      const grid = Array.from(
+        mount.querySelectorAll(".apexcharts-gridline"),
+        (line) => line.getBoundingClientRect(),
+      ).find(({ width }) => width > 0);
+      plotBounds.value = grid
+        ? { left: grid.left - container!.getBoundingClientRect().left, width: grid.width }
+        : undefined;
+    }
     onCleanup(() => {
       disposed = true;
+      mutations?.disconnect();
+      resize?.disconnect();
       destroy?.();
       mount.remove();
     });
@@ -163,7 +181,17 @@ watchEffect(
           throw error;
         }
         if (disposed) chart.destroy();
-        else destroy = () => chart.destroy();
+        else {
+          destroy = () => chart.destroy();
+          if (hasPlotFooter) {
+            alignFooter();
+            // Apex redraws asynchronously on resize; observe its new SVG geometry.
+            mutations = new MutationObserver(alignFooter);
+            mutations.observe(mount, { childList: true, subtree: true, attributes: true });
+            resize = new ResizeObserver(alignFooter);
+            resize.observe(container);
+          }
+        }
       })
       .catch(() => {
         if (!disposed) failed.value = true;
@@ -177,6 +205,13 @@ watchEffect(
   <figure class="report-chart">
     <figcaption>{{ title }} · {{ yLabel }}</figcaption>
     <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
+    <div
+      v-if="plotBounds && hasPlotFooter"
+      class="plot-footer"
+      :style="{ marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
+    >
+      <slot name="plot-footer" />
+    </div>
     <p v-if="failed" role="status">{{ unavailableLabel }}</p>
     <details v-if="samples.length && showValues">
       <summary>{{ valuesLabel }}</summary>

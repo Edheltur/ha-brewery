@@ -5,7 +5,13 @@ import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
-import { chemistryEvents, chemistryLine, chemistryObservations } from "./report-chemistry";
+import {
+  chemistryEventLabel,
+  chemistryEvents,
+  chemistryLine,
+  chemistryObservations,
+  ogTarget,
+} from "./report-chemistry";
 import { useReportFormat } from "./report-format";
 import { relativeSeconds, reportStageColors } from "./report-timeline";
 
@@ -55,7 +61,7 @@ function eventMarks(events: typeof acids.value) {
   return events.map(({ x, row }) => ({
     value: x,
     color: "var(--primary-text-color, currentColor)",
-    label: display.value.facts(row).filter(Boolean).join(" · ") || display.value.label(row),
+    label: chemistryEventLabel(row, display.value),
   }));
 }
 const phAnnotations = computed(() => [...stages.value, ...eventMarks(acids.value)]);
@@ -64,24 +70,14 @@ const maxTime = computed(() =>
   props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined,
 );
 const unit = computed(() => text(`units.recipe_target.${scale.value}`));
-const target = computed(() => {
-  const expected = props.report.extract.target_density;
-  const final = props.report.extract.fermenters_estimate.density;
-  if (!expected || !final) return [];
-  const candidates = density.value.filter(
-    ({ observation, row }) =>
-      observation.stage === "boil" &&
-      row?.entry.type === "measurement" &&
-      "checkpoint" in row.entry &&
-      row.entry.checkpoint === "end" &&
-      observation.density !== null &&
-      observation.density.sg === final.sg &&
-      observation.density.plato === final.plato,
-  );
-  const times = new Set(candidates.map(({ x }) => x));
-  if (times.size !== 1) return [];
-  return [{ x: candidates[0].x, y: expected[scale.value], label: "OG" }];
-});
+const target = computed(() =>
+  ogTarget(
+    density.value,
+    props.report.extract.target_density,
+    props.report.extract.fermenters_estimate.density,
+    scale.value,
+  ),
+);
 </script>
 
 <template>

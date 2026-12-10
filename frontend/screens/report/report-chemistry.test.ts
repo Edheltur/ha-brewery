@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { JournalEntry, JournalStage } from "../brew-display";
-import { chemistryEvents, chemistryLine, chemistryObservations } from "./report-chemistry";
+import { createBreweryLocalization } from "../../localization";
+import { journalDisplay, type JournalEntry, type JournalStage } from "../brew-display";
+import {
+  chemistryEventLabel,
+  chemistryEvents,
+  chemistryLine,
+  chemistryObservations,
+  ogTarget,
+} from "./report-chemistry";
 
 describe("chemistry chart discontinuities", () => {
   const points = [
@@ -125,5 +132,84 @@ describe("journal correlation", () => {
     expect(chemistryEvents(start, journal, "density").map(({ row }) => row.entry.id)).toEqual([
       "malt",
     ]);
+  });
+});
+
+describe("final gravity annotation", () => {
+  const origin = "2026-12-09T05:00:00Z";
+  const firstTime = "2026-12-09T05:01:00Z";
+  const lastTime = "2026-12-09T05:03:00Z";
+  const measured = { sg: 1.044, plato: 11 };
+  const expected = { sg: 1.05, plato: 12.4 };
+  const row = (entry: JournalEntry["entry"]): JournalEntry => ({
+    entry,
+    form: { schema: [], data: {} },
+    can_delete: true,
+  });
+  const reading = (id: string, occurred_at: string) =>
+    row({
+      type: "measurement",
+      metric: "density",
+      checkpoint: "end",
+      value: { value: 11, unit: "plato" },
+      temperature: { value: 20, unit: "C" },
+      instrument: "hydrometer",
+      id,
+      stage: "boil",
+      occurred_at,
+    });
+  const topUp = row({
+    type: "top_up_water_added",
+    id: "water",
+    stage: "boil",
+    occurred_at: "2026-12-09T05:02:00Z",
+    volume: { volume: { value: 2, unit: "l" }, temperature: { value: 20, unit: "C" } },
+  });
+
+  it.each([false, true])("uses the last equal end reading with top-up=%s on both scales", (diluted) => {
+    const journal: JournalStage[] = [
+      {
+        stage: "boil",
+        entered_at: origin,
+        duration_seconds: 240,
+        entries: [
+          reading("first", firstTime),
+          ...(diluted ? [topUp] : []),
+          reading("last", lastTime),
+        ],
+      },
+    ];
+    const observations = chemistryObservations(
+      origin,
+      [
+        { stage: "boil", occurred_at: firstTime, density: measured },
+        { stage: "boil", occurred_at: lastTime, density: measured },
+      ],
+      journal,
+      "density",
+    );
+    expect(ogTarget(observations, expected, measured, "plato")).toEqual([
+      { x: 180, y: 12.4, label: "OG" },
+    ]);
+    expect(ogTarget(observations, expected, measured, "sg")).toEqual([
+      { x: 180, y: 1.05, label: "OG" },
+    ]);
+    expect(ogTarget(observations, expected, null, "sg")).toEqual([]);
+    expect(ogTarget(observations, null, measured, "sg")).toEqual([]);
+  });
+
+  it.each([
+    ["en", "Water top-up", "2 L"],
+    ["ru", "Долив воды", "2 л"],
+  ])("labels water changes in %s with their actual facts", async (language, label, volume) => {
+    const { state, setLocale } = createBreweryLocalization();
+    await setLocale(language);
+    const display = journalDisplay(
+      state.get(),
+      { language, callWS: async () => { throw new Error("Unexpected WebSocket call"); } },
+      "UTC",
+    );
+    const annotation = chemistryEventLabel(topUp, display);
+    expect(annotation).toBe(`${label} · ${volume} · 20 °C`);
   });
 });
