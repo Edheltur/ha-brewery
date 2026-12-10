@@ -6,24 +6,16 @@ import { journalDisplay } from "../brew-display";
 import BrewJournalFact from "../brew-journal-fact.vue";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import ReportBar from "./report-bar.vue";
+import { reportStageColors } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass, i18n } = useRecipeScreenUi();
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
-const colors: Record<string, string> = {
-  preparation: "#8B949E",
-  mashing: "#9474D4",
-  lautering: "#359B80",
-  pre_boil: "#3784DB",
-  boil: "#D65C79",
-  cooling: "#38BBD5",
-  transfer: "#505866",
-};
 const finished = computed(() => props.report.stages.filter((stage) => stage.finished));
 const segments = computed(() =>
   finished.value.map(({ stage, elapsed_seconds }) => ({
     value: elapsed_seconds,
-    color: colors[stage],
+    color: reportStageColors[stage],
   })),
 );
 const maximum = computed(() => Math.max(0, ...segments.value.map(({ value }) => value)));
@@ -98,7 +90,7 @@ function duration(seconds: number | null, signed = false) {
       <ReportBar
         v-if="stage.finished"
         :maximum="maximum"
-        :segments="[{ value: stage.elapsed_seconds, color: colors[stage.stage] }]"
+        :segments="[{ value: stage.elapsed_seconds, color: reportStageColors[stage.stage] }]"
       />
     </div>
   </section>

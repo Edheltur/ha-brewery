@@ -9,6 +9,7 @@ const charts: Chart[] = [];
 class Chart {
   readonly rendering = Promise.withResolvers<void>();
   readonly output = document.createElement("span");
+  readonly gridLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
   readonly destroy = vi.fn(() => this.output.remove());
 
   constructor(
@@ -19,7 +20,8 @@ class Chart {
     this.output.hidden = true;
     const series = options.series as { data: { y: number }[] }[];
     this.output.textContent = String(series[0].data[0].y);
-    host.append(this.output);
+    this.gridLine.classList.add("apexcharts-gridline");
+    host.append(this.output, this.gridLine);
     charts.push(this);
   }
 
@@ -29,7 +31,7 @@ class Chart {
   }
 }
 
-function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}) {
+function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}, footer = false) {
   const offset = charts.length;
   const wrapper = document.createElement("div");
   const root = wrapper.attachShadow({ mode: "open" });
@@ -46,7 +48,9 @@ function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}
     unavailableLabel: "Chart unavailable",
     ...options,
   });
-  const app = createApp(() => h(ReportChart, props.value));
+  const app = createApp(() =>
+    h(ReportChart, props.value, footer ? { "plot-footer": () => h("span", "Lid history") } : {}),
+  );
   app.mount(root.appendChild(document.createElement("div")));
   let mounted = true;
   function unmount() {
@@ -94,9 +98,9 @@ it("does not construct a chart when unmounted before the deferred import resolve
   expect(card.root.querySelector("figure")).toBeNull();
 });
 
-async function ready(options?: Parameters<typeof mount>[0]) {
+async function ready(options?: Parameters<typeof mount>[0], footer = false) {
   vi.doMock("./apex", () => ({ default: Chart }));
-  const card = mount(options);
+  const card = mount(options, footer);
   await flush();
   return card;
 }
@@ -121,6 +125,15 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
   expect(card.measurements()).toEqual(["1", "12,5"]);
   card.chart().rendering.resolve();
   await flush();
+});
+
+it("hides the built-in values only when explicitly disabled while still rendering the chart", async () => {
+  const card = await ready({ showValues: false });
+  card.chart().rendering.resolve();
+  await flush();
+  expect(card.visibleChart()).toBe("12.5");
+  expect(card.root.querySelector("details")).toBeNull();
+  expect(card.measurements()).toEqual([]);
 });
 
 it.each([
@@ -244,4 +257,26 @@ it("destroys the first chart while the second Shadow Root retains its own chart 
   expect(second.chart().destroy).not.toHaveBeenCalled();
   expect(second.visibleChart()).toBe("25.75");
   expect(second.measurements()).toEqual(["7", "25.75"]);
+});
+
+it("aligns a plot footer with the actual grid after narrow-layout redraws", async () => {
+  const card = await ready({}, true);
+  const chart = card.chart();
+  let grid = new DOMRect(48, 0, 252, 0);
+  vi.spyOn(chart.gridLine, "getBoundingClientRect").mockImplementation(() => grid);
+  chart.rendering.resolve();
+  await flush();
+  const footer = card.root.querySelector<HTMLElement>(".plot-footer")!;
+  expect(footer.style.marginLeft).toBe("48px");
+  expect(footer.style.width).toBe("252px");
+  expect(footer.textContent).toBe("Lid history");
+
+  grid = new DOMRect(52, 0, 288, 0);
+  chart.gridLine.setAttribute("x2", "288");
+  await vi.waitFor(() => {
+    expect(footer.style.marginLeft).toBe("52px");
+    expect(footer.style.width).toBe("288px");
+  });
+  card.unmount();
+  expect(card.root.querySelector(".plot-footer")).toBeNull();
 });

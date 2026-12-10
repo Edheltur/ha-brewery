@@ -3,6 +3,9 @@ import { computed } from "vue";
 import { brewDisplay } from "./brew-display";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
+import ReportChemistry from "./report/report-chemistry.vue";
+import ReportBoil from "./report/report-boil.vue";
+import ReportCooling from "./report/report-cooling.vue";
 import ReportCompleteness from "./report/report-completeness.vue";
 import ReportExtract from "./report/report-extract.vue";
 import ReportMetrology from "./report/report-metrology.vue";
@@ -69,6 +72,9 @@ const display = computed(() =>
       <ReportTiming :report="snapshot.report" :state="snapshot.state" />
       <ReportVolumes :report="snapshot.report" />
       <ReportExtract :report="snapshot.report" />
+      <ReportBoil :report="snapshot.report" />
+      <ReportCooling :report="snapshot.report" />
+      <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
       <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
       <footer>
         <ha-button appearance="plain" @click="emit('openJournal')">{{

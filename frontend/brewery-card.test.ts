@@ -3313,7 +3313,7 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   });
   await fixture.openBatch();
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(7));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
@@ -3322,6 +3322,10 @@ it("opens a completed catalog batch as an analytical report and returns to the c
     "Timing",
     "Volume balance",
     "Efficiency and extract",
+    "Boiling",
+    "Cooling",
+    "pH",
+    "Gravity",
     "Metrology",
   ]);
   expect(fixture.root.querySelector(".report header h3")?.textContent).toBe(

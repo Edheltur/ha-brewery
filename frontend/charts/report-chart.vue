@@ -1,29 +1,39 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watchEffect } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
 import { createRegionalNumberFormatter } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
-type Annotation = Readonly<{ value: number; label?: string }>;
+type Annotation = Readonly<{ value: number; label?: string; color?: string }>;
+type PointAnnotation = Readonly<{ x: number; y: number; label?: string }>;
 
-const props = defineProps<{
-  points: readonly ChartPoint[];
-  mode: "line" | "stepline" | "scatter" | "pchip";
-  locale: string;
-  numberFormat?: string;
-  dark: boolean;
-  title: string;
-  xLabel: string;
-  yLabel: string;
-  valuesLabel: string;
-  unavailableLabel: string;
-  color?: string;
-  xAnnotations?: readonly Annotation[];
-  yAnnotations?: readonly Annotation[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    points: readonly ChartPoint[];
+    mode: "line" | "stepline" | "scatter" | "pchip";
+    locale: string;
+    numberFormat?: string;
+    dark: boolean;
+    title: string;
+    xLabel: string;
+    yLabel: string;
+    valuesLabel: string;
+    unavailableLabel: string;
+    color?: string;
+    xMin?: number;
+    xMax?: number;
+    showValues?: boolean;
+    xAnnotations?: readonly Annotation[];
+    yAnnotations?: readonly Annotation[];
+    pointAnnotations?: readonly PointAnnotation[];
+  }>(),
+  { showValues: true },
+);
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
+const hasPlotFooter = Boolean(useSlots()["plot-footer"]);
+const plotBounds = ref<{ left: number; width: number }>();
 const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
@@ -39,6 +49,7 @@ const annotationGroups = computed(() => [
 watchEffect(
   (onCleanup) => {
     failed.value = false;
+    plotBounds.value = undefined;
     const container = host.value;
     if (!container || !samples.value.length) return;
 
@@ -48,18 +59,27 @@ watchEffect(
     const color = props.color ?? "var(--primary-color, #147d81)";
     const foreground = "var(--primary-text-color, currentColor)";
     const axisLabel = axisNumbers.value.format;
-    const annotationLabel = ({ label }: Annotation) =>
+    const annotationLabel = ({ label }: { label?: string }) =>
       label === undefined
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+    const actualValues = points.flatMap(({ y }) => (y === null ? [] : [y]));
+    const targets = [
+      ...(props.yAnnotations ?? []).map(({ value }) => value),
+      ...(props.pointAnnotations ?? []).map(({ y }) => y),
+    ];
+    const actualMin = Math.min(...actualValues);
+    const actualMax = Math.max(...actualValues);
+    const min = Math.min(actualMin, ...targets);
+    const max = Math.max(actualMax, ...targets);
     const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
-    const range =
+    const scatterRange =
       mode === "scatter" && referenceValues.length
         ? [...samples.value.map((point) => point.y!), ...referenceValues]
         : [];
-    const min = Math.min(...range);
-    const max = Math.max(...range);
-    const padding = Math.max((max - min) * 0.05, Math.abs(min) * 0.001, 0.001);
+    const scatterMin = Math.min(...scatterRange);
+    const scatterMax = Math.max(...scatterRange);
+    const padding = Math.max((scatterMax - scatterMin) * 0.05, Math.abs(scatterMin) * 0.001, 0.001);
     const options: ApexOptions = {
       chart: {
         type: mode === "scatter" ? "scatter" : "line",
@@ -90,21 +110,37 @@ watchEffect(
       legend: { show: false },
       grid: { borderColor: "var(--divider-color, #888)" },
       theme: { mode: props.dark ? "dark" : "light" },
-      xaxis: { type: "numeric", labels: { formatter: (value) => axisLabel(Number(value)) } },
+      xaxis: {
+        type: "numeric",
+        min: props.xMin,
+        max: props.xMax,
+        title: { text: props.xLabel },
+        labels: { formatter: (value) => axisLabel(Number(value)) },
+      },
       yaxis: {
+        min: min < actualMin ? min : undefined,
+        max: max > actualMax ? max : undefined,
+        title: { text: props.yLabel },
         labels: { formatter: axisLabel },
-        ...(range.length ? { min: min - padding, max: max + padding } : {}),
+        ...(scatterRange.length ? { min: scatterMin - padding, max: scatterMax + padding } : {}),
       },
       annotations: {
         xaxis: props.xAnnotations?.map((mark) => ({
           x: mark.value,
-          borderColor: foreground,
+          borderColor: mark.color ?? foreground,
           label: annotationLabel(mark),
         })),
         yaxis: props.yAnnotations?.map((mark) => ({
           y: mark.value,
-          borderColor: foreground,
+          strokeDashArray: 4,
+          borderColor: mark.color ?? foreground,
           label: annotationLabel(mark),
+        })),
+        points: props.pointAnnotations?.map((mark) => ({
+          x: mark.x,
+          y: mark.y,
+          label: annotationLabel(mark),
+          marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
         })),
       },
     };
@@ -113,8 +149,22 @@ watchEffect(
     container.append(mount);
     let disposed = false;
     let destroy: (() => void) | undefined;
+    let mutations: MutationObserver | undefined;
+    let resize: ResizeObserver | undefined;
+    function alignFooter() {
+      if (disposed) return;
+      // The horizontal grid line spans the real numeric plot, not the card.
+      const grid = Array.from(mount.querySelectorAll(".apexcharts-gridline"), (line) =>
+        line.getBoundingClientRect(),
+      ).find(({ width }) => width > 0);
+      plotBounds.value = grid
+        ? { left: grid.left - container!.getBoundingClientRect().left, width: grid.width }
+        : undefined;
+    }
     onCleanup(() => {
       disposed = true;
+      mutations?.disconnect();
+      resize?.disconnect();
       destroy?.();
       mount.remove();
     });
@@ -130,7 +180,17 @@ watchEffect(
           throw error;
         }
         if (disposed) chart.destroy();
-        else destroy = () => chart.destroy();
+        else {
+          destroy = () => chart.destroy();
+          if (hasPlotFooter) {
+            alignFooter();
+            // Apex redraws asynchronously on resize; observe its new SVG geometry.
+            mutations = new MutationObserver(alignFooter);
+            mutations.observe(mount, { childList: true, subtree: true, attributes: true });
+            resize = new ResizeObserver(alignFooter);
+            resize.observe(container);
+          }
+        }
       })
       .catch(() => {
         if (!disposed) failed.value = true;
@@ -142,10 +202,17 @@ watchEffect(
 
 <template>
   <figure class="report-chart">
-    <figcaption>{{ title }}</figcaption>
+    <figcaption>{{ title }} · {{ yLabel }}</figcaption>
     <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
+    <div
+      v-if="plotBounds && hasPlotFooter"
+      class="plot-footer"
+      :style="{ marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
+    >
+      <slot name="plot-footer" />
+    </div>
     <p v-if="failed" role="status">{{ unavailableLabel }}</p>
-    <details v-if="samples.length">
+    <details v-if="samples.length && showValues">
       <summary>{{ valuesLabel }}</summary>
       <table>
         <caption>

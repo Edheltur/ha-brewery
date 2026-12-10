@@ -294,6 +294,22 @@
         "report": {
           "type": "object",
           "properties": {
+            "original_reading": { "$ref": "#/$defs/message" },
+            "chart_time": { "$ref": "#/$defs/message" },
+            "chart_values": { "$ref": "#/$defs/message" },
+            "seconds": { "$ref": "#/$defs/message" },
+            "boil_settings_note": { "$ref": "#/$defs/message" },
+            "negative_evaporation": { "$ref": "#/$defs/message" },
+            "evaporation_rate_volume": { "$ref": "#/$defs/message" },
+            "evaporation_rate_percent": { "$ref": "#/$defs/message" },
+            "l_per_hour": { "$ref": "#/$defs/message" },
+            "pct_per_hour": { "$ref": "#/$defs/message" },
+            "c_per_min": { "$ref": "#/$defs/message" },
+            "first_temperature": { "$ref": "#/$defs/message" },
+            "last_temperature": { "$ref": "#/$defs/message" },
+            "cooling_goal": { "$ref": "#/$defs/message" },
+            "yes": { "$ref": "#/$defs/message" },
+            "no": { "$ref": "#/$defs/message" },
             "title": { "$ref": "#/$defs/message" },
             "summary": { "$ref": "#/$defs/message" },
             "completeness": { "$ref": "#/$defs/message" },
@@ -456,7 +472,7 @@
             "additionalProperties": false
           }
           },
-          "required": ["title", "summary", "completeness", "timing", "volumes", "extract", "partial", "batch_details", "revision_mismatch", "metric", "plan", "actual", "delta", "point", "summary_volume", "transferred", "efficiency", "reference", "efficiency_note", "efficiency_marker", "sufficient", "sufficient_partial", "total_duration", "finished_duration", "ended_at", "expand_all", "collapse_all", "in_progress", "total_water", "mash_water", "sparge_water", "top_up", "boil_start", "boil_end", "residual", "pre_boil_difference", "post_boil_difference", "evaporation", "water_yield", "specific_water", "mash_ratio", "transferred_pct", "water_loss", "specific_water_loss", "water_loss_note", "mash_efficiency", "kettle_efficiency", "extract_mass", "potential", "unrecovered_extract", "added_extract", "extract_balance", "extract_left_out", "specific_extract", "pp", "l_per_kg", "l_per_l", "kg_per_kg", "metrology", "points", "conclusions", "reasons", "subjects"],
+          "required": ["original_reading", "chart_time", "chart_values", "seconds", "boil_settings_note", "negative_evaporation", "evaporation_rate_volume", "evaporation_rate_percent", "l_per_hour", "pct_per_hour", "c_per_min", "first_temperature", "last_temperature", "cooling_goal", "yes", "no", "title", "summary", "completeness", "timing", "volumes", "extract", "partial", "batch_details", "revision_mismatch", "metric", "plan", "actual", "delta", "point", "summary_volume", "transferred", "efficiency", "reference", "efficiency_note", "efficiency_marker", "sufficient", "sufficient_partial", "total_duration", "finished_duration", "ended_at", "expand_all", "collapse_all", "in_progress", "total_water", "mash_water", "sparge_water", "top_up", "boil_start", "boil_end", "residual", "pre_boil_difference", "post_boil_difference", "evaporation", "water_yield", "specific_water", "mash_ratio", "transferred_pct", "water_loss", "specific_water_loss", "water_loss_note", "mash_efficiency", "kettle_efficiency", "extract_mass", "potential", "unrecovered_extract", "added_extract", "extract_balance", "extract_left_out", "specific_extract", "pp", "l_per_kg", "l_per_l", "kg_per_kg", "metrology", "points", "conclusions", "reasons", "subjects"],
           "additionalProperties": false
         },
         "title": { "$ref": "#/$defs/message" },
