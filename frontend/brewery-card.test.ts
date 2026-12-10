@@ -3520,7 +3520,10 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(stats(other!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
   expect(rows(first!)).toEqual([firstRow, secondRow]);
   expect(rows(other!)).toEqual([thirdRow]);
-  expect(points(first!)).toEqual([["1", "1.0887"], ["2", "1.06"]]);
+  expect(points(first!)).toEqual([
+    ["1", "1.0887"],
+    ["2", "1.06"],
+  ]);
   expect(points(other!)).toEqual([["1", "1.02"]]);
 
   const unlink = (row: (typeof observations)[number]) => {
