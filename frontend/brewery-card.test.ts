@@ -3529,9 +3529,11 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return { ...row, entry };
   };
   report = brewReport(2, { wcf: [remainingGroup, otherGroup] });
-  fixture.push(
-    state(2, observations.map((row) => row.entry.id === "optical-1" ? unlink(row) : row)),
-  );
+  const revised = observations.map((row) => {
+    if (row.entry.id === "optical-1") return unlink(row);
+    return row;
+  });
+  fixture.push(state(2, revised));
   await vi.waitFor(() =>
     expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]),
   );
