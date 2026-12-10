@@ -10,7 +10,7 @@ import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass } = useRecipeScreenUi();
-const { i18n, value } = useReportFormat();
+const { i18n, text, value } = useReportFormat();
 const format = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value!.locale?.number_format),
 );
@@ -91,11 +91,11 @@ function factor(amount: number, signed = false) {
         mode="scatter"
         :locale="chartLocale"
         :dark="hass?.themes?.darkMode ?? false"
-        :title="i18n.t('brew.report.metrology.chart')"
-        :x-label="i18n.t('brew.report.metrology.pair')"
-        :y-label="i18n.t('brew.report.metrology.observed')"
-        :values-label="i18n.t('brew.report.metrology.values')"
-        :unavailable-label="i18n.t('brew.report.metrology.chart_unavailable')"
+        :title="text('brew.report.metrology.chart')"
+        :x-label="text('brew.report.metrology.pair')"
+        :y-label="text('brew.report.metrology.observed')"
+        :values-label="text('brew.report.metrology.values')"
+        :unavailable-label="text('brew.report.metrology.chart_unavailable')"
         :y-annotations="[
           { value: group.applied_wcf, label: i18n.t('brew.report.metrology.applied') },
         ]"
@@ -112,10 +112,10 @@ function factor(amount: number, signed = false) {
           </caption>
           <thead>
             <tr>
-              <th scope="col">{{ i18n.t("brew.report.metrology.pair") }}</th>
+              <th scope="col">{{ text("brew.report.metrology.pair") }}</th>
               <th scope="col">{{ i18n.t("brew.report.metrology.hydrometer") }}</th>
               <th scope="col">{{ i18n.t("brew.report.metrology.refractometer") }}</th>
-              <th scope="col">{{ i18n.t("brew.report.metrology.observed") }}</th>
+              <th scope="col">{{ text("brew.report.metrology.observed") }}</th>
               <th scope="col">{{ i18n.t("brew.report.metrology.sg_difference") }}</th>
             </tr>
           </thead>
