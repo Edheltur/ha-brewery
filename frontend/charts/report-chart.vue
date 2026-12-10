@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
+import { createRegionalNumberFormatter } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
 type Annotation = Readonly<{ value: number; label?: string }>;
@@ -9,6 +10,7 @@ const props = defineProps<{
   points: readonly ChartPoint[];
   mode: "line" | "stepline" | "scatter" | "pchip";
   locale: string;
+  numberFormat?: string;
   dark: boolean;
   title: string;
   xLabel: string;
@@ -22,11 +24,11 @@ const props = defineProps<{
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
-const numbers = computed(
-  () => new Intl.NumberFormat(props.locale, { maximumSignificantDigits: 21 }),
+const numbers = computed(() =>
+  createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
-const axisNumbers = computed(
-  () => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 3 }),
+const axisNumbers = computed(() =>
+  createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumFractionDigits: 3 }),
 );
 const samples = computed(() => props.points.filter((point) => point.y !== null));
 const annotationGroups = computed(() => [
@@ -50,6 +52,14 @@ watchEffect(
       label === undefined
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+    const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
+    const range =
+      mode === "scatter" && referenceValues.length
+        ? [...samples.value.map((point) => point.y!), ...referenceValues]
+        : [];
+    const min = Math.min(...range);
+    const max = Math.max(...range);
+    const padding = Math.max((max - min) * 0.05, Math.abs(min) * 0.001, 0.001);
     const options: ApexOptions = {
       chart: {
         type: mode === "scatter" ? "scatter" : "line",
@@ -70,7 +80,10 @@ watchEffect(
             ]
           : [{ name, data: points }],
       colors: [color, color],
-      stroke: { curve: mode === "stepline" ? "stepline" : "straight", width: 2 },
+      stroke: {
+        curve: mode === "stepline" ? "stepline" : "straight",
+        width: mode === "scatter" ? 0 : 2,
+      },
       markers: { size: mode === "pchip" ? [0, 4] : 4 },
       dataLabels: { enabled: false },
       tooltip: { enabled: false },
@@ -78,7 +91,10 @@ watchEffect(
       grid: { borderColor: "var(--divider-color, #888)" },
       theme: { mode: props.dark ? "dark" : "light" },
       xaxis: { type: "numeric", labels: { formatter: (value) => axisLabel(Number(value)) } },
-      yaxis: { labels: { formatter: axisLabel } },
+      yaxis: {
+        labels: { formatter: axisLabel },
+        ...(range.length ? { min: min - padding, max: max + padding } : {}),
+      },
       annotations: {
         xaxis: props.xAnnotations?.map((mark) => ({
           x: mark.value,

@@ -20,7 +20,18 @@ const fractionDigits = {
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
-  brewReport: { l: 1, sg: 3, plato: 1, "%": 1, pp: 1, kg: 2, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
+  brewReport: {
+    l: 1,
+    sg: 3,
+    plato: 1,
+    brix: 1,
+    "%": 1,
+    pp: 1,
+    kg: 2,
+    "l/kg": 2,
+    "l/l": 2,
+    "kg/kg": 3,
+  },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 
@@ -90,18 +101,27 @@ export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labe
   }
 }
 
-export function createQuantityFormatter(
-  i18n: BreweryLocalization,
+export function createRegionalNumberFormatter(
   language: string,
-  regionalFormat?: string,
+  regionalFormat: string | undefined,
+  options: Intl.NumberFormatOptions,
 ) {
   const locale =
     regionalFormat && regionalLocales.has(regionalFormat)
       ? regionalLocales.get(regionalFormat)
       : language.replaceAll("_", "-");
-  const useGrouping = regionalFormat === "none" ? false : undefined;
-  const sourcePrecision = new Intl.NumberFormat(locale, {
-    useGrouping,
+  return new Intl.NumberFormat(locale, {
+    ...options,
+    useGrouping: regionalFormat === "none" ? false : undefined,
+  });
+}
+
+export function createQuantityFormatter(
+  i18n: BreweryLocalization,
+  language: string,
+  regionalFormat?: string,
+) {
+  const sourcePrecision = createRegionalNumberFormatter(language, regionalFormat, {
     maximumSignificantDigits: 21,
   });
   const roundedFormatters = new Map<number, Intl.NumberFormat>();
@@ -124,8 +144,7 @@ export function createQuantityFormatter(
 
     let rounded = roundedFormatters.get(digits);
     if (!rounded) {
-      rounded = new Intl.NumberFormat(locale, {
-        useGrouping,
+      rounded = createRegionalNumberFormatter(language, regionalFormat, {
         minimumFractionDigits: 0,
         maximumFractionDigits: Math.max(0, digits),
         roundingIncrement: roundingIncrements[digits] ?? 1,
