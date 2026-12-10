@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
+        ActiveBrewEvent,
         BeerJsonExport,
         CatalogWaterProfileOption,
         RecipeBjcpStyle,
@@ -581,8 +582,8 @@ async def _async_planning(
 _admin_planning = websocket_api.require_admin(_async_planning)
 
 
-@websocket_api.async_response
-async def _async_subscribe_active(
+@callback
+def _async_subscribe_active(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     msg_id = msg["id"]
@@ -602,15 +603,17 @@ async def _async_subscribe_active(
         try:
             while dirty and not closed:
                 dirty = False
+                event: ActiveBrewEvent
                 try:
                     brews = await storage.async_run(
                         lambda store: active_brews(store, _loader())
                     )
+                    event = {"brews": brews}
                 except Exception:
                     _LOGGER.exception("Could not read active brews")
-                    brews = None
+                    event = {"brews": None}
                 if not dirty and not closed:
-                    connection.send_event(msg_id, {"brews": brews})
+                    connection.send_event(msg_id, event)
         finally:
             task = None
 
@@ -640,6 +643,14 @@ async def _async_subscribe_active(
 
 def _brew_signal(batch_id: str) -> str:
     return f"brewery_brew_committed_{batch_id}"
+
+
+def _notify_brew_commit(
+    hass: HomeAssistant, signal: str, command: str, state: dict[str, Any]
+) -> None:
+    async_dispatcher_send(hass, signal, state)
+    if command == "brewery/brews/execute" and state["stage"] in {"completed", "cancelled"}:
+        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
 
 
 @websocket_api.async_response
@@ -718,11 +729,9 @@ async def _async_brew(
         pending = None
     else:
         if result.get("outcome") == "applied":
-            async_dispatcher_send(hass, signal, result["state"])
-            if msg["type"] == "brewery/brews/execute" and cast(
-                "dict[str, Any]", result["state"]
-            )["stage"] in {"completed", "cancelled"}:
-                async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+            _notify_brew_commit(
+                hass, signal, msg["type"], cast("dict[str, Any]", result["state"])
+            )
         connection.send_result(msg_id, result)
 
 

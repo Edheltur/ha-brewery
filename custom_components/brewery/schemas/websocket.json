@@ -3,6 +3,7 @@
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
     "ActiveBrewEntry": {
+      "title": "ActiveBrewEntry",
       "type": "object",
       "properties": {
         "batch_id": {"type": "string"},
@@ -14,6 +15,7 @@
       "additionalProperties": false
     },
     "ActiveBrewEvent": {
+      "title": "ActiveBrewEvent",
       "type": "object",
       "properties": {
         "brews": {

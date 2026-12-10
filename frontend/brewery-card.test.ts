@@ -3820,6 +3820,7 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
     ) => {
       if (type === "brewery/brews/subscribe_active") {
         lists.add(callback);
+        await Promise.resolve();
         callback({ brews: membership });
         return async () => {
           lists.delete(callback);
@@ -3829,6 +3830,7 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
       const callbacks = states.get(id) ?? new Set<(snapshot: BrewState) => void>();
       states.set(id, callbacks);
       callbacks.add(callback);
+      await Promise.resolve();
       callback(snapshots.get(id)!);
       return async () => {
         callbacks.delete(callback);
@@ -3851,8 +3853,9 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
       publish(membership.filter((brew) => brew.batch_id !== batch_id));
       return { outcome: "applied", state: completed };
     }
-    if (type === "brewery/brews/report")
+    if (type === "brewery/brews/report") {
       return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
+    }
     throw new Error(type);
   });
   function mount(historyEnabled = false) {

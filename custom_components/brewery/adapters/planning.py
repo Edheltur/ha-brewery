@@ -119,7 +119,9 @@ def active_brews(store: DocumentStore, loader: DocumentLoader) -> list[ActiveBre
     entries: list[ActiveBrewEntry] = []
     for batch in BatchPlanning(store, loader).list():
         brew = batch["brew"]
-        if "recipe" not in brew or restore_stage(brew).stage in {"completed", "cancelled"}:
+        if "recipe" not in brew:
+            continue
+        if restore_stage(brew).stage in {"completed", "cancelled"}:
             continue
         recipe = brew["recipe"]
         entries.append(
@@ -132,7 +134,10 @@ def active_brews(store: DocumentStore, loader: DocumentLoader) -> list[ActiveBre
         )
     return sorted(
         entries,
-        key=lambda entry: (datetime.fromisoformat(entry["started_at"]), entry["batch_id"]),
+        key=lambda entry: (
+            datetime.fromisoformat(entry["started_at"]),
+            entry["batch_id"],
+        ),
     )
 
 
