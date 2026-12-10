@@ -1479,6 +1479,99 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(tablet_replies.empty())
         tablet.async_handle_close()
 
+    async def test_active_brew_subscription_tracks_committed_membership(self) -> None:
+        phone, phone_replies = self.client, self.replies
+        tablet = self._connect(admin=False)
+        tablet_replies = self.replies
+        self.client, self.replies = phone, phone_replies
+
+        async def receive() -> dict[str, Any]:
+            message = await asyncio.wait_for(tablet_replies.get(), 5)
+            return message if isinstance(message, dict) else json.loads(message)
+
+        async def membership() -> list[dict[str, Any]]:
+            event = (await receive())["event"]
+            validator = load_validators()["websocket.json"]
+            validator.evolve(
+                schema={**validator.schema, "$ref": "#/$defs/ActiveBrewEvent"}
+            ).validate(event)
+            return event["brews"]
+
+        tablet.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
+        self.assertTrue((await receive())["success"])
+        self.assertEqual(await membership(), [])
+
+        first = await self._start_brew_for_ws()
+        first_id = first["batch"]["id"]
+        brew = first["batch"]["brew"]
+        self.assertEqual(
+            await membership(),
+            [{
+                "batch_id": first_id,
+                "recipe_id": brew["recipe"]["id"],
+                "recipe_name": brew["recipe"]["beerjson"]["name"],
+                "started_at": brew["started_at"],
+            }],
+        )
+        second = await self._start_brew_for_ws(recipe_id=brew["recipe"]["id"])
+        second_id = second["batch"]["id"]
+        self.assertEqual(
+            {row["batch_id"] for row in await membership()}, {first_id, second_id}
+        )
+
+        request = {
+            "namespace": "brews",
+            "batch_id": first_id,
+            "action": "cancel_brew",
+            "expected_revision": first["revision"],
+        }
+        original_transaction = DocumentStore.transaction
+
+        @contextmanager
+        def fail_commit(store: DocumentStore) -> Iterator[None]:
+            with original_transaction(store):
+                yield
+                raise OperationalError("simulated commit failure")
+
+        with patch.object(DocumentStore, "transaction", fail_commit):
+            self.assertFalse((await self._command("execute", **request))["success"])
+        self.assertTrue(tablet_replies.empty())
+
+        self.assertEqual(
+            (await self._command("execute", **request))["result"]["outcome"], "applied"
+        )
+        self.assertEqual([row["batch_id"] for row in await membership()], [second_id])
+        revision = second["revision"]
+        for action in (
+            "start_mashing",
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+            "finish_boil",
+            "finish_cooling",
+            "finish_brew",
+        ):
+            response = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=second_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+            )
+            self.assertEqual(response["result"]["outcome"], "applied")
+            revision = response["result"]["state"]["revision"]
+        self.assertEqual(await membership(), [])
+
+        tablet.async_handle(
+            {"id": 2, "type": "unsubscribe_events", "subscription": 1}
+        )
+        self.assertTrue((await receive())["success"])
+        await self._start_brew_for_ws(recipe_id=brew["recipe"]["id"])
+        await self.hass.async_block_till_done()
+        self.assertTrue(tablet_replies.empty())
+        tablet.async_handle_close()
+
     async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]

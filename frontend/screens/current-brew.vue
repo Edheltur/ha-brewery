@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
-import { breweryWsError, callBreweryWS } from "../websocket/home-assistant";
-import type { Commands } from "../websocket/models.jsonschema";
+import { breweryWsError } from "../websocket/home-assistant";
+import type { ActiveBrewEntry, ActiveBrewEvent } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -10,61 +10,66 @@ const props = defineProps<{ autoOpen: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 
-type ActiveBrew = Commands["brewery/batches/list"]["result"][number] & { startedAt: string };
-const brews = shallowRef<ActiveBrew[]>([]);
+const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
 const disconnected = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reload = ref(0);
 let generation = 0;
 
-function open(brew: ActiveBrew) {
+function open(brew: ActiveBrewEntry) {
   emit("open", brew.batch_id, brew.recipe_id, brew.recipe_name);
 }
 
 watch(
   [() => hass.value?.connection, () => Boolean(hass.value), reload],
   ([connection, available], _, onCleanup) => {
+    let unsubscribe: (() => Promise<void>) | undefined;
+
     function stop() {
       generation++;
       loading.value = false;
       brews.value = [];
       failure.value = undefined;
+      if (unsubscribe) void unsubscribe().catch(() => undefined);
+      unsubscribe = undefined;
     }
 
     async function start() {
       stop();
       const epoch = generation;
       const client = hass.value;
-      if (!client) return;
+      if (!client || !connection) {
+        disconnected.value = true;
+        return;
+      }
       disconnected.value = false;
       loading.value = true;
       try {
-        const batches = await callBreweryWS(client, { type: "brewery/batches/list" });
-        const active: ActiveBrew[] = [];
-        for (const batch of batches) {
-          if (epoch !== generation) return;
-          if (!batch.started) continue;
-          const state = await callBreweryWS(client, {
-            type: "brewery/brews/get",
-            batch_id: batch.batch_id,
-          });
-          if (epoch !== generation) return;
-          if (state.batch_id !== batch.batch_id) throw new Error("Brew identity mismatch");
-          if (state.stage !== "completed" && state.stage !== "cancelled") {
-            active.push({ ...batch, startedAt: state.started_at });
-          }
-        }
-        if (epoch !== generation) return;
-        brews.value = active;
-        if (props.autoOpen && active.length === 1) open(active[0]!);
+        const close = await connection.subscribeMessage<ActiveBrewEvent>(
+          ({ brews: active }) => {
+            if (epoch !== generation) return;
+            loading.value = false;
+            if (active === null) {
+              failure.value = {};
+              brews.value = [];
+              return;
+            }
+            failure.value = undefined;
+            brews.value = active;
+            if (props.autoOpen && active.length === 1) open(active[0]!);
+          },
+          { type: "brewery/brews/subscribe_active" },
+          { resubscribe: false },
+        );
+        if (epoch === generation) unsubscribe = close;
+        else void close().catch(() => undefined);
       } catch (error) {
         if (epoch !== generation) return;
         const message = await breweryWsError(client, error);
         if (epoch !== generation) return;
         failure.value = message;
-      } finally {
-        if (epoch === generation) loading.value = false;
+        loading.value = false;
       }
     }
 
@@ -81,7 +86,7 @@ watch(
     if (!available) return;
     connection?.addEventListener("ready", start);
     connection?.addEventListener("disconnected", disconnect);
-    if (!connection || connection.connected) void start();
+    if (connection?.connected) void start();
     else disconnect();
   },
   { immediate: true, flush: "sync" },
@@ -104,8 +109,8 @@ watch(
         <ha-list-item-button v-for="brew in brews" :key="brew.batch_id" @click="open(brew)">
           <span slot="headline">{{ brew.recipe_name }}</span>
           <span slot="supporting-text">
-            <time v-if="hass" :datetime="brew.startedAt">{{
-              formatDateTime(brew.startedAt, hass)
+            <time v-if="hass" :datetime="brew.started_at">{{
+              formatDateTime(brew.started_at, hass)
             }}</time>
           </span>
           <span slot="end" aria-hidden="true">›</span>
