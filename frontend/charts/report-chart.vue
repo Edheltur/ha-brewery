@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
+import { createRegionalNumberFormatter } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
 type Annotation = Readonly<{ value: number; label?: string }>;
@@ -9,6 +10,7 @@ const props = defineProps<{
   points: readonly ChartPoint[];
   mode: "line" | "stepline" | "scatter" | "pchip";
   locale: string;
+  numberFormat?: string;
   dark: boolean;
   title: string;
   xLabel: string;
@@ -22,11 +24,11 @@ const props = defineProps<{
 
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
-const numbers = computed(
-  () => new Intl.NumberFormat(props.locale, { maximumSignificantDigits: 21 }),
+const numbers = computed(() =>
+  createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
-const axisNumbers = computed(
-  () => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 3 }),
+const axisNumbers = computed(() =>
+  createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumFractionDigits: 3 }),
 );
 const samples = computed(() => props.points.filter((point) => point.y !== null));
 const annotationGroups = computed(() => [

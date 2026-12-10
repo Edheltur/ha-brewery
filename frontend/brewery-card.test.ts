@@ -2185,6 +2185,7 @@ function brewFixture(
   initial: BrewState,
   respond: (request: Record<string, unknown>) => unknown,
   language = "en",
+  numberFormat = "language",
 ) {
   let snapshot = initial;
   const connection = new EventTarget();
@@ -2227,7 +2228,7 @@ function brewFixture(
     language,
     connection: socket as HomeAssistant["connection"],
     config: { time_zone: "Europe/Riga" },
-    locale: { number_format: "language", time_format: "24" },
+    locale: { number_format: numberFormat, time_format: "24" },
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
@@ -3349,85 +3350,23 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
 });
 
-it("renders grouped paired readings from matching revisions and removes invalidated pairs", async () => {
-  const observations: BrewState["journal"][number]["entries"] = [
-    {
-      entry: {
-        id: "hydro-1",
-        type: "measurement",
-        stage: "boil",
-        metric: "density",
-        occurred_at: brewStart,
-        instrument: "hydro_a",
-        value: { value: 12.345, unit: "brix" },
-        temperature: { value: 20, unit: "C" },
-      },
-      form: { schema: [], data: {} },
-      can_delete: true,
-    },
-    {
-      entry: {
-        id: "optical-1",
-        type: "measurement",
-        stage: "boil",
-        metric: "density",
-        occurred_at: brewStart,
-        instrument: "optical_a",
-        value: { value: 13.987, unit: "brix" },
-        temperature: { value: 22, unit: "C" },
-        paired_with: "hydro-1",
-      },
-      form: { schema: [], data: {} },
-      can_delete: true,
-    },
-  ];
-  const sample = {
-    hydrometer_entry_id: "hydro-1",
-    refractometer_entry_id: "optical-1",
-    hydrometer_plato: 12.4,
-    refractometer_brix_before_wcf: 13.5,
-    wcf: 1.0887,
-    sg_difference: -0.002,
-  };
-  const group = {
-    hydrometer: "hydro_a",
-    refractometer: "optical_a",
-    applied_wcf: 1.04,
-    average: 1.0887,
-    delta: 0.0487,
-    minimum: 1.0887,
-    maximum: 1.0887,
-    count: 1,
-    samples: [sample],
-  };
-  const secondPair = {
-    ...sample,
-    hydrometer_entry_id: "hydro-2",
-    refractometer_entry_id: "optical-2",
-    wcf: 1.06,
-    sg_difference: 0,
-  };
-  const thirdPair = {
-    ...sample,
-    hydrometer_entry_id: "hydro-3",
-    refractometer_entry_id: "optical-3",
-    wcf: 1.02,
-    sg_difference: 0.001,
-  };
-  for (const [hydroId, opticalId, opticalInstrument] of [
-    ["hydro-2", "optical-2", "optical_a"],
-    ["hydro-3", "optical-3", "optical_b"],
+it("renders each paired reading and invalidates only the broken link in a new revision", async () => {
+  const observations: BrewState["journal"][number]["entries"] = [];
+  for (const [id, opticalInstrument, hydro, optical] of [
+    ["1", "optical_a", 12.345, 13.987],
+    ["2", "optical_a", 10.123, 11.234],
+    ["3", "optical_b", 14.456, 15.678],
   ] as const) {
     observations.push(
       {
         entry: {
-          id: hydroId,
+          id: `hydro-${id}`,
           type: "measurement",
           stage: "boil",
           metric: "density",
           occurred_at: brewStart,
           instrument: "hydro_a",
-          value: { value: 12.4, unit: "brix" },
+          value: { value: hydro, unit: "brix" },
           temperature: { value: 20, unit: "C" },
         },
         form: { schema: [], data: {} },
@@ -3435,73 +3374,161 @@ it("renders grouped paired readings from matching revisions and removes invalida
       },
       {
         entry: {
-          id: opticalId,
+          id: `optical-${id}`,
           type: "measurement",
           stage: "boil",
           metric: "density",
           occurred_at: brewStart,
           instrument: opticalInstrument,
-          value: { value: 13.5, unit: "brix" },
+          value: { value: optical, unit: "brix" },
           temperature: { value: 22, unit: "C" },
-          paired_with: hydroId,
+          paired_with: `hydro-${id}`,
         },
         form: { schema: [], data: {} },
         can_delete: true,
       },
     );
   }
+  const firstPair = {
+    hydrometer_entry_id: "hydro-1",
+    refractometer_entry_id: "optical-1",
+    hydrometer_plato: 12.4,
+    refractometer_brix_before_wcf: 13.5,
+    wcf: 1.0887,
+    sg_difference: -0.002,
+  };
+  const secondPair = {
+    hydrometer_entry_id: "hydro-2",
+    refractometer_entry_id: "optical-2",
+    hydrometer_plato: 10.2,
+    refractometer_brix_before_wcf: 10.8,
+    wcf: 1.06,
+    sg_difference: 0,
+  };
+  const thirdPair = {
+    hydrometer_entry_id: "hydro-3",
+    refractometer_entry_id: "optical-3",
+    hydrometer_plato: 14.5,
+    refractometer_brix_before_wcf: 14.8,
+    wcf: 1.02,
+    sg_difference: 0.001,
+  };
+  const remainingGroup = {
+    hydrometer: "hydro_a",
+    refractometer: "optical_a",
+    applied_wcf: 1.04,
+    average: 1.06,
+    delta: 0.02,
+    minimum: 1.06,
+    maximum: 1.06,
+    count: 1,
+    samples: [secondPair],
+  };
+  const otherGroup = {
+    hydrometer: "hydro_a",
+    refractometer: "optical_b",
+    applied_wcf: 1.03,
+    average: 1.02,
+    delta: -0.01,
+    minimum: 1.02,
+    maximum: 1.02,
+    count: 1,
+    samples: [thirdPair],
+  };
   let report = brewReport(1, {
     wcf: [
       {
-        ...group,
-        samples: [sample, secondPair],
+        ...remainingGroup,
+        samples: [firstPair, secondPair],
         count: 2,
         average: 1.07435,
         delta: 0.03435,
-        minimum: 1.06,
+        maximum: 1.0887,
       },
-      {
-        ...group,
-        refractometer: "optical_b",
-        samples: [thirdPair],
-        average: 1.02,
-        delta: -0.02,
-        minimum: 1.02,
-        maximum: 1.02,
-      },
+      otherGroup,
     ],
   });
-  const fixture = brewFixture(
+  const state = (revision: number, entries: typeof observations) =>
     brewSnapshot({
-      journal: [
-        { stage: "boil", entered_at: brewStart, duration_seconds: 60, entries: observations },
-      ],
-    }),
+      revision,
+      journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: 60, entries }],
+    });
+  const fixture = brewFixture(
+    state(1, observations),
     ({ type }) => {
       if (type === "brewery/brews/report") return report;
       throw new Error(String(type));
     },
     "ru",
+    "comma_decimal",
   );
   await fixture.open();
   await fixture.click("Отчёт о варке");
   const section = () => fixture.root.querySelector(".metrology");
-  await vi.waitFor(() => expect(section()?.querySelectorAll(".pairs tbody tr")).toHaveLength(3));
-  expect(section()?.querySelectorAll(".instrument-group")).toHaveLength(2);
-  expect(section()?.textContent).toContain("1,07435");
-  expect(section()?.textContent).toContain("12,345");
-  expect(section()?.textContent).toContain("13,987");
-  expect(section()?.textContent).toContain("12,4");
-  expect(section()?.textContent).toContain("13,5");
-  expect(section()?.textContent).toContain("1,0887");
-  expect(section()?.textContent).toContain("-0,002");
-  expect(section()?.querySelectorAll("figure")).toHaveLength(2);
+  const groups = () => Array.from(section()?.querySelectorAll(".instrument-group") ?? []);
+  const text = (element: Element) => element.textContent?.trim();
+  const stats = (group: Element) => Array.from(group.querySelectorAll(":scope > dl > dd"), text);
+  const points = (group: Element) =>
+    Array.from(group.querySelectorAll("figure tbody tr"), (row) =>
+      Array.from(row.querySelectorAll("td"), text),
+    );
+  const rows = (group: Element) =>
+    Array.from(group.querySelectorAll(".pairs tbody tr"), (row) => {
+      const cells = Array.from(row.querySelectorAll("td"));
+      return [
+        text(row.querySelector("th")!),
+        cells[0]?.firstChild?.textContent?.trim(),
+        text(cells[0]!.querySelector(".hint")!),
+        cells[1]?.firstChild?.textContent?.trim(),
+        text(cells[1]!.querySelector(".hint")!),
+        text(cells[2]!),
+        text(cells[3]!),
+      ];
+    });
+  const firstRow = [
+    "#1", "12.4 °P", "Исходное показание: 12.345 °Bx · 20 °C",
+    "13.5 °Bx", "Исходное показание: 13.987 °Bx · 22 °C", "1.0887", "-0.002 SG",
+  ];
+  const secondRow = [
+    "#2", "10.2 °P", "Исходное показание: 10.123 °Bx · 20 °C",
+    "10.8 °Bx", "Исходное показание: 11.234 °Bx · 22 °C", "1.06", "0 SG",
+  ];
+  const thirdRow = [
+    "#1", "14.5 °P", "Исходное показание: 14.456 °Bx · 20 °C",
+    "14.8 °Bx", "Исходное показание: 15.678 °Bx · 22 °C", "1.02", "+0.001 SG",
+  ];
+  await vi.waitFor(() => expect(groups()).toHaveLength(2));
+  const [first, other] = groups();
+  expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
+  expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
+  expect(stats(first!)).toEqual(["1.04", "1.07435", "+0.03435", "1.06", "1.0887", "2"]);
+  expect(stats(other!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(rows(first!)).toEqual([firstRow, secondRow]);
+  expect(rows(other!)).toEqual([thirdRow]);
+  expect(points(first!)).toEqual([["1", "1.0887"], ["2", "1.06"]]);
+  expect(points(other!)).toEqual([["1", "1.02"]]);
 
-  report = brewReport(2);
-  fixture.push(brewSnapshot({ revision: 2 }));
+  const unlink = (row: (typeof observations)[number]) => {
+    if (row.entry.type !== "measurement" || !("paired_with" in row.entry)) return row;
+    const { paired_with: _link, ...entry } = row.entry;
+    return { ...row, entry };
+  };
+  report = brewReport(2, { wcf: [remainingGroup, otherGroup] });
+  fixture.push(state(2, observations.map((row) => row.entry.id === "optical-1" ? unlink(row) : row)));
+  await vi.waitFor(() => expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]));
+  expect(groups()).toHaveLength(2);
+  const [updated, unaffected] = groups();
+  expect(rows(updated!)).toEqual([["#1", ...secondRow.slice(1)]]);
+  expect(points(updated!)).toEqual([["1", "1.06"]]);
+  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(rows(unaffected!)).toEqual([thirdRow]);
+  expect(points(unaffected!)).toEqual([["1", "1.02"]]);
+
+  report = brewReport(3);
+  fixture.push(state(3, observations.map(unlink)));
   await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений."));
   expect(section()?.querySelector("figure")).toBeNull();
-  expect(section()?.textContent).not.toContain("12,345");
+  expect(section()?.querySelector(".pairs")).toBeNull();
 });
 
 it("loads an analytical snapshot, ignores stale revisions and retries a refused report", async () => {

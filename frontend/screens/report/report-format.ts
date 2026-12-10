@@ -9,8 +9,6 @@ export function useReportFormat() {
   );
   return {
     i18n,
-    text: (key: string, values?: Record<string, number | string>) =>
-      i18n.value.translateDynamic(key, values) ?? "",
     value: (value: number | null, unit: string, signed = false) =>
       value === null ? "—" : format.value.quantity({ value, unit }, "brewReport", signed),
   };
