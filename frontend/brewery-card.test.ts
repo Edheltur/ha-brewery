@@ -3891,7 +3891,9 @@ it("opens a newly started sole brew from the live empty state", async () => {
   const card = fixture.mount();
   await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
   fixture.publish([currentBatch("batch-1")]);
-  await vi.waitFor(() => expect(card.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day"));
+  await vi.waitFor(() =>
+    expect(card.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day"),
+  );
   await vi.waitFor(() => expect(fixture.lists.size).toBe(0));
   expect(fixture.callWS).not.toHaveBeenCalled();
 });
