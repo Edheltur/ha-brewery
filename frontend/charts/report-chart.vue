@@ -154,9 +154,8 @@ watchEffect(
     function alignFooter() {
       if (disposed) return;
       // The horizontal grid line spans the real numeric plot, not the card.
-      const grid = Array.from(
-        mount.querySelectorAll(".apexcharts-gridline"),
-        (line) => line.getBoundingClientRect(),
+      const grid = Array.from(mount.querySelectorAll(".apexcharts-gridline"), (line) =>
+        line.getBoundingClientRect(),
       ).find(({ width }) => width > 0);
       plotBounds.value = grid
         ? { left: grid.left - container!.getBoundingClientRect().left, width: grid.width }

@@ -82,9 +82,7 @@ export function ogTarget(
       "checkpoint" in row.entry &&
       row.entry.checkpoint === "end",
   );
-  return point?.observation.density
-    ? [{ x: point.x, y: expected[scale], label: "OG" }]
-    : [];
+  return point?.observation.density ? [{ x: point.x, y: expected[scale], label: "OG" }] : [];
 }
 
 export function chemistryEventLabel(

@@ -31,10 +31,7 @@ class Chart {
   }
 }
 
-function mount(
-  options: Partial<InstanceType<typeof ReportChart>["$props"]> = {},
-  footer = false,
-) {
+function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}, footer = false) {
   const offset = charts.length;
   const wrapper = document.createElement("div");
   const root = wrapper.attachShadow({ mode: "open" });

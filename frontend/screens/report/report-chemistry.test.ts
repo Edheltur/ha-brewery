@@ -166,37 +166,40 @@ describe("final gravity annotation", () => {
     volume: { volume: { value: 2, unit: "l" }, temperature: { value: 20, unit: "C" } },
   });
 
-  it.each([false, true])("uses the last equal end reading with top-up=%s on both scales", (diluted) => {
-    const journal: JournalStage[] = [
-      {
-        stage: "boil",
-        entered_at: origin,
-        duration_seconds: 240,
-        entries: [
-          reading("first", firstTime),
-          ...(diluted ? [topUp] : []),
-          reading("last", lastTime),
+  it.each([false, true])(
+    "uses the last equal end reading with top-up=%s on both scales",
+    (diluted) => {
+      const journal: JournalStage[] = [
+        {
+          stage: "boil",
+          entered_at: origin,
+          duration_seconds: 240,
+          entries: [
+            reading("first", firstTime),
+            ...(diluted ? [topUp] : []),
+            reading("last", lastTime),
+          ],
+        },
+      ];
+      const observations = chemistryObservations(
+        origin,
+        [
+          { stage: "boil", occurred_at: firstTime, density: measured },
+          { stage: "boil", occurred_at: lastTime, density: measured },
         ],
-      },
-    ];
-    const observations = chemistryObservations(
-      origin,
-      [
-        { stage: "boil", occurred_at: firstTime, density: measured },
-        { stage: "boil", occurred_at: lastTime, density: measured },
-      ],
-      journal,
-      "density",
-    );
-    expect(ogTarget(observations, expected, measured, "plato")).toEqual([
-      { x: 180, y: 12.4, label: "OG" },
-    ]);
-    expect(ogTarget(observations, expected, measured, "sg")).toEqual([
-      { x: 180, y: 1.05, label: "OG" },
-    ]);
-    expect(ogTarget(observations, expected, null, "sg")).toEqual([]);
-    expect(ogTarget(observations, null, measured, "sg")).toEqual([]);
-  });
+        journal,
+        "density",
+      );
+      expect(ogTarget(observations, expected, measured, "plato")).toEqual([
+        { x: 180, y: 12.4, label: "OG" },
+      ]);
+      expect(ogTarget(observations, expected, measured, "sg")).toEqual([
+        { x: 180, y: 1.05, label: "OG" },
+      ]);
+      expect(ogTarget(observations, expected, null, "sg")).toEqual([]);
+      expect(ogTarget(observations, null, measured, "sg")).toEqual([]);
+    },
+  );
 
   it.each([
     ["en", "Water top-up", "2 L"],
@@ -206,7 +209,12 @@ describe("final gravity annotation", () => {
     await setLocale(language);
     const display = journalDisplay(
       state.get(),
-      { language, callWS: async () => { throw new Error("Unexpected WebSocket call"); } },
+      {
+        language,
+        callWS: async () => {
+          throw new Error("Unexpected WebSocket call");
+        },
+      },
       "UTC",
     );
     const annotation = chemistryEventLabel(topUp, display);
