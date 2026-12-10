@@ -21,6 +21,7 @@ from ..domain.calculations.water_volumes import (
     liters,
     water_volume_defaults,
 )
+from ..domain.efsm.journal import restore_stage
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.forms import FormDefinition, FormSchemaField
     from ..models.generated.websocket import (
+        ActiveBrewEntry,
         BatchListEntry,
         BatchPlanningResult,
         BatchResult,
@@ -110,6 +112,33 @@ def _parse_planned_at(timestamp: str) -> datetime:
     if timestamp.endswith("z"):
         timestamp = timestamp[:-1] + "Z"
     return datetime.fromisoformat(timestamp)
+
+
+def active_brews(store: DocumentStore, loader: DocumentLoader) -> list[ActiveBrewEntry]:
+    """Project active membership from the stored stage and pinned recipe."""
+    entries: list[ActiveBrewEntry] = []
+    for batch in BatchPlanning(store, loader).list():
+        brew = batch["brew"]
+        if "recipe" not in brew:
+            continue
+        if restore_stage(brew).stage in {"completed", "cancelled"}:
+            continue
+        recipe = brew["recipe"]
+        entries.append(
+            {
+                "batch_id": batch["id"],
+                "recipe_id": recipe["id"],
+                "recipe_name": recipe["beerjson"]["name"],
+                "started_at": brew["started_at"],
+            }
+        )
+    return sorted(
+        entries,
+        key=lambda entry: (
+            datetime.fromisoformat(entry["started_at"]),
+            entry["batch_id"],
+        ),
+    )
 
 
 def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]:

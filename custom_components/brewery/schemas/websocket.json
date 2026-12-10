@@ -2,6 +2,32 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "ActiveBrewEntry": {
+      "title": "ActiveBrewEntry",
+      "type": "object",
+      "properties": {
+        "batch_id": {"type": "string"},
+        "recipe_id": {"type": "string"},
+        "recipe_name": {"type": "string"},
+        "started_at": {"type": "string", "format": "date-time"}
+      },
+      "required": ["batch_id", "recipe_id", "recipe_name", "started_at"],
+      "additionalProperties": false
+    },
+    "ActiveBrewEvent": {
+      "title": "ActiveBrewEvent",
+      "type": "object",
+      "properties": {
+        "brews": {
+          "oneOf": [
+            {"type": "array", "items": {"$ref": "#/$defs/ActiveBrewEntry"}},
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": ["brews"],
+      "additionalProperties": false
+    },
     "BrewMutation": {
       "oneOf": [
         {
@@ -524,6 +550,20 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/brews/subscribe_active": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/brews/historical_actions": {
           "type": "object",
           "properties": {
@@ -1026,6 +1066,7 @@
         "brewery/brews/get",
         "brewery/brews/report",
         "brewery/brews/subscribe",
+        "brewery/brews/subscribe_active",
         "brewery/brews/historical_actions",
         "brewery/brews/execute",
         "brewery/brews/correct_entry",

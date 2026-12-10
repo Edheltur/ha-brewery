@@ -1010,6 +1010,8 @@
     },
     "card": {
       "title": "Пивоварение",
+      "current_brew_title": "Текущая варка",
+      "no_active_brews": "Нет активных варок",
       "recipe_count": "{count, plural, =0 {Нет рецептов} one {# рецепт} few {# рецепта} many {# рецептов} other {# рецепта}}"
     },
     "actions": {

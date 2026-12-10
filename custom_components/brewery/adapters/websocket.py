@@ -2,7 +2,9 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+import asyncio
 import json
+import logging
 from contextlib import suppress
 from datetime import UTC, datetime
 from functools import cache, partial
@@ -54,7 +56,7 @@ from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
-from .planning import BatchNotFoundError, run_planning_command
+from .planning import BatchNotFoundError, active_brews, run_planning_command
 
 if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
     from ..models.generated.recipe import Recipe
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
+        ActiveBrewEvent,
         BeerJsonExport,
         CatalogWaterProfileOption,
         RecipeBjcpStyle,
@@ -75,6 +78,8 @@ if TYPE_CHECKING:
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
 _SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "websocket.json"
+_LOGGER = logging.getLogger(__name__)
+_ACTIVE_BREWS_SIGNAL = "brewery_active_brews_changed"
 
 
 @cache
@@ -569,14 +574,86 @@ async def _async_planning(
             "Check the planned date, water volumes, salt inputs or recipe preparation data",
         )
         return
+    if msg["type"] == "brewery/batches/start":
+        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
     connection.send_result(msg["id"], result)
 
 
 _admin_planning = websocket_api.require_admin(_async_planning)
 
 
+@callback
+def _async_subscribe_active(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    storage = hass.data.get(STORAGE)
+    if storage is None:
+        _send_error(
+            connection, msg_id, "brew_unavailable", "Brew storage is unavailable"
+        )
+        return
+
+    dirty = False
+    closed = False
+    task: asyncio.Task[None] | None = None
+
+    async def refresh() -> None:
+        nonlocal dirty, task
+        try:
+            while dirty and not closed:
+                dirty = False
+                event: ActiveBrewEvent
+                try:
+                    brews = await storage.async_run(
+                        lambda store: active_brews(store, _loader())
+                    )
+                    event = {"brews": brews}
+                except Exception:
+                    _LOGGER.exception("Could not read active brews")
+                    event = {"brews": None}
+                if not dirty and not closed:
+                    connection.send_event(msg_id, event)
+        finally:
+            task = None
+
+    @callback
+    def invalidate() -> None:
+        nonlocal dirty, task
+        if closed:
+            return
+        dirty = True
+        if task is None:
+            task = hass.async_create_task(refresh())
+
+    remove_listener = async_dispatcher_connect(hass, _ACTIVE_BREWS_SIGNAL, invalidate)
+
+    @callback
+    def unsubscribe() -> None:
+        nonlocal closed
+        closed = True
+        remove_listener()
+        if task is not None:
+            task.cancel()
+
+    connection.subscriptions[msg_id] = unsubscribe
+    connection.send_result(msg_id)
+    invalidate()
+
+
 def _brew_signal(batch_id: str) -> str:
     return f"brewery_brew_committed_{batch_id}"
+
+
+def _notify_brew_commit(
+    hass: HomeAssistant, signal: str, command: str, state: dict[str, Any]
+) -> None:
+    async_dispatcher_send(hass, signal, state)
+    if command == "brewery/brews/execute" and state["stage"] in {
+        "completed",
+        "cancelled",
+    }:
+        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
 
 
 @websocket_api.async_response
@@ -655,7 +732,9 @@ async def _async_brew(
         pending = None
     else:
         if result.get("outcome") == "applied":
-            async_dispatcher_send(hass, signal, result["state"])
+            _notify_brew_commit(
+                hass, signal, msg["type"], cast("dict[str, Any]", result["state"])
+            )
         connection.send_result(msg_id, result)
 
 
@@ -740,6 +819,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
         "brewery/brews/subscribe": _async_brew,
+        "brewery/brews/subscribe_active": _async_subscribe_active,
         "brewery/brews/historical_actions": _async_brew,
         "brewery/brews/execute": _admin_brew,
         "brewery/brews/correct_entry": _admin_brew,

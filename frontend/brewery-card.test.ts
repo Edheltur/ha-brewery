@@ -6,7 +6,7 @@ import { createCardNavigation } from "./card-navigation";
 import "./brewery-card";
 import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
-import type { BrewState } from "./websocket/models.jsonschema";
+import type { ActiveBrewEntry, ActiveBrewEvent, BrewState } from "./websocket/models.jsonschema";
 
 import type { BrewReport } from "./screens/use-brew-report";
 
@@ -3797,4 +3797,217 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   reportA.resolve(a.report);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expectBatchB();
+});
+
+function currentBatch(batchId: string): ActiveBrewEntry {
+  return {
+    batch_id: batchId,
+    recipe_id: "stout",
+    recipe_name: batchId,
+    started_at: brewStart,
+  };
+}
+
+function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
+  const snapshots = new Map(initial.map((snapshot) => [snapshot.batch_id, snapshot]));
+  const lists = new Set<(event: ActiveBrewEvent) => void>();
+  const states = new Map<string, Set<(snapshot: BrewState) => void>>();
+  let membership = active;
+  const subscribeMessage = vi.fn(
+    async (
+      callback: (event: ActiveBrewEvent | BrewState) => void,
+      { type, batch_id }: { type: string; batch_id?: string },
+    ) => {
+      if (type === "brewery/brews/subscribe_active") {
+        lists.add(callback);
+        await Promise.resolve();
+        callback({ brews: membership });
+        return async () => {
+          lists.delete(callback);
+        };
+      }
+      const id = batch_id!;
+      const callbacks = states.get(id) ?? new Set<(snapshot: BrewState) => void>();
+      states.set(id, callbacks);
+      callbacks.add(callback);
+      await Promise.resolve();
+      callback(snapshots.get(id)!);
+      return async () => {
+        callbacks.delete(callback);
+      };
+    },
+  );
+  const socket = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+  function publish(brews: ActiveBrewEntry[]) {
+    membership = brews;
+    for (const callback of lists) callback({ brews });
+  }
+  function push(snapshot: BrewState) {
+    snapshots.set(snapshot.batch_id, snapshot);
+    for (const callback of states.get(snapshot.batch_id) ?? []) callback(snapshot);
+  }
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
+    if (type === "brewery/brews/execute") {
+      const completed = brewSnapshot({ batch_id, stage: "completed", revision: 2 });
+      push(completed);
+      publish(membership.filter((brew) => brew.batch_id !== batch_id));
+      return { outcome: "applied", state: completed };
+    }
+    if (type === "brewery/brews/report") {
+      return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
+    }
+    throw new Error(type);
+  });
+  function mount(historyEnabled = false) {
+    const card = document.createElement("brewery-current-brew-card") as CardElement;
+    card.setConfig({ navigation_history: historyEnabled });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: socket as HomeAssistant["connection"],
+      user: { is_admin: true },
+    };
+    document.body.append(card);
+    return card;
+  }
+  return { mount, lists, states, publish, push, socket, subscribeMessage, callWS };
+}
+
+function currentRows(card: CardElement) {
+  return card.shadowRoot!.querySelectorAll<HTMLElement>(".current-brews ha-list-item-button");
+}
+
+function currentButton(card: CardElement, label: string) {
+  return Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>("button, ha-button")).find(
+    (item) => item.textContent?.trim() === label,
+  );
+}
+
+it("opens a newly started sole brew from the live empty state", async () => {
+  expect(window.customCards).toContainEqual(
+    expect.objectContaining({ type: "brewery-current-brew-card" }),
+  );
+  const fixture = currentFixture([brewSnapshot()], []);
+  const card = fixture.mount();
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
+  fixture.publish([currentBatch("batch-1")]);
+  await vi.waitFor(() =>
+    expect(card.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day"),
+  );
+  await vi.waitFor(() => expect(fixture.lists.size).toBe(0));
+  expect(fixture.callWS).not.toHaveBeenCalled();
+});
+
+it("retains the completed report and returns to an empty selection", async () => {
+  const snapshot = brewSnapshot({
+    stage: "transfer",
+    commands: [{ kind: "transition", name: "finish_brew", to: "completed", skipped_actions: [] }],
+  });
+  const fixture = currentFixture([snapshot], [currentBatch("batch-1")]);
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(currentButton(card, "Finish brew day")).toBeTruthy());
+  currentButton(card, "Finish brew day")!.click();
+  await vi.waitFor(() =>
+    expect(root.querySelector(".report header")?.textContent).toContain("Completed"),
+  );
+  expect(root.querySelector(".report header h3")?.textContent).toBe("batch-1");
+  expect(fixture.lists.size).toBe(0);
+  currentButton(card, "‹ Back")!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+});
+
+it("keeps the selected report and isolates other active brews", async () => {
+  const fixture = currentFixture(
+    [brewSnapshot(), brewSnapshot({ batch_id: "batch-2" })],
+    [currentBatch("batch-1"), currentBatch("batch-2")],
+  );
+  const first = fixture.mount();
+  const second = fixture.mount();
+  await vi.waitFor(() => {
+    expect(currentRows(first)).toHaveLength(2);
+    expect(currentRows(second)).toHaveLength(2);
+  });
+  currentRows(first)[0]!.click();
+  currentRows(second)[1]!.click();
+  await vi.waitFor(() => {
+    expect(fixture.states.get("batch-1")?.size).toBe(1);
+    expect(fixture.states.get("batch-2")?.size).toBe(1);
+    expect(fixture.lists.size).toBe(0);
+  });
+  const completed = brewSnapshot({ stage: "completed", revision: 2 });
+  fixture.push(completed);
+  fixture.publish([currentBatch("batch-2")]);
+  await vi.waitFor(() =>
+    expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"),
+  );
+  expect(second.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  const late = fixture.states.get("batch-1")!.values().next().value!;
+  currentButton(first, "‹ Back")!.click();
+  await vi.waitFor(() => expect(currentRows(first)).toHaveLength(1));
+  fixture.publish([currentBatch("batch-2"), currentBatch("batch-3")]);
+  await vi.waitFor(() => expect(currentRows(first)).toHaveLength(2));
+  fixture.publish([currentBatch("batch-2")]);
+  await vi.waitFor(() => expect(currentRows(first)).toHaveLength(1));
+  currentRows(first)[0]!.click();
+  await vi.waitFor(() => expect(fixture.states.get("batch-2")?.size).toBe(2));
+  late(completed);
+  await nextTick();
+  expect(first.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  expect(first.shadowRoot!.querySelector(".report")).toBeNull();
+  first.remove();
+  second.remove();
+  await vi.waitFor(() => {
+    expect(fixture.states.get("batch-1")?.size).toBe(0);
+    expect(fixture.states.get("batch-2")?.size).toBe(0);
+    expect(fixture.lists.size).toBe(0);
+  });
+});
+
+it("shows read errors and ignores stale subscription events after reconnect", async () => {
+  const fixture = currentFixture([], []);
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+  const stale = fixture.lists.values().next().value!;
+  stale({ brews: null });
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(root.textContent).not.toContain("No active brews");
+  fixture.socket.connected = false;
+  fixture.socket.dispatchEvent(new Event("disconnected"));
+  fixture.socket.connected = true;
+  fixture.socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+  stale({ brews: [currentBatch("stale")] });
+  await nextTick();
+  expect(root.textContent).toContain("No active brews");
+  expect(fixture.subscribeMessage).toHaveBeenCalledTimes(2);
+  card.remove();
+  fixture.socket.dispatchEvent(new Event("ready"));
+  expect(fixture.subscribeMessage).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(fixture.lists.size).toBe(0));
+});
+
+it("allows system Back from automatic entry without reopening the sole active brew", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  onTestFinished(() => history.replaceState(original, ""));
+  const fixture = currentFixture([brewSnapshot()], [currentBatch("batch-1")]);
+  const card = fixture.mount(true);
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector("h2")?.textContent;
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  const position = history.state;
+  history.back();
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
+  expect(heading()).toBe("Current brew");
+  history.forward();
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  expect(history.state).toEqual(position);
+  card.remove();
+  document.body.append(card);
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  history.back();
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
 });

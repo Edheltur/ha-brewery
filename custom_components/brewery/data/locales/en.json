@@ -1010,6 +1010,8 @@
     },
     "card": {
       "title": "Brewery",
+      "current_brew_title": "Current brew",
+      "no_active_brews": "No active brews",
       "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
     },
     "actions": {
