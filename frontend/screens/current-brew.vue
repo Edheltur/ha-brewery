@@ -84,7 +84,7 @@ watch(
     if (!connection || connection.connected) void start();
     else disconnect();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 </script>
 
@@ -93,14 +93,20 @@ watch(
     :title="i18n.t('ui.card.current_brew_title')"
     :pending="loading"
     :failure="failure"
-    :requires="['lists']"
+    :requires="brews.length ? ['lists'] : []"
   >
     <template v-if="!loading && !failure && !disconnected">
-      <ha-list-base v-if="brews.length" class="current-brews" :aria-label="i18n.t('ui.card.current_brew_title')">
+      <ha-list-base
+        v-if="brews.length"
+        class="current-brews"
+        :aria-label="i18n.t('ui.card.current_brew_title')"
+      >
         <ha-list-item-button v-for="brew in brews" :key="brew.batch_id" @click="open(brew)">
           <span slot="headline">{{ brew.recipe_name }}</span>
           <span slot="supporting-text">
-            <time v-if="hass" :datetime="brew.startedAt">{{ formatDateTime(brew.startedAt, hass) }}</time>
+            <time v-if="hass" :datetime="brew.startedAt">{{
+              formatDateTime(brew.startedAt, hass)
+            }}</time>
           </span>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>

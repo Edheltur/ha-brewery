@@ -3857,7 +3857,9 @@ it("opens the sole active brew without a selection and retains the completed rep
   await vi.waitFor(() => expect(button("Finish brew day")).toBeTruthy());
   expect(root.querySelector(".current-brews")).toBeNull();
   button("Finish brew day")!.click();
-  await vi.waitFor(() => expect(root.querySelector(".report header")?.textContent).toContain("Completed"));
+  await vi.waitFor(() =>
+    expect(root.querySelector(".report header")?.textContent).toContain("Completed"),
+  );
   expect(root.querySelector(".report header h3")?.textContent).toBe("batch-1");
   button("‹ Back")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
@@ -3871,7 +3873,7 @@ it("selects independent batches and keeps the selected report when another brew 
   const subscribers = new Map<string, Set<(snapshot: BrewState) => void>>();
   const subscribeMessage = vi.fn(
     async (callback: (snapshot: BrewState) => void, { batch_id }: { batch_id: string }) => {
-      const callbacks = subscribers.get(batch_id) ?? new Set();
+      const callbacks = subscribers.get(batch_id) ?? new Set<(snapshot: BrewState) => void>();
       subscribers.set(batch_id, callbacks);
       callbacks.add(callback);
       callback(snapshots.get(batch_id)!);
@@ -3882,14 +3884,21 @@ it("selects independent batches and keeps the selected report when another brew 
   );
   const socket = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
   const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
-    if (type === "brewery/batches/list") return [currentBatch("batch-1"), currentBatch("batch-2")];
+    if (type === "brewery/batches/list")
+      return [currentBatch("batch-1"), currentBatch("batch-2")];
     if (type === "brewery/brews/get") return snapshots.get(batch_id);
     if (type === "brewery/brews/report")
       return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
     throw new Error(type);
   });
-  const first = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
-  const second = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
+  const first = mountCurrent(
+    callWS as HomeAssistant["callWS"],
+    socket as HomeAssistant["connection"],
+  );
+  const second = mountCurrent(
+    callWS as HomeAssistant["callWS"],
+    socket as HomeAssistant["connection"],
+  );
   const rows = (card: CardElement) =>
     card.shadowRoot!.querySelectorAll<HTMLElement>(".current-brews ha-list-item-button");
   await vi.waitFor(() => {
@@ -3905,9 +3914,22 @@ it("selects independent batches and keeps the selected report when another brew 
   const completed = brewSnapshot({ stage: "completed", revision: 2 });
   snapshots.set("batch-1", completed);
   for (const callback of [...subscribers.get("batch-1")!]) callback(completed);
-  await vi.waitFor(() => expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"));
+  await vi.waitFor(() =>
+    expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"),
+  );
   expect(second.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
   expect(second.shadowRoot!.querySelector(".report")).toBeNull();
+
+  const lateReportState = [...subscribers.get("batch-1")!][0]!;
+  first.shadowRoot!.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(rows(first)).toHaveLength(1));
+  expect(rows(first)[0]!.textContent).toContain("batch-2");
+  rows(first)[0]!.click();
+  await vi.waitFor(() => expect(subscribers.get("batch-2")?.size).toBe(2));
+  lateReportState(completed);
+  await nextTick();
+  expect(first.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  expect(first.shadowRoot!.querySelector(".report")).toBeNull();
   first.remove();
   second.remove();
   await vi.waitFor(() => {
@@ -3918,13 +3940,20 @@ it("selects independent batches and keeps the selected report when another brew 
 
 it("does not interpret read failure as an empty list and ignores a stale response after reconnect", async () => {
   const stale = Promise.withResolvers<unknown>();
-  const list = vi.fn().mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(stale.promise).mockResolvedValue([]);
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValue([]);
   const socket = Object.assign(new EventTarget(), { connected: true, subscribeMessage: vi.fn() });
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     if (type === "brewery/batches/list") return list();
     throw new Error(type);
   });
-  const card = mountCurrent(callWS as HomeAssistant["callWS"], socket as HomeAssistant["connection"]);
+  const card = mountCurrent(
+    callWS as HomeAssistant["callWS"],
+    socket as HomeAssistant["connection"],
+  );
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
   expect(root.textContent).not.toContain("No active brews");
@@ -3941,4 +3970,33 @@ it("does not interpret read failure as an empty list and ignores a stale respons
   card.remove();
   socket.dispatchEvent(new Event("ready"));
   expect(list).toHaveBeenCalledTimes(3);
+});
+
+it("allows system Back from automatic entry without reopening the sole active brew", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  onTestFinished(() => history.replaceState(original, ""));
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return [currentBatch("batch-1")];
+    if (type === "brewery/brews/get") return brewSnapshot();
+    throw new Error(type);
+  });
+  const card = mountCurrent(callWS as HomeAssistant["callWS"]);
+  card.setConfig({ navigation_history: true });
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector("h2")?.textContent;
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  const position = history.state;
+  history.back();
+  await vi.waitFor(() => expect(root.querySelector(".current-brews")).toBeTruthy());
+  expect(heading()).toBe("Current brew");
+  history.forward();
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  expect(history.state).toEqual(position);
+  card.remove();
+  document.body.append(card);
+  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  history.back();
+  await vi.waitFor(() => expect(root.querySelector(".current-brews")).toBeTruthy());
 });
