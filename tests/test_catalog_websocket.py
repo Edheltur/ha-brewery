@@ -1537,7 +1537,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         with patch.object(DocumentStore, "transaction", fail_commit):
             self.assertFalse(
-                (await self._command("execute", namespace="brews", **request))["success"]
+                (await self._command("execute", namespace="brews", **request))[
+                    "success"
+                ]
             )
         self.assertTrue(tablet_replies.empty())
 
@@ -1570,9 +1572,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             revision = response["result"]["state"]["revision"]
         self.assertEqual(await membership(), [])
 
-        tablet.async_handle(
-            {"id": 2, "type": "unsubscribe_events", "subscription": 1}
-        )
+        tablet.async_handle({"id": 2, "type": "unsubscribe_events", "subscription": 1})
         self.assertTrue((await receive())["success"])
         new_brew = await self._start_brew_for_ws(recipe_id=brew["recipe"]["id"])
         await self.hass.async_block_till_done()

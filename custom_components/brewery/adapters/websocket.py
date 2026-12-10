@@ -649,7 +649,10 @@ def _notify_brew_commit(
     hass: HomeAssistant, signal: str, command: str, state: dict[str, Any]
 ) -> None:
     async_dispatcher_send(hass, signal, state)
-    if command == "brewery/brews/execute" and state["stage"] in {"completed", "cancelled"}:
+    if command == "brewery/brews/execute" and state["stage"] in {
+        "completed",
+        "cancelled",
+    }:
         async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
 
 

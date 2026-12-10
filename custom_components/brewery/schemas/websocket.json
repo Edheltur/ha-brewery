@@ -1066,6 +1066,7 @@
         "brewery/brews/get",
         "brewery/brews/report",
         "brewery/brews/subscribe",
+        "brewery/brews/subscribe_active",
         "brewery/brews/historical_actions",
         "brewery/brews/execute",
         "brewery/brews/correct_entry",
