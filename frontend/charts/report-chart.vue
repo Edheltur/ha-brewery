@@ -18,6 +18,9 @@ const props = defineProps<{
   valuesLabel: string;
   unavailableLabel: string;
   color?: string;
+  xMin?: number;
+  xMax?: number;
+  showValues?: boolean;
   xAnnotations?: readonly Annotation[];
   yAnnotations?: readonly Annotation[];
 }>();
@@ -53,13 +56,13 @@ watchEffect(
         ? undefined
         : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
     const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
-    const range =
+    const scatterRange =
       mode === "scatter" && referenceValues.length
         ? [...samples.value.map((point) => point.y!), ...referenceValues]
         : [];
-    const min = Math.min(...range);
-    const max = Math.max(...range);
-    const padding = Math.max((max - min) * 0.05, Math.abs(min) * 0.001, 0.001);
+    const scatterMin = Math.min(...scatterRange);
+    const scatterMax = Math.max(...scatterRange);
+    const padding = Math.max((scatterMax - scatterMin) * 0.05, Math.abs(scatterMin) * 0.001, 0.001);
     const options: ApexOptions = {
       chart: {
         type: mode === "scatter" ? "scatter" : "line",
@@ -90,10 +93,15 @@ watchEffect(
       legend: { show: false },
       grid: { borderColor: "var(--divider-color, #888)" },
       theme: { mode: props.dark ? "dark" : "light" },
-      xaxis: { type: "numeric", labels: { formatter: (value) => axisLabel(Number(value)) } },
+      xaxis: {
+        type: "numeric",
+        min: props.xMin,
+        max: props.xMax,
+        labels: { formatter: (value) => axisLabel(Number(value)) },
+      },
       yaxis: {
         labels: { formatter: axisLabel },
-        ...(range.length ? { min: min - padding, max: max + padding } : {}),
+        ...(scatterRange.length ? { min: scatterMin - padding, max: scatterMax + padding } : {}),
       },
       annotations: {
         xaxis: props.xAnnotations?.map((mark) => ({
@@ -145,7 +153,7 @@ watchEffect(
     <figcaption>{{ title }}</figcaption>
     <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
     <p v-if="failed" role="status">{{ unavailableLabel }}</p>
-    <details v-if="samples.length">
+    <details v-if="samples.length && showValues !== false">
       <summary>{{ valuesLabel }}</summary>
       <table>
         <caption>
