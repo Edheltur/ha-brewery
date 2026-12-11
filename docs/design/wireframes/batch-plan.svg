@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="756" height="806" viewBox="0 0 756 806" role="img" aria-labelledby="title desc">
+  <title id="title">План партии — композиционный макет</title>
+  <desc id="desc">Две узкие карточки: сохранённый план и контекстное редактирование водоподготовки. Примерные значения, не спецификация расчёта.</desc>
+  <style>
+    text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
+    .heading { font-size: 18px; font-weight: 700; }
+    .group { font-size: 15px; font-weight: 700; }
+    .muted { fill: #5e5e5e; font-size: 12px; }
+    .value { font-weight: 600; }
+    .rule { stroke: #e0e0e0; }
+    .field { fill: #f3f3f3; stroke: #b1b1b1; }
+    .action { fill: #fff; font-weight: 500; }
+  </style>
+  <rect width="756" height="806" fill="#fafafa"/>
+  <text x="16" y="23" class="muted">Сохранённый план</text>
+  <text x="394" y="23" class="muted">Пример контекстного редактирования</text>
+  <g transform="translate(8 34)">
+    <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="28" class="heading">‹ План партии</text>
+    <text x="330" y="28" font-size="19">⋮</text>
+    <text x="16" y="53" class="value">Завтрак Декабриста</text>
+    <text x="16" y="77">19 декабря, 10:00</text><text x="346" y="77" text-anchor="end">✎</text>
+    <path class="rule" d="M16 91H346"/>
+    <text x="16" y="114" class="group">Водоподготовка</text><text x="346" y="114" text-anchor="end">✎</text>
+    <text x="16" y="139" class="muted">Заторная</text><text x="126" y="139" class="muted">Промывочная</text><text x="248" y="139" class="muted">Резерв</text>
+    <text x="16" y="161" class="value">22 л</text><text x="126" y="161" class="value">16 л</text><text x="248" y="161" class="value">2 л</text>
+    <text x="16" y="184">Подготовить воды</text><text x="346" y="184" text-anchor="end" class="value">40 л</text>
+    <text x="16" y="204" class="muted">Выход 30 л · ×1,00 · 4,2 л/кг</text>
+    <text x="16" y="229" class="value">Минерализация</text>
+    <text x="16" y="249">Светлый сбалансированный</text>
+    <text x="16" y="270" class="muted">✓ Актуальный расчёт принят</text>
+    <text x="16" y="292">Навески и состав воды</text><text x="346" y="292" text-anchor="end">⌄</text>
+    <path class="rule" d="M16 306H346"/>
+    <text x="16" y="329" class="group">Подготовка засыпи</text><text x="346" y="329" text-anchor="end">✎</text>
+    <text x="16" y="352">Взвешивание</text><text x="346" y="352" text-anchor="end">5,3 кг</text>
+    <text x="16" y="373">Помол</text><text x="346" y="373" text-anchor="end">5,3 кг</text>
+    <text x="16" y="394">Кондиционирование</text><text x="346" y="394" text-anchor="end">2% · 106 г</text>
+    <path class="rule" d="M16 408H346"/>
+    <text x="16" y="431" class="group">Затирание</text><text x="346" y="431" text-anchor="end">✎</text>
+    <text x="16" y="454">Целевой pH</text><text x="346" y="454" text-anchor="end">5,20–5,60</text>
+    <text x="16" y="472" class="muted">При комнатной температуре</text>
+    <path class="rule" d="M16 486H346"/>
+    <text x="16" y="509" class="group">Охлаждение</text><text x="346" y="509" text-anchor="end">✎</text>
+    <text x="16" y="532">Основной чиллер</text><text x="346" y="532" text-anchor="end">Погружной</text>
+    <text x="16" y="553">Пречиллер</text><text x="346" y="553" text-anchor="end">Используется</text>
+    <path class="rule" d="M16 567H346"/>
+    <text x="16" y="590" class="group">Ингредиенты</text><text x="346" y="590" text-anchor="end">⌄</text>
+    <path class="rule" d="M16 603H346"/>
+    <text x="16" y="626">Список покупок</text><text x="346" y="626" text-anchor="end">›</text>
+    <text x="16" y="651">Задачи подготовки</text><text x="346" y="651" text-anchor="end">⌄</text>
+    <rect x="16" y="684" width="330" height="48" rx="24" fill="#009ac7"/>
+    <text x="181" y="713" class="action" text-anchor="middle">Начать варку</text>
+  </g>
+  <g transform="translate(386 34)">
+    <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="28" class="heading">Водоподготовка</text><text x="346" y="28" text-anchor="end">×</text>
+    <text x="16" y="51" class="muted">Связанный черновик</text>
+    <text x="16" y="83">Заторная вода</text><rect x="242" y="62" width="104" height="32" rx="8" class="field"/><text x="254" y="83">22 л</text>
+    <text x="16" y="124">Промывочная вода</text><rect x="242" y="103" width="104" height="32" rx="8" class="field"/><text x="254" y="124">16 л</text>
+    <text x="16" y="165">Резерв</text><rect x="242" y="144" width="104" height="32" rx="8" class="field"/><text x="254" y="165">2 л</text>
+    <text x="16" y="200">☐ Масштабировать рецептуру</text>
+    <text x="16" y="226" class="muted">Восстановить исходные объёмы</text>
+    <rect x="16" y="241" width="330" height="72" rx="8" fill="#f3f3f3"/>
+    <text x="28" y="264">Подготовить воды</text><text x="334" y="264" text-anchor="end" class="value">40 л</text>
+    <text x="28" y="285">Плановый выход</text><text x="334" y="285" text-anchor="end">30 л</text>
+    <text x="28" y="303" class="muted">×1,00 · гидромодуль 4,2 л/кг</text>
+    <text x="16" y="336">Состав эффективной рецептуры</text><text x="346" y="336" text-anchor="end">⌄</text>
+    <path class="rule" d="M16 350H346"/>
+    <text x="16" y="374" class="group">Минерализация</text>
+    <text x="16" y="396">Светлый сбалансированный</text>
+    <text x="16" y="414" class="muted">Цель рецепта</text>
+    <text x="16" y="443">◉ Подобрать навески по цели</text>
+    <text x="16" y="466">○ Задать дозировки солей</text>
+    <rect x="16" y="482" width="330" height="36" rx="8" class="field"/>
+    <text x="28" y="505">Доступные формы солей</text><text x="334" y="505" text-anchor="end">⌄</text>
+    <text x="16" y="543" class="value">Предварительный расчёт</text>
+    <text x="16" y="565" class="muted">Навески по ёмкостям · г</text>
+    <text x="16" y="589">Соль</text><text x="215" y="589" text-anchor="end">Затор</text><text x="346" y="589" text-anchor="end">Промывка + резерв</text>
+    <path class="rule" d="M16 598H346"/>
+    <text x="16" y="620">CaCl₂ · 2H₂O</text><text x="215" y="620" text-anchor="end">3,2</text><text x="346" y="620" text-anchor="end">2,62</text>
+    <text x="16" y="641">CaSO₄ · 2H₂O</text><text x="215" y="641" text-anchor="end">2,4</text><text x="346" y="641" text-anchor="end">1,96</text>
+    <text x="16" y="666">Расчётный состав и отклонения</text><text x="346" y="666" text-anchor="end">⌄</text>
+    <text x="16" y="714">Отмена</text>
+    <rect x="118" y="684" width="228" height="48" rx="24" fill="#009ac7"/>
+    <text x="232" y="713" class="action" text-anchor="middle">Сохранить водоподготовку</text>
+  </g>
+</svg>
