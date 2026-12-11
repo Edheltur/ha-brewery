@@ -14,7 +14,7 @@
 ## 1. Источники требований
 
 - Начинай с указанной задачи в [docs/tasks/](docs/tasks/): прочитай критерии приёмки, зависимости и связанные решения. Порядок задач и правила статусов — в [реестре задач](docs/tasks/README.md).
-- Предметная область и границы MVP — [docs/ha-brewery.md](docs/ha-brewery.md).
+- Предметная область и границы MVP — [docs/ha-brewery.md](docs/ha-brewery.md); измерения и нормализация — [docs/metrology.md](docs/metrology.md).
 - Архитектурные принципы — [docs/pragmatic-ddd.md](docs/pragmatic-ddd.md).
 - UI/UX — [гайдлайн](docs/design/README.md), [сценарии](docs/design/scenarios/README.md), [работа с макетами](docs/design/README.md#21-работа-с-макетами). Учитывай согласованные требования и сценарии задачи; незаполненные разделы требований не задают.
 - Технологические решения — [реестр ADR](docs/adr/technology.md) и связанные документы в [docs/adr/](docs/adr/).
