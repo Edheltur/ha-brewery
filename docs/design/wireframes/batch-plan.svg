@@ -2,20 +2,20 @@
   <title id="title">План партии — композиционный макет</title>
   <desc id="desc">Две узкие карточки: сохранённый план и контекстное редактирование водоподготовки. Примерные значения, не спецификация расчёта.</desc>
   <style>
-    text { font-family: sans-serif; fill: #25313a; font-size: 13px; }
+    text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
     .heading { font-size: 18px; font-weight: 700; }
     .group { font-size: 15px; font-weight: 700; }
-    .muted { fill: #596875; font-size: 12px; }
+    .muted { fill: #5e5e5e; font-size: 12px; }
     .value { font-weight: 600; }
-    .rule { stroke: #d3d9de; }
-    .field { fill: #f5f7f8; stroke: #aab6bf; }
-    .action { fill: #fff; font-weight: 600; }
+    .rule { stroke: #e0e0e0; }
+    .field { fill: #f3f3f3; stroke: #b1b1b1; }
+    .action { fill: #fff; font-weight: 500; }
   </style>
-  <rect width="756" height="806" fill="#eef1f3"/>
+  <rect width="756" height="806" fill="#fafafa"/>
   <text x="16" y="23" class="muted">Сохранённый план</text>
   <text x="394" y="23" class="muted">Пример контекстного редактирования</text>
   <g transform="translate(8 34)">
-    <rect width="362" height="756" rx="10" fill="#fff" stroke="#b8c2cb"/>
+    <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="28" class="heading">‹ План партии</text>
     <text x="330" y="28" font-size="19">⋮</text>
     <text x="16" y="53" class="value">Завтрак Декабриста</text>
@@ -48,19 +48,19 @@
     <path class="rule" d="M16 603H346"/>
     <text x="16" y="626">Список покупок</text><text x="346" y="626" text-anchor="end">›</text>
     <text x="16" y="651">Задачи подготовки</text><text x="346" y="651" text-anchor="end">⌄</text>
-    <rect x="16" y="684" width="330" height="48" rx="6" fill="#007e76"/>
+    <rect x="16" y="684" width="330" height="48" rx="24" fill="#009ac7"/>
     <text x="181" y="713" class="action" text-anchor="middle">Начать варку</text>
   </g>
   <g transform="translate(386 34)">
-    <rect width="362" height="756" rx="10" fill="#fff" stroke="#b8c2cb"/>
+    <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="28" class="heading">Водоподготовка</text><text x="346" y="28" text-anchor="end">×</text>
     <text x="16" y="51" class="muted">Связанный черновик</text>
-    <text x="16" y="83">Заторная вода</text><rect x="242" y="62" width="104" height="32" rx="4" class="field"/><text x="254" y="83">22 л</text>
-    <text x="16" y="124">Промывочная вода</text><rect x="242" y="103" width="104" height="32" rx="4" class="field"/><text x="254" y="124">16 л</text>
-    <text x="16" y="165">Резерв</text><rect x="242" y="144" width="104" height="32" rx="4" class="field"/><text x="254" y="165">2 л</text>
+    <text x="16" y="83">Заторная вода</text><rect x="242" y="62" width="104" height="32" rx="8" class="field"/><text x="254" y="83">22 л</text>
+    <text x="16" y="124">Промывочная вода</text><rect x="242" y="103" width="104" height="32" rx="8" class="field"/><text x="254" y="124">16 л</text>
+    <text x="16" y="165">Резерв</text><rect x="242" y="144" width="104" height="32" rx="8" class="field"/><text x="254" y="165">2 л</text>
     <text x="16" y="200">☐ Масштабировать рецептуру</text>
     <text x="16" y="226" class="muted">Восстановить исходные объёмы</text>
-    <rect x="16" y="241" width="330" height="72" rx="5" fill="#f5f7f8"/>
+    <rect x="16" y="241" width="330" height="72" rx="8" fill="#f3f3f3"/>
     <text x="28" y="264">Подготовить воды</text><text x="334" y="264" text-anchor="end" class="value">40 л</text>
     <text x="28" y="285">Плановый выход</text><text x="334" y="285" text-anchor="end">30 л</text>
     <text x="28" y="303" class="muted">×1,00 · гидромодуль 4,2 л/кг</text>
@@ -71,7 +71,7 @@
     <text x="16" y="414" class="muted">Цель рецепта</text>
     <text x="16" y="443">◉ Подобрать навески по цели</text>
     <text x="16" y="466">○ Задать дозировки солей</text>
-    <rect x="16" y="482" width="330" height="36" rx="4" class="field"/>
+    <rect x="16" y="482" width="330" height="36" rx="8" class="field"/>
     <text x="28" y="505">Доступные формы солей</text><text x="334" y="505" text-anchor="end">⌄</text>
     <text x="16" y="543" class="value">Предварительный расчёт</text>
     <text x="16" y="565" class="muted">Навески по ёмкостям · г</text>
@@ -81,7 +81,7 @@
     <text x="16" y="641">CaSO₄ · 2H₂O</text><text x="215" y="641" text-anchor="end">2,4</text><text x="346" y="641" text-anchor="end">1,96</text>
     <text x="16" y="666">Расчётный состав и отклонения</text><text x="346" y="666" text-anchor="end">⌄</text>
     <text x="16" y="714">Отмена</text>
-    <rect x="118" y="684" width="228" height="48" rx="6" fill="#007e76"/>
+    <rect x="118" y="684" width="228" height="48" rx="24" fill="#009ac7"/>
     <text x="232" y="713" class="action" text-anchor="middle">Сохранить водоподготовку</text>
   </g>
 </svg>
