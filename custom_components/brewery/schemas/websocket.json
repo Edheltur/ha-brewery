@@ -192,6 +192,8 @@
         "observed_at": {"type": "string"},
         "time_zone": {"type": "string"},
         "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
+        "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
+        "cooling_c_per_minute": {"type": ["number", "null"]},
         "sparge": {"oneOf": [{"$ref": "#/$defs/BrewSparge"}, {"type": "null"}]},
         "transferred_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},
         "residual_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},

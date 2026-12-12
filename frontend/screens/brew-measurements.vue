@@ -11,16 +11,37 @@ const currentEntries = computed(
   () => props.state.journal.findLast(({ stage }) => stage === props.state.stage)?.entries ?? [],
 );
 const latestMeasurements = computed(() => {
+  const references =
+    props.state.stage === "pre_boil"
+      ? (props.state.journal
+          .findLast(({ stage }) => stage === "lautering")
+          ?.entries.filter(
+            ({ entry }) =>
+              (entry.type === "sample" || entry.type === "measurement") &&
+              "checkpoint" in entry &&
+              entry.checkpoint === "start",
+          ) ?? [])
+      : [];
   const latest = new Map<string, (typeof currentEntries.value)[number]>();
-  for (const row of currentEntries.value) {
+  for (const row of [...references, ...currentEntries.value]) {
     if (row.entry.type === "sample") {
       const checkpoint = row.entry.checkpoint ?? "";
-      if (row.entry.hydrometer || row.entry.refractometer)
+      if (
+        (row.entry.hydrometer || row.entry.refractometer) &&
+        (props.state.stage !== "boil" || checkpoint)
+      )
         latest.set(`sample:density:${checkpoint}`, row);
       if (row.entry.ph) latest.set(`sample:ph:${checkpoint}`, row);
       continue;
     }
     if (row.entry.type !== "measurement") continue;
+    if (
+      props.state.stage === "cooling" &&
+      (row.entry.metric === "volume" || row.entry.metric === "temperature")
+    )
+      continue;
+    if (props.state.stage === "boil" && row.entry.metric === "volume" && !row.entry.checkpoint)
+      continue;
     const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;
     latest.set(key, row);
   }
@@ -31,7 +52,10 @@ const latestMeasurements = computed(() => {
         {
           key: entry.id,
           label: journal.value.label(row),
-          amount: journal.value.facts(row).filter(Boolean).join(" · "),
+          amount:
+            props.state.stage === "boil" && !entry.checkpoint
+              ? journal.value.measurement(entry.ph?.value)
+              : journal.value.facts(row).filter(Boolean).join(" · "),
           temperature: undefined,
           density: undefined,
           reason: undefined,

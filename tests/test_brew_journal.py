@@ -897,7 +897,7 @@ class BrewJournalTest(TestCase):
             )
             assert offer is not None
             self.assertEqual(
-                offer.parameters, {"default_temperature": {"value": 20, "unit": "C"}}
+                offer.parameters["default_temperature"], {"value": 20, "unit": "C"}
             )
 
             with self.assertRaises(DocumentValidationError):

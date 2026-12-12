@@ -28,9 +28,9 @@ export function relativeSeconds(origin: string, occurredAt: string) {
   return (milliseconds * 1000 + submillisecond(occurredAt) - submillisecond(origin)) / 1e6;
 }
 
-export function coolingPoints(stage: Stage, readings: readonly Temperature[]): ChartPoint[] {
+export function coolingPoints(enteredAt: string, readings: readonly Temperature[]): ChartPoint[] {
   return readings.map(({ occurred_at, temperature_c }) => ({
-    x: relativeSeconds(stage.entered_at, occurred_at),
+    x: relativeSeconds(enteredAt, occurred_at),
     y: temperature_c,
   }));
 }

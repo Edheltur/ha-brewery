@@ -183,22 +183,22 @@ flowchart TD
     s_mashing -->|Закончить затирание| s_lautering
     s_mashing -->|Отменить варку| end_mashing_1[" "]
     style end_mashing_1 fill:none,stroke:none
-    a_lautering["Внести {amount} воды<br/>Добавить заметку"]
+    a_lautering["Внести {amount} воды<br/>Внести другую порцию воды<br/>Измерить предкипельную плотность<br/>Измерить предкипельный объём<br/>Добавить заметку"]
     s_lautering -.- a_lautering
     s_lautering -->|Закончить фильтрацию и промывку| s_pre_boil
     s_lautering -->|Отменить варку| end_lautering_1[" "]
     style end_lautering_1 fill:none,stroke:none
-    a_pre_boil["Добавить заметку"]
+    a_pre_boil["Измерить пробу<br/>Измерить сусло<br/>Добавить заметку"]
     s_pre_boil -.- a_pre_boil
     s_pre_boil -->|Начать кипячение| s_boil
     s_pre_boil -->|Отменить варку| end_pre_boil_1[" "]
     style end_pre_boil_1 fill:none,stroke:none
-    a_boil["Измерить предкипельную пробу<br/>Записать объём начала кипа<br/>Внести хмель<br/>Внести специи<br/>Установить погружной чиллер<br/>Измерить объём<br/>Измерить пробу<br/>Характеристики кипения<br/>Долить воду<br/>Измерить пробу конца кипа<br/>Записать объём конца кипа<br/>Добавить заметку"]
+    a_boil["Внести хмель<br/>Внести специи<br/>Установить погружной чиллер<br/>Измерить сусло<br/>Измерить пробу<br/>Характеристики кипения<br/>Долить воду<br/>Измерить пробу конца кипа<br/>Записать объём конца кипа<br/>Добавить заметку"]
     s_boil -.- a_boil
     s_boil -->|Закончить кипячение| s_cooling
     s_boil -->|Отменить варку| end_boil_1[" "]
     style end_boil_1 fill:none,stroke:none
-    a_cooling["Измерить температуру сусла<br/>Измерить объём сусла<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
+    a_cooling["Измерить сусло<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
     s_cooling -.- a_cooling
     s_cooling -->|Закончить охлаждение| s_transfer
     s_cooling -->|Отменить варку| end_cooling_1[" "]

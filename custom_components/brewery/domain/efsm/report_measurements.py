@@ -89,6 +89,24 @@ class BoilCheckpoint:
     order: tuple[datetime, int] | None
 
 
+def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
+    """Locate the start boundary in the process pinned to this brew."""
+    return next(
+        (
+            stage["name"]
+            for stage in brew["process"]["stages"]
+            if any(
+                "type" in command
+                and command["type"] == "measurement"
+                and command["parameters"].get("checkpoint") == "start"
+                and command["parameters"]["metric"] == "volume"
+                for command in stage.get("commands", ())
+            )
+        ),
+        "boil",
+    )
+
+
 def boil_checkpoint(
     brew: StartedBrew, checkpoint: Literal["start", "end"]
 ) -> BoilCheckpoint:
@@ -101,10 +119,14 @@ def boil_checkpoint(
     volume_fact = None
     density_fact = None
     profiles = density_profiles(brew["instruments"])
+    stage = pre_boil_checkpoint_stage(brew) if checkpoint == "start" else "boil"
     for time, index, entry in reversed(journal_order(brew)):
-        if entry["stage"] != "boil":
+        if entry["stage"] != stage:
             continue
-        if entry["type"] in {"top_up_water_added", "ingredient_added"}:
+        if stage == "boil" and entry["type"] in {
+            "top_up_water_added",
+            "ingredient_added",
+        }:
             if checkpoint == "end":
                 break
             volume = None

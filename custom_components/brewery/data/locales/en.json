@@ -125,6 +125,15 @@
       "lautering": {
         "title": "Lautering and sparging",
         "commands": {
+          "measure_pre_boil_sample": {
+            "title": "Measure pre-boil gravity"
+          },
+          "measure_start_volume": {
+            "title": "Measure pre-boil volume"
+          },
+          "add_manual_sparge_water": {
+            "title": "Add a different water portion"
+          },
           "add_sparge_water": {
             "title": "Add {amount} of water"
           },
@@ -136,6 +145,12 @@
       "pre_boil": {
         "title": "Pre-boil",
         "commands": {
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "observe_wort": {
+            "title": "Measure wort"
+          },
           "start_boil": {
             "title": "Start boil"
           }
@@ -144,6 +159,9 @@
       "boil": {
         "title": "Boiling",
         "commands": {
+          "observe_wort": {
+            "title": "Measure wort"
+          },
           "measure_sample": {
             "title": "Measure sample"
           },
@@ -194,6 +212,9 @@
       "cooling": {
         "title": "Cooling",
         "commands": {
+          "observe_wort": {
+            "title": "Measure wort"
+          },
           "measure_temperature": {
             "title": "Measure wort temperature"
           },
@@ -701,6 +722,13 @@
     },
     "messages": {
       "sparge_progress": "Sparge water added: {actual} of {planned}",
+      "pre_boil_gravity_hint": "After draining and mixing the wort.",
+      "pre_boil_volume_hint": "After returning the wort to the kettle, before heating.",
+      "kettle_volume": "Kettle volume at 20 °C",
+      "kettle_gravity_target": "Gravity target",
+      "kettle_volume_target": "Kettle volume target",
+      "last_wort_reading": "Last reading: {time}",
+      "checkpoint_skipped": "Skipping these measurements limits the calculations in the report.",
       "recommended_top_up": "Recommended top-up: {amount}",
       "remaining_ingredients": "{count, plural, one {# ingredient remaining} other {# ingredients remaining}}",
       "stale_measurement": "The measurement may be out of date.",

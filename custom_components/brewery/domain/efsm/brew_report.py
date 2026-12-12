@@ -150,13 +150,12 @@ def _stage_durations(
 def _observations(
     brew: StartedBrew,
 ) -> tuple[
-    list[TemperaturePoint],
     list[PhPoint],
     list[DensityPoint],
     list[IngredientAdded],
     list[BoilConditions],
 ]:
-    cooling, ph, densities, additions, boiling = [], [], [], [], []
+    ph, densities, additions, boiling = [], [], [], []
     profiles = density_profiles(brew["instruments"])
     for _, _, entry in journal_order(brew):
         time = entry["occurred_at"]
@@ -181,8 +180,6 @@ def _observations(
         elif entry["type"] == "measurement":
             if entry["metric"] == "ph":
                 ph.append(PhPoint(time, entry["stage"], entry["value"]["value"]))
-            elif entry["metric"] == "temperature" and entry["stage"] == "cooling":
-                cooling.append(TemperaturePoint(time, temperature_c(entry["value"])))
             elif entry["metric"] == "density":
                 normalized = normalize_observation(entry, profiles)
                 densities.append(
@@ -192,10 +189,33 @@ def _observations(
                         _density(normalized.sg) if normalized is not None else None,
                     )
                 )
-    return cooling, ph, densities, additions, boiling
+    return ph, densities, additions, boiling
 
 
-def _cooling_rate(points: list[TemperaturePoint]) -> float | None:
+def cooling_history(
+    brew: StartedBrew, *, observed_at: datetime
+) -> list[TemperaturePoint]:
+    """Project explicit cooling readings, including temperatures recorded with volumes."""
+    points = []
+    for time, _, entry in journal_order(brew):
+        if time > observed_at:
+            break
+        if entry["stage"] != "cooling" or entry["type"] != "measurement":
+            continue
+        if entry["metric"] == "temperature":
+            temperature = entry["value"]
+        elif entry["metric"] == "volume":
+            temperature = entry["value"]["temperature"]
+        else:
+            continue
+        points.append(
+            TemperaturePoint(entry["occurred_at"], temperature_c(temperature))
+        )
+    return points
+
+
+def cooling_rate(points: list[TemperaturePoint]) -> float | None:
+    """Calculate average cooling over the observed interval in degrees per minute."""
     if len(points) < 2:
         return None
     first, last = points[0], points[-1]
@@ -489,10 +509,11 @@ def calculate_brew_report(
         ),
         no_sparge_planned=sparge is not None and sparge["volume"]["value"] == 0,
     )
-    cooling, ph, densities, additions, boiling = _observations(brew)
+    ph, densities, additions, boiling = _observations(brew)
+    cooling = cooling_history(brew, observed_at=observed_at)
     extract = _extract_balance(brew, start, end, volumes, pre_boil_water, potential)
     wcf = wort_correction_factors(brew)
-    cooling_rate = _cooling_rate(cooling)
+    average_cooling_rate = cooling_rate(cooling)
     clarifications = batch.get("clarifications", {})
     return BrewReport(
         current,
@@ -503,7 +524,7 @@ def calculate_brew_report(
         clarifications.get("use_prechiller"),
         clarifications.get("chiller_type"),
         _cooling_target(brew["recipe"]["beerjson"]),
-        cooling_rate,
+        average_cooling_rate,
         cooling,
         ph,
         densities,
@@ -519,7 +540,7 @@ def calculate_brew_report(
             extract,
             potential,
             cooling,
-            cooling_rate,
+            average_cooling_rate,
             wcf,
         ),
     )

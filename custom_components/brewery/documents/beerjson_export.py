@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.report_measurements import pre_boil_checkpoint_stage
 from ..serialization.strict_json import dumps
 from .export_water import ingredient_key, is_preparation_salt, project_water
 from .recipe_water import recipe_targets_mg_l
@@ -117,8 +118,13 @@ def _export(
             notes.append(
                 f"Grain conditioning: {conditioning['value']:g} {conditioning['unit']}."
             )
-    if report is not None:
-        _apply_report(recipe, report, notes)
+    if report is not None and batch is not None and "recipe" in batch["brew"]:
+        _apply_report(
+            recipe,
+            report,
+            notes,
+            start_before_boil=pre_boil_checkpoint_stage(batch["brew"]) != "boil",
+        )
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
         ingredients["miscellaneous_additions"] = [
@@ -150,7 +156,9 @@ def _boil_remaining(boil: StageDuration, instant: str) -> int | None:
     return None
 
 
-def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> None:
+def _apply_report(
+    recipe: RecipeType, report: BrewReport, notes: list[str], *, start_before_boil: bool
+) -> None:
     volumes, extract = report.volumes, report.extract
     transferred = volumes.transferred_l
     if transferred is not None:
@@ -184,7 +192,7 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
 
     boil_steps = recipe.get("boil", {}).get("boil_steps", [])
     step = _matching_boil_step(boil_steps)
-    _apply_boil_gravity(step, report, notes)
+    _apply_boil_gravity(step, report, notes, start_before_boil=start_before_boil)
     # Stage-level pH has no step checkpoint in the current journal.
     for point in report.ph:
         notes.append(f"Recorded {point.stage} pH: {point.ph:g}.")
@@ -235,10 +243,17 @@ def _matching_boil_step(steps: list[BoilStepType]) -> BoilStepType | None:
 
 
 def _apply_boil_gravity(
-    step: BoilStepType | None, report: BrewReport, notes: list[str]
+    step: BoilStepType | None,
+    report: BrewReport,
+    notes: list[str],
+    *,
+    start_before_boil: bool,
 ) -> None:
     start = report.extract.boil_start.density
     end = report.extract.boil_end.density
+    if start_before_boil and start is not None:
+        notes.append(f"Recorded pre-boil gravity before heating: {start.sg:g} SG.")
+        start = None
     if step is None:
         if start is not None:
             notes.append(f"Recorded boil start gravity: {start.sg:g} SG.")

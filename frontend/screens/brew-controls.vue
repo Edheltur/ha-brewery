@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
+import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
 import { stageAppearance } from "./brew-stage-appearance";
@@ -45,6 +46,23 @@ const secondaryCommands = computed(() =>
       command.action_type !== "note",
   ),
 );
+const kettle = computed(() => {
+  const values = secondaryCommands.value.find((command) => command.action_type === "top_up_water")
+    ?.parameters.kettle;
+  if (!values || typeof values !== "object") return undefined;
+  const sg = (value: unknown) =>
+    typeof value === "number" ? display.value.quantity({ value, unit: "sg" }) : "—";
+  return {
+    density: sg("density_sg" in values ? values.density_sg : null),
+    densityStale: "density_stale" in values && values.density_stale === true,
+    target: sg("target_sg" in values ? values.target_sg : null),
+    volume:
+      "volume_l" in values && typeof values.volume_l === "number"
+        ? display.value.volumeAtReference(values.volume_l)
+        : "—",
+    estimated: "volume_estimated" in values && values.volume_estimated === true,
+  };
+});
 const auxiliaryCommands = computed(() =>
   props.state.commands.filter(
     (command) => command.kind === "action" && command.action_type === "note",
@@ -130,7 +148,17 @@ watch(
       title: (value.cancelling ? label : i18n.value.t("process.stage_exit.title")) ?? label,
       text:
         i18n.value.t(
-          value.cancelling ? "brew.messages.cancel_question" : "process.stage_exit.warning",
+          value.cancelling
+            ? "brew.messages.cancel_question"
+            : value.skipped.some(
+                  (name) =>
+                    name === "measure_pre_boil_sample" ||
+                    name === "measure_start_volume" ||
+                    name === "measure_end_sample" ||
+                    name === "measure_end_volume",
+                )
+              ? "brew.messages.checkpoint_skipped"
+              : "process.stage_exit.warning",
         ) ?? "",
       items: value.skipped.map((name) => display.value.command(value.stage, name)),
       status: failure.value?.message,
@@ -362,6 +390,24 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :value="state.sparge.added_l"
       />
     </div>
+    <BrewCooling v-if="state.stage === 'cooling'" :state="state" :elapsed="elapsed" />
+    <dl v-if="kettle" class="kettle">
+      <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
+      <dd>
+        <s v-if="kettle.densityStale">{{ kettle.density }}</s
+        ><span v-else>{{ kettle.density }}</span>
+      </dd>
+      <dt>{{ i18n.t("brew.messages.kettle_gravity_target") }}</dt>
+      <dd>{{ kettle.target }}</dd>
+      <dt>{{ i18n.t("brew.messages.kettle_volume") }}</dt>
+      <dd>{{ kettle.estimated ? "≈ " : "" }}{{ kettle.volume }}</dd>
+      <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
+      <dd>—</dd>
+    </dl>
+    <p v-if="state.sparge">
+      {{ i18n.t("brew.fields.sparge_water_remaining") }} ·
+      {{ display.volumeAtReference(state.sparge.remaining_l, "calculatedWater") }}
+    </p>
     <p v-if="state.transferred_l !== null">
       {{ i18n.t("brew.fields.total_transfer_volume") }} ·
       {{ display.volumeAtReference(state.transferred_l) }}
@@ -455,6 +501,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <p v-else-if="command.parameters.unavailable_reason === 'no_sample_instruments'">
           {{ i18n.t("brew.sample.no_instruments") }}
         </p>
+        <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
+          {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
+        </p>
+        <p v-if="state.stage === 'lautering' && command.name === 'measure_start_volume'">
+          {{ i18n.t("brew.messages.pre_boil_volume_hint") }}
+        </p>
         <p v-for="({ key, args }, index) in command.hints" :key="index">
           {{ display.hint(key, args) }}
         </p>
@@ -473,6 +525,13 @@ function toggleOperation(row: (typeof operations.value)[number]) {
                 ) ?? "",
             })
           }}
+        </p>
+        <p
+          v-else-if="
+            command.action_type === 'top_up_water' && (kettle?.estimated || kettle?.densityStale)
+          "
+        >
+          {{ i18n.t("brew.messages.missing_dilution_inputs") }}
         </p>
         <p v-if="typeof command.parameters.density_unavailable === 'string'" role="status">
           {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
@@ -547,6 +606,15 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 </template>
 
 <style scoped>
+.kettle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+.kettle dd {
+  margin: 0;
+  text-align: end;
+}
 .commands {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));

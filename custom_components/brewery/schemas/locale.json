@@ -623,6 +623,13 @@
           },
           "required": [
             "sparge_progress",
+            "pre_boil_gravity_hint",
+            "pre_boil_volume_hint",
+            "kettle_volume",
+            "kettle_gravity_target",
+            "kettle_volume_target",
+            "last_wort_reading",
+            "checkpoint_skipped",
             "recommended_top_up",
             "remaining_ingredients",
             "stale_measurement",
@@ -640,7 +647,7 @@
             "more_actions",
             "transition_blocked"
           ],
-          "maxProperties": 17,
+          "maxProperties": 24,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

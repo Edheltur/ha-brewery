@@ -98,7 +98,15 @@ class MeasurementHandler:
                     else {}
                 ),
             }
-        if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
+        if parameters["metric"] == "wort_observation" and state.stage == "boil":
+            return {
+                **parameters,
+                "default_temperature": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
+            }
+        if parameters["metric"] in {"volume", "wort_observation"} and state.stage in {
+            "cooling",
+            "transfer",
+        }:
             return {
                 **parameters,
                 "default_temperature": wort_temperature_default(
@@ -150,10 +158,15 @@ class MeasurementHandler:
                 )
             if state.stage == "transfer":
                 return current_residual_l(brew) is not None
+        metrics = (
+            {"temperature", "volume"}
+            if parameters["metric"] == "wort_observation"
+            else {parameters["metric"]}
+        )
         return any(
             entry["type"] == "measurement"
             and entry["stage"] == state.stage
-            and entry["metric"] == parameters["metric"]
+            and entry["metric"] in metrics
             and entry.get("checkpoint") == parameters.get("checkpoint")
             for entry in brew["journal"]
         )
@@ -181,6 +194,23 @@ class MeasurementHandler:
                 "type": "sample",
                 **({"checkpoint": checkpoint} if checkpoint else {}),
                 **payload,
+            }
+        if measurement["metric"] == "wort_observation":
+            if (
+                payload.keys() - {"volume", "temperature"}
+                or "temperature" not in payload
+            ):
+                raise ValueError("Expected wort temperature and optional volume")
+            if "volume" in payload:
+                return {
+                    "type": "measurement",
+                    "metric": "volume",
+                    "value": dict(payload),
+                }
+            return {
+                "type": "measurement",
+                "metric": "temperature",
+                "value": payload["temperature"],
             }
         allowed = {"value", "instrument", "temperature"}
         if measurement["metric"] == "density":

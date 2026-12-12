@@ -231,10 +231,15 @@
           "properties": {
             "type": {
               "const": "portioned_addition"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {"manual": {"const": true}},
+              "required": ["manual"],
+              "additionalProperties": false
             }
           },
           "required": [
-            "portion",
             "target"
           ]
         },
@@ -324,7 +329,8 @@
                       "enum": [
                         "ph",
                         "temperature",
-                        "mash_water_volume"
+                        "mash_water_volume",
+                        "wort_observation"
                       ]
                     }
                   },
@@ -416,11 +422,10 @@
             }
           },
           "then": {
-            "not": {
-              "required": [
-                "parameters"
-              ]
-            }
+            "oneOf": [
+              {"required": ["portion"]},
+              {"required": ["parameters"]}
+            ]
           },
           "else": {
             "not": {

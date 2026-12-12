@@ -146,44 +146,68 @@ def _dose(acid: str) -> FormField:
     return _number("amount", unit, f"units.{group}.{unit}")
 
 
+def _wort_observation(form: FormDefinition, params: Mapping[str, object]) -> None:
+    default = cast("TemperatureType | None", params.get("default_temperature"))
+    _quantity(
+        form,
+        "temperature",
+        {"value": temperature_c(default), "unit": "C"} if default is not None else None,
+        "C",
+        "units.temperature",
+    )
+    form["schema"].append(
+        {**_number("value", "l", "units.volume.l"), "required": False}
+    )
+
+
+def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinition:
+    form: FormDefinition = {"schema": [], "data": {}}
+    metric = params["metric"]
+    if metric == "sample":
+        return sample_form(
+            cast(
+                "list[InstrumentProfile | PhInstrumentProfile]",
+                params["instruments"],
+            )
+        )
+    if metric == "density":
+        return density_form(
+            cast("list[InstrumentProfile]", params["instruments"]),
+            selected=cast("str | None", params["default_density_instrument"]),
+        )
+    if metric == "mash_water_volume":
+        return mash_water_form(
+            suggested_volume=cast(
+                "TemperedVolumeType | None", params.get("suggested_volume")
+            )
+        )
+    if metric == "volume":
+        _volume(
+            form,
+            "value",
+            params.get("suggested_volume"),
+            temperature=params.get("default_temperature")
+            if stage in {"cooling", "transfer"}
+            else None,
+        )
+        if stage == "lautering":
+            _quantity(form, "temperature", None, "C", "units.temperature")
+    elif metric == "wort_observation":
+        _wort_observation(form, params)
+    elif metric == "temperature":
+        _quantity(form, "value", None, "C", "units.temperature")
+    else:
+        form["schema"].append(_number("value"))
+    return form
+
+
 def action_form(action: AvailableAction, stage: str) -> FormDefinition:
     """Describe inputs using parameters supplied by the executor."""
     params = action.parameters
     form: FormDefinition = {"schema": [], "data": {}}
     match action.action_type:
         case "measurement":
-            metric = params["metric"]
-            if metric == "sample":
-                return sample_form(
-                    cast(
-                        "list[InstrumentProfile | PhInstrumentProfile]",
-                        params["instruments"],
-                    )
-                )
-            if metric == "density":
-                return density_form(
-                    cast("list[InstrumentProfile]", params["instruments"]),
-                    selected=cast("str | None", params["default_density_instrument"]),
-                )
-            if metric == "mash_water_volume":
-                return mash_water_form(
-                    suggested_volume=cast(
-                        "TemperedVolumeType | None", params.get("suggested_volume")
-                    )
-                )
-            if metric == "volume":
-                _volume(
-                    form,
-                    "value",
-                    params.get("suggested_volume"),
-                    temperature=params.get("default_temperature")
-                    if stage in {"cooling", "transfer"}
-                    else None,
-                )
-            elif metric == "temperature":
-                _quantity(form, "value", None, "C", "units.temperature")
-            else:
-                form["schema"].append(_number("value"))
+            return _measurement_form(params, stage)
         case "portioned_addition" | "transfer" | "top_up_water":
             if action.action_type != "portioned_addition" or params.get("manual"):
                 _volume(
@@ -368,6 +392,13 @@ def _measurement_payload(
                     params["instruments"],
                 ),
             )
+        case "wort_observation":
+            result: dict[str, object] = {
+                "temperature": _reading(values, "temperature", "C")
+            }
+            if values.get("value") not in (None, ""):
+                result["volume"] = _reading(values, "value", "l")
+            return result
         case "volume" if stage == "boil":
             return {"value": _reading(values, "value", "l")}
         case "mash_water_volume":

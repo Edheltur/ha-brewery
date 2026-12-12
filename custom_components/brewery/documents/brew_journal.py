@@ -157,7 +157,13 @@ class BrewJournal:
                 state, facts=build_brew_context(batch)
             )
             if action["type"] == "measurement"
-            and action["parameters"]["metric"] == metric
+            and (
+                action["parameters"]["metric"] == metric
+                or (
+                    metric == "volume"
+                    and action["parameters"]["metric"] == "wort_observation"
+                )
+            )
         )
 
     def execute(

@@ -8,7 +8,7 @@ from custom_components.brewery.domain.tempered_volumes import REFERENCE_TEMPERAT
 
 from . import StageState
 from .measurement import BOIL_TEMPERATURE_C
-from .sparge import SPARGE_TEMPERATURE_C
+from .sparge import SPARGE_TEMPERATURE_C, manual_sparge_parameters
 from .transfer import wort_temperature_default
 
 if TYPE_CHECKING:
@@ -213,10 +213,7 @@ def historical_parameters(
     """Offer historical fields without live progress gating or suggested doses."""
     match action["type"]:
         case "portioned_addition":
-            return {
-                "manual": True,
-                "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
-            }
+            return manual_sparge_parameters()
         case "top_up_water":
             return {
                 "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"},

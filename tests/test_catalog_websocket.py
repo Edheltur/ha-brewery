@@ -1409,9 +1409,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertTrue(reply["success"], reply)
             revision = reply["result"]["state"]["revision"]
 
+        await execute("start_mashing")
+        await execute("finish_mashing")
+        await execute(
+            "measure_pre_boil_sample", hydrometer=1.052, hydrometer_temperature=20
+        )
+        await execute("measure_start_volume", value=25, temperature=20)
         for action in (
-            "start_mashing",
-            "finish_mashing",
             "finish_lautering",
             "start_boil",
             "finish_boil",
@@ -1431,6 +1435,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(snapshot["completed_brew"])
         completed = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — completed brew", completed["notes"])
+        self.assertIn(
+            "Recorded pre-boil gravity before heating: 1.052 SG.", completed["notes"]
+        )
+        self.assertEqual(completed["boil"]["pre_boil_size"], {"value": 25, "unit": "l"})
         self.assertEqual(completed["batch_size"], {"value": 7, "unit": "l"})
         self.assertEqual(completed["original_gravity"], {"value": 1.057, "unit": "sg"})
         invalid = await batch_command("create_recipe", name="   ")
@@ -1530,29 +1538,32 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 if row["entry"]["type"] == "sample"
             ]
 
-        for action in (
-            "start_mashing",
-            "finish_mashing",
-            "finish_lautering",
-            "start_boil",
-        ):
+        for action in ("start_mashing", "finish_mashing"):
             state = (await execute(action))["result"]["state"]
             revision = state["revision"]
 
-        commands_by_stage = {
-            stage["name"]: {cmd["name"] for cmd in stage["commands"]}
-            for stage in started["batch"]["brew"]["process"]["stages"]
-            if "commands" in stage
-        }
         pre_boil_actions = {"measure_pre_boil_sample", "measure_start_volume"}
-        self.assertTrue(pre_boil_actions <= commands_by_stage["boil"])
-        self.assertTrue(pre_boil_actions.isdisjoint(commands_by_stage["lautering"]))
+        self.assertTrue(
+            pre_boil_actions <= {item["name"] for item in state["commands"]}
+        )
+        warning = (await execute("finish_lautering", confirm=False))["result"]
+        self.assertTrue(pre_boil_actions <= set(warning["skipped_actions"]))
         [start_volume] = [
             item["form"]
             for item in state["commands"]
             if item["name"] == "measure_start_volume"
         ]
-        self.assertEqual([field["name"] for field in start_volume["schema"]], ["value"])
+        self.assertEqual(
+            [field["name"] for field in start_volume["schema"]],
+            ["value", "temperature"],
+        )
+        for action in ("finish_lautering", "start_boil"):
+            state = (await execute(action))["result"]["state"]
+            revision = state["revision"]
+            self.assertIsNone(state["sparge"])
+            self.assertTrue(
+                pre_boil_actions.isdisjoint(item["name"] for item in state["commands"])
+            )
 
         [offered] = [
             item["form"]
@@ -1711,6 +1722,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             sample_entries(state)[-1]["entry"]["refractometer"], entry["refractometer"]
         )
 
+        state = (await execute("add_top_up_water", {"volume": 1, "temperature": 20}))[
+            "result"
+        ]["state"]
+        revision = state["revision"]
+        empty_kettle = next(
+            action["parameters"]["kettle"]
+            for action in state["commands"]
+            if action["name"] == "add_top_up_water"
+        )
+        self.assertIsNone(empty_kettle["volume_l"])
         state = (
             await execute(
                 "measure_sample",
@@ -1724,7 +1745,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             set(fallback["entry"]) & {"hydrometer", "refractometer", "ph"},
             {"hydrometer", "refractometer", "ph"},
         )
-        state = (await execute("measure_volume", {"value": 20}))["result"]["state"]
+        state = (await execute("observe_wort", {"value": 20, "temperature": 100}))[
+            "result"
+        ]["state"]
         revision = state["revision"]
 
         def recommendation(state: dict) -> dict | None:
@@ -1758,11 +1781,56 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         restored = recommendation(await record("measure_sample", refractometer=18))
         assert restored is not None
         self.assertGreater(restored["volume"]["value"], 0)
-        await record("add_top_up_water", volume=2, temperature=20)
-        state = await record("measure_volume", value=22)
-        self.assertIsNone(recommendation(state))
+
+        def kettle(state: dict) -> dict:
+            return next(
+                action["parameters"]["kettle"]
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        initial = kettle(state)["volume_l"]
+        diluted = await record("add_top_up_water", volume=2, temperature=20)
+        self.assertIsNone(recommendation(diluted))
+        self.assertTrue(kettle(diluted)["density_stale"])
+        self.assertTrue(kettle(diluted)["volume_estimated"])
+        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2)
+        diluted_again = await record("add_top_up_water", volume=1, temperature=20)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3)
+        addition = diluted_again["journal"][-1]["entries"][-1]["entry"]
+        corrected = await command(
+            "correct_entry",
+            entry_id=addition["id"],
+            expected_revision=revision,
+            values={
+                "volume": 0.5,
+                "volume_unit": "l",
+                "temperature": 20,
+                "temperature_unit": "C",
+            },
+        )
+        self.assertTrue(corrected["success"], corrected)
+        diluted_again = corrected["result"]["state"]
+        revision = diluted_again["revision"]
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.5)
+        self.assertIsNone((await command("report"))["result"]["volumes"]["boil_end_l"])
+        temperature_only = await record("observe_wort", temperature=99)
+        self.assertEqual(kettle(temperature_only), kettle(diluted_again))
+        fresh_volume = await record("observe_wort", value=22, temperature=100)
+        self.assertTrue(kettle(fresh_volume)["density_stale"])
+        self.assertFalse(kettle(fresh_volume)["volume_estimated"])
+        self.assertIsNone(recommendation(fresh_volume))
         self.assertIsNotNone(
             recommendation(await record("measure_sample", refractometer=18))
+        )
+
+        await record("add_top_up_water", volume=1, temperature=20)
+        fresh_density = await record("measure_sample", refractometer=18)
+        self.assertFalse(kettle(fresh_density)["density_stale"])
+        self.assertTrue(kettle(fresh_density)["volume_estimated"])
+        self.assertIsNone(recommendation(fresh_density))
+        self.assertIsNotNone(
+            recommendation(await record("observe_wort", value=23, temperature=100))
         )
 
         await record("measure_end_volume", value=22)
@@ -1914,9 +1982,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         await execute("start_mashing")
         await execute("finish_mashing")
+        await execute(
+            "measure_pre_boil_sample", hydrometer=1.05, hydrometer_temperature=20
+        )
+        await execute("measure_start_volume", value=25, temperature=76)
         await execute("finish_lautering")
         await execute("start_boil")
-        await execute("measure_start_volume", value=25)
         top_up_values = {"volume": 2, "temperature": 20}
         top_up = (await execute("add_top_up_water", **top_up_values))["journal"][-1][
             "entries"
@@ -1934,6 +2005,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(density["hydrometer"]["instrument"], "hydrometer_sg_20c")
         before = await report()
         self.assertEqual(before["revision"], revision)
+        self.assertAlmostEqual(before["volumes"]["boil_start_l"], 24.41, delta=0.1)
+        self.assertEqual(before["extract"]["boil_start"]["density"]["sg"], 1.05)
         self.assertGreater(before["volumes"]["evaporation_balance_l"], 0)
         self.assertGreater(before["volumes"]["boil_end_l"], 0)
         self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
@@ -2296,12 +2369,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             state = await execute(action)
             revision = state["revision"]
         [start_volume] = [
-            action for action in state["commands"] if action["name"] == "measure_volume"
+            action for action in state["commands"] if action["name"] == "observe_wort"
         ]
         self.assertEqual(
-            [field["name"] for field in start_volume["form"]["schema"]], ["value"]
+            [
+                (field["name"], field["required"])
+                for field in start_volume["form"]["schema"]
+            ],
+            [("temperature", True), ("value", False)],
         )
-        state = await execute("measure_volume", value=0)
+        self.assertEqual(start_volume["form"]["data"]["temperature"], 100)
+        state = await execute("observe_wort", value=0, temperature=100)
         revision = state["revision"]
         record = state["journal"][-1]["entries"][-1]
         measurement = record["entry"]
@@ -2354,7 +2432,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         state = await execute("finish_boil")
         revision = state["revision"]
-        state = await execute("measure_temperature", value=18)
+        state = await execute("observe_wort", temperature=18)
         revision = state["revision"]
         state = await execute("finish_cooling")
         revision = state["revision"]
@@ -2607,13 +2685,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(hop_indices(offered), ["1"])
 
         await execute("finish_boil")
-        state = await execute("measure_temperature", value=18)
+        state = await execute("observe_wort", temperature=18)
         early_at = state["journal"][-1]["entries"][-1]["entry"]["occurred_at"]
-        await execute("measure_temperature", value=25)
+        state = await execute("observe_wort", temperature=25, value=12)
+        self.assertEqual(
+            [point["temperature_c"] for point in state["cooling"]], [18, 25]
+        )
+        self.assertEqual(
+            state["journal"][-1]["entries"][-1]["entry"]["metric"], "volume"
+        )
         [measurement] = [
             action
             for action in await historical("cooling", early_at)
-            if action["name"] == "measure_volume"
+            if action["name"] == "observe_wort"
         ]
         self.assertEqual(measurement["form"]["data"]["temperature"], 18)
 

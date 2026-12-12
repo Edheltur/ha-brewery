@@ -3726,7 +3726,16 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
         kind: "action",
         name: "add_top_up_water",
         action_type: "top_up_water",
-        parameters: { recommended_top_up_volume: { volume: reading, temperature } },
+        parameters: {
+          recommended_top_up_volume: { volume: reading, temperature },
+          kettle: {
+            volume_l: 20,
+            volume_estimated: false,
+            density_sg: 1.06,
+            density_stale: false,
+            target_sg: 1.05,
+          },
+        },
         form: {
           schema: [
             {
@@ -3765,14 +3774,28 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
   };
   fixture.push(changed);
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 68 °F"));
-  fixture.push({ ...snapshot, revision: 3 });
+  delete action.parameters.recommended_top_up_volume;
+  action.parameters.kettle = {
+    volume_l: 22,
+    volume_estimated: true,
+    density_sg: 1.06,
+    density_stale: true,
+    target_sg: 1.05,
+  };
+  fixture.push({ ...changed, revision: 3 });
+  await vi.waitFor(() => {
+    expect(fixture.root.querySelector("s")?.textContent).toContain("1.06 SG");
+    expect(fixture.root.textContent).toContain("≈ 22");
+    expect(fixture.root.textContent).not.toContain("Recommended top-up:");
+  });
+  fixture.push({ ...snapshot, revision: 4 });
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("2.12547");
   await fixture.click("Confirm");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
-    expected_revision: 3,
+    expected_revision: 4,
     action: "add_top_up_water",
     values: { volume: 2.12547, temperature: 20 },
   });

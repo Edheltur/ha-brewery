@@ -59,7 +59,7 @@ describe("boil history", () => {
 describe("cooling observations", () => {
   it("preserves measured reversals, coincident times and absence of extrapolation", () => {
     expect(
-      coolingPoints(stage, [
+      coolingPoints(stage.entered_at, [
         { occurred_at: "2026-12-09T05:00:10Z", temperature_c: 87 },
         { occurred_at: "2026-12-09T05:01:00Z", temperature_c: 25 },
         { occurred_at: "2026-12-09T10:01:00+05:00", temperature_c: 24 },
@@ -71,7 +71,7 @@ describe("cooling observations", () => {
       { x: 60, y: 24 },
       { x: 240, y: 26 },
     ]);
-    expect(coolingPoints(stage, [])).toEqual([]);
+    expect(coolingPoints(stage.entered_at, [])).toEqual([]);
   });
 
   it("does not merge distinct microsecond observations", () => {

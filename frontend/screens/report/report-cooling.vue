@@ -11,7 +11,7 @@ const { hass } = useRecipeScreenUi();
 const { i18n, text, value } = useReportFormat();
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "cooling"));
 const points = computed(() =>
-  stage.value ? coolingPoints(stage.value, props.report.cooling) : [],
+  stage.value ? coolingPoints(stage.value.entered_at, props.report.cooling) : [],
 );
 const target = computed(() =>
   props.report.cooling_target_c === null

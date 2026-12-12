@@ -171,24 +171,14 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "finish_lautering",
-          "to": "pre_boil"
-        }
-      ]
-    },
-    {
-      "name": "pre_boil",
-      "commands": [
-        {
-          "name": "start_boil",
-          "to": "boil"
-        }
-      ]
-    },
-    {
-      "name": "boil",
-      "planned_duration": "recipe_boil_time",
-      "commands": [
+          "name": "add_manual_sparge_water",
+          "type": "portioned_addition",
+          "target": "sparge_water_volume",
+          "parameters": {
+            "manual": true
+          },
+          "on_stage_exit": "allow"
+        },
         {
           "name": "measure_pre_boil_sample",
           "type": "measurement",
@@ -196,7 +186,7 @@
             "metric": "sample",
             "checkpoint": "start"
           },
-          "on_stage_exit": "allow"
+          "on_stage_exit": "warn"
         },
         {
           "name": "measure_start_volume",
@@ -207,6 +197,41 @@
           },
           "on_stage_exit": "warn"
         },
+        {
+          "name": "finish_lautering",
+          "to": "pre_boil"
+        }
+      ]
+    },
+    {
+      "name": "pre_boil",
+      "commands": [
+        {
+          "name": "measure_sample",
+          "type": "measurement",
+          "parameters": {
+            "metric": "sample"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "observe_wort",
+          "type": "measurement",
+          "parameters": {
+            "metric": "wort_observation"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "start_boil",
+          "to": "boil"
+        }
+      ]
+    },
+    {
+      "name": "boil",
+      "planned_duration": "recipe_boil_time",
+      "commands": [
         {
           "name": "add_hop",
           "type": "recipe_addition",
@@ -239,10 +264,10 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "measure_volume",
+          "name": "observe_wort",
           "type": "measurement",
           "parameters": {
-            "metric": "volume"
+            "metric": "wort_observation"
           },
           "on_stage_exit": "allow"
         },
@@ -292,18 +317,10 @@
       "name": "cooling",
       "commands": [
         {
-          "name": "measure_temperature",
+          "name": "observe_wort",
           "type": "measurement",
           "parameters": {
-            "metric": "temperature"
-          },
-          "on_stage_exit": "allow"
-        },
-        {
-          "name": "measure_volume",
-          "type": "measurement",
-          "parameters": {
-            "metric": "volume"
+            "metric": "wort_observation"
           },
           "on_stage_exit": "allow"
         },
