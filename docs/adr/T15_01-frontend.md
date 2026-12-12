@@ -32,7 +32,7 @@
 
 ## 6. Результаты PoC и решение
 
-Выбираем **Vue 3** (T15_07, T15_08): декларативные контролы и статическая проверка шаблонов. [PoC Vue](https://github.com/Edheltur/ha-brewery/pull/42): JS 100 406 байт / 31 312 gzip, vue-tsc нашёл 9/9 ошибок. [Lit](https://github.com/Edheltur/ha-brewery/pull/44): 18 386 / 6 955 байт, пропущена ошибка обработчика, lit-analyzer падает с TS 7.0.2. Принимаем ~24 КиБ gzip разницы. Svelte и React потребовали дополнительного кода поздней регистрации; Svelte допускает неизвестный тег с дефисом. Это разные PoC, не сравнение production-бандлов или объёмов адаптеров: состав, gzip и фикстуры различались. [Полное сравнение](https://github.com/Edheltur/ha-brewery/blob/3231709fb9dadf005ab28a71564736f5022d314a/docs/adr/T15_01-frontend.md#6-результаты-poc-и-решение).
+Выбираем **Vue 3** (T15_07, T15_08): декларативные контролы и статическая проверка шаблонов. [PoC Vue](https://github.com/Edheltur/ha-brewery/pull/42): JS 100 406 байт / 31 312 gzip, vue-tsc нашёл 9/9 ошибок. [Lit](https://github.com/Edheltur/ha-brewery/pull/44): 18 386 / 6 955 байт, пропущена ошибка обработчика, lit-analyzer падает с TS 7.0.2. Принимаем ~24 КиБ gzip разницы. Svelte и React потребовали дополнительного кода поздней регистрации; Svelte допускает неизвестный тег с дефисом. Это разные PoC, не сравнение production-бандлов или объёмов адаптеров: состав, gzip и фикстуры различались. [Полное сравнение](https://github.com/Edheltur/ha-brewery/blob/53edb3603c2dbffce40352359bff93dbe6a850b9/docs/adr/T15_01-frontend.md#6-результаты-poc-и-решение).
 
 Используем SFC с Composition API и `<script setup lang="ts">`. Контракт Lovelace (`setConfig`, `hass`, подключение и отключение) остаётся в тонком адаптере `HTMLElement`.
 
@@ -65,7 +65,7 @@ Mapper документных типов — `frontend/libs/document-mapper` ([B
 
 Используем [Nano Stores](https://github.com/nanostores/nanostores) и официальный [Vue-адаптер](https://github.com/nanostores/vue). Обязательны строгая типизация, реактивное производное состояние, работа и тестирование вне компонентов и DOM, независимые экземпляры карточки.
 
-Nano Stores: простые атомы, явный computed, общий контракт stores, lifecycle hooks (включая onSet), стабильность API, без зависимостей сверх Vue и ядра. TanStack Store уступил из-за автоматического реактивного графа, vue-demi и изменений API. Снимки 2026-12-04: Nano Stores 1.5.5 + Vue 1.1.0 — 1 232 SLOC, TanStack 0.11.3 — 1 254 (ядро, типы, адаптер; без тестов, примеров, tooling, DevTools). Бандлы, скорость и HA не измерялись. [Полное обоснование](https://github.com/Edheltur/ha-brewery/blob/3231709fb9dadf005ab28a71564736f5022d314a/docs/adr/T15_01-frontend.md#8-управление-состоянием-и-навигация-2026-12-04).
+Nano Stores: простые атомы, явный computed, общий контракт stores, lifecycle hooks (включая onSet), стабильность API, без зависимостей сверх Vue и ядра. TanStack Store уступил из-за автоматического реактивного графа, vue-demi и изменений API. Снимки 2026-12-04: Nano Stores 1.5.5 + Vue 1.1.0 — 1 232 SLOC, TanStack 0.11.3 — 1 254 (ядро, типы, адаптер; без тестов, примеров, tooling, DevTools). Бандлы, скорость и HA не измерялись. [Полное обоснование](https://github.com/Edheltur/ha-brewery/blob/53edb3603c2dbffce40352359bff93dbe6a850b9/docs/adr/T15_01-frontend.md#8-управление-состоянием-и-навигация-2026-12-04).
 
 Не вводим дополнительные query/persistence-пакеты без конкретной задачи. Локальное состояние представления может оставаться в Vue; авторитетное доменное состояние и инварианты остаются на backend.
 
