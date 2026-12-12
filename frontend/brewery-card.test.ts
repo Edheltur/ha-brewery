@@ -2214,6 +2214,10 @@ it("records a planned sparge portion with one tap and confirms skipped operation
       };
     return { outcome: "applied", state: later };
   });
+  const haptics: string[] = [];
+  fixture.card.addEventListener("haptic", (event) =>
+    haptics.push((event as CustomEvent<string>).detail),
+  );
   await fixture.open();
   await fixture.click("Add 2 L of water");
   await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
@@ -2229,6 +2233,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   await vi.waitFor(() =>
     expect(fixture.root.querySelector("li")?.textContent).toBe("Add sparge water"),
   );
+  expect(haptics).toEqual(["light", "warning"]);
   await fixture.click("Finish stage");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
@@ -2238,6 +2243,8 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     confirm_skips: true,
   });
   await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+
+  expect(haptics).toEqual(["light", "warning", "success"]);
 
   fixture.socket.connected = false;
   fixture.socket.dispatchEvent(new Event("disconnected"));
@@ -2686,6 +2693,140 @@ it("keeps skip confirmation tied to its revision when a concurrent event arrives
   expect(fixture.button("Finish stage")).toBeUndefined();
   fixture.card.remove();
   expect(fixture.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("keeps a once-only operation in place through a late acknowledgement, rejection and removal", async () => {
+  const operation = {
+    kind: "action",
+    name: "ready_vessel",
+    action_type: "confirm_operation",
+    parameters: {},
+    form: { schema: [], data: {} },
+    hints: [],
+    timing: [],
+  } as const;
+  const transition = {
+    kind: "transition",
+    name: "begin",
+    to: "holding",
+    blocking_actions: [operation.name],
+    skipped_actions: [],
+  } satisfies BrewState["commands"][number];
+  const initial = brewSnapshot({
+    stage: "setup",
+    sparge: null,
+    commands: [{ ...operation, hints: [], timing: [], form: { schema: [], data: {} } }, transition],
+  });
+  const marked = brewSnapshot({
+    ...initial,
+    revision: 2,
+    commands: [{ ...transition, blocking_actions: [] }],
+    journal: [
+      {
+        stage: "setup",
+        entered_at: brewStart,
+        duration_seconds: 18,
+        entries: [
+          {
+            entry: {
+              type: "operation_completed",
+              action: operation.name,
+              stage: "setup",
+              id: "mark-1",
+              occurred_at: brewObserved,
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+  const acknowledgement = Promise.withResolvers<unknown>();
+  let requestCount = 0;
+  const fixture = brewFixture(initial, (request) => {
+    requestCount++;
+    if (requestCount === 1) return acknowledgement.promise;
+    if (requestCount === 2)
+      throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+    if (request.type === "brewery/brews/delete_entry")
+      return { outcome: "applied", state: { ...initial, revision: 3 } };
+    return {
+      outcome: "applied",
+      state: { ...initial, stage: "holding", revision: 5, commands: [] },
+    };
+  });
+  const haptics: string[] = [];
+  fixture.card.addEventListener("haptic", (event) => {
+    expect(event.composed && event.bubbles).toBe(true);
+    haptics.push((event as CustomEvent<string>).detail);
+  });
+  await fixture.open();
+  const operationButton = () => fixture.button(operation.name)!;
+  await vi.waitFor(() => expect(operationButton()?.getAttribute("aria-pressed")).toBe("false"));
+  const button = operationButton();
+  expect(fixture.button("begin")).toHaveProperty("disabled", true);
+  expect(fixture.root.textContent).toContain(
+    "Complete these operations before continuing: ready_vessel.",
+  );
+  button.click();
+  button.click();
+  fixture.push(marked);
+  await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("true"));
+  expect(operationButton()).toBe(button);
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  fixture.button("begin")!.click();
+  expect(requestCount).toBe(1);
+  expect(haptics).toEqual([]);
+
+  acknowledgement.resolve({ outcome: "applied", state: marked });
+  await vi.waitFor(() => expect(haptics).toEqual(["light"]));
+  await fixture.click(operation.name);
+  await vi.waitFor(() => expect(haptics).toEqual(["light", "failure"]));
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
+  await fixture.click(operation.name);
+  await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("false"));
+  expect(operationButton()).toBe(button);
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/delete_entry",
+    batch_id: "batch-1",
+    expected_revision: 2,
+    entry_id: "mark-1",
+  });
+  expect(haptics).toEqual(["light", "failure", "selection"]);
+
+  fixture.push({ ...marked, revision: 4 });
+  await fixture.click("begin");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("holding"),
+  );
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    expected_revision: 4,
+    action: "begin",
+  });
+  expect(haptics).toEqual(["light", "failure", "selection", "success"]);
+});
+
+it("refreshes after a lost response and leaves retry to the brewer", async () => {
+  const initial = brewSnapshot({ commands: spargeCommands });
+  const fixture = brewFixture(initial, () => {
+    throw new Error("transport closed");
+  });
+  const haptic = vi.fn();
+  fixture.card.addEventListener("haptic", haptic);
+  await fixture.open();
+  await fixture.click("Add 2 L of water");
+  await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
+  expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain(
+    "Home Assistant did not confirm the result",
+  );
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
+  ).toHaveLength(1);
+  expect(haptic).not.toHaveBeenCalled();
 });
 
 it("renders the rounded top-up recommendation from the pair and sends full precision", async () => {
@@ -3500,7 +3641,7 @@ it("system Back restores the brew screen after its interim report becomes final"
     throw new Error(String(type));
   });
   fixture.card.setConfig({ navigation_history: true });
-  const heading = () => fixture.root.querySelector("h2")?.textContent;
+  const heading = () => fixture.root.querySelector(".stage h3")?.textContent;
   await fixture.open();
   const brewPosition = history.state;
   await fixture.click("Brew report");
@@ -3518,7 +3659,7 @@ it("system Back restores the brew screen after its interim report becomes final"
 
   history.back();
   await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
-  expect(heading()).toBe("Brew day");
+  expect(heading()).toBe("Completed");
   expect(history.state).toEqual(brewPosition);
   expect(fixture.root.querySelector(".report")).toBeNull();
 
@@ -3567,7 +3708,9 @@ it("finishing on the brew screen after system Back reuses the forward report ent
   );
 
   history.back();
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew day"));
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Transfer to fermenters"),
+  );
   expect(history.state).toEqual(brewPosition);
   await fixture.click("Finish brew day");
   await vi.waitFor(expectFinalReport);
@@ -3753,7 +3896,7 @@ it("opens a newly started sole brew from the live empty state", async () => {
   await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
   fixture.publish([currentBatch("batch-1")]);
   await vi.waitFor(() =>
-    expect(card.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day"),
+    expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging"),
   );
   await vi.waitFor(() => expect(fixture.lists.size).toBe(0));
   expect(fixture.callWS).not.toHaveBeenCalled();
@@ -3802,7 +3945,7 @@ it("keeps the selected report and isolates other active brews", async () => {
   await vi.waitFor(() =>
     expect(first.shadowRoot!.querySelector(".report header h3")?.textContent).toBe("batch-1"),
   );
-  expect(second.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  expect(second.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
   const late = fixture.states.get("batch-1")!.values().next().value!;
   currentButton(first, "‹ Back")!.click();
   await vi.waitFor(() => expect(currentRows(first)).toHaveLength(1));
@@ -3814,7 +3957,7 @@ it("keeps the selected report and isolates other active brews", async () => {
   await vi.waitFor(() => expect(fixture.states.get("batch-2")?.size).toBe(2));
   late(completed);
   await nextTick();
-  expect(first.shadowRoot!.querySelector("h2")?.textContent).toBe("Brew day");
+  expect(first.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
   expect(first.shadowRoot!.querySelector(".report")).toBeNull();
   first.remove();
   second.remove();
@@ -3857,18 +4000,18 @@ it("allows system Back from automatic entry without reopening the sole active br
   const fixture = currentFixture([brewSnapshot()], [currentBatch("batch-1")]);
   const card = fixture.mount(true);
   const root = card.shadowRoot!;
-  const heading = () => root.querySelector("h2")?.textContent;
-  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  const heading = () => root.querySelector(".stage h3, h2")?.textContent;
+  await vi.waitFor(() => expect(heading()).toBe("Lautering and sparging"));
   const position = history.state;
   history.back();
   await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
   expect(heading()).toBe("Current brew");
   history.forward();
-  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  await vi.waitFor(() => expect(heading()).toBe("Lautering and sparging"));
   expect(history.state).toEqual(position);
   card.remove();
   document.body.append(card);
-  await vi.waitFor(() => expect(heading()).toBe("Brew day"));
+  await vi.waitFor(() => expect(heading()).toBe("Lautering and sparging"));
   history.back();
   await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
 });

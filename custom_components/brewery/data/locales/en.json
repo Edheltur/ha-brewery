@@ -665,7 +665,11 @@
       "missing_fermentation": "No fermentation device is linked.",
       "disconnected": "Home Assistant is disconnected. Changes are paused until the brew is refreshed.",
       "volume_at_reference": "{volume} at {temperature}",
-      "invalid_local_time": "Choose an unambiguous time in the Home Assistant time zone."
+      "invalid_local_time": "Choose an unambiguous time in the Home Assistant time zone.",
+      "mutation_uncertain": "Home Assistant did not confirm the result. Check the refreshed brew and log before trying again.",
+      "cancel_question": "Cancel this brew? You will no longer be able to continue it.",
+      "more_actions": "More actions",
+      "transition_blocked": "Complete these operations before continuing: {operations}."
     }
   },
   "recipe": {

@@ -36,6 +36,7 @@ declare module "vue" {
   }
 
   interface GlobalComponents {
+    "ha-icon": Element<{ icon: string }>;
     "ha-icon-button": Element<{
       label?: string;
       path: string;
@@ -44,7 +45,7 @@ declare module "vue" {
     }>;
     "ha-button": Element<{
       disabled?: boolean;
-      appearance?: "filled" | "plain";
+      appearance?: "filled" | "outlined" | "plain";
       variant?: "brand";
       onClick?: (event: MouseEvent) => void;
     }>;

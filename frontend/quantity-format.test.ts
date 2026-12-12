@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createBreweryLocalization } from "./localization";
 import { createQuantityFormatter, quantityUnitLabel } from "./quantity-format";
+import { brewDisplay } from "./screens/brew-display";
 
 async function localization(language: string) {
   const { state, setLocale } = createBreweryLocalization();
@@ -33,6 +34,26 @@ it("distinguishes absence, zero, and small nonzero doses", async () => {
   expect(formatter.quantity({ value: 0, unit: "g" }, "ingredientDose")).toBe("0 g");
   expect(formatter.quantity({ value: 0.003, unit: "g" }, "ingredientDose")).toBe("0.003 g");
   expect(formatter.quantity({ value: 0.05, unit: "g" }, "ingredientDose")).toBe("0.1 g");
+});
+
+it("distinguishes missing, unusable, and zero readings in the active brew", async () => {
+  const { measurement } = brewDisplay(
+    await localization("en"),
+    {
+      language: "en",
+      callWS: async () => {
+        throw new Error("No WebSocket calls expected");
+      },
+    },
+    "UTC",
+  );
+  expect(measurement(null)).toBe("—");
+  expect(measurement({ value: Number.NaN, unit: "l" })).toBe("Unavailable");
+  expect(measurement({ value: 0, unit: "l" })).toBe("0\u00a0L");
+  expect(measurement({ value: 0.003, unit: "l" })).toBe("< 0.1\u00a0L");
+  const reading = { value: 1.05003, unit: "sg" };
+  expect(measurement(reading)).toBe("1.050\u00a0SG");
+  expect(reading.value).toBe(1.05003);
 });
 
 it("uses the display step for the context and keeps the supplied unit", async () => {

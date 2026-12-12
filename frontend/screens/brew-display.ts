@@ -1,5 +1,9 @@
 import type { BreweryLocalization } from "../localization";
-import { createQuantityFormatter } from "../quantity-format";
+import {
+  createQuantityFormatter,
+  createRegionalNumberFormatter,
+  quantityUnitLabel,
+} from "../quantity-format";
 import type { BrewState } from "../websocket/models.jsonschema";
 import type { HomeAssistant } from "../websocket/home-assistant";
 
@@ -51,6 +55,9 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     (unit) => new Intl.NumberFormat(hass.language, { style: "unit", unit, unitDisplay: "short" }),
   ) as [Intl.NumberFormat, Intl.NumberFormat, Intl.NumberFormat];
 
+  const clockMinutes = new Intl.NumberFormat(hass.language, { minimumIntegerDigits: 2 });
+  const clockHours = new Intl.NumberFormat(hass.language);
+
   function quantity(
     value: unknown,
     context: "source" | "ingredientDose" | "spargeRemainder" = "source",
@@ -67,9 +74,50 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
       : format.quantity({ value: value.value, unit: value.unit }, context);
   }
 
+  const measurementFormats = new Map<string, Intl.NumberFormat>(
+    (
+      [
+        ["sg", 3, 3],
+        ["pH", 2, 2],
+        ["plato", 0, 1],
+        ["brix", 0, 1],
+        ["C", 0, 1],
+        ["F", 0, 1],
+        ["l", 0, 1],
+        ["ml", 0, 0],
+      ] as const
+    ).map(([unit, minimum, maximum]) => [
+      unit,
+      createRegionalNumberFormatter(hass.language, hass.locale?.number_format, {
+        minimumFractionDigits: minimum,
+        maximumFractionDigits: maximum,
+      }),
+    ]),
+  );
+
+  function measurement(value: unknown) {
+    if (value == null) return "—";
+    if (!isQuantity(value) || !Number.isFinite(value.value)) return i18n.t("ui.states.unavailable");
+    const decimal = measurementFormats.get(value.unit === "ph" ? "pH" : value.unit);
+    if (!decimal) return quantity(value);
+    const label =
+      value.unit === "C" || value.unit === "F"
+        ? i18n.t(`units.temperature.${value.unit}`)
+        : value.unit.toLowerCase() === "ph"
+          ? ""
+          : quantityUnitLabel(i18n, value.unit);
+    const step = 10 ** -decimal.resolvedOptions().maximumFractionDigits!;
+    const text =
+      value.value !== 0 && Math.abs(value.value) < step / 2
+        ? `${value.value < 0 ? "> " : "< "}${decimal.format(Math.sign(value.value) * step)}`
+        : decimal.format(value.value);
+    return label ? `${text} ${label}` : text;
+  }
+
   function command(stage: string, name: string, amount?: string) {
     const values = { amount: amount ?? "" };
-    if (name === "add_sparge_water" && !amount) return i18n.t("brew.actions.add_sparge_water");
+    if (name === "add_sparge_water" && !amount)
+      return i18n.t("brew.actions.add_sparge_water") ?? name;
     return (
       localize(`process.stages.${stage}.commands.${name}.title`, values) ??
       localize(`process.common_commands.${name}.title`, values) ??
@@ -134,13 +182,19 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
 
   return {
     quantity,
+    measurement,
     command,
     volumeAtReference,
     temperedVolume,
     hint,
     timing,
     stage: (name: string) => localize(`process.stages.${name}.title`) ?? name,
-    time: (value: string) => dateTime.format(new Date(value)),
+    time: (value: string) =>
+      Number.isFinite(Date.parse(value))
+        ? dateTime.format(new Date(value))
+        : i18n.t("ui.states.unavailable"),
+    timer: (elapsed: number) =>
+      `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration: (elapsed: number) => {
       const hour = Math.floor(elapsed / 3600);
       const minute = Math.floor(elapsed / 60) % 60;

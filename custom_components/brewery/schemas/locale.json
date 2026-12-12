@@ -628,9 +628,13 @@
             "missing_fermentation",
             "disconnected",
             "volume_at_reference",
-            "invalid_local_time"
+            "invalid_local_time",
+            "mutation_uncertain",
+            "cancel_question",
+            "more_actions",
+            "transition_blocked"
           ],
-          "maxProperties": 13,
+          "maxProperties": 17,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
