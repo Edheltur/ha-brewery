@@ -1782,7 +1782,11 @@ it("corrects a system Back during a shopping submission and allows Back after it
   expect(go).toHaveBeenCalledOnce();
 });
 
-function manageDeleteDialog(onTestFinished: (cleanup: () => void) => void) {
+function manageDialog(
+  onTestFinished: (cleanup: () => void) => void,
+  tag: string,
+  withHistory = false,
+) {
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "open" });
   document.body.append(host);
@@ -1794,16 +1798,40 @@ function manageDeleteDialog(onTestFinished: (cleanup: () => void) => void) {
         dialogParams: unknown;
       }>
     ).detail;
+    if (dialogTag !== tag) return;
     await dialogImport();
     const dialog = Object.assign(document.createElement(dialogTag), { params: dialogParams });
+    if (withHistory) {
+      history.pushState({ dialog: true }, "");
+      dialog.addEventListener("dialog-closed", () => {
+        if (history.state?.dialog) history.back();
+      });
+    }
     root.append(dialog);
   };
   document.body.addEventListener("show-dialog", listener);
-  onTestFinished(() => document.body.removeEventListener("show-dialog", listener));
-  return () =>
-    root.querySelector("brewery-delete-dialog") as
-      | (HTMLElement & { closeDialog(): boolean })
-      | null;
+  const current = () =>
+    root.querySelector(tag) as (HTMLElement & { closeDialog(): boolean }) | null;
+  const pop = () => {
+    if (!history.state?.dialog) current()?.closeDialog();
+  };
+  if (withHistory) window.addEventListener("popstate", pop);
+  onTestFinished(() => {
+    document.body.removeEventListener("show-dialog", listener);
+    window.removeEventListener("popstate", pop);
+    host.remove();
+  });
+  return current;
+}
+
+function manageDeleteDialog(onTestFinished: (cleanup: () => void) => void) {
+  return manageDialog(onTestFinished, "brewery-delete-dialog");
+}
+
+function dialogButton(dialog: HTMLElement | null, label: string) {
+  return [...(dialog?.shadowRoot?.querySelectorAll("ha-button") ?? [])].find(
+    (button) => button.textContent === label,
+  );
 }
 
 it("reconfirms an updated recipe revision after a delete conflict and refreshes both catalogs", async ({
@@ -2148,9 +2176,9 @@ function brewFixture(
     await openBatch();
     await click(language === "ru" ? "Открыть варку" : "Open brew");
   }
-  function push(state: BrewState) {
+  function push(state: BrewState, publish = true) {
     snapshot = state;
-    subscribers.at(-1)?.(state);
+    if (publish) subscribers.at(-1)?.(state);
   }
   function enter(name: string, value: string) {
     const field = input(name);
@@ -2195,7 +2223,10 @@ const spargeCommands: BrewState["commands"] = [
   },
 ];
 
-it("records a planned sparge portion with one tap and confirms skipped operations against the same revision", async () => {
+it("records a planned sparge portion with one tap and confirms skipped operations against the same revision", async ({
+  onTestFinished,
+}) => {
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog");
   const commands = spargeCommands;
   const initial = brewSnapshot({ commands });
   const afterPortion = brewSnapshot({
@@ -2231,10 +2262,11 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   });
   await fixture.click("Finish lautering and sparging");
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector("li")?.textContent).toBe("Add sparge water"),
+    expect(dialog()?.shadowRoot?.querySelector("li")?.textContent).toBe("Add sparge water"),
   );
   expect(haptics).toEqual(["light", "warning"]);
-  await fixture.click("Finish stage");
+  dialogButton(dialog(), "Finish stage")!.click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
@@ -2658,7 +2690,10 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   expect(fixture.unsubscribe).toHaveBeenCalledOnce();
 });
 
-it("keeps skip confirmation tied to its revision when a concurrent event arrives", async () => {
+it("keeps skip confirmation tied to its revision when a concurrent event arrives", async ({
+  onTestFinished,
+}) => {
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog");
   const ack = Promise.withResolvers<{
     outcome: "confirmation_required";
     state: BrewState;
@@ -2673,9 +2708,12 @@ it("keeps skip confirmation tied to its revision when a concurrent event arrives
     state: initial,
     skipped_actions: ["add_sparge_water"],
   });
-  await vi.waitFor(() => expect(fixture.button("Finish stage")).toHaveProperty("disabled", false));
+  await vi.waitFor(() =>
+    expect(dialogButton(dialog(), "Finish stage")).toHaveProperty("disabled", false),
+  );
   fixture.push(brewSnapshot({ revision: 2, stage: "pre_boil", sparge: null }));
-  await vi.waitFor(() => expect(fixture.button("Finish stage")).toHaveProperty("disabled", true));
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
   ).toEqual([
@@ -2689,13 +2727,121 @@ it("keeps skip confirmation tied to its revision when a concurrent event arrives
     ],
   ]);
   expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
-  await fixture.click("Cancel");
-  expect(fixture.button("Finish stage")).toBeUndefined();
   fixture.card.remove();
   expect(fixture.unsubscribe).toHaveBeenCalledOnce();
 });
 
-it("keeps a once-only operation in place through a late acknowledgement, rejection and removal", async () => {
+it.each(["saved", "unsaved"] as const)(
+  "recovers a %s confirmed finish after losing the response",
+  async (outcome) => {
+    const original = history.state;
+    const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
+    onTestFinished(() => history.replaceState(original, ""));
+    const initial = brewSnapshot({
+      stage: "transfer",
+      commands: [
+        {
+          kind: "transition",
+          name: "finish_brew",
+          to: "completed",
+          skipped_actions: ["record_transfer"],
+        },
+      ],
+    });
+    const completed = brewSnapshot({ stage: "completed", revision: 2 });
+    let results = 0;
+    const fixture = brewFixture(initial, (request) => {
+      if (request.type === "brewery/brews/report") return brewReport(2);
+      if (!request.confirm_skips)
+        return {
+          outcome: "confirmation_required",
+          state: initial,
+          skipped_actions: ["record_transfer"],
+        };
+      results++;
+      if (results === 1) {
+        if (outcome === "saved") fixture.push(completed, false);
+        throw new Error("transport closed");
+      }
+      fixture.push(completed, false);
+      return { outcome: "applied", state: completed };
+    });
+    fixture.card.setConfig({ navigation_history: true });
+    const haptics: string[] = [];
+    fixture.card.addEventListener("haptic", (event) =>
+      haptics.push((event as CustomEvent<string>).detail),
+    );
+    await fixture.open();
+    const brewPosition = history.state;
+    await fixture.click("Finish brew day");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    dialogButton(dialog(), "Finish stage")!.click();
+    await vi.waitFor(() => expect(fixture.subscribers.length).toBeGreaterThanOrEqual(2));
+    expect(results).toBe(1);
+    expect(haptics).toEqual(["warning"]);
+    if (outcome === "unsaved") {
+      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      expect(dialog()?.shadowRoot?.querySelector('[role="status"]')?.textContent).toContain(
+        "did not confirm",
+      );
+      dialogButton(dialog(), "Finish stage")!.click();
+    }
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
+    );
+    expect(results).toBe(outcome === "saved" ? 1 : 2);
+    expect(haptics).toEqual(outcome === "saved" ? ["warning"] : ["warning", "success"]);
+    expect(history.state).toEqual(brewPosition);
+    history.back();
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector("h2")?.textContent).toBe("Batch plan"),
+    );
+  },
+);
+
+it("gives HA dialog Back, Escape and Cancel priority over brew navigation", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
+  onTestFinished(() => history.replaceState(original, ""));
+  const initial = brewSnapshot({ commands: spargeCommands });
+  const fixture = brewFixture(initial, () => ({
+    outcome: "confirmation_required",
+    state: initial,
+    skipped_actions: ["add_sparge_water"],
+  }));
+  fixture.card.setConfig({ navigation_history: true });
+  await fixture.open();
+  const brewPosition = history.state;
+  for (const dismiss of [
+    () => history.back(),
+    () =>
+      dialog()!
+        .shadowRoot!.querySelector("ha-dialog")!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        ),
+    () => dialogButton(dialog(), "Cancel")!.click(),
+  ]) {
+    await fixture.click("Finish lautering and sparging");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(history.state).toEqual({ dialog: true });
+    dismiss();
+    await vi.waitFor(() => expect(history.state).toEqual(brewPosition));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
+  }
+  expect(
+    fixture.callWS.mock.calls
+      .filter(([request]) => request.type === "brewery/brews/execute")
+      .map(([request]) => request.confirm_skips),
+  ).toEqual([undefined, undefined, undefined]);
+  history.back();
+  await vi.waitFor(() => expect(fixture.button("Open brew")).toBeDefined());
+});
+
+function onceOnlyBrew() {
   const operation = {
     kind: "action",
     name: "ready_vessel",
@@ -2742,6 +2888,11 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
       },
     ],
   });
+  return { operation, initial, marked };
+}
+
+it("keeps a once-only operation in place through a late acknowledgement, rejection and removal", async () => {
+  const { operation, initial, marked } = onceOnlyBrew();
   const acknowledgement = Promise.withResolvers<unknown>();
   let requestCount = 0;
   const fixture = brewFixture(initial, (request) => {
@@ -2750,10 +2901,10 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
     if (requestCount === 2)
       throw { code: "brew_action_unavailable", translation_domain: "brewery" };
     if (request.type === "brewery/brews/delete_entry")
-      return { outcome: "applied", state: { ...initial, revision: 3 } };
+      return { outcome: "applied", state: { ...initial, revision: 4 } };
     return {
       outcome: "applied",
-      state: { ...initial, stage: "holding", revision: 5, commands: [] },
+      state: { ...initial, stage: "holding", revision: 6, commands: [] },
     };
   });
   const haptics: string[] = [];
@@ -2761,6 +2912,12 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
     expect(event.composed && event.bubbles).toBe(true);
     haptics.push((event as CustomEvent<string>).detail);
   });
+  const observer = brewFixture(initial, () => {
+    throw new Error("Unexpected observer write");
+  });
+  const observerHaptic = vi.fn();
+  observer.card.addEventListener("haptic", observerHaptic);
+  await observer.open();
   await fixture.open();
   const operationButton = () => fixture.button(operation.name)!;
   await vi.waitFor(() => expect(operationButton()?.getAttribute("aria-pressed")).toBe("false"));
@@ -2771,9 +2928,12 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   );
   button.click();
   button.click();
-  fixture.push(marked);
+  const concurrent = { ...marked, revision: 3 };
+  fixture.push(concurrent);
+  observer.push(concurrent);
   await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("true"));
   expect(operationButton()).toBe(button);
+  expect(observer.button(operation.name)?.getAttribute("aria-pressed")).toBe("true");
   expect(button.getAttribute("aria-busy")).toBe("true");
   fixture.button("begin")!.click();
   expect(requestCount).toBe(1);
@@ -2781,6 +2941,8 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
 
   acknowledgement.resolve({ outcome: "applied", state: marked });
   await vi.waitFor(() => expect(haptics).toEqual(["light"]));
+  fixture.push(concurrent);
+  observer.push(concurrent);
   await fixture.click(operation.name);
   await vi.waitFor(() => expect(haptics).toEqual(["light", "failure"]));
   expect(button.getAttribute("aria-pressed")).toBe("true");
@@ -2791,12 +2953,12 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
     batch_id: "batch-1",
-    expected_revision: 2,
+    expected_revision: 3,
     entry_id: "mark-1",
   });
   expect(haptics).toEqual(["light", "failure", "selection"]);
 
-  fixture.push({ ...marked, revision: 4 });
+  fixture.push({ ...marked, revision: 5 });
   await fixture.click("begin");
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("holding"),
@@ -2804,30 +2966,63 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
-    expected_revision: 4,
+    expected_revision: 5,
     action: "begin",
   });
   expect(haptics).toEqual(["light", "failure", "selection", "success"]);
+  expect(observerHaptic).not.toHaveBeenCalled();
 });
 
-it("refreshes after a lost response and leaves retry to the brewer", async () => {
-  const initial = brewSnapshot({ commands: spargeCommands });
-  const fixture = brewFixture(initial, () => {
-    throw new Error("transport closed");
-  });
-  const haptic = vi.fn();
-  fixture.card.addEventListener("haptic", haptic);
-  await fixture.open();
-  await fixture.click("Add 2 L of water");
-  await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
-  expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain(
-    "Home Assistant did not confirm the result",
-  );
-  expect(
-    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
-  ).toHaveLength(1);
-  expect(haptic).not.toHaveBeenCalled();
-});
+it.each(["mark", "remove"] as const)(
+  "recovers a committed %s after the response is lost",
+  async (change) => {
+    const { operation, initial, marked } = onceOnlyBrew();
+    const before = change === "mark" ? initial : marked;
+    const after = { ...(change === "mark" ? marked : initial), revision: before.revision + 1 };
+    const fixture = brewFixture(before, () => {
+      fixture.push(after, false);
+      throw new Error("transport closed");
+    });
+    const haptic = vi.fn();
+    fixture.card.addEventListener("haptic", haptic);
+    await fixture.open();
+    const row = () => fixture.button(operation.name);
+    await vi.waitFor(() =>
+      expect(row()?.getAttribute("aria-pressed")).toBe(String(change === "remove")),
+    );
+    const original = row();
+    await fixture.click(operation.name);
+    await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
+    await vi.waitFor(() =>
+      expect(row()?.getAttribute("aria-pressed")).toBe(String(change === "mark")),
+    );
+    expect(row()).toBe(original);
+    expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain("did not confirm");
+    expect(
+      fixture.callWS.mock.calls.filter(
+        ([request]) =>
+          request.type === "brewery/brews/execute" || request.type === "brewery/brews/delete_entry",
+      ),
+    ).toEqual([
+      [
+        change === "mark"
+          ? {
+              type: "brewery/brews/execute",
+              batch_id: before.batch_id,
+              expected_revision: before.revision,
+              action: operation.name,
+            }
+          : {
+              type: "brewery/brews/delete_entry",
+              batch_id: before.batch_id,
+              expected_revision: before.revision,
+              entry_id: "mark-1",
+            },
+      ],
+    ]);
+    expect(haptic).not.toHaveBeenCalled();
+  },
+);
 
 it("renders the rounded top-up recommendation from the pair and sends full precision", async () => {
   const reading = { value: 2.12547, unit: "l" };
@@ -3677,18 +3872,32 @@ it("system Back restores the brew screen after its interim report becomes final"
 it("finishing on the brew screen after system Back reuses the forward report entry", async ({
   onTestFinished,
 }) => {
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
   const original = history.state;
   onTestFinished(() => history.replaceState(original, ""));
 
   const active = brewSnapshot({
     stage: "transfer",
-    commands: [{ kind: "transition", name: "finish_brew", to: "completed", skipped_actions: [] }],
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_brew",
+        to: "completed",
+        skipped_actions: ["record_transfer"],
+      },
+    ],
   });
   const completed = brewSnapshot({ stage: "completed", revision: 2 });
   let report = brewReport(1, { stage: "transfer" });
-  const fixture = brewFixture(active, ({ type }) => {
+  const fixture = brewFixture(active, ({ type, confirm_skips }) => {
     if (type === "brewery/brews/report") return report;
     if (type === "brewery/brews/execute") {
+      if (!confirm_skips)
+        return {
+          outcome: "confirmation_required",
+          state: active,
+          skipped_actions: ["record_transfer"],
+        };
       report = brewReport(2);
       fixture.push(completed);
       return { outcome: "applied", state: completed };
@@ -3713,6 +3922,8 @@ it("finishing on the brew screen after system Back reuses the forward report ent
   );
   expect(history.state).toEqual(brewPosition);
   await fixture.click("Finish brew day");
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  dialogButton(dialog(), "Finish stage")!.click();
   await vi.waitFor(expectFinalReport);
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
@@ -3723,6 +3934,15 @@ it("finishing on the brew screen after system Back reuses the forward report ent
         batch_id: active.batch_id,
         expected_revision: 1,
         action: "finish_brew",
+      },
+    ],
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: active.batch_id,
+        expected_revision: 1,
+        action: "finish_brew",
+        confirm_skips: true,
       },
     ],
   ]);

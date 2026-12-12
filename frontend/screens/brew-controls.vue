@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
+import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
@@ -23,7 +24,7 @@ const props = defineProps<{
 const { hass, i18n } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, hass.value!, props.state.time_zone));
 const surface = useTemplateRef<HTMLElement>("surface");
-const dialog = useTemplateRef<HTMLDialogElement>("dialog");
+
 const inFlight = shallowRef<string>();
 const pending = computed(() => inFlight.value !== undefined);
 const appearance = computed(() => stageAppearance(props.state.stage));
@@ -100,24 +101,55 @@ const confirmation = shallowRef<{
   name: string;
   skipped: string[];
   cancelling?: boolean;
+  trigger: HTMLElement;
 }>();
 const failure = shallowRef<{ message?: string; path?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
 const disabled = computed(
   () => blocked.value || props.externalPending || !props.live || !hass.value?.user?.is_admin,
 );
+let openDialog: AbortController | undefined;
+let warned: typeof confirmation.value;
+onScopeDispose(() => openDialog?.abort());
+
 watch(
-  [confirmation, pending],
-  ([value, saving]) => {
-    if (!value) {
-      dialog.value?.close();
+  [confirmation, pending, () => props.live, () => props.state.revision],
+  ([value, saving, live, revision]) => {
+    if (!value || saving || !live) return;
+    if (revision !== value.revision) {
+      if (props.state.stage !== "completed")
+        failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+      if (openDialog) openDialog.abort();
+      else confirmation.value = undefined;
       return;
     }
-    if (saving || !dialog.value || dialog.value.open) return;
-    dialog.value.showModal();
-    dialog.value.querySelector<HTMLButtonElement>(".dialog-cancel")?.focus();
-    if (!value.cancelling && props.live && props.state.revision === value.revision)
+    if (openDialog) return;
+    const dialog = (openDialog = new AbortController());
+    const label = display.value.command(value.stage, value.name);
+    confirmBrewTransition(value.trigger, {
+      title: (value.cancelling ? label : i18n.value.t("process.stage_exit.title")) ?? label,
+      text:
+        i18n.value.t(
+          value.cancelling ? "brew.messages.cancel_question" : "process.stage_exit.warning",
+        ) ?? "",
+      items: value.skipped.map((name) => display.value.command(value.stage, name)),
+      status: failure.value?.message,
+      cancel: i18n.value.t("ui.actions.cancel") ?? "",
+      confirm: (value.cancelling ? label : i18n.value.t("process.stage_exit.confirm")) ?? label,
+      variant: value.cancelling ? "danger" : "brand",
+      signal: dialog.signal,
+      accept: confirmTransition,
+      closed: (accepted) => {
+        openDialog = undefined;
+        if (accepted || confirmation.value !== value) return;
+        confirmation.value = undefined;
+        void restoreDeletionFocus(value.trigger, () => !blocked.value);
+      },
+    });
+    if (!value.cancelling && warned !== value) {
+      warned = value;
       forwardHaptic(surface.value, "warning");
+    }
   },
   { flush: "post" },
 );
@@ -169,6 +201,7 @@ async function commit(
   name: string,
   command: BrewCommand | undefined,
   feedback?: "selection",
+  trigger?: HTMLElement,
 ) {
   if (pending.value || props.externalPending || !props.live || !hass.value?.user?.is_admin) return;
   inFlight.value = name;
@@ -177,11 +210,13 @@ async function commit(
   try {
     const result = await props.mutate(request);
     if (result.outcome === "confirmation_required") {
+      if (!trigger) return;
       confirmation.value = {
         stage: result.state.stage,
         revision: request.expected_revision,
         name,
         skipped: result.skipped_actions,
+        trigger,
       };
     } else {
       confirmation.value = undefined;
@@ -214,7 +249,13 @@ async function commit(
   }
 }
 
-function execute(command: BrewCommand, revision: number, values?: FormValues, confirming = false) {
+function execute(
+  command: BrewCommand,
+  revision: number,
+  values?: FormValues,
+  confirming = false,
+  trigger?: HTMLElement,
+) {
   return commit(
     {
       type: "brewery/brews/execute",
@@ -226,14 +267,19 @@ function execute(command: BrewCommand, revision: number, values?: FormValues, co
     },
     command.name,
     command,
+    undefined,
+    trigger,
   );
 }
 
-function choose(command: BrewCommand) {
+function choose(command: BrewCommand, event?: MouseEvent) {
   if (disabled.value || (command.kind === "transition" && command.blocking_actions?.length)) return;
   failure.value = undefined;
+  const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
   if (command.kind === "transition" && command.to === "cancelled") {
+    if (!trigger) return;
     confirmation.value = {
+      trigger,
       stage: props.state.stage,
       revision: props.state.revision,
       name: command.name,
@@ -242,15 +288,27 @@ function choose(command: BrewCommand) {
     };
   } else if (command.kind === "action" && command.form.schema.length) {
     draft.value = { stage: props.state.stage, revision: props.state.revision, action: command };
-  } else void execute(command, props.state.revision);
+  } else void execute(command, props.state.revision, undefined, false, trigger);
 }
 
 function confirmTransition() {
   const current = confirmation.value;
-  if (!current || props.state.revision !== current.revision) return;
+  if (!current) return;
+  if (
+    !props.live ||
+    props.externalPending ||
+    !hass.value?.user?.is_admin ||
+    props.state.revision !== current.revision
+  ) {
+    confirmation.value = undefined;
+    return;
+  }
   const command = props.state.commands.find(({ name }) => name === current.name);
-  if (!command || command.kind !== "transition" || command.blocking_actions?.length) return;
-  void execute(command, current.revision, undefined, !current.cancelling);
+  if (!command || command.kind !== "transition" || command.blocking_actions?.length) {
+    confirmation.value = undefined;
+    return;
+  }
+  void execute(command, current.revision, undefined, !current.cancelling, current.trigger);
 }
 
 function toggleOperation(row: (typeof operations.value)[number]) {
@@ -331,66 +389,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         {{ i18n.t("brew.messages.revision_conflict") }}
       </p>
     </template>
-    <dialog
-      ref="dialog"
-      :aria-label="
-        confirmation?.cancelling
-          ? display.command(confirmation.stage, confirmation.name)
-          : i18n.t('process.stage_exit.title')
-      "
-      @cancel.prevent="!pending && (confirmation = undefined)"
-    >
-      <template v-if="confirmation">
-        <h4>
-          {{
-            confirmation.cancelling
-              ? display.command(confirmation.stage, confirmation.name)
-              : i18n.t("process.stage_exit.title")
-          }}
-        </h4>
-        <p>
-          {{
-            i18n.t(
-              confirmation.cancelling
-                ? "brew.messages.cancel_question"
-                : "process.stage_exit.warning",
-            )
-          }}
-        </p>
-        <ul v-if="confirmation.skipped.length">
-          <li v-for="name in confirmation.skipped" :key="name">
-            {{ display.command(confirmation.stage, name) }}
-          </li>
-        </ul>
-        <div class="dialog-actions">
-          <button
-            type="button"
-            class="dialog-cancel"
-            autofocus
-            :disabled="pending"
-            @click="confirmation = undefined"
-          >
-            {{ i18n.t("ui.actions.cancel") }}
-          </button>
-          <ha-button
-            :disabled="pending || !live || state.revision !== confirmation.revision"
-            @click="confirmTransition"
-          >
-            {{
-              confirmation.cancelling
-                ? display.command(confirmation.stage, confirmation.name)
-                : i18n.t("process.stage_exit.confirm")
-            }}
-          </ha-button>
-        </div>
-        <p v-if="failure" role="alert">
-          {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
-        </p>
-        <p v-if="state.revision !== confirmation.revision" role="status">
-          {{ i18n.t("brew.messages.revision_conflict") }}
-        </p>
-      </template>
-    </dialog>
     <div v-if="!draft && operations.length" class="operations">
       <BrewOperationRow
         v-for="row in operations"
@@ -429,7 +427,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           v-if="hass?.user?.is_admin"
           appearance="outlined"
           :disabled="disabled"
-          @click="choose(command)"
+          @click="choose(command, $event)"
         >
           <ha-icon
             v-if="actionIcon(command)"
@@ -480,7 +478,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :key="command.name"
         appearance="plain"
         :disabled="disabled"
-        @click="choose(command)"
+        @click="choose(command, $event)"
         ><ha-icon slot="start" icon="mdi:note-text" aria-hidden="true" />{{
           title(command)
         }}</ha-button
@@ -488,9 +486,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <slot />
       <details v-if="cancelTransition && hass?.user?.is_admin">
         <summary>{{ i18n.t("brew.messages.more_actions") }}</summary>
-        <ha-button appearance="plain" :disabled="disabled" @click="choose(cancelTransition)">{{
-          title(cancelTransition)
-        }}</ha-button>
+        <ha-button
+          appearance="plain"
+          :disabled="disabled"
+          @click="choose(cancelTransition, $event)"
+          >{{ title(cancelTransition) }}</ha-button
+        >
       </details>
     </div>
     <div v-if="!draft && primaryTransitions.length && hass?.user?.is_admin" class="transitions">
@@ -508,7 +509,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           appearance="filled"
           variant="brand"
           :disabled="disabled || Boolean(command.blocking_actions?.length)"
-          @click="choose(command)"
+          @click="choose(command, $event)"
         >
           {{ title(command) }}
           <ha-icon
@@ -554,8 +555,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   display: block;
   color: var(--secondary-text-color);
 }
-.auxiliary,
-.dialog-actions {
+.auxiliary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -569,25 +569,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .transition ha-button {
   width: 100%;
-}
-dialog {
-  max-inline-size: min(28rem, calc(100% - 32px));
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-card-border-radius, 12px);
-  background: var(--card-background-color, Canvas);
-  color: var(--primary-text-color, CanvasText);
-}
-.dialog-cancel {
-  min-height: 48px;
-  padding-inline: 12px;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-card-border-radius, 12px);
-}
-dialog::backdrop {
-  background: rgb(0 0 0 / 48%);
 }
 .command {
   min-width: 0;
