@@ -10,10 +10,12 @@ from ..documents.batch_planning import (
     BatchPlanning,
     DirectWaterCalculation,
     InverseWaterCalculation,
+    WaterPlanAcceptance,
 )
 from ..documents.beerjson_export import is_completed_brew
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
+from ..documents.recipe_water import recipe_targets_mg_l
 from ..domain.calculations.brew_context import grain_mass_kg
 from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.water_volumes import (
@@ -30,7 +32,12 @@ from ..domain.tempered_volumes import (
 from .instruments import instrument_field
 
 if TYPE_CHECKING:
-    from ..documents.batch_planning import WaterCalculation
+    from ..documents.batch_planning import (
+        WaterCalculation,
+    )
+    from ..documents.batch_planning import (
+        WaterPlanPreview as MineralizationPreview,
+    )
     from ..documents.schema_loader import DocumentLoader
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
@@ -38,6 +45,7 @@ if TYPE_CHECKING:
     from ..models.generated.forms import FormDefinition, FormSchemaField
     from ..models.generated.websocket import (
         ActiveBrewEntry,
+        BatchCreateForm,
         BatchListEntry,
         BatchPlanningResult,
         BatchResult,
@@ -198,6 +206,7 @@ def _get(
             )
             result["recipe_name"] = recipe.payload["beerjson"]["name"]
             result["recipe_revision"] = recipe.revision
+            result["water_targets"] = recipe_targets_mg_l(recipe.payload)
             try:
                 original_mash, original_sparge, _ = water_volume_defaults(
                     recipe.payload
@@ -269,6 +278,23 @@ def _vessel(value: Mineralization | None) -> VesselMineralization | None:
     return result
 
 
+def _acceptance(value: dict[str, Any] | None) -> WaterPlanAcceptance | None:
+    if value is None:
+        return None
+    return WaterPlanAcceptance(
+        _calculation(value["calculation"]), value["confirmation"]
+    )
+
+
+def _water_preview(preview: MineralizationPreview) -> WaterPlanPreview:
+    return {
+        "confirmation": preview.confirmation,
+        "doses_g_l": preview.mineralization.doses_g_l,
+        "mash": _vessel(preview.mineralization.mash),
+        "sparge": _vessel(preview.mineralization.sparge),
+    }
+
+
 def _preview_scaling(
     planning: BatchPlanning, msg: dict[str, Any]
 ) -> RecipeScalingPreview:
@@ -307,6 +333,21 @@ def _preview_scaling(
     return result
 
 
+def _create_form(
+    store: DocumentStore, loader: DocumentLoader, recipe_id: str
+) -> BatchCreateForm:
+    recipe = RecipeCatalog(store, loader).read(recipe_id)
+    if recipe is None:
+        raise RecipeNotFoundError(recipe_id)
+    defaults = water_volume_defaults(recipe.payload)
+    return {
+        "form": _form(defaults, scaling_available=_scalable(*defaults[:2])),
+        "recipe_name": recipe.payload["beerjson"]["name"],
+        "recipe_revision": recipe.revision,
+        "water_targets": recipe_targets_mg_l(recipe.payload),
+    }
+
+
 def run_planning_command(
     store: DocumentStore,
     loader: DocumentLoader,
@@ -317,14 +358,28 @@ def run_planning_command(
     planning = BatchPlanning(store, loader)
     match msg["type"]:
         case "brewery/batches/create_form":
-            defaults = planning.defaults(msg["recipe_id"])
-            return _form(defaults, scaling_available=_scalable(*defaults[:2]))
+            return _create_form(store, loader, msg["recipe_id"])
         case "brewery/batches/list":
             return _list(store, planning)
         case "brewery/batches/get":
             return _get(store, loader, planning, msg["batch_id"], time_zone)
         case "brewery/batches/preview_scaling":
             return _preview_scaling(planning, msg)
+        case "brewery/batches/preview_draft_water_plan":
+            return _water_preview(
+                planning.preview_draft_water_plan(
+                    msg["recipe_id"],
+                    (
+                        _number(msg["mash_water_volume"]),
+                        _number(msg["sparge_water_volume"]),
+                        _number(msg["sparge_water_reserve_volume"]),
+                    ),
+                    _calculation(msg["calculation"]),
+                    expected_recipe_revision=msg["expected_recipe_revision"],
+                    batch_id=msg.get("batch_id"),
+                    expected_revision=msg.get("expected_revision"),
+                )
+            )
         case "brewery/batches/create":
             return _result(
                 planning.create(
@@ -336,6 +391,7 @@ def run_planning_command(
                         msg["sparge_water_reserve_volume"]
                     ),
                     expected_recipe_revision=msg.get("expected_recipe_revision"),
+                    mineralization=_acceptance(msg.get("mineralization")),
                     recipe_scale=_number(msg["recipe_scale"])
                     if "recipe_scale" in msg
                     else None,
@@ -370,22 +426,22 @@ def run_planning_command(
                         msg["sparge_water_reserve_volume"]
                     ),
                     expected_recipe_revision=msg.get("expected_recipe_revision"),
+                    clear_mineralization="mineralization" in msg
+                    and msg["mineralization"] is None,
+                    mineralization=_acceptance(msg.get("mineralization")),
                     recipe_scale=_number(msg["recipe_scale"])
                     if "recipe_scale" in msg
                     else None,
                 )
             )
         case "brewery/batches/preview_water_plan":
-            preview = planning.preview_water_plan(
-                batch_id, _calculation(msg["calculation"]), expected_revision=revision
+            return _water_preview(
+                planning.preview_water_plan(
+                    batch_id,
+                    _calculation(msg["calculation"]),
+                    expected_revision=revision,
+                )
             )
-            result: WaterPlanPreview = {
-                "confirmation": preview.confirmation,
-                "doses_g_l": preview.mineralization.doses_g_l,
-                "mash": _vessel(preview.mineralization.mash),
-                "sparge": _vessel(preview.mineralization.sparge),
-            }
-            return result
         case "brewery/batches/accept_water_plan":
             return _result(
                 planning.accept_water_plan(

@@ -75,7 +75,7 @@ export async function checkBatchPlanningCommands(hass: HomeAssistant) {
     mash_water_volume: 10,
     sparge_water_volume: 0,
   });
-  return { ids, schema: form.schema, edit: result.edit_form?.data, mashTemperature };
+  return { ids, schema: form.form.schema, edit: result.edit_form?.data, mashTemperature };
 }
 
 export async function checkBrewCommands(hass: HomeAssistant) {

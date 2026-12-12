@@ -59,6 +59,8 @@ from .brew_commands import run_brew_command
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
@@ -750,6 +752,18 @@ def _command_schemas() -> dict[str, VolDictType]:
             raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
         return value
 
+    def mineralization_validator(definition: str) -> Callable[[object], object]:
+        validator = Draft202012Validator(
+            {"$defs": definitions, "$ref": f"#/$defs/{definition}"}
+        )
+
+        def validate(value: object) -> object:
+            if not validator.is_valid(value):
+                raise probatio.Invalid("Expected a water calculation with confirmation")
+            return value
+
+        return validate
+
     forms_path = _SCHEMA.with_name("forms.json")
     forms = json.loads(forms_path.read_text(encoding="utf-8"))
     form_values = Draft202012Validator({**forms, "$ref": "#/$defs/FormValues"})
@@ -766,6 +780,12 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "number"): probatio.Any(int, float),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
+        ("$ref", "#/$defs/WaterPlanAcceptance"): mineralization_validator(
+            "WaterPlanAcceptance"
+        ),
+        ("$ref", "#/$defs/WaterPlanUpdate"): mineralization_validator(
+            "WaterPlanUpdate"
+        ),
         ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
     }
     schemas: dict[str, VolDictType] = {}
@@ -813,6 +833,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,
+        "brewery/batches/preview_draft_water_plan": _async_planning,
         "brewery/batches/preview_water_plan": _async_planning,
         "brewery/batches/accept_water_plan": _admin_planning,
         "brewery/batches/start": _admin_planning,

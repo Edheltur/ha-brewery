@@ -155,6 +155,15 @@ const stout = {
   },
 };
 
+function batchCreateForm(form: unknown) {
+  return {
+    form,
+    recipe_name: stout.recipe.beerjson.name,
+    recipe_revision: stout.revision,
+    water_targets: {},
+  };
+}
+
 function mountCatalog(
   callWS: HomeAssistant["callWS"],
   admin = false,
@@ -1092,7 +1101,7 @@ it.each([
       case "brewery/batches/list":
         return [];
       case "brewery/batches/create_form":
-        return {
+        return batchCreateForm({
           schema: [
             ...planningSchema,
             {
@@ -1108,7 +1117,7 @@ it.each([
             sparge_water_volume: originalSparge,
             sparge_water_reserve_volume: 2,
           },
-        };
+        });
       case "brewery/batches/preview_scaling": {
         const response = Promise.withResolvers<unknown>();
         previews.push(response);
@@ -1239,99 +1248,105 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let revision = 1;
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
+  let rejectWaterSave = true;
   let status = "required";
   let date = "2026-12-09T14:00:00";
-  const callWS = vi.fn(async (request: { type: string }) => {
-    switch (request.type) {
-      case "brewery/recipes/list":
-        return [stout];
-      case "brewery/recipes/get":
-        return stout;
-      case "brewery/batches/list":
-        return [];
-      case "brewery/batches/create_form":
-        return {
-          schema: planningSchema,
-          data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 },
-        };
-      case "brewery/batches/create":
-        return { batch: planned, revision };
-      case "brewery/batches/get":
-        return {
-          batch: planned,
-          revision,
-          recipe_revision: recipeRevision,
-          water_plan_status: status,
-          start_form: {
-            data: {},
-            schema: [
-              {
-                name: "instrument",
-                label_key: "brew.journal.fields.instrument",
-                selector: {
-                  select: {
-                    options: [
-                      {
-                        value: "refractometer_brix_atc_32",
-                        label_key: "instruments.refractometer_brix_atc_32.title",
-                      },
-                    ],
+  const callWS = vi.fn(
+    async (request: { type: string; mineralization?: { confirmation: string } }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [stout];
+        case "brewery/recipes/get":
+          return stout;
+        case "brewery/batches/list":
+          return [];
+        case "brewery/batches/create_form":
+          return batchCreateForm({
+            schema: planningSchema,
+            data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 },
+          });
+        case "brewery/batches/create":
+          return { batch: planned, revision };
+        case "brewery/batches/get":
+          return {
+            batch: planned,
+            revision,
+            recipe_revision: recipeRevision,
+            water_targets: { calcium: 54.123, chloride: 100 },
+            water_plan_status: status,
+            start_form: {
+              data: {},
+              schema: [
+                {
+                  name: "instrument",
+                  label_key: "brew.journal.fields.instrument",
+                  selector: {
+                    select: {
+                      options: [
+                        {
+                          value: "refractometer_brix_atc_32",
+                          label_key: "instruments.refractometer_brix_atc_32.title",
+                        },
+                      ],
+                    },
                   },
                 },
-              },
-            ],
-          },
-          edit_form: {
-            schema: planningSchema,
-            data: {
-              planned_at: date,
-              ...volumes,
+              ],
             },
-          },
-        };
-      case "brewery/batches/set_water_volumes":
-        Object.assign(
-          volumes,
-          Object.fromEntries(Object.entries(request).filter(([field]) => names.includes(field))),
-        );
-        return { batch: planned, revision: ++revision };
-      case "brewery/batches/reschedule":
-        date = "2026-12-10T12:15:00";
-        planned.brew.planned_at = "2026-12-10T12:15:00+02:00";
-        return { batch: planned, revision: ++revision };
-      case "brewery/batches/preview_water_plan":
-        return {
-          confirmation: "preview",
-          mash: {
-            masses_g: { calcium_chloride_dihydrate: 3.7 },
-            concentrations_mg_l: { calcium: 54.123, magnesium: 0, chloride: 96 },
-            deviations_mg_l: { calcium: 0, chloride: -4 },
-          },
-          sparge: {
-            masses_g: { calcium_chloride_dihydrate: 0.4 },
-            concentrations_mg_l: { calcium: 54.125 },
-            deviations_mg_l: { calcium: 0.002 },
-          },
-        };
-      case "brewery/batches/accept_water_plan":
-        status = "accepted";
-        return { batch: planned, revision: ++revision };
-      case "brewery/batches/start":
-        if (recipeRevision === 1) {
-          status = "outdated";
-          recipeRevision++;
-          throw { code: "planning_conflict" };
-        }
-        return {
-          batch: { ...planned, brew: { started_at: "2026-12-10T10:15:00Z" } },
-          revision: ++revision,
-        };
-      case "brewery/brews/get":
-        return brewSnapshot({ stage: "preparation" });
-      default:
-        throw new Error(request.type);
-    }
-  });
+            edit_form: {
+              schema: planningSchema,
+              data: {
+                planned_at: date,
+                ...volumes,
+              },
+            },
+          };
+        case "brewery/batches/set_water_volumes":
+          if (request.mineralization && rejectWaterSave) {
+            rejectWaterSave = false;
+            throw { code: "water_plan_outdated" };
+          }
+          if (request.mineralization) status = "accepted";
+          Object.assign(
+            volumes,
+            Object.fromEntries(Object.entries(request).filter(([field]) => names.includes(field))),
+          );
+          return { batch: planned, revision: ++revision };
+        case "brewery/batches/reschedule":
+          date = "2026-12-10T12:15:00";
+          planned.brew.planned_at = "2026-12-10T12:15:00+02:00";
+          return { batch: planned, revision: ++revision };
+        case "brewery/batches/preview_draft_water_plan":
+          return {
+            confirmation: "preview",
+            mash: {
+              masses_g: { calcium_chloride_dihydrate: 3.7 },
+              concentrations_mg_l: { calcium: 54.123, magnesium: 0, chloride: 96 },
+              deviations_mg_l: { calcium: 0, chloride: -4 },
+            },
+            sparge: {
+              masses_g: { calcium_chloride_dihydrate: 0.4 },
+              concentrations_mg_l: { calcium: 54.125 },
+              deviations_mg_l: { calcium: 0.002 },
+            },
+          };
+        case "brewery/batches/start":
+          if (recipeRevision === 1) {
+            status = "outdated";
+            recipeRevision++;
+            throw { code: "planning_conflict" };
+          }
+          return {
+            batch: { ...planned, brew: { started_at: "2026-12-10T10:15:00Z" } },
+            revision: ++revision,
+          };
+        case "brewery/brews/get":
+          return brewSnapshot({ stage: "preparation" });
+        default:
+          throw new Error(request.type);
+      }
+    },
+  );
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   card.hass = {
     language: "en",
@@ -1346,7 +1361,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       (element) => element.textContent?.trim() === label,
     );
   const click = async (label: string) => {
-    await vi.waitFor(() => expect(button(label)).toBeDefined());
+    await vi.waitFor(() => {
+      expect(button(label)).toBeDefined();
+      expect(button(label)).not.toMatchObject({ disabled: true });
+    });
     button(label)!.click();
     await nextTick();
   };
@@ -1365,11 +1383,14 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
-  const calculateAndAccept = async () => {
-    await click("Enter salt dosages");
-    expect(root.querySelector("form")?.classList.contains("compact")).toBe(false);
+  const calculateAndAccept = async (rejected = false) => {
+    await click("Edit water preparation");
+    root
+      .querySelector("ha-selector")!
+      .dispatchEvent(new CustomEvent("value-changed", { detail: { value: "direct" } }));
+    await nextTick();
     enter("calcium_chloride_dihydrate", "0,2");
-    await confirm();
+    await click("Preview mineralization");
     await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
     const [mash, sparge] = root.querySelectorAll("table");
     const rows = (table: HTMLTableElement) =>
@@ -1382,7 +1403,22 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       ["Chloride", "96 mg/l", "-4 mg/l"],
     ]);
     expect(rows(sparge!)).toEqual([["Calcium", "54.125 mg/l", "0.002 mg/l"]]);
-    await click("Accept salt dosages");
+    if (rejected) {
+      enter("sparge_water_reserve_volume", "3,5");
+      await nextTick();
+      expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+      await click("Preview mineralization");
+      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(false));
+    }
+    await click("Save");
+    if (rejected) {
+      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(true));
+      expect(input("sparge_water_reserve_volume").value).toBe("3,5");
+      expect(input("calcium_chloride_dihydrate").value).toBe("0,2");
+      await click("Preview mineralization");
+      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(false));
+      await click("Save");
+    }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
   };
 
@@ -1403,6 +1439,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/create",
     recipe_id: "stout",
+    expected_recipe_revision: 1,
     planned_at: "2026-12-09T14:00:00+02:00",
     mash_water_volume: 18.5,
     sparge_water_volume: 0,
@@ -1425,7 +1462,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     "Sparge water reserve: Unknown",
   ]);
 
-  await click("Edit water volumes");
+  await click("Edit water preparation");
   expect(input("sparge_water_volume").value).toBe("0");
   expect(input("sparge_water_reserve_volume").value).toBe("");
   await confirm();
@@ -1433,7 +1470,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Cancel");
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
 
-  await click("Edit water volumes");
+  await click("Edit water preparation");
   enter("mash_water_volume", "18.5");
   enter("sparge_water_reserve_volume", "2,5");
   await confirm();
@@ -1441,6 +1478,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     type: "brewery/batches/set_water_volumes",
     batch_id: "batch-1",
     expected_revision: 1,
+    expected_recipe_revision: 1,
     mash_water_volume: 18.5,
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 2.5,
@@ -1457,13 +1495,19 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expected_revision: 2,
     planned_at: "2026-12-10T12:15:00+02:00",
   });
-  await calculateAndAccept();
+  await calculateAndAccept(true);
   expect(callWS).toHaveBeenCalledWith({
-    type: "brewery/batches/accept_water_plan",
+    type: "brewery/batches/set_water_volumes",
     batch_id: "batch-1",
     expected_revision: 3,
-    confirmation: "preview",
-    calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.2 } },
+    expected_recipe_revision: 1,
+    mash_water_volume: 18.5,
+    sparge_water_volume: 0,
+    sparge_water_reserve_volume: 3.5,
+    mineralization: {
+      confirmation: "preview",
+      calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.2 } },
+    },
   });
 
   await click("Start brew");
@@ -1517,7 +1561,7 @@ async function openBatchCreation(
       case "brewery/batches/list":
         return options.list?.() ?? [];
       case "brewery/batches/create_form":
-        return {
+        return batchCreateForm({
           schema: planningSchema,
           data: {
             planned_at: "2026-12-09T14:00:00",
@@ -1525,7 +1569,7 @@ async function openBatchCreation(
             sparge_water_volume: 0,
             sparge_water_reserve_volume: 2,
           },
-        };
+        });
       case "brewery/batches/create":
         return create();
       case "brewery/batches/get":
@@ -3059,7 +3103,7 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
   expect(callWS.mock.calls.map(([request]) => request.type)).not.toContain(
     "brewery/batches/preview_scaling",
   );
-  await click("Edit water volumes");
+  await click("Edit water preparation");
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenLastCalledWith(
       expect.objectContaining({

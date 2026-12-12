@@ -842,7 +842,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             **volumes,
         }
         self.client = self._connect(admin=False)
-        form = (await self._batch_command("create_form", recipe_id=recipe_id))["result"]
+        creation_form = (await self._batch_command("create_form", recipe_id=recipe_id))[
+            "result"
+        ]
+        self.assertEqual(creation_form["recipe_revision"], 1)
+        self.assertEqual(creation_form["water_targets"], {})
+        form = creation_form["form"]
         self.assertEqual(form["data"], {"sparge_water_reserve_volume": 2})
         self.assertEqual(
             {field["name"] for field in form["schema"]}, {*volumes, "planned_at"}
@@ -930,66 +935,110 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             (await self._batch_command("get", batch_id=batch_id))["result"], success
         )
 
-    async def test_batch_water_plan_preview_and_accept(self) -> None:
+    async def test_batch_water_plan_saves_with_creation_and_volume_edits(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         targets = await self._command(
             "set_water_targets",
             recipe_id=recipe_id,
             expected_revision=1,
-            values={"chloride": 50},
+            values={"sulfate": 50},
         )
+        recipe_fields = {
+            "recipe_id": recipe_id,
+            "expected_recipe_revision": targets["result"]["revision"],
+        }
+        date = {"planned_at": "2026-12-07T10:00:00Z"}
+        volumes = {
+            "mash_water_volume": 10.1,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2.1,
+        }
         salt = "calcium_chloride_dihydrate"
-        for calculation in ({"doses_g_l": {salt: 0.05}}, {"preferred_forms": [salt]}):
-            with self.subTest(calculation=calculation):
-                created = (
-                    await self._batch_command(
-                        "create",
-                        recipe_id=recipe_id,
-                        planned_at="2026-12-07T10:00:00Z",
-                        mash_water_volume=10.1,
-                        sparge_water_volume=8.2,
-                        sparge_water_reserve_volume=2.1,
-                    )
-                )["result"]
-                batch_id = created["batch"]["id"]
-                fields = {
-                    "batch_id": batch_id,
-                    "expected_revision": created["revision"],
-                }
-                refused = await self._batch_command(
-                    "start",
-                    **fields,
-                    expected_recipe_revision=targets["result"]["revision"],
-                )
-                self.assertEqual(refused["error"]["code"], "water_plan_required")
-                preview = (
-                    await self._batch_command(
-                        "preview_water_plan",
-                        **fields,
-                        calculation=calculation,
-                    )
-                )["result"]
-                self.assertGreater(preview["mash"]["masses_g"][salt], 0)
-                rejected = await self._batch_command(
-                    "accept_water_plan",
-                    **fields,
-                    calculation=calculation,
-                    confirmation="different",
-                )
-                self.assertEqual(rejected["error"]["code"], "water_plan_outdated")
-                accepted = (
-                    await self._batch_command(
-                        "accept_water_plan",
-                        **fields,
-                        calculation=calculation,
-                        confirmation=preview["confirmation"],
-                    )
-                )["result"]
-                current = (await self._batch_command("get", batch_id=batch_id))[
-                    "result"
-                ]
-                self.assertEqual(accepted["revision"], created["revision"] + 1)
-                self.assertEqual(current["water_plan_status"], "accepted")
+        direct = {"doses_g_l": {salt: 0.05}}
+        preview = (
+            await self._batch_command(
+                "preview_draft_water_plan",
+                **recipe_fields,
+                **volumes,
+                calculation=direct,
+            )
+        )["result"]
+        accepted = {"calculation": direct, "confirmation": preview["confirmation"]}
+        stale = await self._batch_command(
+            "create",
+            **recipe_fields,
+            **date,
+            **(volumes | {"sparge_water_reserve_volume": 3}),
+            mineralization=accepted,
+        )
+        self.assertEqual(stale["error"]["code"], "water_plan_outdated")
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        created = (
+            await self._batch_command(
+                "create", **recipe_fields, **date, **volumes, mineralization=accepted
+            )
+        )["result"]
+        plan = created["batch"]["water_plan"]
+        self.assertEqual(
+            plan["salt_additions"][salt]["mash"]["value"],
+            preview["mash"]["masses_g"][salt],
+        )
+        self.assertEqual(
+            plan["calculated_profiles_mg_l"]["sparge"],
+            preview["sparge"]["concentrations_mg_l"],
+        )
+
+        batch_id = created["batch"]["id"]
+        fields = {"batch_id": batch_id, "expected_revision": created["revision"]}
+        volumes["sparge_water_reserve_volume"] = 0
+        inverse = {"preferred_forms": [salt]}
+        replacement = (
+            await self._batch_command(
+                "preview_draft_water_plan",
+                **recipe_fields,
+                **fields,
+                **volumes,
+                calculation=inverse,
+            )
+        )["result"]
+        self.assertIsNone(replacement["sparge"])
+        self.assertEqual(replacement["mash"]["deviations_mg_l"], {"sulfate": -50})
+        edit = (
+            fields
+            | volumes
+            | {"expected_recipe_revision": recipe_fields["expected_recipe_revision"]}
+        )
+        refused = await self._batch_command(
+            "set_water_volumes", **edit, mineralization=accepted
+        )
+        self.assertEqual(refused["error"]["code"], "water_plan_outdated")
+        unchanged = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(unchanged["revision"], created["revision"])
+        self.assertEqual(unchanged["batch"]["water_plan"], plan)
+        saved = (
+            await self._batch_command(
+                "set_water_volumes",
+                **edit,
+                mineralization={
+                    "calculation": inverse,
+                    "confirmation": replacement["confirmation"],
+                },
+            )
+        )["result"]
+        self.assertEqual(saved["revision"], created["revision"] + 1)
+        final_plan = saved["batch"]["water_plan"]
+        self.assertEqual(final_plan["salt_additions"], {})
+        self.assertEqual(
+            final_plan["calculated_profiles_mg_l"],
+            {"mash": replacement["mash"]["concentrations_mg_l"]},
+        )
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=saved["revision"],
+            expected_recipe_revision=recipe_fields["expected_recipe_revision"],
+        )
+        self.assertEqual(started["result"]["batch"]["water_plan"], final_plan)
 
     async def _start_brew_for_ws(
         self, *, sparge: float = 0, recipe_id: str | None = None
