@@ -291,61 +291,80 @@
   },
   "water_profiles": {
     "pale_malty": {
-      "title": "Pale malty"
+      "title": "Pale malty",
+      "description": "Pale beer with a rounded malt accent."
     },
     "balanced_pale": {
-      "title": "Pale balanced"
+      "title": "Pale balanced",
+      "description": "Pale beer with an even malt and hop balance."
     },
     "pale_hoppy": {
-      "title": "Pale hoppy"
+      "title": "Pale hoppy",
+      "description": "Pale beer with a defined hop accent."
     },
     "amber_malty": {
-      "title": "Amber malty"
+      "title": "Amber malty",
+      "description": "Amber beer with a rounded malt accent."
     },
     "balanced_amber": {
-      "title": "Amber balanced"
+      "title": "Amber balanced",
+      "description": "Amber beer with an even malt and hop balance."
     },
     "amber_hoppy": {
-      "title": "Amber hoppy"
+      "title": "Amber hoppy",
+      "description": "Amber beer with a defined hop accent."
     },
     "dark_malty": {
-      "title": "Dark malty"
+      "title": "Dark malty",
+      "description": "Dark beer with a rounded malt accent."
     },
     "balanced_dark": {
-      "title": "Dark balanced"
+      "title": "Dark balanced",
+      "description": "Dark beer with an even malt and hop balance."
     },
     "dark_hoppy": {
-      "title": "Dark hoppy"
+      "title": "Dark hoppy",
+      "description": "Dark beer with a defined hop accent."
     },
     "west_coast_ipa": {
-      "title": "West Coast IPA"
+      "title": "West Coast IPA",
+      "description": "Sulfate-forward profile for a dry, distinctly bitter IPA."
     },
     "hazy_ipa": {
-      "title": "Hazy IPA"
+      "title": "Hazy IPA",
+      "description": "Chloride-forward profile for a rounded, juicy IPA."
     },
     "pilsen": {
-      "title": "Pilsen"
+      "title": "Pilsen",
+      "description": "Very soft water for pale Czech lager."
     },
     "burton_historic": {
-      "title": "Burton upon Trent"
+      "title": "Burton upon Trent",
+      "description": "Strong sulfate mineralization for dry, bitter ales."
     },
     "london": {
-      "title": "London"
+      "title": "London",
+      "description": "Moderate mineralization for British ales."
     },
     "dublin": {
-      "title": "Dublin"
+      "title": "Dublin",
+      "description": "Moderate chloride-forward profile for stout."
     },
     "munich": {
-      "title": "Munich"
+      "title": "Munich",
+      "description": "Chloride-forward profile for dark, malt-led lagers."
     },
     "edinburgh": {
-      "title": "Edinburgh"
+      "title": "Edinburgh",
+      "description": "Moderate sulfate profile for Scottish ales."
     },
     "dortmund_historic": {
-      "title": "Dortmund"
+      "title": "Dortmund",
+      "description": "Pronounced sulfate mineralization for Export lager."
     },
     "vienna": {
-      "title": "Vienna"
+      "title": "Vienna",
+      "description": "Moderately mineralized and sulfate-forward for Vienna lager."
     }
   },
   "brew": {
@@ -812,8 +831,10 @@
       "author": "Author’s water",
       "catalog": "Profile catalogue",
       "select": "Select a profile",
-      "functional": "Functional profiles",
-      "historical": "Historical profiles",
+      "functional": "Science",
+      "historical": "History",
+      "custom": "Custom",
+      "deviations": "Deviations",
       "total": "Total of six ions",
       "alkalinity": "Residual alkalinity (Kolbach)",
       "alkalinity_unit": "mg/L CaCO₃",
@@ -884,7 +905,8 @@
       "sparge_water_reserve_volume": "Sparge water reserve"
     },
     "actions": {
-      "apply_profile": "Apply profile",
+      "apply_profile": "Choose this composition",
+      "copy_profile": "Copy composition",
       "calculate": "Calculate",
       "calculate_dosages": "Calculate dosages",
       "accept_salt_additions": "Accept salt dosages",
@@ -892,6 +914,12 @@
     },
     "messages": {
       "no_targets": "No target concentrations are set.",
+      "insufficient": "Enter concentrations",
+      "checking": "Checking…",
+      "reachable": "Within tolerance",
+      "unreachable": "Outside tolerance",
+      "unavailable": "Check unavailable",
+      "custom_selected": "Custom composition selected.",
       "unknown_ion_contribution": "The ion contribution of a salt is unknown.",
       "salt_additions_outdated": "Salt dosages are out of date.",
       "profile_matches_style": "BJCP code match"

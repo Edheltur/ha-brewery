@@ -486,6 +486,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 self.assertEqual(response["error"]["code"], "invalid_format")
         self.assertEqual((await self._command("list"))["result"], [])
 
+    async def test_recipe_water_diagnosis_only_reports_outside_targets(self) -> None:
+        for values in ({}, {"chloride": -1}, {"chloride": True}, {"unknown": 10}):
+            with self.subTest(values=values):
+                response = await self._command("diagnose_water_targets", values=values)
+                self.assertEqual(response["error"]["code"], "invalid_format")
+
+        achievable = await self._command(
+            "diagnose_water_targets", values={"calcium": 80}
+        )
+        self.assertEqual(achievable["result"], {})
+        impossible = await self._command(
+            "diagnose_water_targets",
+            values={"calcium": 80, "chloride": 0, "sulfate": 0},
+        )
+        self.assertEqual(set(impossible["result"]), {"calcium"})
+        self.assertLess(impossible["result"]["calcium"], 75)
+        self.assertEqual((await self._command("list"))["result"], [])
+
     async def _batch_command(self, command: str, **fields: object) -> dict:
         return await self._command(command, namespace="batches", **fields)
 

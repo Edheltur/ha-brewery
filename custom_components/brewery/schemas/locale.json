@@ -248,7 +248,7 @@
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "name.json" },
-      "additionalProperties": { "$ref": "#/$defs/title" }
+      "additionalProperties": { "$ref": "#/$defs/described_title" }
     },
     "bjcp": {
       "description": "В EN раздел отсутствует; в RU обязательны названия всех стилей. Оригинальные английские имена берутся из справочника.",
@@ -812,8 +812,8 @@
         "title": { "$ref": "#/$defs/message" },
         "profiles": {
           "$ref": "#/$defs/message_map",
-          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy"],
-          "maxProperties": 14
+          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "deviations"],
+          "maxProperties": 16
         },
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
@@ -862,18 +862,19 @@
           "$ref": "#/$defs/message_map",
           "required": [
             "apply_profile",
+            "copy_profile",
             "calculate",
             "calculate_dosages",
             "accept_salt_additions",
             "clear_target"
           ],
-          "maxProperties": 5
+          "maxProperties": 6
         },
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
           "$ref": "#/$defs/message_map",
-          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style"],
-          "maxProperties": 4
+          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style", "insufficient", "checking", "reachable", "unreachable", "unavailable", "custom_selected"],
+          "maxProperties": 10
         }
       },
       "required": ["title", "profiles", "ions", "concentration_labels", "vessels", "modes", "fields", "actions", "messages"],

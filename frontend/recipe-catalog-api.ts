@@ -1,3 +1,4 @@
+import type { Commands } from "./websocket/models.jsonschema";
 import { callBreweryWS, type HomeAssistant } from "./websocket/home-assistant";
 
 export function recipeCatalog(hass: HomeAssistant) {
@@ -7,7 +8,7 @@ export function recipeCatalog(hass: HomeAssistant) {
     setWaterTargets: (
       recipe_id: string,
       expected_revision: number,
-      values: Record<string, number>,
+      values: Commands["brewery/recipes/set_water_targets"]["request"]["values"],
     ) =>
       callBreweryWS(hass, {
         type: "brewery/recipes/set_water_targets",
@@ -15,6 +16,9 @@ export function recipeCatalog(hass: HomeAssistant) {
         expected_revision,
         values,
       }),
+    diagnoseWaterTargets: (
+      values: Commands["brewery/recipes/diagnose_water_targets"]["request"]["values"],
+    ) => callBreweryWS(hass, { type: "brewery/recipes/diagnose_water_targets", values }),
     preview: (document: string) =>
       callBreweryWS(hass, { type: "brewery/recipes/preview", document }),
     importRecipe: (document: string, position: number) =>
