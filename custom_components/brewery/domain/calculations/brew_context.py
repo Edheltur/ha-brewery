@@ -56,16 +56,25 @@ def validate_grain_preparation(recipe: Recipe) -> None:
             )
 
 
-def _grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
+def milling_options(
+    recipe: Recipe,
+) -> Iterator[tuple[int, FermentableAdditionType, MassType]]:
+    """Yield the indexed grain additions eligible for milling."""
+    for index, addition, amount in _grain_additions(recipe):
+        if addition.get("grain_group") != "flaked":
+            yield index, addition, amount
+
+
+def grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
+    """Calculate weighing, milling and conditioning from the effective recipe."""
     selected = clarifications.get("milling_indices")
     indices = set(selected) if selected is not None else None
     items: list[Item] = []
     milling_items: list[MillingItem] = []
-    for index, addition, amount in _grain_additions(recipe):
+    for _, addition, amount in _grain_additions(recipe):
         items.append({"name": addition["name"], "mass": amount.copy()})
-        if addition.get("grain_group") != "flaked" and (
-            indices is None or index in indices
-        ):
+    for index, addition, amount in milling_options(recipe):
+        if indices is None or index in indices:
             milling_items.append({"name": addition["name"], "mass": amount.copy()})
 
     milling_mass = Mass(
@@ -130,7 +139,7 @@ def build_brew_context(batch: Batch) -> BrewContext:
         raise ValueError("Preparation context requires a started brew")
     clarifications = batch.get("clarifications", {})
     return {
-        "grain": _grain_context(brew["recipe"], clarifications),
+        "grain": grain_context(brew["recipe"], clarifications),
         "water": _water_context(batch.get("water_plan", {})),
         "cooling": {
             "uses_immersion_chiller": clarifications.get("chiller_type") == "immersion",

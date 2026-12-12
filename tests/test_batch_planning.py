@@ -12,6 +12,7 @@ from custom_components.brewery.documents.batch_planning import (
     BatchStartedError,
     DirectWaterCalculation,
     InverseWaterCalculation,
+    MillingSelectionOutdatedError,
     WaterPlanAcceptance,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -25,6 +26,9 @@ from custom_components.brewery.documents.recipe_catalog import (
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
+)
+from custom_components.brewery.domain.calculations.brew_context import (
+    build_brew_context,
 )
 from custom_components.brewery.domain.calculations.recipe_scaling import (
     RecipeScalingError,
@@ -717,7 +721,7 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(self.planning.read(batch.payload["id"]), batch)
 
         grains.reverse()
-        self.catalog.reimport(
+        reimported = self.catalog.reimport(
             recipe_id,
             json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
             0,
@@ -727,7 +731,8 @@ class BatchPlanningTest(unittest.TestCase):
         assert changed is not None
         self.assertEqual(changed.revision, batch.revision + 1)
         self.assertEqual(
-            changed.payload["clarifications"], {"chiller_type": "immersion"}
+            changed.payload["clarifications"],
+            {"chiller_type": "immersion", "milling_selection_outdated": True},
         )
         self.assertEqual(changed.payload["water_plan"], batch.payload["water_plan"])
 
@@ -742,6 +747,64 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(conflict.exception.current, self.catalog.read(recipe_id))
         self.assertEqual(len(self.store.list_documents("batch")), 1)
         self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+
+        batch_id = batch.payload["id"]
+        with self.assertRaises(MillingSelectionOutdatedError):
+            self.planning.start(
+                batch_id,
+                expected_revision=changed.revision,
+                expected_recipe_revision=reimported.revision,
+            )
+        with self.assertRaisesRegex(ValueError, "eligible grain"):
+            self.planning.update_milling(
+                batch_id,
+                expected_revision=changed.revision,
+                expected_recipe_revision=reimported.revision,
+                indices=[0],
+                conditioning=2,
+            )
+        self.assertEqual(self.planning.read(batch_id), changed)
+        confirmed = self.planning.update_milling(
+            batch_id,
+            expected_revision=changed.revision,
+            expected_recipe_revision=reimported.revision,
+            indices=[],
+            conditioning=2,
+        )
+        self.assertEqual(confirmed.payload["clarifications"]["milling_indices"], [])
+        self.assertNotIn(
+            "milling_selection_outdated", confirmed.payload["clarifications"]
+        )
+        self.assertEqual(confirmed.payload["water_plan"], changed.payload["water_plan"])
+        started = self.planning.start(
+            batch_id,
+            expected_revision=confirmed.revision,
+            expected_recipe_revision=reimported.revision,
+        )
+        self.assertFalse(
+            build_brew_context(started.payload)["grain"]["requires_milling"]
+        )
+
+        another = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=reimported.revision,
+            clarifications={"milling_indices": []},
+            **_VOLUMES,
+        )
+        grains[1]["amount"]["value"] += 1
+        self.catalog.reimport(
+            recipe_id,
+            json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
+            0,
+            expected_revision=reimported.revision,
+        )
+        self.assertEqual(self.planning.read(batch_id), started)
+        refreshed = self.planning.read(another.payload["id"])
+        assert refreshed is not None
+        self.assertEqual(
+            refreshed.payload["clarifications"], {"milling_selection_outdated": True}
+        )
 
     def test_direct_water_plan_weights_include_reserve(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
@@ -1010,7 +1073,8 @@ class BatchPlanningTest(unittest.TestCase):
             batch_id, second, expected_revision=prepared.revision
         )
         self.assertEqual(
-            relinked.payload["clarifications"], {"chiller_type": "immersion"}
+            relinked.payload["clarifications"],
+            {"chiller_type": "immersion", "milling_selection_outdated": True},
         )
         self.assertEqual(
             relinked.payload["water_plan"],

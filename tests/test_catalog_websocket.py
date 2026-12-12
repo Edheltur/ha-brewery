@@ -516,6 +516,47 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         return imported["result"]["recipe"]["id"]
 
+    async def test_grain_preview_uses_selected_effective_mass(self) -> None:
+        recipe = {
+            **self.original,
+            "ingredients": {
+                **self.original["ingredients"],
+                "fermentable_additions": [
+                    {
+                        **self.original["ingredients"]["fermentable_additions"][0],
+                        "name": name,
+                        "type": "grain",
+                        "grain_group": group,
+                        "amount": {"value": mass, "unit": "kg"},
+                    }
+                    for name, group, mass in (
+                        ("Whole malt", "base", 4),
+                        ("Flaked oats", "flaked", 0.5),
+                        ("Crushed malt", "base", 0.5),
+                    )
+                ],
+            },
+        }
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        fields = {
+            "recipe_id": imported["recipe"]["id"],
+            "expected_recipe_revision": imported["revision"],
+            "recipe_scale": 0.5,
+            "grain_conditioning": 2,
+        }
+        result = (
+            await self._batch_command("preview_grain", **fields, milling_indices=[0])
+        )["result"]
+        self.assertEqual([option["index"] for option in result["options"]], [0, 2])
+        grain = result["grain"]
+        self.assertEqual(grain["total_mass"], {"value": 2.5, "unit": "kg"})
+        self.assertEqual(grain["milling_mass"], {"value": 2, "unit": "kg"})
+        self.assertEqual(
+            grain["conditioning"]["water_mass"], {"value": 40, "unit": "g"}
+        )
+
     async def test_scaling_preview_is_read_only_and_mutations_recheck_basis(
         self,
     ) -> None:

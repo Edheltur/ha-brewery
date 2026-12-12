@@ -912,7 +912,9 @@
                 "sparge_water_reserve_volume": { "type": "number" },
                 "recipe_scale": { "type": "number" },
                 "expected_recipe_revision": { "type": "integer" },
-                "mineralization": { "$ref": "#/$defs/WaterPlanAcceptance" }
+                "mineralization": { "$ref": "#/$defs/WaterPlanAcceptance" },
+                "milling_indices": { "$ref": "batch.json#/properties/clarifications/properties/milling_indices" },
+                "grain_conditioning": { "type": "number" }
               },
               "required": ["recipe_id", "planned_at", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
               "additionalProperties": false
@@ -973,6 +975,46 @@
                 "mineralization": { "$ref": "#/$defs/WaterPlanUpdate" }
               },
               "required": ["batch_id", "expected_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/BatchResult" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/preview_grain": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": {"type": "string"},
+                "expected_recipe_revision": {"type": "integer"},
+                "recipe_scale": {"type": "number"},
+                "milling_indices": {"$ref": "batch.json#/properties/clarifications/properties/milling_indices"},
+                "grain_conditioning": {"type": "number"}
+              },
+              "required": ["recipe_id", "expected_recipe_revision"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/GrainPreview" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/set_grain": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "expected_recipe_revision": {"type": "integer"},
+                "milling_indices": {"$ref": "batch.json#/properties/clarifications/properties/milling_indices"},
+                "grain_conditioning": {"type": "number"}
+              },
+              "required": ["batch_id", "expected_revision", "expected_recipe_revision", "milling_indices"],
               "additionalProperties": false
             },
             "result": { "$ref": "#/$defs/BatchResult" }
@@ -1106,6 +1148,8 @@
         "brewery/batches/create",
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
+        "brewery/batches/preview_grain",
+        "brewery/batches/set_grain",
         "brewery/batches/preview_scaling",
         "brewery/batches/preview_draft_water_plan",
         "brewery/batches/preview_water_plan",
@@ -1271,6 +1315,28 @@
         "revision": { "type": "integer" }
       },
       "required": ["batch", "revision"],
+      "additionalProperties": false
+    },
+    "GrainPreview": {
+      "title": "GrainPreview",
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": { "type": "integer" },
+              "name": { "type": "string" },
+              "mass": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType" }
+            },
+            "required": ["index", "name", "mass"],
+            "additionalProperties": false
+          }
+        },
+        "grain": { "$ref": "brew_context.json#/properties/grain" }
+      },
+      "required": ["options", "grain"],
       "additionalProperties": false
     },
     "BatchCreateForm": {

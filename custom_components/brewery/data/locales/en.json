@@ -986,6 +986,8 @@
       "unauthorized": "Only administrators can delete Brewery items."
     },
     "planning": {
+      "grain_preparation": "Grain preparation",
+      "grain_preview_error": "Could not calculate grain preparation.",
       "keep_calculation": "Keep the calculation for unchanged volumes",
       "water_preparation": "Water preparation",
       "water_targets": "Recipe water targets",

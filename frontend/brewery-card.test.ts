@@ -1318,9 +1318,11 @@ it.each([
   expect(sparge.value).toBe("7,500");
   expect(previews).toHaveLength(2);
   expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
-  expect(callWS).toHaveBeenLastCalledWith(
-    expect.objectContaining({ anchor: "sparge", volume: 7.5, reserve: 2 }),
-  );
+  expect(
+    callWS.mock.calls
+      .filter(([request]) => request.type === "brewery/batches/preview_scaling")
+      .at(-1)?.[0],
+  ).toMatchObject({ anchor: "sparge", volume: 7.5, reserve: 2 });
   selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: false } }));
   await vi.waitFor(() => expect(previews).toHaveLength(3));
   previews[2].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
@@ -1664,7 +1666,12 @@ async function openPlanFromCatalog(root: ShadowRoot) {
 
 async function openBatchCreation(
   create: () => Promise<unknown>,
-  options: { list?: () => unknown; get?: () => unknown; history?: boolean } = {},
+  options: {
+    list?: () => unknown;
+    get?: () => unknown;
+    history?: boolean;
+    previewGrain?: (request: { type: string }) => unknown;
+  } = {},
 ) {
   const callWS = vi.fn(async (request: { type: string }) => {
     switch (request.type) {
@@ -1684,6 +1691,8 @@ async function openBatchCreation(
             sparge_water_reserve_volume: 2,
           },
         });
+      case "brewery/batches/preview_grain":
+        return options.previewGrain?.(request) ?? { options: [], grain: { has_grain: false } };
       case "brewery/batches/create":
         return create();
       case "brewery/batches/get":
@@ -1708,6 +1717,42 @@ async function openBatchCreation(
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
 }
+
+it("sends an explicit empty grain selection with batch creation", async () => {
+  const mass = { value: 4, unit: "kg" };
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { root, confirm, callWS } = await openBatchCreation(create, {
+    previewGrain(request) {
+      const empty =
+        "milling_indices" in request &&
+        Array.isArray(request.milling_indices) &&
+        request.milling_indices.length === 0;
+      return {
+        options: [{ index: 3, name: "Whole malt", mass }],
+        grain: {
+          has_grain: true,
+          total_mass: mass,
+          milling_mass: empty ? { value: 0, unit: "kg" } : mass,
+        },
+      };
+    },
+  });
+  const choice = () => root.querySelector<HTMLInputElement>("fieldset .grain-option input")!;
+  await vi.waitFor(() => expect(choice()?.checked).toBe(true));
+  choice().click();
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "brewery/batches/preview_grain", milling_indices: [] }),
+    ),
+  );
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(root.querySelector(".conditioning")).toBeNull();
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(callWS).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "brewery/batches/create", milling_indices: [] }),
+  );
+});
 
 it("keeps ordinary confirmation available after a confirmed create rejection", async () => {
   const create = vi

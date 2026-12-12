@@ -16,7 +16,11 @@ from ..documents.beerjson_export import is_completed_brew
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
-from ..domain.calculations.brew_context import grain_mass_kg
+from ..domain.calculations.brew_context import (
+    grain_context,
+    grain_mass_kg,
+    milling_options,
+)
 from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
@@ -41,7 +45,7 @@ if TYPE_CHECKING:
     from ..documents.schema_loader import DocumentLoader
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.batch import Batch
+    from ..models.generated.batch import Batch, Clarifications
     from ..models.generated.forms import FormDefinition, FormSchemaField
     from ..models.generated.websocket import (
         ActiveBrewEntry,
@@ -49,6 +53,7 @@ if TYPE_CHECKING:
         BatchListEntry,
         BatchPlanningResult,
         BatchResult,
+        GrainPreview,
         RecipeScalingPreview,
         VesselMineralization,
         WaterPlanPreview,
@@ -295,6 +300,40 @@ def _water_preview(preview: MineralizationPreview) -> WaterPlanPreview:
     }
 
 
+def _conditioning(value: object) -> float | None:
+    if value is None:
+        return None
+    percentage = _number(value)
+    if not 0 <= percentage <= 100:
+        raise ValueError("Grain conditioning must be between 0 and 100 percent")
+    return percentage
+
+
+def _grain_clarifications(msg: dict[str, Any]) -> Clarifications:
+    result: Clarifications = {}
+    if "milling_indices" in msg:
+        result["milling_indices"] = msg["milling_indices"]
+    if (percentage := _conditioning(msg.get("grain_conditioning"))) is not None:
+        result["grain_conditioning"] = {"unit": "%", "value": percentage}
+    return result
+
+
+def _preview_grain(planning: BatchPlanning, msg: dict[str, Any]) -> GrainPreview:
+    recipe = planning.milling_recipe(
+        msg["recipe_id"],
+        msg["expected_recipe_revision"],
+        _number(msg.get("recipe_scale", 1)),
+    )
+    clarifications = _grain_clarifications(msg)
+    return {
+        "options": [
+            {"index": index, "name": addition["name"], "mass": amount}
+            for index, addition, amount in milling_options(recipe)
+        ],
+        "grain": grain_context(recipe, clarifications),
+    }
+
+
 def _preview_scaling(
     planning: BatchPlanning, msg: dict[str, Any]
 ) -> RecipeScalingPreview:
@@ -348,6 +387,24 @@ def _create_form(
     }
 
 
+def _create(planning: BatchPlanning, msg: dict[str, Any]) -> BatchResult:
+    return _result(
+        planning.create(
+            msg["recipe_id"],
+            msg["planned_at"],
+            mash_water_volume=_number(msg["mash_water_volume"]),
+            sparge_water_volume=_number(msg["sparge_water_volume"]),
+            sparge_water_reserve_volume=_number(msg["sparge_water_reserve_volume"]),
+            expected_recipe_revision=msg.get("expected_recipe_revision"),
+            mineralization=_acceptance(msg.get("mineralization")),
+            clarifications=_grain_clarifications(msg),
+            recipe_scale=_number(msg["recipe_scale"])
+            if "recipe_scale" in msg
+            else None,
+        )
+    )
+
+
 def run_planning_command(
     store: DocumentStore,
     loader: DocumentLoader,
@@ -363,6 +420,8 @@ def run_planning_command(
             return _list(store, planning)
         case "brewery/batches/get":
             return _get(store, loader, planning, msg["batch_id"], time_zone)
+        case "brewery/batches/preview_grain":
+            return _preview_grain(planning, msg)
         case "brewery/batches/preview_scaling":
             return _preview_scaling(planning, msg)
         case "brewery/batches/preview_draft_water_plan":
@@ -381,23 +440,12 @@ def run_planning_command(
                 )
             )
         case "brewery/batches/create":
-            return _result(
-                planning.create(
-                    msg["recipe_id"],
-                    msg["planned_at"],
-                    mash_water_volume=_number(msg["mash_water_volume"]),
-                    sparge_water_volume=_number(msg["sparge_water_volume"]),
-                    sparge_water_reserve_volume=_number(
-                        msg["sparge_water_reserve_volume"]
-                    ),
-                    expected_recipe_revision=msg.get("expected_recipe_revision"),
-                    mineralization=_acceptance(msg.get("mineralization")),
-                    recipe_scale=_number(msg["recipe_scale"])
-                    if "recipe_scale" in msg
-                    else None,
-                )
-            )
+            return _create(planning, msg)
 
+    return _update_batch(planning, msg)
+
+
+def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
     batch_id = msg["batch_id"]
     revision = msg["expected_revision"]
     match msg["type"]:
@@ -413,6 +461,16 @@ def run_planning_command(
             return _result(
                 planning.reschedule(
                     batch_id, msg["planned_at"], expected_revision=revision
+                )
+            )
+        case "brewery/batches/set_grain":
+            return _result(
+                planning.update_milling(
+                    batch_id,
+                    expected_revision=revision,
+                    expected_recipe_revision=msg["expected_recipe_revision"],
+                    indices=msg["milling_indices"],
+                    conditioning=_conditioning(msg.get("grain_conditioning")),
                 )
             )
         case "brewery/batches/set_water_volumes":
