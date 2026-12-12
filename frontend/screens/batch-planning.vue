@@ -21,6 +21,7 @@ import { planningTimestamp } from "./planning-date";
 import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
+import BatchPreparation from "./batch-preparation.vue";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -152,10 +153,15 @@ const hasTargets = computed(() => Object.keys(targets.value).length > 0);
 const saltForms = saltCatalog.salts.filter(({ ions }) => ions !== null);
 const running = ref(false);
 const shopping = ref(false);
+const preparationPending = ref(false);
 const exportPending = ref(false);
 const busy = computed(
   () =>
-    running.value || shopping.value || exportPending.value || attempt.value?.phase === "pending",
+    running.value ||
+    shopping.value ||
+    preparationPending.value ||
+    exportPending.value ||
+    attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
@@ -788,7 +794,7 @@ function start(values: FormValues) {
       :id="batch.batch.id"
       :creation="recipeCreation"
       :completed="batch.completed_brew"
-      :disabled="running || shopping || deletePending || confirming"
+      :disabled="running || shopping || preparationPending || deletePending || confirming"
       @pending="exportPending = $event"
       @scale-outdated="refreshAfterExport"
     />
@@ -1101,8 +1107,27 @@ function start(values: FormValues) {
           :key="batch?.revision"
           :recipe="savedRecipe.beerjson"
           @sending="shopping = $event"
+          :disabled="preparationPending"
         />
       </template>
+      <BatchPreparation
+        v-if="
+          !entry &&
+          hass?.user?.is_admin &&
+          batch?.recipe_revision !== undefined &&
+          batch.preparation_tasks?.length
+        "
+        :key="`${batch.revision}:${batch.recipe_revision}`"
+        :batch-id="batch.batch.id"
+        :revision="batch.revision"
+        :recipe-revision="batch.recipe_revision"
+        :suggestions="batch.preparation_tasks"
+        :disabled="
+          running || shopping || exportPending || deletePending || confirming || reloadRequired
+        "
+        @sending="preparationPending = $event"
+        @stale="run((client) => read(client))"
+      />
       <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
       <template v-if="entry === 'start' && batch?.start_form && hass?.user?.is_admin">
         <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>

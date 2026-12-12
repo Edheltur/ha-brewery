@@ -60,6 +60,7 @@ from ..domain.storage.sqlite import RevisionConflictError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
 from .planning import BatchNotFoundError, active_brews, run_planning_command
+from .preparation import async_send_preparation, selected_preparation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -618,6 +619,32 @@ async def _async_planning(
 _admin_planning = websocket_api.require_admin(_async_planning)
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _async_preparation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if not msg["selected"]:
+        connection.send_result(msg["id"], {"added": [], "failed": []})
+        return
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    try:
+        tasks = await storage.async_run(
+            lambda store: selected_preparation(store, _loader(), msg)
+        )
+    except (
+        BatchNotFoundError,
+        BatchStartedError,
+        RecipeNotFoundError,
+        RevisionConflictError,
+    ) as error:
+        _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
+        return
+    result = await async_send_preparation(hass, connection.context(msg), tasks)
+    connection.send_result(msg["id"], result)
+
+
 @callback
 def _async_subscribe_active(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -830,6 +857,9 @@ def _command_schemas() -> dict[str, VolDictType]:
         return value
 
     fields = {
+        ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(
+            "SelectedPreparationTasks", "Expected distinct preparation task kinds"
+        ),
         ("$ref", "#/$defs/SelectedInstruments"): definition_validator(
             "SelectedInstruments", "Expected a list of distinct instrument names"
         ),
@@ -907,6 +937,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
         "brewery/batches/preview_grain": _async_planning,
+        "brewery/batches/send_preparation": _async_preparation,
         "brewery/batches/set_cooling": _admin_planning,
         "brewery/batches/set_grain": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,

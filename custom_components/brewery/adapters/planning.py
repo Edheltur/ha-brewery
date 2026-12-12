@@ -22,7 +22,7 @@ from ..domain.calculations.brew_context import (
     grain_mass_kg,
     milling_options,
 )
-from ..domain.calculations.preparation import suggests_ice
+from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         BatchPlanningResult,
         BatchResult,
         GrainPreview,
+        PreparationTask,
         RecipeScalingPreview,
         VesselMineralization,
         WaterPlanPreview,
@@ -255,6 +256,18 @@ def _get(
             if not result["scaling_outdated"]:
                 result["effective_recipe"] = planning.recipe(batch)
             result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
+            rows: list[PreparationTask] = []
+            for task in preparation_tasks(batch, recipe.payload):
+                row: PreparationTask = {
+                    "kind": task.kind,
+                    "recipe_name": task.recipe_name,
+                }
+                if task.due_date is not None:
+                    row["due_date"] = task.due_date
+                if task.water_l is not None:
+                    row["water_l"] = task.water_l
+                rows.append(row)
+            result["preparation_tasks"] = rows
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["start_form"] = {
                 "schema": [

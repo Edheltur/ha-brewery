@@ -930,6 +930,7 @@
     }
   },
   "tasks": {
+    "title": "Preparation tasks",
     "list_title": "Brewery",
     "preparation": {
       "freeze_prechiller_ice": "Freeze ice for the pre-chiller · {recipe_name}",
@@ -953,9 +954,12 @@
       "purchase_amount": "Quantity to buy"
     },
     "results": {
+      "sending": "Adding preparation tasks…",
       "added_count": "{count, plural, one {# item added} other {# items added}}",
       "partial_failure": "Some items could not be added.",
-      "failed": "Could not add the items.",
+      "failed": "Could not add this item",
+      "stale": "The plan changed. Reload it to see current preparation tasks.",
+      "uncertain": "The result is unknown. Check the preparation list before sending again.",
       "added": "Added"
     }
   },

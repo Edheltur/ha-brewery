@@ -978,6 +978,123 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
   expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });
 
+async function openPreparation(calls: (message: { type: string }) => Promise<unknown>) {
+  const planned = {
+    id: "batch_1",
+    brew: { recipe_id: stout.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
+  };
+  const ice = "freeze_prechiller_ice";
+  const water = "collect_ro_water";
+  const request = {
+    type: "brewery/batches/send_preparation",
+    batch_id: planned.id,
+    expected_revision: 4,
+    expected_recipe_revision: 2,
+  };
+  const callWS = vi.fn(async (message: { type: string }) => {
+    switch (message.type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: planned.id,
+            recipe_id: stout.recipe.id,
+            recipe_name: stout.recipe.beerjson.name,
+            planned_at: planned.brew.planned_at,
+            started: false,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: planned,
+          recipe_name: stout.recipe.beerjson.name,
+          revision: 4,
+          recipe_revision: 2,
+          suggest_ice: true,
+          preparation_tasks: [
+            { kind: ice, recipe_name: "Porter {A}", due_date: "2026-12-03" },
+            { kind: water, recipe_name: "Porter {A}", water_l: 26.125 },
+          ],
+        };
+      case request.type:
+        return calls(message);
+    }
+    throw new Error(message.type);
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+  const panel = await vi.waitFor(() => {
+    const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
+      (panel) => panel.header === "Preparation tasks",
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  return { panel, root, request, ice, water };
+}
+
+it("sends selected preparation from a saved plan and retries only failed rows", async () => {
+  const calls = vi
+    .fn()
+    .mockResolvedValueOnce({
+      entity_id: "todo.brewery",
+      added: ["freeze_prechiller_ice"],
+      failed: ["collect_ro_water"],
+    })
+    .mockResolvedValueOnce({ entity_id: "todo.renamed", added: ["collect_ro_water"], failed: [] });
+  const { panel, root, request, ice, water } = await openPreparation(calls);
+  const button = () => panel.querySelector("button")!;
+  const [iceBox, waterBox] = panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+  expect(iceBox.checked).toBe(true);
+  expect(waterBox.checked).toBe(true);
+  expect(panel.querySelector("time")?.dateTime).toBe("2026-12-03");
+  expect(panel.textContent).toContain("Porter {A}");
+  expect(root.textContent).toContain("Freeze ice for the pre-chiller 3–4 days");
+
+  iceBox.click();
+  waterBox.click();
+  await nextTick();
+  expect(button().disabled).toBe(true);
+  button().click();
+  expect(calls).not.toHaveBeenCalled();
+
+  iceBox.click();
+  waterBox.click();
+  await nextTick();
+  button().click();
+  await vi.waitFor(() => expect(button().textContent).toContain("Retry failed items"));
+  expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
+  expect(iceBox.disabled).toBe(true);
+  expect(waterBox.checked).toBe(true);
+  expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Some items");
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
+
+  button().click();
+  await vi.waitFor(() =>
+    expect(panel.querySelector('[role="status"]')?.textContent).toContain("2 items added"),
+  );
+  expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.renamed");
+  expect(panel.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("does not resend preparation when the WebSocket response is lost", async () => {
+  const calls = vi.fn().mockRejectedValueOnce(new Error("Connection lost"));
+  const { panel } = await openPreparation(calls);
+  const send = panel.querySelector("button")!;
+  send.click();
+  await vi.waitFor(() =>
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("The result is unknown"),
+  );
+  expect(send.disabled).toBe(true);
+  send.click();
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
+});
+
 async function mountWaterProfileEditor() {
   const recipe = {
     ...stout,
