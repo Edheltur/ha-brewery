@@ -1026,11 +1026,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(field["name"], "instruments")
         self.assertTrue(field["selector"]["select"]["multiple"])
         self.assertFalse(field["required"])
+        self.assertIn(
+            {"value": "ph818", "label_key": "instruments.ph818.title"},
+            field["selector"]["select"]["options"],
+        )
         request = {
             "id": 1,
             "type": "brewery/batches/start",
             "batch_id": batch_id,
-            "instruments": ["refractometer_brix_atc_32"],
+            "instruments": ["refractometer_brix_atc_32", "ph818"],
             "expected_revision": current["revision"],
             "expected_recipe_revision": current["recipe_revision"],
         }
@@ -1055,8 +1059,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertIn("started_at", success["batch"]["brew"])
         self.assertEqual(
             [profile["name"] for profile in success["batch"]["brew"]["instruments"]],
-            ["refractometer_brix_atc_32"],
+            ["refractometer_brix_atc_32", "ph818"],
         )
+        ph_profile = success["batch"]["brew"]["instruments"][1]
+        self.assertEqual(ph_profile["metric"], "ph")
+        self.assertEqual(ph_profile["reading"], {"minimum": 0, "maximum": 14})
+        self.assertEqual(ph_profile["recommended_c"], {"minimum": 20, "maximum": 25})
+        self.assertEqual(ph_profile["maximum_sample_c"], 60)
         self.assertEqual(
             (await self._batch_command("get", batch_id=batch_id))["result"], success
         )

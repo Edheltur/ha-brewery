@@ -27,6 +27,10 @@
     "kegland_kl25072": {
       "title": "KegLand Saber KL25072",
       "description": "Use the Brix scale. Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+    },
+    "ph818": {
+      "title": "PH818",
+      "description": "Cool the wort portion to 20–25 °C and wait for the reading to stabilize. ATC compensates for electrode response. The pH of the wort itself depends on temperature."
     }
   },
   "units": {
