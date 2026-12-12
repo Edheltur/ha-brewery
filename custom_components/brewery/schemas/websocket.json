@@ -914,6 +914,8 @@
                 "recipe_scale": { "type": "number" },
                 "expected_recipe_revision": { "type": "integer" },
                 "mineralization": { "$ref": "#/$defs/WaterPlanAcceptance" },
+                "chiller_type": {"$ref": "batch.json#/properties/clarifications/properties/chiller_type"},
+                "use_prechiller": {"type": "boolean"},
                 "milling_indices": { "$ref": "batch.json#/properties/clarifications/properties/milling_indices" },
                 "grain_conditioning": { "type": "number" }
               },
@@ -999,6 +1001,25 @@
               "additionalProperties": false
             },
             "result": { "$ref": "#/$defs/GrainPreview" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/set_cooling": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "chiller_type": {"$ref": "batch.json#/properties/clarifications/properties/chiller_type"},
+                "use_prechiller": {"type": "boolean"}
+              },
+              "required": ["batch_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BatchResult"}
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -1150,6 +1171,7 @@
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_grain",
+        "brewery/batches/set_cooling",
         "brewery/batches/set_grain",
         "brewery/batches/preview_scaling",
         "brewery/batches/preview_draft_water_plan",
@@ -1374,6 +1396,7 @@
             "accepted"
           ]
         },
+        "suggest_ice": {"type": "boolean"},
         "start_form": { "$ref": "forms.json#/$defs/FormDefinition" },
         "edit_form": {
           "$ref": "forms.json#/$defs/FormDefinition",
