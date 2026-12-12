@@ -18,7 +18,13 @@ export function chemistryObservations<T extends Observation>(
   for (const { entries } of journal) {
     for (const row of entries) {
       const entry = row.entry;
-      if (entry.type !== "measurement" || entry.metric !== metric) continue;
+      const matches =
+        entry.type === "sample"
+          ? metric === "ph"
+            ? entry.ph !== undefined
+            : entry.hydrometer !== undefined || entry.refractometer !== undefined
+          : entry.type === "measurement" && entry.metric === metric;
+      if (!matches) continue;
       const id = key(entry.stage, entry.occurred_at);
       const bucket = rows.get(id) ?? [];
       bucket.push(row);
@@ -77,8 +83,8 @@ export function ogTarget(
   // invalidated by a later addition. Never identify it by numerical equality.
   const point = observations.findLast(
     ({ observation, row }) =>
-      observation.stage === "boil" &&
-      row?.entry.type === "measurement" &&
+      ((observation.stage === "transfer" && row?.entry.type === "sample") ||
+        (observation.stage === "boil" && row?.entry.type === "measurement")) &&
       "checkpoint" in row.entry &&
       row.entry.checkpoint === "end",
   );

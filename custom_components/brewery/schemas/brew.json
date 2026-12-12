@@ -124,6 +124,117 @@
       ],
       "unevaluatedProperties": false
     },
+    "sample_hydrometer": {
+      "title": "SampleHydrometer",
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "name.json"
+        },
+        "value": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/GravityType"
+        },
+        "temperature": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"
+        }
+      },
+      "required": [
+        "instrument",
+        "value",
+        "temperature"
+      ],
+      "additionalProperties": false
+    },
+    "sample_refractometer": {
+      "title": "SampleRefractometer",
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "name.json"
+        },
+        "value": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/GravityType"
+        },
+        "temperature": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"
+        }
+      },
+      "required": [
+        "instrument",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sample_ph": {
+      "title": "SamplePh",
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "name.json"
+        },
+        "value": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/AcidityType"
+        }
+      },
+      "required": [
+        "instrument",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sample": {
+      "title": "Sample",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "sample"
+        },
+        "checkpoint": {
+          "enum": [
+            "start",
+            "end"
+          ]
+        },
+        "hydrometer": {
+          "$ref": "#/$defs/sample_hydrometer"
+        },
+        "refractometer": {
+          "$ref": "#/$defs/sample_refractometer"
+        },
+        "ph": {
+          "$ref": "#/$defs/sample_ph"
+        },
+        "wcf_pair_broken": {
+          "const": true
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "hydrometer"
+          ]
+        },
+        {
+          "required": [
+            "refractometer"
+          ]
+        },
+        {
+          "required": [
+            "ph"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
     "measurement": {
       "description": "Фактический замер на этапе варки.",
       "type": "object",
@@ -509,6 +620,9 @@
           },
           {
             "$ref": "#/$defs/measurement"
+          },
+          {
+            "$ref": "#/$defs/sample"
           },
           {
             "$ref": "#/$defs/ingredient_added"

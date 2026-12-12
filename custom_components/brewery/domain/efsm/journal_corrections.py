@@ -134,6 +134,8 @@ def corrected_entry(
             editable.add("checkpoint")
         if entry["metric"] == "density":
             editable.update(("instrument", "temperature"))
+    elif kind == "sample":
+        editable.update(("checkpoint", "hydrometer", "refractometer", "ph"))
     elif kind in {"sparge_water_added", "top_up_water_added", "transfer"}:
         editable.add("volume")
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
@@ -144,9 +146,13 @@ def corrected_entry(
         raise ValueError("The correction changes an immutable field")
 
     updated = dict(entry)
+    if kind == "sample":
+        _invalidate_wcf_on_profile_change(entry, changes, updated)
     for key, value in changes.items():
         if value is None and key in {"text", "checkpoint"}:
             updated.pop(key, None)
+        elif kind == "sample" and key in {"hydrometer", "refractometer", "ph"}:
+            _patch_sample_reading(updated, key, value)
         else:
             updated[key] = value
     if occurred_at is not None:
@@ -156,6 +162,36 @@ def corrected_entry(
         updated["occurred_at"] = occurred_at.isoformat()
     validate_note(updated)
     return updated
+
+
+def _invalidate_wcf_on_profile_change(
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+    updated: dict[str, object],
+) -> None:
+    if "hydrometer" in entry and "refractometer" in entry:
+        for key in ("hydrometer", "refractometer"):
+            previous, patch = entry[key], changes.get(key)
+            if (
+                isinstance(previous, Mapping)
+                and isinstance(patch, Mapping)
+                and (
+                    "instrument" in patch
+                    and previous["instrument"] != patch["instrument"]
+                )
+            ):
+                updated["wcf_pair_broken"] = True
+
+
+def _patch_sample_reading(updated: dict[str, object], key: str, value: object) -> None:
+    if not isinstance(value, Mapping) or not value:
+        raise ValueError("A sample correction cannot remove a reading")
+    previous = updated.get(key, {})
+    if not isinstance(previous, Mapping):
+        raise ValueError("Invalid stored sample reading")
+    if key != "hydrometer" and "temperature" in value:
+        raise ValueError("This sample reading does not accept a temperature")
+    updated[key] = {**previous, **value}
 
 
 def validate_note(entry: Mapping[str, object]) -> None:
@@ -210,7 +246,10 @@ def historical_action_fields(
         parameters = offered
     elif kind == "measurement":
         measurement: Mapping[str, object] = action["parameters"]
-        if measurement["metric"] in {"volume", "mash_water_volume"}:
+        if (
+            measurement["metric"] in {"volume", "mash_water_volume"}
+            and state.stage != "lautering"
+        ):
             if payload.keys() != {"value"}:
                 raise ValueError("Expected the measured volume")
             temperature: TemperatureType = {

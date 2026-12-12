@@ -226,6 +226,13 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
       ]
         .filter(Boolean)
         .join(" · ");
+    if (entry.type === "sample")
+      return [
+        t("brew.journal.types.sample.title"),
+        entry.checkpoint ? t(`brew.checkpoints.${entry.checkpoint}.title`) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ");
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
@@ -238,6 +245,25 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
       quantity(v.temperature),
     ];
     switch (entry.type) {
+      case "sample":
+        return [
+          ...[entry.hydrometer, entry.refractometer, entry.ph].flatMap((reading) =>
+            reading
+              ? [
+                  t(`instruments.${reading.instrument}.title`),
+                  quantity(reading.value),
+                  "temperature" in reading ? quantity(reading.temperature) : undefined,
+                ]
+              : [],
+          ),
+          row.density && "sg" in row.density
+            ? quantity({ value: row.density.sg, unit: "sg" })
+            : undefined,
+          row.density?.warning_key ? t(row.density.warning_key) : undefined,
+          row.density && "reason_key" in row.density && row.density.reason_key
+            ? t(row.density.reason_key)
+            : undefined,
+        ];
       case "measurement":
         if ("volume" in entry.value) return volume(entry.value);
         return [

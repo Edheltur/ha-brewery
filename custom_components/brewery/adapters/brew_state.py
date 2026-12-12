@@ -6,7 +6,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..domain.calculations.brew_context import build_brew_context
-from ..domain.density import density_profiles
+from ..domain.density import (
+    DensityUnavailable,
+    NormalizedDensity,
+    density_profiles,
+    outside_recommended_temperature,
+)
 from ..domain.efsm import AvailableTransition, StageState
 from ..domain.efsm.addition_timing import build_action_time_plan
 from ..domain.efsm.hints import resolve_hints
@@ -18,9 +23,10 @@ from ..domain.efsm.journal_corrections import (
 )
 from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import current_residual_l, transferred_volume_l
+from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form, recipe_ingredient
-from .instruments import density_projection
+from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -115,16 +121,19 @@ def project(
     ):
         name = entry["to"] if entry["type"] == "transition" else entry["stage"]
         checkpoints: tuple[str | None, ...] = ()
-        if entry["type"] == "measurement" and entry["metric"] in {"volume", "density"}:
-            key = (name, entry["metric"])
+        metric = "sample" if entry["type"] == "sample" else entry.get("metric")
+        if metric in {"sample", "volume", "density"}:
+            key = (name, metric)
             if key not in checkpoint_options:
                 checkpoint_options[key] = journal.measurement_checkpoints(
-                    batch, StageState(name, intervals[name][0]), entry["metric"]
+                    batch, StageState(name, intervals[name][0]), metric
                 )
             checkpoints = checkpoint_options[key]
         view: dict[str, object] = {
             "entry": entry,
-            "form": edit_form(entry, profiles, checkpoints, zone),
+            "form": edit_form(
+                entry, profiles, checkpoints, zone, tuple(brew["instruments"])
+            ),
             "can_delete": entry["type"] != "transition",
         }
         pair = None
@@ -145,6 +154,24 @@ def project(
             )
         if entry["type"] == "measurement" and entry["metric"] == "density":
             view["density"] = density_projection(entry, profiles[entry["instrument"]])
+        elif entry["type"] == "sample":
+            density = reference_density(entry, profiles)
+            projection: dict[str, object] = {}
+            if isinstance(density, NormalizedDensity):
+                projection["sg"] = density.sg
+            elif isinstance(density, DensityUnavailable):
+                projection["reason_key"] = reason_key(density)
+            if any(
+                reading is not None
+                and (temperature := reading.get("temperature")) is not None
+                and outside_recommended_temperature(
+                    temperature, profiles[reading["instrument"]]
+                )
+                for reading in (entry.get("hydrometer"), entry.get("refractometer"))
+            ):
+                projection["warning_key"] = "ui.density.outside_recommended_temperature"
+            if projection:
+                view["density"] = projection
         if entry["id"] in durations:
             view["boil_seconds"] = durations[entry["id"]].total_seconds()
         entries[name].append(view)

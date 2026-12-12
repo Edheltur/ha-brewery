@@ -2,7 +2,7 @@
   "instruments": {
     "refractometer_brix_atc_32": {
       "title": "RHB-32 ATC",
-      "description": "Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+      "description": "Let the drop equilibrate with the prism. ATC range is 10–30 °C. Recommended sample temperature is 15–25 °C."
     },
     "as2_0_10": {
       "title": "AS-2 0–10%",
@@ -26,7 +26,7 @@
     },
     "kegland_kl25072": {
       "title": "KegLand Saber KL25072",
-      "description": "Use the Brix scale. Let the sample equilibrate with the prism. Recommended sample temperature is 15–25 °C."
+      "description": "Use the Brix scale. Let the drop equilibrate with the prism. ATC range is 10–30 °C. Recommended sample temperature is 15–25 °C."
     },
     "ph818": {
       "title": "PH818",
@@ -96,6 +96,9 @@
       "mashing": {
         "title": "Mashing",
         "commands": {
+          "measure_sample": {
+            "title": "Measure sample"
+          },
           "confirm_mash_water": {
             "title": "Confirm mash water"
           },
@@ -122,6 +125,12 @@
       "lautering": {
         "title": "Lautering and sparging",
         "commands": {
+          "measure_pre_boil_sample": {
+            "title": "Measure pre-boil sample"
+          },
+          "measure_start_volume": {
+            "title": "Measure pre-boil volume"
+          },
           "add_sparge_water": {
             "title": "Add {amount} of water"
           },
@@ -141,6 +150,12 @@
       "boil": {
         "title": "Boiling",
         "commands": {
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "measure_end_sample": {
+            "title": "Measure end-of-boil sample"
+          },
           "measure_start_density": {
             "title": "Record pre-boil gravity"
           },
@@ -202,6 +217,9 @@
       "transfer": {
         "title": "Transfer to fermenters",
         "commands": {
+          "measure_og_sample": {
+            "title": "Measure OG sample"
+          },
           "record_transfer": {
             "title": "Record transfer"
           },
@@ -582,8 +600,17 @@
         "title": "Lactic acid (80%)"
       }
     },
+    "sample": {
+      "hydrometer": "Hydrometer",
+      "refractometer": "Refractometer",
+      "ph": "pH meter",
+      "empty": "Enter at least one reading.",
+      "temperature_required": "Enter the hydrometer sample temperature.",
+      "no_instruments": "No sample instruments were selected at brew start."
+    },
     "journal": {
       "types": {
+        "sample": { "title": "Wort sample" },
         "transition": {
           "title": "Stage transition"
         },

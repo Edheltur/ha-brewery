@@ -33,7 +33,7 @@ const pending = ref(false);
 const confirming = ref(false);
 const stale = computed(() => draft.value && draft.value.revision !== props.state.revision);
 const blocked = computed(() => pending.value || confirming.value || Boolean(draft.value));
-const failure = shallowRef<{ message?: string; path?: string }>();
+const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const timeError = ref(false);
 const expanded = ref<Record<string, boolean>>({});
 const dialog = new AbortController();
@@ -43,7 +43,9 @@ defineExpose({ blocked });
 const errors = computed(() =>
   timeError.value
     ? { occurred_at: i18n.value.t("brew.messages.invalid_local_time") ?? "" }
-    : undefined,
+    : failure.value?.path && failure.value.fieldMessageKey
+      ? { [failure.value.path]: failure.value.fieldMessageKey }
+      : undefined,
 );
 
 function opening(stage: JournalStage) {
@@ -369,6 +371,9 @@ function rows(stage: JournalStage) {
             </ha-button>
             <p v-if="action.parameters.unavailable_reason === 'no_density_instruments'">
               {{ i18n.t("ui.density.no_density_instruments") }}
+            </p>
+            <p v-else-if="action.parameters.unavailable_reason === 'no_sample_instruments'">
+              {{ i18n.t("brew.sample.no_instruments") }}
             </p>
           </div>
           <ha-button appearance="plain" @click="cancel">{{

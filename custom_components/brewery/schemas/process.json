@@ -303,7 +303,7 @@
                   "type": "object",
                   "properties": {
                     "metric": {
-                      "enum": ["volume", "density"]
+                      "enum": ["volume", "density", "sample"]
                     },
                     "checkpoint": {
                       "enum": [

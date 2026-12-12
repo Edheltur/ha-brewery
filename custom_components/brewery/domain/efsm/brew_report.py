@@ -6,7 +6,7 @@ from datetime import datetime
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
-from ..density import density_profiles, extract_from_sg, gravity_sg
+from ..density import NormalizedDensity, density_profiles, extract_from_sg, gravity_sg
 from ..density_pairs import wort_correction_factors
 from ..quantities import Mass, Volume, is_mass, temperature_c
 from ..tempered_volumes import (
@@ -24,6 +24,9 @@ from .report_measurements import (
     boil_checkpoint,
     journal_order,
     normalize_observation,
+    observed_density,
+    transfer_gravity,
+    uses_atomic_samples,
 )
 from .report_models import (
     BrewReport as BrewReport,
@@ -161,6 +164,20 @@ def _observations(
             additions.append(entry)
         elif entry["type"] == "boil_conditions":
             boiling.append(entry)
+        elif entry["type"] == "sample":
+            if "ph" in entry:
+                ph.append(PhPoint(time, entry["stage"], entry["ph"]["value"]["value"]))
+            density = observed_density(entry, profiles)
+            if density is not None:
+                densities.append(
+                    DensityPoint(
+                        time,
+                        entry["stage"],
+                        _density(density.sg)
+                        if isinstance(density, NormalizedDensity)
+                        else None,
+                    )
+                )
         elif entry["type"] == "measurement":
             if entry["metric"] == "ph":
                 ph.append(PhPoint(time, entry["stage"], entry["value"]["value"]))
@@ -381,7 +398,11 @@ def _extract_balance(
 ) -> ExtractBalance:
     early_density = _density(start.density.sg) if start.density is not None else None
     kettle_density = _density(end.density.sg) if end.density is not None else None
-    final_density = None if recipe_extract.changed_after_boil else kettle_density
+    if uses_atomic_samples(brew):
+        og = transfer_gravity(brew)
+        final_density = _density(og.sg) if og is not None else None
+    else:
+        final_density = None if recipe_extract.changed_after_boil else kettle_density
 
     early_mass = _measurement_mass(
         volumes.boil_start_l, early_density if start.paired else None

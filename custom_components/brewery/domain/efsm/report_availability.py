@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, Literal
 
+from .report_measurements import sample_checkpoint_stage, uses_atomic_samples
 from .report_models import ConclusionIssue
 
 if TYPE_CHECKING:
@@ -25,13 +26,22 @@ if TYPE_CHECKING:
 def _reading_metrics(
     brew: StartedBrew, checkpoint: Literal["start", "end"]
 ) -> set[str]:
-    return {
-        entry["metric"]
-        for entry in brew["journal"]
-        if entry["type"] == "measurement"
-        and entry["stage"] == "boil"
-        and entry.get("checkpoint") == checkpoint
-    }
+    stage = (
+        (sample_checkpoint_stage(brew, "start") or "boil")
+        if checkpoint == "start"
+        else "boil"
+    )
+    metrics: set[str] = set()
+    for entry in brew["journal"]:
+        if entry["stage"] != stage or entry.get("checkpoint") != checkpoint:
+            continue
+        if entry["type"] == "measurement":
+            metrics.add(entry["metric"])
+        elif entry["type"] == "sample" and (
+            "hydrometer" in entry or "refractometer" in entry
+        ):
+            metrics.add("density")
+    return metrics
 
 
 def _reading_cause(metrics: set[str], checkpoint: Literal["start", "end"]) -> Cause:
@@ -71,7 +81,7 @@ def report_issues(
 
     stages_for_point = {
         "mashing": "mashing",
-        "boil_start": "boil",
+        "boil_start": sample_checkpoint_stage(brew, "start") or "boil",
         "boil_end": "boil",
         "fermenters": "transfer",
         "cooling": "cooling",
@@ -111,11 +121,7 @@ def report_issues(
     end_metrics = _reading_metrics(brew, "end")
     start_cause = _reading_cause(start_metrics, "start")
     end_cause = _reading_cause(end_metrics, "end")
-    density_cause: Cause = (
-        ("wort_changed_after_boil", "fermenter_density")
-        if recipe.changed_after_boil
-        else ("missing_fact", "boil_end_density")
-    )
+    density_cause = _fermenter_density_cause(brew, recipe)
     final_cause: Cause = (
         ("missing_fact", "transfer_volume")
         if volumes.transferred_l is None
@@ -298,6 +304,27 @@ def report_issues(
         ),
     )
 
+    add("observed_wcf", "wort", bool(wcf), (_wcf_reason(brew), "wcf_samples"))
+    return issues
+
+
+def _fermenter_density_cause(brew: StartedBrew, recipe: RecipeExtract) -> Cause:
+    if uses_atomic_samples(brew):
+        if any(
+            entry["type"] == "sample"
+            and entry["stage"] == "transfer"
+            and entry.get("checkpoint") == "end"
+            and ("hydrometer" in entry or "refractometer" in entry)
+            for entry in brew["journal"]
+        ):
+            return "unusable_pair", "fermenter_density"
+        return "missing_fact", "fermenter_density"
+    if recipe.changed_after_boil:
+        return "wort_changed_after_boil", "fermenter_density"
+    return "missing_fact", "boil_end_density"
+
+
+def _wcf_reason(brew: StartedBrew) -> Reason:
     refractometers = {
         profile["name"]
         for profile in brew["instruments"]
@@ -308,8 +335,14 @@ def report_issues(
         if entry["type"] == "measurement" and entry["metric"] == "density":
             has_optical_reading |= entry["instrument"] in refractometers
             has_link |= "paired_with" in entry
+        elif entry["type"] == "sample":
+            has_optical_reading |= "refractometer" in entry
+            has_link |= (
+                "refractometer" in entry
+                and "hydrometer" in entry
+                and not entry.get("wcf_pair_broken", False)
+            )
     wcf_reason: Reason = "not_applicable"
     if has_optical_reading:
         wcf_reason = "unusable_pair" if has_link else "missing_fact"
-    add("observed_wcf", "wort", bool(wcf), (wcf_reason, "wcf_samples"))
-    return issues
+    return wcf_reason
