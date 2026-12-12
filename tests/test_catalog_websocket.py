@@ -156,6 +156,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             key: value for key, value in self.original.items() if key not in targets
         }
         for name, category, letter, guide, expected_url in (
+            (
                 "Specialty IPA: Black IPA",
                 21,
                 "B",
@@ -233,6 +234,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             ("Rye IPA", 21, "B", "BJCP 2021", "21B", False),
             ("Kellerbier", 27, "A", "BJCP 2021", "27A", False),
             ("Rye IPA", 21, "B", "BJCP 2015", None, False),
+            ("Rye IPA", 21, "B", "Other 2021", None, False),
             ("Rye IPA", 21, "Z", "BJCP 2021", None, False),
             ("Rye IPA", 21, "", "BJCP 2021", None, False),
             ("Specialty IPA: Rye IPA", 21, "B", "BJCP 2021", "21B", True),
@@ -389,7 +391,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         sources = read["water"]
         self.assertEqual(sources["targets"], {})
         self.assertEqual(
-            sources["author"],
             [
                 (source["name"], source["values"]["sulfate"])
                 for source in sources["author"]
