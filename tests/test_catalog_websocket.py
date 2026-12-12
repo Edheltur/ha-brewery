@@ -976,9 +976,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(creation_form["recipe_revision"], 1)
         self.assertEqual(creation_form["water_targets"], {})
         form = creation_form["form"]
-        self.assertEqual(form["data"], {"sparge_water_reserve_volume": 2})
         self.assertEqual(
-            {field["name"] for field in form["schema"]}, {*volumes, "planned_at"}
+            form["data"],
+            {
+                "sparge_water_reserve_volume": 2,
+                "chiller_type": "unspecified",
+                "use_prechiller": False,
+            },
+        )
+        self.assertEqual(
+            {field["name"] for field in form["schema"]},
+            {*volumes, "planned_at", "chiller_type", "use_prechiller"},
         )
         denied = await self._batch_command("create", **creation)
         self.assertEqual(denied["error"]["code"], "unauthorized")
@@ -1022,6 +1030,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 **volumes,
                 "mash_water_volume": 14.5,
                 "planned_at": "2026-12-08T10:00:00",
+                "chiller_type": "unspecified",
+                "use_prechiller": False,
             },
         )
 

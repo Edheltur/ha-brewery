@@ -71,6 +71,7 @@ beforeAll(() => {
     "ha-list-item-button",
     "ha-selector",
     "ha-selector-select",
+    "ha-selector-boolean",
     "ha-selector-text",
   ]) {
     customElements.define(tag, class extends HTMLElement {});
@@ -155,9 +156,35 @@ const stout = {
   },
 };
 
-function batchCreateForm(form: unknown) {
+const coolingSchema = [
+  {
+    name: "chiller_type",
+    label_key: "batch.fields.chiller_type",
+    selector: {
+      select: {
+        options: [
+          { value: "unspecified", label_key: "ui.planning.chiller_unspecified" },
+          ...["immersion", "counterflow", "plate", "none"].map((kind) => ({
+            value: kind,
+            label_key: `batch.chiller_types.${kind}.title`,
+          })),
+        ],
+      },
+    },
+  },
+  {
+    name: "use_prechiller",
+    label_key: "batch.fields.use_prechiller",
+    selector: { boolean: {} },
+  },
+];
+
+function batchCreateForm(form: { schema: readonly unknown[]; data: object }) {
   return {
-    form,
+    form: {
+      schema: [...form.schema, ...coolingSchema],
+      data: { chiller_type: "unspecified", use_prechiller: false, ...form.data },
+    },
     recipe_name: stout.recipe.beerjson.name,
     recipe_revision: stout.revision,
     water_targets: {},
@@ -1359,6 +1386,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
+  let externalCoolingChange = false;
+  const acceptedAdditions = {
+    calcium_chloride_dihydrate: { mash: { value: 3.7, unit: "g" } },
+  };
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
   let rejectNextRead = false;
@@ -1396,6 +1427,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision };
         case "brewery/batches/set_cooling":
+          if (externalCoolingChange) {
+            externalCoolingChange = false;
+            revision++;
+            cooling = { chiller_type: "plate", use_prechiller: false };
+            rejectNextRead = true;
+            throw { code: "planning_conflict" };
+          }
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision: ++revision };
         case "brewery/batches/get":
@@ -1404,7 +1442,14 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             throw new Error("Connection lost");
           }
           return {
-            batch: { ...planned, clarifications: cooling },
+            batch: {
+              ...planned,
+              clarifications: cooling,
+              water_plan: {
+                ...planned.water_plan,
+                ...(status === "accepted" ? { salt_additions: acceptedAdditions } : {}),
+              },
+            },
             suggest_ice: cooling.use_prechiller === true && cooling.chiller_type !== "none",
             revision,
             recipe_revision: recipeRevision,
@@ -1435,8 +1480,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
               ],
             },
             edit_form: {
-              schema: planningSchema,
+              schema: [...planningSchema, ...coolingSchema],
               data: {
+                chiller_type: cooling.chiller_type ?? "unspecified",
+                use_prechiller: cooling.chiller_type !== "none" && cooling.use_prechiller === true,
                 planned_at: date,
                 ...volumes,
               },
@@ -1586,16 +1633,20 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     false,
   );
   enter("sparge_water_volume", "0");
-  const selectChiller = (value: string) => {
-    const select = root.querySelector<HTMLSelectElement>("select")!;
-    select.value = value;
-    select.dispatchEvent(new Event("change"));
+  const selector = (name: string) =>
+    [...root.querySelectorAll<HTMLElement & { name: string; value: unknown }>("ha-selector")].find(
+      (element) => element.name === name,
+    );
+  const chiller = () => selector("chiller_type");
+  const prechiller = () => selector("use_prechiller");
+  const changeSelector = (element: HTMLElement, value: string | boolean) => {
+    element.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
   };
-  const prechiller = () => root.querySelector<HTMLInputElement>(".cooling-fields input");
-  expect(root.querySelector("select")?.value).toBe("");
-  selectChiller("plate");
+  expect(chiller()?.value).toBe("unspecified");
+  expect(prechiller()?.value).toBe(false);
+  changeSelector(chiller()!, "plate");
   await nextTick();
-  prechiller()!.click();
+  expect(prechiller()?.value).toBe(false);
   await confirm();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/create",
@@ -1606,7 +1657,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 2,
     chiller_type: "plate",
-    use_prechiller: true,
+    use_prechiller: false,
   });
 
   await vi.waitFor(() => expect(root.querySelector("time")).toBeTruthy());
@@ -1673,31 +1724,87 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     },
   });
 
-  expect(root.textContent).toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+  const coolingWrites = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/set_cooling");
   await click("Edit cooling");
-  expect(root.querySelector("select")?.value).toBe("plate");
-  expect(prechiller()?.checked).toBe(true);
-  selectChiller("none");
+  expect(chiller()?.value).toBe("plate");
+  expect(prechiller()?.value).toBe(false);
+  changeSelector(chiller()!, "none");
   await nextTick();
-  expect(prechiller()).toBeNull();
+  expect(prechiller()).toBeUndefined();
   await click("Save");
-  expect(callWS).toHaveBeenCalledWith({
+  const noChiller = {
     type: "brewery/batches/set_cooling",
     batch_id: "batch-1",
     expected_revision: 4,
     chiller_type: "none",
-  });
+  };
+  expect(coolingWrites()).toEqual([noChiller]);
   await vi.waitFor(() => expect(root.textContent).toContain("Not applicable"));
   expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
+
   await click("Edit cooling");
-  expect(root.querySelector("select")?.value).toBe("none");
-  expect(prechiller()).toBeNull();
-  selectChiller("");
+  expect(chiller()?.value).toBe("none");
+  expect(prechiller()).toBeUndefined();
+  changeSelector(chiller()!, "immersion");
   await nextTick();
-  expect(prechiller()?.checked).toBe(false);
-  await click("Cancel");
-  expect(root.querySelector(".cooling-values li")?.textContent?.trim()).toBe("Chiller type: None");
+  expect(prechiller()?.value).toBe(false);
+  await click("Save");
+  const immersionWithoutPrechiller = {
+    type: "brewery/batches/set_cooling",
+    batch_id: "batch-1",
+    expected_revision: 5,
+    chiller_type: "immersion",
+    use_prechiller: false,
+  };
+  expect(coolingWrites()).toEqual([noChiller, immersionWithoutPrechiller]);
+  await vi.waitFor(() =>
+    expect(root.querySelector(".cooling-values")?.textContent).toContain("Immersion"),
+  );
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+
+  await click("Edit cooling");
+  changeSelector(chiller()!, "counterflow");
+  await nextTick();
+  changeSelector(prechiller()!, true);
+  externalCoolingChange = true;
+  await click("Save");
+  const staleCooling = {
+    type: "brewery/batches/set_cooling",
+    batch_id: "batch-1",
+    expected_revision: 6,
+    chiller_type: "counterflow",
+    use_prechiller: true,
+  };
+  const writesBeforeRetry = [noChiller, immersionWithoutPrechiller, staleCooling];
+  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  expect(coolingWrites()).toEqual(writesBeforeRetry);
+  expect(button("Save")).toHaveProperty("disabled", true);
+  expect(chiller()?.value).toBe("counterflow");
+  expect(prechiller()?.value).toBe(true);
+  await confirm();
+  expect(coolingWrites()).toEqual(writesBeforeRetry);
+
+  await click("Retry");
+  await vi.waitFor(() => expect(button("Save")).toHaveProperty("disabled", false));
+  expect(coolingWrites()).toEqual(writesBeforeRetry);
+  expect(chiller()?.value).toBe("counterflow");
+  expect(prechiller()?.value).toBe(true);
+  await click("Save");
+  expect(coolingWrites()).toEqual([
+    ...writesBeforeRetry,
+    { ...staleCooling, expected_revision: 7 },
+  ]);
+  await vi.waitFor(() =>
+    expect(root.querySelector(".cooling-values")?.textContent).toContain("Counterflow"),
+  );
+  expect(root.textContent).toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).toContain("Water plan accepted.");
+  expect(root.textContent).toContain("3.7 g");
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
@@ -1735,7 +1842,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const expectedStart = {
     type: "brewery/batches/start",
     batch_id: "batch-1",
-    expected_revision: 6,
+    expected_revision: 9,
     expected_recipe_revision: 2,
     instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
   };
@@ -1755,7 +1862,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(starts()).toHaveLength(3);
   expect(starts().at(-1)).toEqual({
     ...expectedStart,
-    expected_revision: 7,
+    expected_revision: 10,
     expected_recipe_revision: 3,
   });
 });

@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, Clarifications
-    from ..models.generated.forms import FormDefinition, FormSchemaField
+    from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
     from ..models.generated.websocket import (
         ActiveBrewEntry,
         BatchCreateForm,
@@ -72,6 +72,7 @@ def _form(
     *,
     scaling_available: bool,
     scaling_enabled: bool = False,
+    cooling: Clarifications | None = None,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
         {
@@ -112,6 +113,30 @@ def _form(
         )
         if value is not None:
             form["data"][name] = value
+    cooling = cooling or {}
+    chiller_options: list[FormOption] = [
+        {"value": "unspecified", "label_key": "ui.planning.chiller_unspecified"},
+    ]
+    chiller_options.extend(
+        {"value": kind, "label_key": f"batch.chiller_types.{kind}.title"}
+        for kind in ("immersion", "counterflow", "plate", "none")
+    )
+    fields.extend(
+        [
+            {
+                "name": "chiller_type",
+                "label_key": "batch.fields.chiller_type",
+                "selector": {"select": {"options": chiller_options}},
+            },
+            {
+                "name": "use_prechiller",
+                "label_key": "batch.fields.use_prechiller",
+                "selector": {"boolean": {}},
+            },
+        ]
+    )
+    form["data"]["chiller_type"] = cooling.get("chiller_type", "unspecified")
+    form["data"]["use_prechiller"] = suggests_ice(cooling)
     return form
 
 
@@ -254,6 +279,7 @@ def _get(
                 planned_at.isoformat(timespec="seconds")[:19],
                 scaling_available=_scalable(original_mash, original_sparge),
                 scaling_enabled=batch.get("recipe_scale", 1) != 1,
+                cooling=batch.get("clarifications"),
             )
         return result
 
