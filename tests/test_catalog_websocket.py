@@ -1557,6 +1557,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             after["batch"]["brew"]["journal"], before["batch"]["brew"]["journal"]
         )
+        stale = await command(
+            "correct_entry", **edit, values={"ph": 5.1, "refractometer": 13.2}
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        after = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(
+            after["batch"]["brew"]["journal"], before["batch"]["brew"]["journal"]
+        )
         report = (await command("report"))["result"]
         self.assertEqual([point["ph"] for point in report["ph"]], [5.3, 5.4])
         self.assertEqual(report["wcf"][0]["applied_wcf"], 1.04)
@@ -1632,6 +1641,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertIsNone(
             recommendation(await record("measure_sample", **invalid_density))
         )
+        restored = recommendation(await record("measure_sample", refractometer=18))
+        assert restored is not None
+        self.assertGreater(restored["volume"]["value"], 0)
         await record("add_top_up_water", volume=2, temperature=20)
         state = await record("measure_volume", value=22)
         self.assertIsNone(recommendation(state))
