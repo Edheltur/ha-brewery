@@ -833,7 +833,9 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   purchases.expanded = true;
   await nextTick();
   expect(send.disabled).toBe(true);
-  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("2,125");
+  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe(
+    "2,125",
+  );
   expect(purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].checked).toBe(
     false,
   );

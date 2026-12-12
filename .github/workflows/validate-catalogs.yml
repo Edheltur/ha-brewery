@@ -51,11 +51,6 @@ jobs:
           node-version: '26'
           cache: npm
       - run: just setup
-      - name: Diagnose card formatting (temporary)
-        run: |
-          npm exec --no -- oxfmt frontend/brewery-card.test.ts
-          git diff -- frontend/brewery-card.test.ts
-          git diff --exit-code -- frontend/brewery-card.test.ts
       - name: Set preview version for packaging
         if: inputs.prerelease
         shell: bash
