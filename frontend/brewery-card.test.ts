@@ -951,7 +951,7 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
   expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });
 
-it("keeps recipe water selection and the individual draft independent across tabs", async () => {
+async function mountWaterProfileEditor() {
   const recipe = {
     ...stout,
     recipe: {
@@ -996,7 +996,7 @@ it("keeps recipe water selection and the individual draft independent across tab
   };
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
   let diagnosisCount = 0;
-  const callWS = vi.fn(async (message: { type: string }) => {
+  const callWS = vi.fn(async (message: { type: string; values?: Record<string, number> }) => {
     switch (message.type) {
       case "brewery/batches/list":
         return [];
@@ -1011,7 +1011,7 @@ it("keeps recipe water selection and the individual draft independent across tab
           revision: 2,
           recipe: {
             ...recipe.recipe,
-            target_ions: { unit: "mg/l", values: { sulfate: 120.5, calcium: 0 } },
+            target_ions: { unit: "mg/l", values: message.values },
           },
         };
     }
@@ -1041,7 +1041,14 @@ it("keeps recipe water selection and the individual draft independent across tab
     editor.querySelectorAll<HTMLInputElement>('input[type="radio"]')[index].click();
     await nextTick();
   };
+  const input = (index: number) =>
+    editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
+  return { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis };
+}
 
+it("keeps recipe water selection and the individual draft independent across tabs", async () => {
+  const { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis } =
+    await mountWaterProfileEditor();
   expand(true);
   await nextTick();
   expect(editor.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
@@ -1060,8 +1067,6 @@ it("keeps recipe water selection and the individual draft independent across tab
   await choose(0);
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("80 mg/l");
   await tab("Custom");
-  const input = (index: number) =>
-    editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
   expect(input(0).value).toBe("80");
   expand(false);
   await nextTick();
@@ -1106,6 +1111,65 @@ it("keeps recipe water selection and the individual draft independent across tab
       values: { sulfate: 120.5, sodium: 0, calcium: 0 },
     }),
   );
+});
+
+it("saves only the ions of the explicitly selected replacement water profile", async () => {
+  const { recipe, expand, tab, choose, save, requests } = await mountWaterProfileEditor();
+  expand(true);
+  await nextTick();
+  await tab("History");
+  await choose(0);
+  await tab("Science");
+  await choose(0);
+  await save();
+  await vi.waitFor(() =>
+    expect(requests("/set_water_targets")[0]?.[0]).toEqual({
+      type: "brewery/recipes/set_water_targets",
+      recipe_id: recipe.recipe.id,
+      expected_revision: recipe.revision,
+      values: { calcium: 80, sulfate: 150, chloride: 50 },
+    }),
+  );
+  expect(requests("/set_water_targets")).toHaveLength(1);
+});
+
+it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
+  const { editor, expand, tab, input, requests, firstDiagnosis } = await mountWaterProfileEditor();
+  expand(true);
+  await nextTick();
+  await tab("Custom");
+  await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+
+  expand(false);
+  await nextTick();
+  expect(editor.querySelector("form")).toBeNull();
+  expand(true);
+  await nextTick();
+  await tab("Custom");
+  input(4).value = "120,5";
+  input(4).dispatchEvent(new Event("input"));
+  const status = () => editor.querySelector('.diagnosis [role="status"]')?.textContent;
+  await vi.waitFor(() => expect(status()).toContain("Outside tolerance"));
+  expect(requests("/diagnose_water_targets").map(([message]) => message)).toEqual([
+    {
+      type: "brewery/recipes/diagnose_water_targets",
+      values: { calcium: 80.005, sulfate: 150, chloride: 50 },
+    },
+    {
+      type: "brewery/recipes/diagnose_water_targets",
+      values: { calcium: 80.005, sulfate: 120.5, chloride: 50 },
+    },
+  ]);
+  const details = editor.querySelector<HTMLDetailsElement>(".diagnosis details")!;
+  details.open = true;
+  const deviations = details.querySelector("ul")?.textContent;
+  expect(deviations).toContain("120.5 mg/l");
+  expect(deviations).toContain("30 mg/l");
+
+  firstDiagnosis.resolve({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(status()).toContain("Outside tolerance");
+  expect(editor.querySelector(".diagnosis details ul")?.textContent).toBe(deviations);
 });
 
 const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];
