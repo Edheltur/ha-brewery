@@ -266,6 +266,7 @@ function confirm() {
           class="field"
           :class="{ 'number-field': compact && !group.grouped && row.control === 'number' }"
         >
+          <slot name="before-field" :field-name="row.field.name" />
           <template v-if="row.control !== 'selector'">
             <label :for="`${id}-${row.field.name}`"
               >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label

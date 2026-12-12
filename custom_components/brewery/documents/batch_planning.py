@@ -180,6 +180,11 @@ def _water_plan(mash: float, sparge: float, reserve: float) -> WaterPlan:
     }
 
 
+def _remove_inapplicable_prechiller(clarifications: Clarifications) -> None:
+    if clarifications.get("chiller_type") == "none":
+        clarifications.pop("use_prechiller", None)
+
+
 class BatchPlanning:
     """Run planning commands on the worker-local document store."""
 
@@ -260,6 +265,7 @@ class BatchPlanning:
                 ),
             }
         )
+        _remove_inapplicable_prechiller(batch["clarifications"])
         with self._store.transaction():
             requires_recipe_revision = recipe_scale is not None or (
                 clarifications is not None and "milling_indices" in clarifications
@@ -317,6 +323,26 @@ class BatchPlanning:
                     "unit": "%",
                     "value": conditioning,
                 }
+            return self._update(batch, expected_revision)
+
+    def update_cooling(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        cooling: Clarifications,
+    ) -> StoredDocument[Batch]:
+        """Replace only the cooling choices on a planned batch."""
+        with self._store.transaction():
+            batch, _ = self._planned(batch_id, expected_revision)
+            clarifications = batch.setdefault("clarifications", {})
+            clarifications.pop("chiller_type", None)
+            clarifications.pop("use_prechiller", None)
+            if "chiller_type" in cooling:
+                clarifications["chiller_type"] = cooling["chiller_type"]
+            if "use_prechiller" in cooling:
+                clarifications["use_prechiller"] = cooling["use_prechiller"]
+            _remove_inapplicable_prechiller(clarifications)
             return self._update(batch, expected_revision)
 
     def read(self, batch_id: str) -> StoredDocument[Batch] | None:
