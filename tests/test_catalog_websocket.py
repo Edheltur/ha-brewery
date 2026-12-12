@@ -535,6 +535,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         preview = response["result"]
         self.assertEqual(preview["volumes"], {"mash": 11.5, "sparge": 7.5})
+        self.assertEqual(preview["recipe_scale"], 0.5)
+        self.assertEqual(preview["preparation_l"], 21)
         self.assertEqual((await self._batch_command("list"))["result"], [])
         fields = {
             "recipe_id": recipe_id,
