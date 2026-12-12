@@ -149,7 +149,13 @@ function choose(command: BrewCommand) {
   </section>
   <div v-else class="commands">
     <div v-for="command in state.commands" :key="command.name" class="command">
-      <ha-button v-if="hass?.user?.is_admin" :disabled="pending || !live" @click="choose(command)">
+      <ha-button
+        v-if="hass?.user?.is_admin"
+        :disabled="
+          pending || !live || (command.kind === 'transition' && !!command.blocking_actions?.length)
+        "
+        @click="choose(command)"
+      >
         {{ title(command) }}
       </ha-button>
       <template v-if="command.kind === 'action'">

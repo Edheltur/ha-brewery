@@ -214,6 +214,8 @@ class ProcessTest(unittest.TestCase):
         del action["on_stage_exit"]
         self.assertFalse(validator.is_valid(process))
         action["on_stage_exit"] = "block"
+        self.assertTrue(validator.is_valid(process))
+        action["on_stage_exit"] = "unknown"
         self.assertFalse(validator.is_valid(process))
 
     def test_common_commands(self) -> None:

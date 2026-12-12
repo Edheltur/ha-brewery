@@ -150,6 +150,8 @@ def corrected_entry(
         else:
             updated[key] = value
     if occurred_at is not None:
+        if kind == "transition":
+            raise ValueError("An accepted transition's timestamp cannot be changed")
         _aware(occurred_at)
         updated["occurred_at"] = occurred_at.isoformat()
     validate_note(updated)

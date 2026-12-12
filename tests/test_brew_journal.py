@@ -319,7 +319,9 @@ class BrewJournalTest(TestCase):
                 )
             self.assertEqual(store.read("batch", self.batch_id), before)
 
-    def _preparation_journal(self, store: DocumentStore) -> BrewJournal:
+    def _preparation_journal(
+        self, store: DocumentStore, *, required_equipment: bool = False
+    ) -> BrewJournal:
         current = store.read("batch", self.batch_id)
         assert current is not None
         batch = self.loader.batch_payload(current.payload)
@@ -339,7 +341,7 @@ class BrewJournalTest(TestCase):
                     "name": "check_equipment",
                     "type": "confirm_operation",
                     "prerequisites": ["attach_chiller"],
-                    "on_stage_exit": "warn",
+                    "on_stage_exit": "block" if required_equipment else "warn",
                 },
                 {
                     "name": "clean_equipment",
@@ -476,9 +478,139 @@ class BrewJournalTest(TestCase):
         self.assertEqual(transition["type"], "transition")
         self.assertEqual(restore_stage(brew).stage, "mashing")
 
-    def test_cancel_appends_transition_with_unfinished_operations(self) -> None:
+    def test_required_measurement_in_alternative_process(self) -> None:
         with open_document_store(self.path) as store:
             journal = self._preparation_journal(store)
+            current = journal.read(self.batch_id)
+            batch = current.payload
+            brew = batch["brew"]
+            assert "started_at" in brew
+            source = next(
+                stage for stage in brew["process"]["stages"] if stage["name"] == "boil"
+            )
+            required = next(
+                action
+                for action in source["commands"]
+                if action["name"] == "measure_end_volume"
+            )
+            preparation = brew["process"]["stages"][0]
+            preparation["commands"].extend(
+                [
+                    {**required, "on_stage_exit": "block"},
+                    {
+                        "name": "measure_other_volume",
+                        "type": "measurement",
+                        "parameters": {"metric": "volume", "checkpoint": "start"},
+                        "on_stage_exit": "allow",
+                    },
+                ]
+            )
+            preparation["commands"][0] = {"name": "finish_trial", "to": "completed"}
+            prep_commands = preparation["commands"]
+            for command in prep_commands:
+                if command["name"] == "attach_chiller":
+                    assert "on_stage_exit" in command
+                    command["on_stage_exit"] = "block"
+            brew["process"]["stages"] = [
+                preparation,
+                {"name": "completed"},
+                {"name": "cancelled"},
+            ]
+            with store.transaction():
+                stored = store.update(
+                    "batch", self.batch_id, batch, expected_revision=current.revision
+                )
+
+            def inspect_transition() -> AvailableTransition:
+                return next(
+                    command
+                    for command in journal.inspect_commands(self.batch_id).payload
+                    if isinstance(command, AvailableTransition)
+                    and command.name == "finish_trial"
+                )
+
+            def execute(name: str, revision: int, *, confirm: bool = False) -> int:
+                payload = (
+                    {"value": _tempered(10, 20)} if name == required["name"] else {}
+                )
+                return journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                    confirm_skips=confirm,
+                ).revision
+
+            revision = stored.revision
+            self.assertEqual(inspect_transition().blocking_actions, (required["name"],))
+            self.assertEqual(
+                inspect_transition().skipped_actions,
+                ("check_equipment", "clean_equipment"),
+            )
+            with self.assertRaises(CommandUnavailable):
+                execute("finish_trial", revision, confirm=True)
+            revision = execute(required["name"], revision)
+            measured = journal.read(self.batch_id).payload["brew"]
+            assert "started_at" in measured
+            entry_id = measured["journal"][-1]["id"]
+            self.assertEqual(inspect_transition().blocking_actions, ())
+
+            changed = journal.correct_entry(
+                self.batch_id,
+                entry_id,
+                {"checkpoint": "start"},
+                expected_revision=revision,
+                observed_at=_FIRST,
+            )
+            self.assertEqual(inspect_transition().blocking_actions, (required["name"],))
+            with self.assertRaises(RevisionConflictError):
+                execute("finish_trial", revision, confirm=True)
+            revision = journal.correct_entry(
+                self.batch_id,
+                entry_id,
+                {"checkpoint": "end"},
+                expected_revision=changed.revision,
+                observed_at=_FIRST,
+            ).revision
+            with self.assertRaises(StageExitConfirmationRequired):
+                execute("finish_trial", revision)
+            revision = execute("finish_trial", revision, confirm=True)
+
+            before = journal.read(self.batch_id)
+            with self.assertRaises(CommandUnavailable):
+                journal.correct_entry(
+                    self.batch_id,
+                    entry_id,
+                    {"checkpoint": "start"},
+                    expected_revision=revision,
+                    observed_at=_FIRST,
+                )
+            with self.assertRaises(CommandUnavailable):
+                journal.delete_entry(
+                    self.batch_id,
+                    entry_id,
+                    expected_revision=revision,
+                    observed_at=_FIRST,
+                )
+            self.assertEqual(journal.read(self.batch_id), before)
+            corrected = journal.correct_entry(
+                self.batch_id,
+                entry_id,
+                {"value": _tempered(11, 20), "text": "Checked"},
+                expected_revision=revision,
+                observed_at=_FIRST,
+            )
+            updated = corrected.payload["brew"]
+            assert "started_at" in updated
+            previous = before.payload["brew"]
+            assert "started_at" in previous
+            self.assertEqual(updated["journal"][-1], previous["journal"][-1])
+            self.assertEqual(restore_stage(updated), StageState("completed", _FIRST))
+
+    def test_cancel_appends_transition_with_unfinished_operations(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = self._preparation_journal(store, required_equipment=True)
             revision = journal.inspect_commands(self.batch_id).revision
             note = journal.execute(
                 self.batch_id,
@@ -1984,6 +2116,7 @@ class BrewJournalTest(TestCase):
             before = store.read("batch", self.batch_id)
             for entry_id, changes, moment in (
                 (first["id"], {}, _SECOND + timedelta(seconds=1)),
+                (final["id"], {"text": "No time edits"}, _SECOND),
                 (final["id"], {"to": "mashing"}, None),
                 (note["id"], {"text": None}, None),
                 (note["id"], {}, observed + timedelta(seconds=1)),
@@ -2014,7 +2147,6 @@ class BrewJournalTest(TestCase):
                 {"text": "Confirmed"},
                 expected_revision=inserted.revision,
                 observed_at=observed,
-                occurred_at=_SECOND,
             )
             changed = after.payload["brew"]
             assert "started_at" in changed
@@ -2023,12 +2155,13 @@ class BrewJournalTest(TestCase):
                 changed["journal"],
                 [
                     first,
-                    {**final, "occurred_at": _SECOND.isoformat(), "text": "Confirmed"},
+                    {**final, "text": "Confirmed"},
                     note,
                 ],
             )
             self.assertEqual(
-                stage_durations(changed, observed_at=observed)["mashing"], timedelta()
+                stage_durations(changed, observed_at=observed)["mashing"],
+                _FIRST - _SECOND,
             )
             closed = journal.add_historical(
                 self.batch_id,

@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..domain.calculations.brew_context import build_brew_context
-from ..domain.efsm import AvailableAction, CommandUnavailable, ProcessExecutor
+from ..domain.efsm import (
+    AvailableAction,
+    CommandUnavailable,
+    ProcessExecutor,
+    StageState,
+)
 from ..domain.efsm.boil_conditions import BoilConditionsHandler
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
@@ -32,7 +37,7 @@ from .instruments import instrument_profiles, select_instrument
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from ..domain.efsm import ActionHandler, CommandAvailability, StageState
+    from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch
     from ..models.generated.brew import StartedBrew
@@ -354,7 +359,42 @@ class BrewJournal:
             journal: list[Mapping[str, object]] = list(brew["journal"])
             change(batch, brew, journal)
             validate_timeline(brew, journal, observed_at=observed_at)
-            return self._save(batch, brew, journal, expected_revision)
+            return self._save(
+                batch, brew, journal, expected_revision, preserve_transitions=True
+            )
+
+    def _validate_accepted_exits(self, batch: Batch, brew: StartedBrew) -> None:
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        state = executor.initial_state(
+            datetime.fromisoformat(brew["started_at"].upper())
+        )
+        facts = build_brew_context(batch)
+        visited: set[str] = set()
+        for entry in brew["journal"]:
+            if entry["type"] != "transition":
+                continue
+
+            # Corrections can append facts for an earlier stage after its transition.
+            visited.add(state.stage)
+            past_brew: StartedBrew = {
+                **brew,
+                "journal": [
+                    fact
+                    for fact in brew["journal"]
+                    if fact["stage"] in visited and fact["id"] != entry["id"]
+                ],
+            }
+            past_batch: Batch = {**batch, "brew": past_brew}
+            executor.require_stage_exit(
+                state,
+                past_batch,
+                target=entry["to"],
+                facts=facts,
+                confirmed=confirmed_operations(past_brew, state.stage),
+            )
+            state = StageState(
+                entry["to"], datetime.fromisoformat(entry["occurred_at"].upper())
+            )
 
     def _read_for_update(
         self, batch_id: str, expected_revision: int
@@ -371,6 +411,8 @@ class BrewJournal:
         brew: StartedBrew,
         journal: list[Mapping[str, object]],
         expected_revision: int,
+        *,
+        preserve_transitions: bool = False,
     ) -> StoredDocument[Batch]:
         profiles = list(brew["instruments"])
         pinned = {profile["name"] for profile in profiles}
@@ -385,6 +427,8 @@ class BrewJournal:
         updated = self._loader.batch_payload(
             {**batch, "brew": {**brew, "instruments": profiles, "journal": journal}}
         )
+        if preserve_transitions:
+            self._validate_accepted_exits(updated, self._started_brew(updated))
         stored = self._store.update(
             _BATCH, batch["id"], updated, expected_revision=expected_revision
         )

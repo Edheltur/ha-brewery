@@ -68,6 +68,7 @@ class AvailableTransition:
     name: str
     to: str
     skipped_actions: tuple[str, ...] = ()
+    blocking_actions: tuple[str, ...] = ()
 
 
 type AvailableCommand = AvailableAction | AvailableTransition
@@ -100,7 +101,7 @@ class ActionHandler[Context, Payload, Result](Protocol):
         """Compute command parameters without side effects, or return None if blocked."""
 
     def is_complete(self, action: Action, state: StageState, context: Context) -> bool:
-        """Check the action-specific exit condition for a warn action."""
+        """Check the action-specific completion condition."""
 
     def execute(
         self,
@@ -273,18 +274,31 @@ class ProcessExecutor[Context, Payload, Result]:
         facts: Mapping[str, object] | None = None,
         confirmed: frozenset[str] = frozenset(),
     ) -> tuple[CommandAvailability, ...]:
-        """Report action statuses and transition warnings in process order."""
-        unfinished = self._unfinished(state, context, facts, confirmed)
-        return tuple(
-            AvailableTransition(
-                name, command["to"], unfinished if command["to"] != "cancelled" else ()
-            )
-            if _is_transition(command)
-            else self._availability(
-                command, state, context, facts, confirmed, observed_at=observed_at
-            )
-            for name, command in self._stage_commands(state).items()
-        )
+        """Report action statuses and transition availability in process order."""
+        skipped = self._unfinished(state, context, facts, confirmed, "warn")
+        blocking = self._unfinished(state, context, facts, confirmed, "block")
+        commands: list[CommandAvailability] = []
+        for name, command in self._stage_commands(state).items():
+            if _is_transition(command):
+                target = command["to"]
+                transition = (
+                    AvailableTransition(name, target)
+                    if target == "cancelled"
+                    else AvailableTransition(name, target, skipped, blocking)
+                )
+                commands.append(transition)
+            else:
+                commands.append(
+                    self._availability(
+                        command,
+                        state,
+                        context,
+                        facts,
+                        confirmed,
+                        observed_at=observed_at,
+                    )
+                )
+        return tuple(commands)
 
     def available_commands(
         self,
@@ -301,10 +315,28 @@ class ProcessExecutor[Context, Payload, Result]:
             state, context, observed_at=observed_at, facts=facts, confirmed=confirmed
         ):
             if isinstance(command, AvailableTransition):
-                available.append(command)
+                if not command.blocking_actions:
+                    available.append(command)
             elif command.command is not None:
                 available.append(command.command)
         return tuple(available)
+
+    def require_stage_exit(
+        self,
+        state: StageState,
+        context: Context,
+        *,
+        target: str,
+        facts: Mapping[str, object] | None,
+        confirmed: frozenset[str],
+    ) -> None:
+        """Reject an ordinary exit with unfinished required actions."""
+        if target != "cancelled" and (
+            blocking := self._unfinished(state, context, facts, confirmed, "block")
+        ):
+            raise CommandUnavailable(
+                "Unfinished required actions: " + ", ".join(blocking)
+            )
 
     def _unfinished(
         self,
@@ -312,12 +344,13 @@ class ProcessExecutor[Context, Payload, Result]:
         context: Context,
         facts: Mapping[str, object] | None,
         confirmed: frozenset[str],
+        policy: Literal["warn", "block"],
     ) -> tuple[str, ...]:
         return tuple(
             name
             for name, action in self._stage_commands(state).items()
             if not _is_transition(action)
-            and action["on_stage_exit"] == "warn"
+            and action["on_stage_exit"] == policy
             and self._applies(action, facts)
             and not (
                 name in confirmed
@@ -388,10 +421,13 @@ class ProcessExecutor[Context, Payload, Result]:
         if command is None:
             raise CommandUnavailable(unavailable)
         if _is_transition(command):
+            self.require_stage_exit(
+                state, context, target=command["to"], facts=facts, confirmed=confirmed
+            )
             if command["to"] != "cancelled":
-                unfinished = self._unfinished(state, context, facts, confirmed)
-                if unfinished and not confirm_skips:
-                    raise StageExitConfirmationRequired(unfinished)
+                skipped = self._unfinished(state, context, facts, confirmed, "warn")
+                if skipped and not confirm_skips:
+                    raise StageExitConfirmationRequired(skipped)
             return Execution(StageState(command["to"], occurred_at))
 
         offered = self._availability(

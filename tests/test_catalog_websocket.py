@@ -1509,6 +1509,71 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertTrue(tablet_replies.empty())
         tablet.async_handle_close()
 
+    async def test_required_exit_and_transition_comment_over_websocket(self) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        batch = started["batch"]
+        preparation = batch["brew"]["process"]["stages"][0]
+        required = next(
+            action
+            for action in preparation["commands"]
+            if action["name"] == "weigh_grain"
+        )
+        required["on_stage_exit"] = "block"
+
+        def pin_fixture(store: DocumentStore) -> int:
+            with store.transaction():
+                return store.update(
+                    "batch", batch_id, batch, expected_revision=started["revision"]
+                ).revision
+
+        revision = await self.hass.data[STORAGE].async_run(pin_fixture)
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def execute(action: str, *, confirm: bool = False) -> dict[str, Any]:
+            return await command(
+                "execute",
+                action=action,
+                expected_revision=revision,
+                confirm_skips=confirm,
+            )
+
+        state = (await command("get"))["result"]
+        transition = next(
+            action for action in state["commands"] if action["name"] == "start_mashing"
+        )
+        self.assertEqual(transition["blocking_actions"], ["weigh_grain"])
+        unavailable = await execute("start_mashing", confirm=True)
+        self.assertEqual(unavailable["error"]["code"], "brew_action_unavailable")
+
+        revision = (await execute("weigh_grain"))["result"]["state"]["revision"]
+        state = (await execute("start_mashing", confirm=True))["result"]["state"]
+        row = state["journal"][-1]["entries"][0]
+        original = row["entry"]
+        self.assertEqual([field["name"] for field in row["form"]["schema"]], ["text"])
+        self.assertFalse(row["can_delete"])
+        edit = {"entry_id": original["id"], "expected_revision": state["revision"]}
+        invalid = await command(
+            "correct_entry",
+            **edit,
+            values={"text": "Moved"},
+            occurred_at=original["occurred_at"],
+        )
+        self.assertEqual(invalid["error"]["code"], "invalid_brew_input")
+        for text in ("Checked", "Updated", ""):
+            with self.subTest(text=text):
+                result = await command("correct_entry", **edit, values={"text": text})
+                state = result["result"]["state"]
+                row = state["journal"][-1]["entries"][0]
+                self.assertEqual(
+                    row["entry"], {**original, "text": text} if text else original
+                )
+                edit["expected_revision"] = state["revision"]
+
     async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]
@@ -1865,35 +1930,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("finish_cooling")
         state = await execute("finish_brew")
         [transition] = [row["entry"] for row in state["journal"][-1]["entries"]]
-        previous = datetime.fromisoformat(state["journal"][-2]["entered_at"])
-        current = datetime.fromisoformat(transition["occurred_at"])
-        corrected_at = (previous + (current - previous) / 2).isoformat()
+        completed_at = transition["occurred_at"]
         delete = await command(
             "delete_entry", entry_id=transition["id"], expected_revision=revision
         )
         self.assertEqual(delete["error"]["code"], "invalid_brew_input")
-        state = (
-            await command(
-                "correct_entry",
-                entry_id=transition["id"],
-                occurred_at=corrected_at,
-                expected_revision=revision,
-                values={},
-            )
-        )["result"]["state"]
-        revision = state["revision"]
-        self.assertEqual(state["journal"][-1]["entered_at"], corrected_at)
-        self.assertEqual(
-            state["journal"][-1]["entries"][0]["entry"]["id"], transition["id"]
-        )
-        [note] = await historical("completed", corrected_at)
+        [note] = await historical("completed", completed_at)
         self.assertEqual(note["name"], "add_note")
         state = (
             await command(
                 "add_historical",
                 stage="completed",
                 action="add_note",
-                occurred_at=corrected_at,
+                occurred_at=completed_at,
                 expected_revision=revision,
                 values={"text": "Brew complete"},
             )
