@@ -12,6 +12,7 @@ import { useBrewState, type BrewRequest } from "./use-brew-state";
 const props = defineProps<{
   batchId: string;
   journal: boolean;
+  recipeName?: string;
   canBack: boolean;
   recipeCreation: RecipeCreation;
 }>();
@@ -67,13 +68,21 @@ async function mutate(request: BrewRequest) {
 
 <template>
   <RecipeScreen
-    :title="i18n.t(journal ? 'brew.journal.title' : 'brew.title')"
+    :title="
+      journal
+        ? i18n.t('brew.journal.title')
+        : canBack
+          ? undefined
+          : (recipeName ?? i18n.t('brew.title'))
+    "
     :can-back="canBack"
     :back-disabled="pending"
-    :back-label="i18n.t('brew.actions.back')"
+    :back-label="
+      journal ? i18n.t('brew.actions.back') : (recipeName ?? i18n.t('brew.actions.back'))
+    "
     :pending="loading"
     :failure="failure"
-    :requires="journal ? ['expansion', 'dialog'] : []"
+    :requires="journal ? ['expansion', 'dialog'] : ['dialog']"
     @back="emit('back')"
   >
     <template v-if="state">
@@ -92,22 +101,29 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :elapsed="elapsed"
         :mutate="mutate"
-      />
-      <RecipeExportActions
-        v-if="!journal"
-        source="batch"
-        :id="batchId"
-        :creation="recipeCreation"
-        :completed="state.stage === 'completed'"
-        :disabled="!live || editor?.blocked"
-        @pending="exportPending = $event"
-      />
-      <ha-button v-if="!journal && live" :disabled="pending" @click="emit('openReport', 'manual')">
-        {{ i18n.t("brew.report.title") }}
-      </ha-button>
-      <ha-button v-if="!journal" :disabled="pending" @click="emit('openJournal', batchId)">
-        {{ i18n.t("brew.journal.title") }}
-      </ha-button>
+        :external-pending="exportPending"
+        :refresh="refresh"
+      >
+        <RecipeExportActions
+          source="batch"
+          :id="batchId"
+          :creation="recipeCreation"
+          :completed="state.stage === 'completed'"
+          :disabled="!live || editor?.blocked"
+          @pending="exportPending = $event"
+        />
+        <ha-button
+          v-if="live"
+          appearance="plain"
+          :disabled="pending"
+          @click="emit('openReport', 'manual')"
+        >
+          {{ i18n.t("brew.report.title") }}
+        </ha-button>
+        <ha-button appearance="plain" :disabled="pending" @click="emit('openJournal', batchId)">
+          {{ i18n.t("brew.journal.title") }}
+        </ha-button>
+      </BrewControls>
     </template>
     <template v-if="!live && !loading">
       <p role="status">{{ i18n.t("brew.messages.disconnected") }}</p>

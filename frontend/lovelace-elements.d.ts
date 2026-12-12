@@ -45,7 +45,7 @@ declare module "vue" {
     }>;
     "ha-button": Element<{
       disabled?: boolean;
-      appearance?: "filled" | "plain";
+      appearance?: "filled" | "outlined" | "plain";
       variant?: "brand";
       onClick?: (event: MouseEvent) => void;
     }>;

@@ -6,15 +6,20 @@ type Confirmation = {
   cancel: string;
   confirm: string;
   signal: AbortSignal;
+  items?: string[];
+  status?: string;
+  variant?: "brand" | "danger";
+  waitForHistory?: boolean;
   accept: () => void;
-  closed: () => void;
+  closed: (accepted: boolean) => void;
 };
 
-class DeleteDialog extends HTMLElement {
+class ConfirmationDialog extends HTMLElement {
   readonly dialogNext = true;
   params?: Confirmation;
   #dialog?: HTMLElementTagNameMap["ha-dialog"];
   #finished = false;
+  #accepted = false;
 
   connectedCallback() {
     const params = this.params!;
@@ -39,15 +44,32 @@ class DeleteDialog extends HTMLElement {
     cancel.addEventListener("click", this.closeDialog);
     const confirm = document.createElement("ha-button");
     confirm.slot = "primaryAction";
-    confirm.setAttribute("variant", "danger");
+    confirm.setAttribute("variant", params.variant ?? "danger");
     confirm.textContent = params.confirm;
     confirm.addEventListener("click", () => {
       if (!dialog.open || params.signal.aborted) return;
+      this.#accepted = true;
       this.closeDialog();
-      params.accept();
+      if (!params.waitForHistory) params.accept();
     });
     footer.append(cancel, confirm);
-    dialog.append(text, footer);
+    dialog.append(text);
+    if (params.items?.length) {
+      const list = document.createElement("ul");
+      for (const item of params.items) {
+        const row = document.createElement("li");
+        row.textContent = item;
+        list.append(row);
+      }
+      dialog.append(list);
+    }
+    if (params.status) {
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      status.textContent = params.status;
+      dialog.append(status);
+    }
+    dialog.append(footer);
     dialog.addEventListener(
       "keydown",
       (event) => {
@@ -72,21 +94,44 @@ class DeleteDialog extends HTMLElement {
   #finish = () => {
     if (this.#finished) return;
     this.#finished = true;
-    this.params?.signal.removeEventListener("abort", this.closeDialog);
-    this.dispatchEvent(new CustomEvent("dialog-closed", { detail: { dialog: tag } }));
+    const params = this.params!;
+    params.signal.removeEventListener("abort", this.closeDialog);
+    const settled = () => {
+      const accepted = this.#accepted && !params.signal.aborted;
+      if (accepted && params.waitForHistory) params.accept();
+      params.closed(accepted);
+    };
+    const view = this.ownerDocument.defaultView;
+    this.dispatchEvent(new CustomEvent("dialog-closed", { detail: { dialog: this.localName } }));
     this.remove();
-    this.params?.closed();
+    // HA replaces the marker synchronously when another dialog remains open.
+    // Only the last dialog leaves its own marker until the browser goes back.
+    if (params.waitForHistory && view?.history.state?.dialog === this.localName)
+      view.addEventListener("popstate", settled, { once: true });
+    else settled();
   };
 }
 
 export function confirmDeletion(trigger: HTMLElement, params: Confirmation) {
-  if (!customElements.get(tag)) customElements.define(tag, DeleteDialog);
+  if (!customElements.get(tag)) customElements.define(tag, ConfirmationDialog);
+  showConfirmation(trigger, tag, params);
+}
+
+const transitionTag = "brewery-transition-dialog";
+
+export function confirmBrewTransition(trigger: HTMLElement, params: Confirmation) {
+  if (!customElements.get(transitionTag))
+    customElements.define(transitionTag, class extends ConfirmationDialog {});
+  showConfirmation(trigger, transitionTag, { ...params, waitForHistory: true });
+}
+
+function showConfirmation(trigger: HTMLElement, dialogTag: string, params: Confirmation) {
   trigger.dispatchEvent(
     new CustomEvent("show-dialog", {
       bubbles: true,
       composed: true,
       detail: {
-        dialogTag: tag,
+        dialogTag,
         dialogImport: () => Promise.resolve(),
         dialogParams: params,
       },

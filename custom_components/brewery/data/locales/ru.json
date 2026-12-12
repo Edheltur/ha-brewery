@@ -684,7 +684,11 @@
       "missing_fermentation": "Устройство брожения не привязано.",
       "disconnected": "Нет связи с Home Assistant. Для изменений нужно обновить состояние варки.",
       "volume_at_reference": "{volume} при {temperature}",
-      "invalid_local_time": "Укажите существующее и однозначное время в часовом поясе Home Assistant."
+      "invalid_local_time": "Укажите существующее и однозначное время в часовом поясе Home Assistant.",
+      "mutation_uncertain": "Home Assistant не подтвердил результат. Перед повтором проверьте обновлённые данные варки и журнал.",
+      "cancel_question": "Отменить эту варку? Продолжить её после отмены нельзя.",
+      "more_actions": "Дополнительные действия",
+      "transition_blocked": "Перед переходом выполните операции: {operations}."
     }
   },
   "recipe": {

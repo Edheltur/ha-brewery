@@ -1,0 +1,86 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import type { BrewState } from "../websocket/models.jsonschema";
+import { journalDisplay } from "./brew-display";
+import { useRecipeScreenUi } from "./recipe-screen-ui";
+
+const props = defineProps<{ state: BrewState }>();
+const { hass, i18n } = useRecipeScreenUi();
+const journal = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const currentEntries = computed(
+  () => props.state.journal.findLast(({ stage }) => stage === props.state.stage)?.entries ?? [],
+);
+const latestMeasurements = computed(() => {
+  const latest = new Map<string, (typeof currentEntries.value)[number]>();
+  for (const row of currentEntries.value) {
+    if (row.entry.type !== "measurement") continue;
+    const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;
+    latest.set(key, row);
+  }
+  return [...latest.values()].flatMap((row) => {
+    const { entry, density } = row;
+    if (entry.type !== "measurement") return [];
+    const amount =
+      "volume" in entry.value
+        ? journal.value.measurement(entry.value.volume)
+        : journal.value.measurement(entry.value);
+    return [
+      {
+        key: entry.id,
+        label: journal.value.label(row),
+        amount,
+        temperature:
+          "volume" in entry.value ? journal.value.measurement(entry.value.temperature) : undefined,
+        density:
+          density && "sg" in density
+            ? journal.value.measurement({ value: density.sg, unit: "sg" })
+            : undefined,
+        reason:
+          density && "reason_key" in density && density.reason_key
+            ? i18n.value.translateDynamic(density.reason_key)
+            : undefined,
+      },
+    ];
+  });
+});
+</script>
+
+<template>
+  <dl v-if="latestMeasurements.length" class="measurements">
+    <div v-for="row in latestMeasurements" :key="row.key">
+      <dt>{{ row.label }}</dt>
+      <dd>
+        <span>{{ row.amount }}</span>
+        <span v-if="row.temperature">{{ row.temperature }}</span>
+        <span v-if="row.density">{{ row.density }}</span>
+        <small v-if="row.reason">{{ row.reason }}</small>
+      </dd>
+    </div>
+  </dl>
+</template>
+
+<style scoped>
+.measurements {
+  display: grid;
+  gap: 8px;
+  margin-block: 4px;
+}
+.measurements > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 12px;
+}
+.measurements dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.measurements dd span {
+  white-space: nowrap;
+}
+</style>
