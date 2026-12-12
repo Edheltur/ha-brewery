@@ -951,7 +951,7 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
   expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });
 
-it("copies a chosen profile into editable targets and saves zero separately from an empty field", async () => {
+async function mountWaterProfileEditor() {
   const recipe = {
     ...stout,
     recipe: {
@@ -966,7 +966,7 @@ it("copies a chosen profile into editable targets and saves zero separately from
       },
     },
     water: {
-      targets: { magnesium: 10 },
+      targets: { sulfate: 150, chloride: 50, calcium: 80.005 },
       author: [{ name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} }],
       catalog: [
         {
@@ -974,7 +974,7 @@ it("copies a chosen profile into editable targets and saves zero separately from
           kind: "functional",
           styles: [],
           diagnostics: { ratio: 3, chloride_sulfate: 200 },
-          values: { sulfate: 150, chloride: 50, calcium: 100 },
+          values: { sulfate: 150, chloride: 50, calcium: 80 },
           matches_style: true,
         },
         {
@@ -994,7 +994,9 @@ it("copies a chosen profile into editable targets and saves zero separately from
       ],
     },
   };
-  const callWS = vi.fn(async (message: { type: string }) => {
+  const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
+  let diagnosisCount = 0;
+  const callWS = vi.fn(async (message: { type: string; values?: Record<string, number> }) => {
     switch (message.type) {
       case "brewery/batches/list":
         return [];
@@ -1002,12 +1004,14 @@ it("copies a chosen profile into editable targets and saves zero separately from
         return [recipe];
       case "brewery/recipes/get":
         return recipe;
+      case "brewery/recipes/diagnose_water_targets":
+        return ++diagnosisCount === 1 ? firstDiagnosis.promise : { sulfate: 30 };
       case "brewery/recipes/set_water_targets":
         return {
           revision: 2,
           recipe: {
             ...recipe.recipe,
-            target_ions: { unit: "mg/l", values: { sulfate: 120.5, calcium: 0 } },
+            target_ions: { unit: "mg/l", values: message.values },
           },
         };
     }
@@ -1015,97 +1019,157 @@ it("copies a chosen profile into editable targets and saves zero separately from
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   const root = card.shadowRoot!;
   await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
-  await vi.waitFor(() =>
-    expect(root.querySelector('label[for$="-calcium"]')?.textContent).toBe("Calcium Ca²⁺"),
-  );
-  card.hass = {
-    language: "ru",
-    locale: { number_format: "decimal_comma" },
-    callWS: callWS as HomeAssistant["callWS"],
-    user: { is_admin: true },
-  };
-  await vi.waitFor(() =>
-    expect(root.querySelector(".picker")?.textContent).toContain("Совпадает код BJCP"),
-  );
-  const picker = root.querySelector(".picker")!;
-  const editor = picker.closest("ha-expansion-panel")!;
-  expect(editor.expanded).toBe(false);
-  editor.expanded = true;
-  const apply = () => editor.querySelector("ha-button")!.click();
-  const choose = async (label: string) => {
-    const item = [...picker.querySelectorAll("button")].find((button) =>
-      button.textContent!.includes(label),
-    )!;
-    item.click();
+  await vi.waitFor(() => expect(root.querySelector("ha-expansion-panel")).toBeTruthy());
+  const editor = [...root.querySelectorAll("ha-expansion-panel")].find(
+    (panel) => panel.header === "Target ion concentrations",
+  )!;
+  const expand = (expanded: boolean) =>
+    editor.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded } }));
+  const tab = async (label: string) => {
+    [...editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((button) => button.textContent?.trim() === label)!
+      .click();
     await nextTick();
-    expect(item.getAttribute("aria-pressed")).toBe("true");
-    return item;
   };
-  const ion = (name: string) => editor.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
-  const preview = () => picker.querySelector(".preview")!;
-  const readings = () =>
-    [...preview().querySelectorAll(".reading")].map(
-      (reading) => reading.lastElementChild!.textContent,
-    );
-  const metrics = () => [...preview().querySelectorAll("dd")].map((reading) => reading.textContent);
+  const save = async () => {
+    editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await nextTick();
+  };
+  const requests = (suffix: string) =>
+    callWS.mock.calls.filter(([message]) => message.type.endsWith(suffix));
+  const choose = async (index: number) => {
+    editor.querySelectorAll<HTMLInputElement>('input[type="radio"]')[index].click();
+    await nextTick();
+  };
+  const input = (index: number) =>
+    editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
+  return { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis };
+}
 
-  const city = await choose("Чешский светлый лагер");
-  expect(preview().querySelector("strong")?.textContent).toBe(
-    city.querySelector("strong")?.textContent,
-  );
-  expect(readings()).toEqual(["51 мг/л", "5 мг/л", "0 мг/л", "0 мг/л", "700 мг/л", "61 мг/л"]);
-  expect(metrics()).toEqual(["817 мг/л", "—", "10,7 мг/л CaCO₃", "700 мг/л"]);
-  const image = city.querySelector("img")!;
-  image.dispatchEvent(new Event("error"));
+it("keeps recipe water selection and the individual draft independent across tabs", async () => {
+  const { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis } =
+    await mountWaterProfileEditor();
+  expand(true);
   await nextTick();
-  expect(city.querySelector("img")).toBeNull();
-  expect(city.getAttribute("aria-pressed")).toBe("true");
-  await choose("Sparge water");
-  expect(readings()).toEqual(["—", "—", "0 мг/л", "—", "40,5 мг/л", "—"]);
-  expect(metrics()).toEqual(["—", "—", "—", "—"]);
-  expect(ion("sulfate").value).toBe("");
-  expect(ion("magnesium").value).toBe("10");
-  apply();
-  await nextTick();
-  expect(ion("sulfate").value).toBe("40.5");
-  expect(ion("sodium").value).toBe("0");
-  const selectedProfile = await choose("Совпадает код BJCP");
-  const selectedTitle = selectedProfile.querySelector(".visually-hidden")?.textContent;
-  expect(selectedTitle).toBeTruthy();
-  expect(ion("sulfate").value).toBe("40.5");
-  apply();
-  await nextTick();
-  expect(ion("sulfate").value).toBe("150");
-  expect(ion("magnesium").value).toBe("");
-  expect(callWS.mock.calls.some(([message]) => message.type.endsWith("/set_water_targets"))).toBe(
-    false,
-  );
+  expect(editor.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("80.005 mg/l");
+  await tab("History");
+  await save();
+  expect(requests("/set_water_targets")).toHaveLength(0);
 
-  for (const [name, value] of [
-    ["sulfate", "120,5"],
-    ["chloride", ""],
-    ["calcium", "0"],
-  ] as const) {
-    const field = ion(name);
-    field.value = value;
-    field.dispatchEvent(new Event("input"));
-  }
-  editor.expanded = false;
+  expand(true);
   await nextTick();
-  editor.expanded = true;
+  await tab("History");
+  await choose(0);
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+  expect(requests("/diagnose_water_targets")).toHaveLength(0);
+  await tab("Science");
+  await choose(0);
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("80 mg/l");
+  await tab("Custom");
+  expect(input(0).value).toBe("80");
+  expand(false);
   await nextTick();
-  expect(selectedProfile.getAttribute("aria-pressed")).toBe("true");
-  expect(preview().querySelector("strong")?.textContent).toBe(selectedTitle);
-  expect(ion("sulfate").value).toBe("120,5");
-  editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(editor.querySelector("form")).toBeNull();
+  expect(requests("/set_water_targets")).toHaveLength(0);
+
+  expand(true);
+  await nextTick();
+  await tab("Custom");
+  expect(input(0).value).toBe("80.005");
+  editor.querySelector<HTMLButtonElement>(".author button")!.click();
+  await nextTick();
+  expect(input(2).value).toBe("0");
+  expect(input(4).value).toBe("40.5");
+  expect(editor.querySelector(".custom > button")).toBeTruthy();
+  await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+  input(4).value = "120,5";
+  input(4).dispatchEvent(new Event("input"));
+  input(0).value = "0";
+  input(0).dispatchEvent(new Event("input"));
   await vi.waitFor(() =>
-    expect(callWS).toHaveBeenLastCalledWith({
+    expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance"),
+  );
+
+  firstDiagnosis.resolve({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance");
+
+  await tab("History");
+  await choose(0);
+  expect(requests("/diagnose_water_targets")).toHaveLength(2);
+  await tab("Custom");
+  expect(input(4).value).toBe("120,5");
+  editor.querySelector<HTMLButtonElement>(".custom > button")!.click();
+  await tab("Science");
+  await save();
+  await vi.waitFor(() =>
+    expect(requests("/set_water_targets")[0]?.[0]).toEqual({
       type: "brewery/recipes/set_water_targets",
       recipe_id: recipe.recipe.id,
       expected_revision: recipe.revision,
-      values: { sulfate: 120.5, calcium: 0 },
+      values: { sulfate: 120.5, sodium: 0, calcium: 0 },
     }),
   );
+});
+
+it("saves only the ions of the explicitly selected replacement water profile", async () => {
+  const { recipe, expand, tab, choose, save, requests } = await mountWaterProfileEditor();
+  expand(true);
+  await nextTick();
+  await tab("History");
+  await choose(0);
+  await tab("Science");
+  await choose(0);
+  await save();
+  await vi.waitFor(() =>
+    expect(requests("/set_water_targets")[0]?.[0]).toEqual({
+      type: "brewery/recipes/set_water_targets",
+      recipe_id: recipe.recipe.id,
+      expected_revision: recipe.revision,
+      values: { calcium: 80, sulfate: 150, chloride: 50 },
+    }),
+  );
+  expect(requests("/set_water_targets")).toHaveLength(1);
+});
+
+it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
+  const { editor, expand, tab, input, requests, firstDiagnosis } = await mountWaterProfileEditor();
+  expand(true);
+  await nextTick();
+  await tab("Custom");
+  await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+
+  expand(false);
+  await nextTick();
+  expect(editor.querySelector("form")).toBeNull();
+  expand(true);
+  await nextTick();
+  await tab("Custom");
+  input(4).value = "120,5";
+  input(4).dispatchEvent(new Event("input"));
+  const status = () => editor.querySelector('.diagnosis [role="status"]')?.textContent;
+  await vi.waitFor(() => expect(status()).toContain("Outside tolerance"));
+  expect(requests("/diagnose_water_targets").map(([message]) => message)).toEqual([
+    {
+      type: "brewery/recipes/diagnose_water_targets",
+      values: { calcium: 80.005, sulfate: 150, chloride: 50 },
+    },
+    {
+      type: "brewery/recipes/diagnose_water_targets",
+      values: { calcium: 80.005, sulfate: 120.5, chloride: 50 },
+    },
+  ]);
+  const details = editor.querySelector<HTMLDetailsElement>(".diagnosis details")!;
+  details.open = true;
+  const deviations = details.querySelector("ul")?.textContent;
+  expect(deviations).toContain("120.5 mg/l");
+  expect(deviations).toContain("30 mg/l");
+
+  firstDiagnosis.resolve({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(status()).toContain("Outside tolerance");
+  expect(editor.querySelector(".diagnosis details ul")?.textContent).toBe(deviations);
 });
 
 const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];

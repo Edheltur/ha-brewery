@@ -717,6 +717,22 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/recipes/diagnose_water_targets": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "values": { "$ref": "ions.json" }
+              },
+              "required": ["values"],
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/WaterTargetValues" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/recipes/set_water_targets": {
           "type": "object",
           "properties": {
@@ -1078,6 +1094,7 @@
         "brewery/recipes/import",
         "brewery/recipes/reimport",
         "brewery/recipes/set_water_targets",
+        "brewery/recipes/diagnose_water_targets",
         "brewery/recipes/list",
         "brewery/recipes/get", "brewery/recipes/delete",
         "brewery/recipes/export",

@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import WaterProfilePreview from "./water-profile-preview.vue";
-import { translateBjcpStyle } from "../localization";
+import { computed, ref, shallowRef, useId, watch } from "vue";
+import { parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
+import { recipeCatalog } from "../recipe-catalog-api";
+import { ions, ionScales } from "../water-ions";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
+import { recognizeProfile, sameTargets, type Targets } from "./water-profile-selection";
 
-type Options = NonNullable<RecipeResult["water"]>;
-const props = defineProps<{ water: Options; disabled: boolean }>();
-const emit = defineEmits<{ apply: [values: Options["targets"]] }>();
+type Water = NonNullable<RecipeResult["water"]>;
+const props = defineProps<{ water: Water; disabled: boolean }>();
+const emit = defineEmits<{ save: [targets?: Targets]; cancel: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
+const id = useId();
+const tabs = ["functional", "historical", "custom"] as const;
+type Tab = (typeof tabs)[number];
 
 const photos = import.meta.glob<string>("../assets/cities/*.webp", {
   eager: true,
@@ -22,7 +27,19 @@ const matrix = [
   ["amber_malty", "balanced_amber", "amber_hoppy"],
   ["dark_malty", "balanced_dark", "dark_hoppy"],
 ] as const;
-const selected = ref("");
+const rowLabels = ["pale", "amber", "dark"] as const;
+const columnLabels = ["malty", "balanced", "hoppy"] as const;
+
+const recognized = recognizeProfile(props.water.targets, props.water.catalog);
+const initialTab =
+  recognized?.kind ?? (Object.keys(props.water.targets).length ? "custom" : "functional");
+const tab = ref<Tab>(initialTab);
+const selected = ref(recognized?.name ?? (initialTab === "custom" ? "custom" : undefined));
+const targets = shallowRef<Targets>(props.water.targets);
+const draftSelected = ref(selected.value === "custom");
+const selectedTargetsInvalid = ref(false);
+const draft = shallowRef<Partial<Record<(typeof ions)[number], string>>>();
+const authorIndex = ref(0);
 const format = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -30,13 +47,18 @@ const format = computed(() =>
     hass.value?.locale?.number_format,
   ),
 );
+const exactDecimal = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 17,
+});
 const catalog = computed(() =>
   props.water.catalog.map((entry) => ({
     ...entry,
-    key: `catalog:${entry.name}`,
     title: i18n.value.translateOptional(`water_profiles.${entry.name}.title`) ?? entry.name,
+    description: i18n.value.translateOptional(`water_profiles.${entry.name}.description`),
   })),
 );
+type Entry = (typeof catalog.value)[number];
 const functional = computed(() => catalog.value.filter((entry) => entry.kind === "functional"));
 const historical = computed(() => catalog.value.filter((entry) => entry.kind === "historical"));
 const rows = computed(() =>
@@ -45,19 +67,125 @@ const rows = computed(() =>
 const other = computed(() =>
   functional.value.filter((entry) => !rows.value.some((row) => row.includes(entry))),
 );
-const author = computed(() =>
-  props.water.author.map((entry, index) => ({
-    ...entry,
-    key: `author:${index}:${entry.name}`,
-    title: entry.name,
-  })),
-);
-const rowLabels = ["pale", "amber", "dark"] as const;
-const columnLabels = ["malty", "balanced", "hoppy"] as const;
+const selectedProfile = computed(() => catalog.value.find(({ name }) => name === selected.value));
 
-function quantity(value: number | undefined) {
-  if (value === undefined) return "—";
-  return format.value.quantity({ value, unit: "mg/l" }, "waterProfile");
+function copyToDraft(values: Targets) {
+  draft.value = Object.fromEntries(
+    ions.flatMap((ion) =>
+      values[ion] === undefined ? [] : [[ion, exactDecimal.format(values[ion])]],
+    ),
+  );
+}
+
+function openTab(next: Tab) {
+  tab.value = next;
+  if (next === "custom" && !draft.value) copyToDraft(targets.value);
+}
+openTab(initialTab);
+
+function changeTab(event: KeyboardEvent) {
+  const index = tabs.indexOf(tab.value);
+  const next = {
+    ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length],
+    ArrowRight: tabs[(index + 1) % tabs.length],
+    Home: tabs[0],
+    End: tabs[tabs.length - 1],
+  }[event.key];
+  if (!next || props.disabled) return;
+  event.preventDefault();
+  openTab(next);
+  (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[id="${id}-${next}"]`)?.focus();
+}
+
+function choose(entry: Entry) {
+  if (selected.value === entry.name) return;
+  selected.value = entry.name;
+  draftSelected.value = false;
+  targets.value = entry.values;
+  selectedTargetsInvalid.value = false;
+}
+
+const custom = computed(() => {
+  const values: Targets = {};
+  const invalid = new Set<(typeof ions)[number]>();
+  for (const ion of ions) {
+    const raw = draft.value?.[ion]?.trim();
+    if (!raw) continue;
+    const value = parseDecimal(raw);
+    if (value === undefined || value < 0) invalid.add(ion);
+    else values[ion] = value;
+  }
+  return { values, invalid };
+});
+
+function edit(ion: (typeof ions)[number], event: Event) {
+  const raw = (event.target as HTMLInputElement).value;
+  if (raw === (draft.value?.[ion] ?? "")) return;
+  draft.value = { ...draft.value, [ion]: raw };
+  chooseCustom();
+}
+
+function chooseCustom() {
+  selected.value = "custom";
+  draftSelected.value = true;
+  targets.value = custom.value.values;
+  selectedTargetsInvalid.value = !customReady.value;
+}
+
+function copyAuthor() {
+  copyToDraft(props.water.author[authorIndex.value].values);
+  draftSelected.value = false;
+}
+
+const customReady = computed(
+  () => !custom.value.invalid.size && Object.keys(custom.value.values).length > 0,
+);
+const diagnosis = shallowRef<Targets>();
+const status = ref<"insufficient" | "checking" | "reachable" | "unreachable" | "unavailable">(
+  "insufficient",
+);
+watch(
+  [
+    () => (tab.value === "custom" && customReady.value ? custom.value.values : undefined),
+    () => hass.value?.callWS,
+  ],
+  ([values], _, onCleanup) => {
+    diagnosis.value = undefined;
+    const client = hass.value;
+    if (!values || !client) {
+      status.value = "insufficient";
+      return;
+    }
+    status.value = "checking";
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await recipeCatalog(client).diagnoseWaterTargets(values);
+        if (stale) return;
+        diagnosis.value = result;
+        status.value = Object.keys(result).length ? "unreachable" : "reachable";
+      } catch {
+        if (!stale) status.value = "unavailable";
+      }
+    }, 250);
+    onCleanup(() => {
+      stale = true;
+      clearTimeout(timer);
+    });
+  },
+  { immediate: true },
+);
+
+function save() {
+  if (props.disabled || selectedTargetsInvalid.value) return;
+  const values = targets.value;
+  emit("save", sameTargets(values, props.water.targets) ? undefined : values);
+}
+
+function quantity(value: number | undefined, precise = false) {
+  return value === undefined
+    ? "—"
+    : format.value.quantity({ value, unit: "mg/l" }, precise ? "source" : "waterProfile");
 }
 
 function photo(name: string) {
@@ -66,66 +194,110 @@ function photo(name: string) {
 </script>
 
 <template>
-  <div class="picker">
-    <strong>{{ i18n.t("water.profiles.functional") }}</strong>
-    <div class="matrix">
-      <template v-for="(row, index) in rows" :key="index">
-        <strong class="matrix-heading">{{ i18n.t(`water.profiles.${rowLabels[index]}`) }}</strong>
-        <template v-for="(entry, column) in row" :key="column">
-          <button
-            v-if="entry"
-            type="button"
-            class="cell"
-            :class="`row-${index}`"
-            :disabled="disabled"
-            :aria-pressed="selected === entry.key"
-            @click="selected = entry.key"
-          >
-            <strong aria-hidden="true">{{
-              i18n.t(`water.profiles.${columnLabels[column]}`)
-            }}</strong>
-            <span class="visually-hidden">{{ entry.title }}</span>
-            <span>{{ quantity(entry.diagnostics.total) }}</span>
-            <small v-if="entry.matches_style">{{
-              i18n.t("water.messages.profile_matches_style")
-            }}</small>
-          </button>
-          <div v-else></div>
-        </template>
-      </template>
-    </div>
-    <div v-if="other.length" class="special">
+  <form class="picker" :lang="hass?.language" @submit.prevent="save">
+    <div
+      class="tabs"
+      role="tablist"
+      :aria-label="i18n.t('water.profiles.select')"
+      @keydown="changeTab"
+    >
       <button
-        v-for="entry in other"
-        :key="entry.key"
+        v-for="name in tabs"
+        :id="`${id}-${name}`"
+        :key="name"
         type="button"
+        role="tab"
         :disabled="disabled"
-        :aria-pressed="selected === entry.key"
-        @click="selected = entry.key"
+        :tabindex="tab === name ? 0 : -1"
+        :aria-selected="tab === name"
+        :aria-controls="`${id}-panel`"
+        @click="openTab(name)"
       >
-        <strong>{{ entry.title }}</strong>
-        <small v-if="entry.matches_style">{{
-          i18n.t("water.messages.profile_matches_style")
-        }}</small>
+        {{ i18n.t(`water.profiles.${name}`) }}
       </button>
     </div>
-    <WaterProfilePreview
-      v-for="entry in functional.filter(({ key }) => key === selected)"
-      :key="entry.key"
-      :profile="entry"
-      :disabled="disabled"
-      @apply="emit('apply', entry.values)"
-    />
-    <template v-if="historical.length">
-      <strong>{{ i18n.t("water.profiles.historical") }}</strong>
-      <template v-for="entry in historical" :key="entry.key">
-        <button
-          type="button"
-          class="city"
-          :disabled="disabled"
-          :aria-pressed="selected === entry.key"
-          @click="selected = entry.key"
-        >
+
+    <div :id="`${id}-panel`" role="tabpanel" :aria-labelledby="`${id}-${tab}`">
+      <span :id="`${id}-recommended`" class="visually-hidden">{{
+        i18n.t("water.messages.profile_matches_style")
+      }}</span>
+      <div v-if="tab === 'functional'" role="radiogroup" :aria-labelledby="`${id}-functional`">
+        <div class="matrix">
+          <span></span>
+          <strong v-for="column in columnLabels" :key="column" class="column-label">{{
+            i18n.t(`water.profiles.${column}`)
+          }}</strong>
+          <template v-for="(row, index) in rows" :key="index">
+            <strong class="row-label">{{ i18n.t(`water.profiles.${rowLabels[index]}`) }}</strong>
+            <template v-for="(entry, column) in row" :key="column">
+              <label v-if="entry" class="tile cell" :class="`row-${index}`">
+                <input
+                  class="visually-hidden"
+                  type="radio"
+                  :name="id"
+                  :aria-label="entry.title"
+                  :aria-describedby="entry.matches_style ? `${id}-recommended` : undefined"
+                  :checked="selected === entry.name"
+                  :disabled="disabled"
+                  @change="choose(entry)"
+                />
+                <span v-if="column !== 2" class="malt" aria-hidden="true"
+                  ><ha-icon icon="mdi:barley"
+                /></span>
+                <span v-if="column !== 0" class="hop" aria-hidden="true"
+                  ><ha-icon icon="mdi:hops"
+                /></span>
+                <span
+                  v-if="entry.matches_style"
+                  class="star"
+                  aria-hidden="true"
+                  :title="i18n.t('water.messages.profile_matches_style')"
+                  >★</span
+                >
+              </label>
+              <span v-else></span>
+            </template>
+          </template>
+        </div>
+        <div v-if="other.length" class="special">
+          <label v-for="entry in other" :key="entry.name" class="tile">
+            <input
+              class="visually-hidden"
+              type="radio"
+              :name="id"
+              :checked="selected === entry.name"
+              :disabled="disabled"
+              :aria-describedby="entry.matches_style ? `${id}-recommended` : undefined"
+              @change="choose(entry)"
+            />
+            <strong>{{ entry.title }}</strong>
+            <span
+              v-if="entry.matches_style"
+              class="star"
+              aria-hidden="true"
+              :title="i18n.t('water.messages.profile_matches_style')"
+              >★</span
+            >
+          </label>
+        </div>
+      </div>
+
+      <div
+        v-else-if="tab === 'historical'"
+        class="cities"
+        role="radiogroup"
+        :aria-labelledby="`${id}-historical`"
+      >
+        <label v-for="entry in historical" :key="entry.name" class="tile city">
+          <input
+            class="visually-hidden"
+            type="radio"
+            :name="id"
+            :checked="selected === entry.name"
+            :disabled="disabled"
+            :aria-describedby="entry.matches_style ? `${id}-recommended` : undefined"
+            @change="choose(entry)"
+          />
           <span class="thumbnail" aria-hidden="true">
             <img
               v-if="photo(entry.name)"
@@ -135,106 +307,230 @@ function photo(name: string) {
               @error="failedPhotos.add(entry.name)"
             />
           </span>
-          <span>
-            <strong>{{ entry.title }}</strong>
-            <small v-if="entry.styles.length">{{
-              entry.styles.map((style) => translateBjcpStyle(i18n, style)).join(", ")
-            }}</small>
-            <small v-if="entry.matches_style">{{
-              i18n.t("water.messages.profile_matches_style")
-            }}</small>
-          </span>
+          <strong>{{ entry.title }}</strong>
+          <span
+            v-if="entry.matches_style"
+            class="star"
+            aria-hidden="true"
+            :title="i18n.t('water.messages.profile_matches_style')"
+            >★</span
+          >
+        </label>
+      </div>
+
+      <div v-else class="custom">
+        <div v-if="water.author.length" class="author">
+          <label :for="`${id}-author`">{{ i18n.t("water.profiles.author") }}</label>
+          <select :id="`${id}-author`" v-model="authorIndex" :disabled="disabled">
+            <option v-for="(entry, index) in water.author" :key="index" :value="index">
+              {{ entry.name }}
+            </option>
+          </select>
+          <button type="button" :disabled="disabled" @click="copyAuthor">
+            {{ i18n.t("water.actions.copy_profile") }}
+          </button>
+        </div>
+        <div class="concentrations">
+          <label v-for="ion in ions" :key="ion">
+            <span>{{ i18n.t(`water.concentration_labels.${ion}`) }}</span>
+            <span class="reading">
+              <input
+                type="text"
+                inputmode="decimal"
+                :value="draft?.[ion] ?? ''"
+                :disabled="disabled"
+                :aria-invalid="custom.invalid.has(ion)"
+                :aria-describedby="`${id}-unit`"
+                @input="edit(ion, $event)"
+              />
+              <span aria-hidden="true">{{ i18n.t("water.fields.concentration_unit") }}</span>
+            </span>
+          </label>
+        </div>
+        <span :id="`${id}-unit`" class="visually-hidden">{{
+          i18n.t("water.fields.concentration_unit")
+        }}</span>
+        <div class="diagnosis">
+          <span role="status">{{ i18n.t(`water.messages.${status}`) }}</span>
+          <details v-if="diagnosis && status === 'unreachable'">
+            <summary>{{ i18n.t("water.profiles.deviations") }}</summary>
+            <ul>
+              <li v-for="(actual, ion) in diagnosis" :key="ion">
+                {{ ionScales[ion].symbol }} · {{ i18n.t("water.fields.target") }}
+                {{ quantity(custom.values[ion]) }} · {{ i18n.t("water.fields.actual") }}
+                {{ quantity(actual) }}
+              </li>
+            </ul>
+          </details>
+        </div>
+        <span v-if="draftSelected" role="status">{{
+          i18n.t("water.messages.custom_selected")
+        }}</span>
+        <button v-else type="button" :disabled="disabled || !customReady" @click="chooseCustom">
+          {{ i18n.t("water.actions.apply_profile") }}
         </button>
-        <WaterProfilePreview
-          v-if="entry.key === selected"
-          :profile="entry"
-          :disabled="disabled"
-          @apply="emit('apply', entry.values)"
-        />
-      </template>
-    </template>
-    <template v-if="author.length">
-      <strong>{{ i18n.t("water.profiles.author") }}</strong>
-      <template v-for="entry in author" :key="entry.key">
-        <button
-          type="button"
-          :disabled="disabled"
-          :aria-pressed="selected === entry.key"
-          @click="selected = entry.key"
-        >
-          {{ entry.title }}
-        </button>
-        <WaterProfilePreview
-          v-if="entry.key === selected"
-          :profile="entry"
-          :disabled="disabled"
-          @apply="emit('apply', entry.values)"
-        />
-      </template>
-    </template>
-  </div>
+      </div>
+
+      <section v-if="tab !== 'custom'" class="profile-summary" aria-live="polite">
+        <strong>{{
+          selectedProfile?.title ??
+          i18n.t(selected === "custom" ? "water.profiles.custom" : "water.messages.no_targets")
+        }}</strong>
+        <p v-if="selectedProfile?.description">{{ selectedProfile.description }}</p>
+        <dl>
+          <div v-for="ion in ions" :key="ion" class="reading">
+            <dt>{{ ionScales[ion].symbol }}</dt>
+            <dd>{{ quantity(targets[ion], true) }}</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+
+    <div class="actions">
+      <button type="button" :disabled="disabled" @click="emit('cancel')">
+        {{ i18n.t("ui.actions.cancel") }}
+      </button>
+      <button type="submit" :disabled="disabled || selectedTargetsInvalid">
+        {{ i18n.t("ui.actions.save") }}
+      </button>
+    </div>
+  </form>
 </template>
 
 <style scoped>
 .picker,
-.matrix,
-.special {
+.custom,
+.cities,
+.special,
+.concentrations {
   display: grid;
   gap: 8px;
 }
 .picker {
   margin-block: 12px;
+  container-type: inline-size;
+}
+.tabs,
+.matrix {
+  display: grid;
+  gap: 4px;
+  align-items: stretch;
+}
+.tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container (width < 13.5rem) {
+  .tabs {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .matrix {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
 }
-.special {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.column-label {
+  text-align: center;
 }
-button {
+.column-label,
+.row-label {
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.special,
+.concentrations {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+}
+.concentrations {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7.5rem, 42%)), 1fr));
+}
+button,
+select,
+input:not([type="radio"]),
+.tile {
+  box-sizing: border-box;
   background: var(--secondary-background-color);
   color: var(--primary-text-color);
   border: 2px solid var(--divider-color);
   border-radius: 8px;
   min-height: 44px;
   min-width: 0;
-  padding: 6px;
+  padding: 4px 6px;
   font: inherit;
-  text-align: start;
   overflow-wrap: anywhere;
 }
-button:focus-visible {
+button[aria-selected="true"],
+.tile:has(input:checked) {
+  border-color: var(--primary-color);
+}
+.tile {
+  position: relative;
+  display: grid;
+  align-items: center;
+  cursor: pointer;
+  padding-inline-end: 1.4em;
+}
+.tile:has(input:checked) {
+  box-shadow: inset 0 0 0 1px var(--primary-text-color);
+}
+.tile:has(input:focus-visible) {
   outline: 2px solid var(--primary-color);
   outline-offset: 1px;
 }
-button[aria-pressed="true"] {
-  border-color: var(--primary-color);
-  text-decoration: underline;
-}
+.tile:has(input:disabled),
 button:disabled {
   color: var(--disabled-text-color);
+  cursor: default;
 }
-.cell.row-0 {
-  background: color-mix(in srgb, #f8d674 18%, var(--secondary-background-color));
+.cell {
+  min-height: 58px;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 4px;
 }
-.cell.row-1 {
-  background: color-mix(in srgb, #da8c39 24%, var(--secondary-background-color));
+.cell ha-icon {
+  --mdc-icon-size: 19px;
+  --iron-icon-width: 19px;
+  --iron-icon-height: 19px;
 }
-.cell.row-2 {
-  background: color-mix(in srgb, #a54b37 28%, var(--secondary-background-color));
+.row-0 {
+  background: #f8d674;
 }
-.cell span,
-small {
-  display: block;
+.row-1 {
+  background: #da8c39;
 }
-small {
-  color: var(--secondary-text-color);
+.row-2 {
+  background: #a54b37;
+}
+.malt {
+  color: #482600;
+}
+.hop {
+  color: #073517;
+}
+.row-2 .malt {
+  color: #ffe4a3;
+}
+.row-2 .hop {
+  color: #c9ffc7;
+}
+.star {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 4px;
+}
+.cell .star {
+  color: #161616;
+  font-size: 0.8em;
+}
+.row-2 .star {
+  color: white;
+}
+.special {
+  margin-block-start: 8px;
 }
 .city {
-  display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: min(25%, 80px) minmax(0, 1fr);
   gap: 8px;
 }
 .thumbnail {
@@ -249,9 +545,61 @@ small {
   height: 100%;
   object-fit: cover;
 }
-.matrix-heading {
-  grid-column: 1 / -1;
-  margin-block-start: 4px;
+.profile-summary {
+  margin-block-start: 8px;
+  border-block-start: 1px solid var(--divider-color);
+  padding-block-start: 8px;
+}
+.profile-summary p {
+  margin-block: 4px;
+}
+dl {
+  margin: 4px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 4px 12px;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.reading,
+.actions,
+.author {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.reading {
+  justify-content: space-between;
+}
+.reading input {
+  flex: 1;
+  width: 60%;
+}
+input[aria-invalid="true"] {
+  border-color: var(--error-color);
+}
+select {
+  max-inline-size: 100%;
+}
+.diagnosis {
+  min-block-size: 3em;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.diagnosis details[open] {
+  flex-basis: 100%;
+}
+.actions {
+  justify-content: flex-end;
+}
+.actions button[type="submit"]:enabled {
+  background: color-mix(in srgb, var(--primary-color) 20%, var(--secondary-background-color));
+  border-color: var(--primary-color);
 }
 .visually-hidden {
   position: absolute;

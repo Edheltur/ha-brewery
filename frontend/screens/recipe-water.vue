@@ -1,75 +1,57 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
-import { ions } from "../water-ions";
+import { ref, shallowRef, watch } from "vue";
 import WaterProfilePicker from "./water-profile-picker.vue";
-import BreweryForm from "../forms/brewery-form.vue";
-import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
+import type { Targets } from "./water-profile-selection";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-type Options = NonNullable<RecipeResult["water"]>;
-
 const props = defineProps<{
   recipeId: string;
   revision: number;
-  water: Options;
+  water: NonNullable<RecipeResult["water"]>;
 }>();
 const emit = defineEmits<{ saved: [recipe: RecipeResult]; sending: [pending: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const unitKey = "water.fields.concentration_unit";
-const initial = shallowRef<FormValues>({ ...props.water.targets });
-const formVersion = ref(0);
+const expanded = ref(false);
 const sending = ref(false);
 const failure = shallowRef<CatalogFailure>();
-const form = computed<FormDefinition>(() => ({
-  schema: ions.map((ion) => ({
-    name: ion,
-    label_key: `water.concentration_labels.${ion}`,
-    selector: {
-      number: {
-        mode: "box",
-        min: 0,
-        step: "any",
-        unit_of_measurement: "mg/l",
-        unit_label_key: unitKey,
-      },
-    },
-  })),
-  data: initial.value,
-}));
+let editorSession = 0;
 
-function reset(values: Options["targets"]) {
-  initial.value = { ...values };
-  formVersion.value++;
-  failure.value = undefined;
+function setExpanded(open: boolean) {
+  if (expanded.value !== open) editorSession++;
+  expanded.value = open;
+  if (!open) failure.value = undefined;
 }
 
 watch(
   () => props.revision,
-  () => reset(props.water.targets),
+  () => setExpanded(false),
 );
 
-async function save(values: FormValues) {
+async function save(targets?: Targets) {
   const client = hass.value;
   if (!client?.user?.is_admin || sending.value) return;
-  const targets = Object.fromEntries(
-    ions.flatMap((ion) => {
-      const value = values[ion];
-      return typeof value === "number" ? [[ion, value]] : [];
-    }),
-  );
+  if (!targets) {
+    setExpanded(false);
+    return;
+  }
+  const session = editorSession;
   sending.value = true;
   emit("sending", true);
   failure.value = undefined;
   try {
-    emit(
-      "saved",
-      await recipeCatalog(client).setWaterTargets(props.recipeId, props.revision, targets),
+    const result = await recipeCatalog(client).setWaterTargets(
+      props.recipeId,
+      props.revision,
+      targets,
     );
+    setExpanded(false);
+    emit("saved", result);
   } catch (error) {
-    failure.value = await breweryWsError(client, error);
+    const message = await breweryWsError(client, error);
+    if (session === editorSession) failure.value = message;
   } finally {
     sending.value = false;
     emit("sending", false);
@@ -81,21 +63,19 @@ async function save(values: FormValues) {
   <ha-expansion-panel
     v-if="hass?.user?.is_admin"
     :header="i18n.t('recipe.fields.target_ions') ?? ''"
+    :expanded.prop="expanded"
+    @expanded-changed="setExpanded($event.detail.expanded)"
   >
-    <WaterProfilePicker :water="water" :disabled="sending" @apply="reset" />
+    <WaterProfilePicker
+      v-if="expanded"
+      :water="water"
+      :disabled="sending"
+      @save="save"
+      @cancel="setExpanded(false)"
+    />
     <ha-alert v-if="failure" alert-type="error" role="alert">
       {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path && !failure.message">{{ failure.path }}</code>
     </ha-alert>
-    <BreweryForm
-      :key="formVersion"
-      :definition="form"
-      :hass="hass"
-      :i18n="i18n"
-      :pending="sending"
-      compact
-      @confirm="save"
-      @cancel="reset(water.targets)"
-    />
   </ha-expansion-panel>
 </template>

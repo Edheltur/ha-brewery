@@ -9,6 +9,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
+from sys import float_info
 from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
@@ -51,6 +52,7 @@ from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
 from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_diagnostics import water_diagnostics
+from ..domain.calculations.water_reachability import unreachable_ions
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
@@ -65,7 +67,9 @@ if TYPE_CHECKING:
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.bjcp import BjcpCatalog
+    from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
+    from ..models.generated.salts import SaltCatalog
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
         ActiveBrewEvent,
@@ -99,6 +103,16 @@ def _bjcp_catalog() -> BjcpCatalog:
 def _water_profiles() -> WaterProfileCatalog:
     path = Path(__file__).resolve().parents[1] / "data" / "water_profiles.json"
     return _loader().water_profiles(path.read_text(encoding="utf-8"))
+
+
+@cache
+def _diagnostic_salts() -> SaltCatalog:
+    path = Path(__file__).resolve().parents[1] / "data" / "salts.json"
+    return _loader().salts(path.read_text(encoding="utf-8"))
+
+
+def _diagnose_water_targets(values: Ions) -> Ions:
+    return unreachable_ions(values, _diagnostic_salts())
 
 
 def _water_options(
@@ -304,6 +318,21 @@ async def _async_reimport(
         _send_error(
             connection, msg["id"], "revision_conflict", "Recipe revision has changed"
         )
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.async_response
+async def _async_diagnose_water_targets(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    try:
+        result = await hass.async_add_executor_job(
+            _diagnose_water_targets, msg["values"]
+        )
+    except ValueError, SaltOptimizationError:
+        code, message = _PLANNING_ERRORS[SaltOptimizationError]
+        _send_error(connection, msg["id"], code, message)
         return
     connection.send_result(msg["id"], result)
 
@@ -746,6 +775,18 @@ _admin_brew = websocket_api.require_admin(_async_brew)
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
     calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
+    water_targets = Draft202012Validator(
+        json.loads(_SCHEMA.with_name("ions.json").read_text(encoding="utf-8"))
+    )
+
+    def validate_diagnostic_targets(value: object) -> object:
+        if (
+            not isinstance(value, dict)
+            or not water_targets.is_valid(value)
+            or not all(0 <= item <= float_info.max for item in value.values())
+        ):
+            raise probatio.Invalid("Expected at least one finite ion target")
+        return value
 
     def validate_calculation(value: object) -> object:
         if not calculation.is_valid(value):
@@ -780,6 +821,7 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "number"): probatio.Any(int, float),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
+        ("$ref", "ions.json"): validate_diagnostic_targets,
         ("$ref", "#/$defs/WaterPlanAcceptance"): mineralization_validator(
             "WaterPlanAcceptance"
         ),
@@ -819,6 +861,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/import": _async_import,
         "brewery/recipes/reimport": _async_reimport,
         "brewery/recipes/set_water_targets": _async_set_water_targets,
+        "brewery/recipes/diagnose_water_targets": _async_diagnose_water_targets,
         "brewery/recipes/list": _async_list,
         "brewery/recipes/delete": _async_delete_recipe,
         "brewery/recipes/get": _async_get,
