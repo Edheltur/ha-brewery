@@ -833,9 +833,7 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   purchases.expanded = true;
   await nextTick();
   expect(send.disabled).toBe(true);
-  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe(
-    "2,125",
-  );
+  expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("2,125");
   expect(purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].checked).toBe(
     false,
   );
@@ -912,9 +910,7 @@ it("copies a chosen profile into editable targets and saves zero separately from
     },
     water: {
       targets: { magnesium: 10 },
-      author: [
-        { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} },
-      ],
+      author: [{ name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} }],
       catalog: [
         {
           name: "pale_hoppy",
@@ -1130,14 +1126,7 @@ it.each([
     config: { time_zone: "Europe/Riga" },
   };
   const root = card.shadowRoot!;
-  const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
-      (element) => element.textContent?.trim() === label,
-    );
-  await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).not.toBeNull());
-  root.querySelector<HTMLElement>("ha-list-item-button")!.click();
-  await vi.waitFor(() => expect(button("Plan a batch")).toBeDefined());
-  button("Plan a batch")!.click();
+  await openPlanFromCatalog(root);
   await vi.waitFor(() => expect(root.querySelector("ha-selector")).not.toBeNull());
   const selector = root.querySelector("ha-selector")!;
   selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
@@ -1395,9 +1384,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
   };
 
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
-  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-  await click("Plan a batch");
+  await openPlanFromCatalog(root);
   await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe("20"));
   checkDateField();
   expect(root.querySelectorAll("form .number-field")).toHaveLength(3);
@@ -1692,7 +1679,7 @@ it("finds the saved batch after losing the create response", async () => {
   expect(create).toHaveBeenCalledOnce();
 });
 
-it("keeps the confirmed batch on Forward when the first get fails", async ({ onTestFinished }) => {
+function mockHistory(onTestFinished: (cleanup: () => void) => void) {
   const original = history.state;
   const previous: unknown[] = [];
   const push = vi.spyOn(history, "pushState").mockImplementation((state) => {
@@ -1703,16 +1690,21 @@ it("keeps the confirmed batch on Forward when the first get fails", async ({ onT
     push.mockRestore();
     history.replaceState(original, "");
   });
+  const pop = (state: unknown) => {
+    history.replaceState(state, "");
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  };
+  return { previous, pop };
+}
+
+it("keeps the confirmed batch on Forward when the first get fails", async ({ onTestFinished }) => {
+  const { previous, pop } = mockHistory(onTestFinished);
   const get = vi
     .fn()
     .mockRejectedValueOnce(new Error("Connection lost"))
     .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
   const create = vi.fn(async () => ({ batch: { id: "batch-1" } }));
   const { root, confirm, callWS } = await openBatchCreation(create, { get, history: true });
-  const pop = (state: unknown) => {
-    history.replaceState(state, "");
-    window.dispatchEvent(new PopStateEvent("popstate", { state }));
-  };
   confirm().click();
   await vi.waitFor(() => expect(root.querySelector("ha-alert")).toBeTruthy());
   const saved = history.state;
@@ -1761,18 +1753,9 @@ it("preserves the uncertain create through the catalog until explicit retry", as
 it("corrects a system Back during a shopping submission and allows Back after it settles", async ({
   onTestFinished,
 }) => {
-  const original = history.state;
-  let catalog: unknown;
-  const push = vi.spyOn(history, "pushState").mockImplementation((state) => {
-    catalog = history.state;
-    history.replaceState(state, "");
-  });
+  const { previous, pop } = mockHistory(onTestFinished);
   const go = vi.spyOn(history, "go").mockImplementation(() => {});
-  onTestFinished(() => {
-    push.mockRestore();
-    go.mockRestore();
-    history.replaceState(original, "");
-  });
+  onTestFinished(() => go.mockRestore());
 
   const submitted = Promise.withResolvers<void>();
   const { card, root, addItem, openRecipe } = mountShopping();
@@ -1780,10 +1763,7 @@ it("corrects a system Back during a shopping submission and allows Back after it
   addItem.mockReturnValue(submitted.promise);
   const purchases = await openRecipe();
   const recipe = history.state;
-  const pop = (state: unknown) => {
-    history.replaceState(state, "");
-    window.dispatchEvent(new PopStateEvent("popstate", { state }));
-  };
+  const catalog = previous.at(-1);
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(addItem).toHaveBeenCalled());
 
@@ -3188,8 +3168,9 @@ function brewReport(revision: number, overrides: Partial<BrewReport> = {}): Brew
   };
 }
 
-it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
-  const snapshot = brewSnapshot({
+function completedBrewWithNote(batch_id: string, note: string): BrewState {
+  return brewSnapshot({
+    batch_id,
     stage: "completed",
     journal: [
       {
@@ -3199,11 +3180,11 @@ it("opens a completed catalog batch as an analytical report and returns to the c
         entries: [
           {
             entry: {
-              id: "note",
+              id: batch_id,
               type: "note",
               stage: "boil",
               occurred_at: brewStart,
-              text: "Boil sample",
+              text: note,
             },
             form: { schema: [], data: {} },
             can_delete: true,
@@ -3212,6 +3193,10 @@ it("opens a completed catalog batch as an analytical report and returns to the c
       },
     ],
   });
+}
+
+it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
+  const snapshot = completedBrewWithNote("batch-1", "Boil sample");
   const fixture = brewFixture(snapshot, ({ type }) => {
     if (type === "brewery/brews/report") return brewReport(1);
     throw new Error(String(type));
@@ -3616,31 +3601,7 @@ it("isolates an outstanding report read after navigating to another batch", asyn
     const report = brewReport(1, { batch_id: batchId });
     report.volumes.transferred_l = liters;
     report.extract.fermenters_estimate.efficiency_pct = efficiency;
-    const state = brewSnapshot({
-      batch_id: batchId,
-      stage: "completed",
-      journal: [
-        {
-          stage: "boil",
-          entered_at: brewStart,
-          duration_seconds: 3600,
-          entries: [
-            {
-              entry: {
-                id: batchId,
-                type: "note",
-                stage: "boil",
-                occurred_at: brewStart,
-                text: note,
-              },
-              form: { schema: [], data: {} },
-              can_delete: true,
-            },
-          ],
-        },
-      ],
-    });
-    return { report, state };
+    return { report, state: completedBrewWithNote(batchId, note) };
   }
   const a = data("batch-1", 27, 62, "Batch A boil note");
   const b = data("batch-2", 31, 78, "Batch B boil note");
