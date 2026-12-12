@@ -1802,9 +1802,13 @@ function manageDialog(
     await dialogImport();
     const dialog = Object.assign(document.createElement(dialogTag), { params: dialogParams });
     if (withHistory) {
-      history.pushState({ dialog: true }, "");
+      const lower = history.state?.dialog;
+      if (lower) history.replaceState({ dialog: tag }, "");
+      else history.pushState({ dialog: tag }, "");
       dialog.addEventListener("dialog-closed", () => {
-        if (history.state?.dialog) history.back();
+        if (history.state?.dialog !== tag) return;
+        if (lower) history.replaceState({ dialog: lower }, "");
+        else history.back();
       });
     }
     root.append(dialog);
@@ -2828,7 +2832,7 @@ it("gives HA dialog Back, Escape and Cancel priority over brew navigation", asyn
   ]) {
     await fixture.click("Finish lautering and sparging");
     await vi.waitFor(() => expect(dialog()).not.toBeNull());
-    expect(history.state).toEqual({ dialog: true });
+    expect(history.state).toEqual({ dialog: "brewery-transition-dialog" });
     dismiss();
     await vi.waitFor(() => expect(history.state).toEqual(brewPosition));
     await vi.waitFor(() => expect(dialog()).toBeNull());
@@ -2841,6 +2845,54 @@ it("gives HA dialog Back, Escape and Cancel priority over brew navigation", asyn
   ).toEqual([undefined, undefined, undefined]);
   history.back();
   await vi.waitFor(() => expect(fixture.button("Open brew")).toBeDefined());
+});
+
+it("confirms the top HA dialog once when closing it replaces the history state", async ({
+  onTestFinished,
+}) => {
+  const original = history.state;
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
+  onTestFinished(() => history.replaceState(original, ""));
+  const initial = brewSnapshot({
+    stage: "transfer",
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_brew",
+        to: "completed",
+        skipped_actions: ["record_transfer"],
+      },
+    ],
+  });
+  const completed = brewSnapshot({ stage: "completed", revision: 2 });
+  const warning = Promise.withResolvers<unknown>();
+  const fixture = brewFixture(initial, (request) => {
+    if (request.type === "brewery/brews/report") return brewReport(2);
+    if (!request.confirm_skips) return warning.promise;
+    fixture.push(completed);
+    return { outcome: "applied", state: completed };
+  });
+  fixture.card.setConfig({ navigation_history: true });
+  await fixture.open();
+  const brewPosition = history.state;
+  await fixture.click("Finish brew day");
+  history.pushState({ dialog: "ha-other-dialog" }, "");
+  warning.resolve({
+    outcome: "confirmation_required",
+    state: initial,
+    skipped_actions: ["record_transfer"],
+  });
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  dialogButton(dialog(), "Finish stage")!.click();
+  const confirms = () => fixture.callWS.mock.calls.filter(([request]) => request.confirm_skips);
+  await vi.waitFor(() => expect(confirms()).toHaveLength(1));
+  expect(history.state).toEqual({ dialog: "ha-other-dialog" });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
+  );
+  history.back();
+  await vi.waitFor(() => expect(history.state).toEqual(brewPosition));
+  expect(confirms()).toHaveLength(1);
 });
 
 function onceOnlyBrew() {

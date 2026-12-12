@@ -102,12 +102,13 @@ class ConfirmationDialog extends HTMLElement {
       params.closed(accepted);
     };
     const view = this.ownerDocument.defaultView;
-    const waitingForPop = params.waitForHistory && view && Boolean(view.history.state?.dialog);
-    // HA unwinds its modal history entry after receiving dialog-closed.
-    if (waitingForPop) view.addEventListener("popstate", settled, { once: true });
     this.dispatchEvent(new CustomEvent("dialog-closed", { detail: { dialog: this.localName } }));
     this.remove();
-    if (!waitingForPop) settled();
+    // HA replaces the marker synchronously when another dialog remains open.
+    // Only the last dialog leaves its own marker until the browser goes back.
+    if (params.waitForHistory && view?.history.state?.dialog === this.localName)
+      view.addEventListener("popstate", settled, { once: true });
+    else settled();
   };
 }
 
