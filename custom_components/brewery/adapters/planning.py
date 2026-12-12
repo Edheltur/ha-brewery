@@ -11,6 +11,7 @@ from ..documents.batch_planning import (
     DirectWaterCalculation,
     InverseWaterCalculation,
     WaterPlanAcceptance,
+    validate_milling_selection,
 )
 from ..documents.beerjson_export import is_completed_brew
 from ..documents.instruments import instrument_profiles
@@ -325,6 +326,7 @@ def _preview_grain(planning: BatchPlanning, msg: dict[str, Any]) -> GrainPreview
         _number(msg.get("recipe_scale", 1)),
     )
     clarifications = _grain_clarifications(msg)
+    validate_milling_selection(recipe, clarifications.get("milling_indices", []))
     return {
         "options": [
             {"index": index, "name": addition["name"], "mass": amount}

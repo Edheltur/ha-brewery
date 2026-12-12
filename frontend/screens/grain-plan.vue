@@ -37,6 +37,7 @@ const ready = ref(false);
 const error = ref(false);
 const retry = ref(0);
 const stale = ref(false);
+const invalidSavedSelection = ref(false);
 const formatter = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value?.locale?.number_format),
 );
@@ -98,10 +99,15 @@ watch(
         emit("change", draft, true, checked.value);
       }
     } catch (failure) {
-      if (active) {
-        error.value = true;
-        stale.value = wsErrorCode(failure) === "planning_conflict";
+      if (!active) return;
+      const code = wsErrorCode(failure);
+      if (code === "milling_selection_outdated" && selection.value?.length) {
+        invalidSavedSelection.value = true;
+        if (props.editing) selection.value = [];
+        return;
       }
+      error.value = true;
+      stale.value = code === "planning_conflict";
     }
   },
   { immediate: true, flush: "sync" },
@@ -109,7 +115,10 @@ watch(
 </script>
 
 <template>
-  <div v-if="preview?.grain.has_grain || editing || error">
+  <div v-if="preview?.grain.has_grain || editing || error || invalidSavedSelection">
+    <p v-if="invalidSavedSelection" role="alert">
+      {{ i18n.t("batch.messages.milling_selection_outdated") }}
+    </p>
     <p v-if="ready && preview">
       {{
         i18n.translateDynamic("process.hints.total_mass", {

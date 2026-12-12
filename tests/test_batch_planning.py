@@ -806,6 +806,75 @@ class BatchPlanningTest(unittest.TestCase):
             refreshed.payload["clarifications"], {"milling_selection_outdated": True}
         )
 
+    def test_milling_save_checks_each_revision_and_preserves_accepted_water(
+        self,
+    ) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = recipe.payload["id"]
+        calculation = DirectWaterCalculation({"calcium_chloride_dihydrate": 0.2})
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id,
+            (
+                _VOLUMES["mash_water_volume"],
+                _VOLUMES["sparge_water_volume"],
+                _VOLUMES["sparge_water_reserve_volume"],
+            ),
+            calculation,
+            expected_recipe_revision=recipe.revision,
+        )
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            **_VOLUMES,
+            expected_recipe_revision=recipe.revision,
+            mineralization=WaterPlanAcceptance(calculation, preview.confirmation),
+        )
+        batch_id = batch.payload["id"]
+        rescheduled = self.planning.reschedule(
+            batch_id, "2026-12-06T10:00:00+05:00", expected_revision=batch.revision
+        )
+        source = json.loads(self._beerjson())
+        source["beerjson"]["recipes"][0]["name"] = "Renamed"
+        current_recipe = self.catalog.reimport(
+            recipe_id, json.dumps(source), 0, expected_revision=recipe.revision
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(rescheduled.payload),
+            WaterPlanStatus.ACCEPTED,
+        )
+        change = {"indices": [0], "conditioning": 2}
+        for batch_revision, recipe_revision in (
+            (batch.revision, current_recipe.revision),
+            (rescheduled.revision, recipe.revision),
+        ):
+            with self.subTest(
+                batch_revision=batch_revision, recipe_revision=recipe_revision
+            ):
+                with self.assertRaises(RevisionConflictError):
+                    self.planning.update_milling(
+                        batch_id,
+                        expected_revision=batch_revision,
+                        expected_recipe_revision=recipe_revision,
+                        **change,
+                    )
+                self.assertEqual(self.planning.read(batch_id), rescheduled)
+
+        saved = self.planning.update_milling(
+            batch_id,
+            expected_revision=rescheduled.revision,
+            expected_recipe_revision=current_recipe.revision,
+            **change,
+        )
+        self.assertEqual(saved.revision, rescheduled.revision + 1)
+        self.assertEqual(saved.payload["clarifications"]["milling_indices"], [0])
+        self.assertEqual(saved.payload["water_plan"], batch.payload["water_plan"])
+        water = saved.payload["water_plan"]
+        self.assertGreater(
+            water["salt_additions"]["calcium_chloride_dihydrate"]["mash"]["value"], 0
+        )
+        self.assertIn("salt_additions_basis", water)
+        self.assertIn("calculated_profiles_mg_l", water)
+
     def test_direct_water_plan_weights_include_reserve(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
         batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)

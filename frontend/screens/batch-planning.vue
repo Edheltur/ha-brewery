@@ -409,6 +409,8 @@ async function read(client: HomeAssistant, preserveForm = false) {
     const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed) return;
     batch.value = result;
+    if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
+      entry.value = undefined;
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
@@ -446,7 +448,8 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
     ) {
       if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated")
         reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
-      const preserveForm = entry.value === "date" || Boolean(formView.value);
+      const preserveForm =
+        entry.value === "date" || entry.value === "grain" || Boolean(formView.value);
       if (!preserveForm) entry.value = undefined;
       quote.value = undefined;
       try {
@@ -686,7 +689,9 @@ function start(values: FormValues) {
     <button
       v-if="reloadRequired && !pending"
       type="button"
-      @click="run((client) => read(client, entry === 'date' || Boolean(formView)))"
+      @click="
+        run((client) => read(client, entry === 'date' || entry === 'grain' || Boolean(formView)))
+      "
     >
       {{ i18n.t("ui.actions.retry") }}
     </button>
@@ -700,7 +705,7 @@ function start(values: FormValues) {
       @pending="exportPending = $event"
       @scale-outdated="refreshAfterExport"
     />
-    <template v-if="!reloadRequired || form || entry === 'date'">
+    <template v-if="!reloadRequired || form || entry === 'date' || entry === 'grain'">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">
@@ -855,7 +860,7 @@ function start(values: FormValues) {
         </p>
         <GrainPlan
           v-if="'recipe_id' in batch.batch.brew"
-          :key="`${batch.revision}:${grainRecipeRevision}:${entry === 'grain'}`"
+          :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${entry === 'grain' ? 'edit' : batch.revision}`"
           :recipe-id="batch.batch.brew.recipe_id"
           :recipe-revision="grainRecipeRevision"
           :scale="batch.batch.recipe_scale ?? 1"
@@ -863,7 +868,7 @@ function start(values: FormValues) {
           :editing="entry === 'grain'"
           :disabled="pending || reloadRequired"
           @change="changeGrain"
-          @reload="run(read)"
+          @reload="run((client) => read(client, entry === 'grain'))"
         />
         <template v-if="entry === 'grain'">
           <button

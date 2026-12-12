@@ -73,7 +73,9 @@ def validate_milling_selection(recipe: Recipe, indices: list[int]) -> None:
     """Check that the chosen indices are eligible in this recipe."""
     eligible = {index for index, _, _ in milling_options(recipe)}
     if not eligible.issuperset(indices):
-        raise ValueError("Milling indices must refer to eligible grain additions")
+        raise MillingSelectionOutdatedError(
+            "Milling indices must refer to eligible grain additions"
+        )
 
 
 class WaterPlanOutdatedError(ValueError):
@@ -429,13 +431,9 @@ class BatchPlanning:
             clarifications = batch.get("clarifications", {})
             if clarifications.get("milling_selection_outdated"):
                 raise MillingSelectionOutdatedError(batch_id)
-            selected = clarifications.get("milling_indices", [])
-            additions = recipe["beerjson"]["ingredients"]["fermentable_additions"]
-            if any(
-                index >= len(additions) or additions[index]["type"] != "grain"
-                for index in selected
-            ):
-                raise ValueError("Milling indices must refer to grain additions")
+            validate_milling_selection(
+                recipe, clarifications.get("milling_indices", [])
+            )
 
             validate_grain_preparation(recipe)
 

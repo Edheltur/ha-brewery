@@ -1754,6 +1754,126 @@ it("sends an explicit empty grain selection with batch creation", async () => {
   );
 });
 
+it.each([
+  { change: "date only", recipeRevision: 1, nextSelection: [1], nextConditioning: 2 },
+  { change: "grain order", recipeRevision: 2, nextSelection: [0, 1], nextConditioning: undefined },
+])(
+  "requires another grain Save after a conflict caused by $change",
+  async ({ recipeRevision, nextSelection, nextConditioning }) => {
+    const planned = {
+      batch_id: "grain-batch",
+      recipe_id: "stout",
+      recipe_name: "Dry stout",
+      planned_at: "2026-12-09T12:00:00Z",
+      started: false,
+    };
+    const rescheduledAt = "2026-12-10T12:00:00Z";
+    let revision = 1;
+    let saves = 0;
+    const callWS = vi.fn(async (request: { type: string }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [stout];
+        case "brewery/batches/list":
+          return [planned];
+        case "brewery/batches/get":
+          return {
+            batch: {
+              id: planned.batch_id,
+              brew: {
+                recipe_id: planned.recipe_id,
+                planned_at:
+                  revision !== 1 && recipeRevision === 1 ? rescheduledAt : planned.planned_at,
+              },
+            },
+            revision,
+            recipe_revision: revision === 1 ? 1 : recipeRevision,
+            recipe_name: planned.recipe_name,
+            edit_form: { data: {}, schema: [] },
+          };
+        case "brewery/batches/preview_grain": {
+          const names =
+            revision !== 1 && recipeRevision === 2
+              ? ["Dark malt", "Pale malt"]
+              : ["Pale malt", "Dark malt"];
+          const mass = { value: 1, unit: "kg" };
+          return {
+            options: names.map((name, index) => ({ index, name, mass })),
+            grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+          };
+        }
+        case "brewery/batches/set_grain":
+          if (++saves === 1) {
+            revision = 2;
+            throw { code: "planning_conflict" };
+          }
+          revision = 3;
+          return {};
+      }
+    });
+    const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+    const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+    const button = (label: string) =>
+      [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+    const choices = () => [...root.querySelectorAll<HTMLInputElement>(".grain-option input")];
+    const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
+    const writes = () =>
+      callWS.mock.calls
+        .map(([request]) => request)
+        .filter(({ type }) => type === "brewery/batches/set_grain");
+
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(button("Select grain for milling")?.disabled).toBe(false));
+    button("Select grain for milling")!.click();
+    await vi.waitFor(() => expect(choices()).toHaveLength(2));
+    choices()[0].click();
+    conditioning().value = "2";
+    conditioning().dispatchEvent(new Event("input"));
+    await vi.waitFor(() =>
+      expect(callWS).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "brewery/batches/preview_grain",
+          milling_indices: [1],
+          grain_conditioning: 2,
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+    button("Save")!.click();
+
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("The batch or recipe changed");
+      expect(button("Save")?.disabled).toBe(false);
+    });
+    expect(root.querySelector(".planned-start time")?.getAttribute("datetime")).toBe(
+      recipeRevision === 1 ? rescheduledAt : planned.planned_at,
+    );
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({
+      expected_revision: 1,
+      expected_recipe_revision: 1,
+      milling_indices: [1],
+      grain_conditioning: 2,
+    });
+    expect(choices().flatMap((choice, index) => (choice.checked ? [index] : []))).toEqual(
+      nextSelection,
+    );
+    expect(conditioning().value).toBe(nextConditioning?.toString() ?? "");
+
+    button("Save")!.click();
+    await vi.waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1]).toEqual({
+      type: "brewery/batches/set_grain",
+      batch_id: planned.batch_id,
+      expected_revision: 2,
+      expected_recipe_revision: recipeRevision,
+      milling_indices: nextSelection,
+      ...(nextConditioning === undefined ? {} : { grain_conditioning: nextConditioning }),
+    });
+  },
+);
+
 it("keeps ordinary confirmation available after a confirmed create rejection", async () => {
   const create = vi
     .fn()
