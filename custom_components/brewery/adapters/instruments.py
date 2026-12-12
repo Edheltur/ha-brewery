@@ -82,7 +82,9 @@ def density_form(
                     "value": profile["name"],
                     "field": {
                         "name": "value",
-                        "label_key": "brew.journal.fields.value",
+                        "label_key": f"instruments.{profile['name']}.title"
+                        if len(choices) == 1
+                        else "brew.journal.fields.value",
                         "helper_key": f"instruments.{profile['name']}.description",
                         "required": True,
                         "selector": {

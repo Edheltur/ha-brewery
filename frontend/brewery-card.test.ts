@@ -1360,6 +1360,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let revision = 1;
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
+  let rejectNextRead = false;
   let rejectWaterSave = true;
   let status = "required";
   let date = "2026-12-09T14:00:00";
@@ -1388,6 +1389,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/batches/create":
           return { batch: planned, revision };
         case "brewery/batches/get":
+          if (rejectNextRead) {
+            rejectNextRead = false;
+            throw new Error("Connection lost");
+          }
           return {
             batch: planned,
             revision,
@@ -1459,6 +1464,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           if (recipeRevision === 1) {
             status = "outdated";
             recipeRevision++;
+            throw { code: "planning_conflict" };
+          }
+          if (recipeRevision === 2) {
+            revision++;
+            recipeRevision++;
+            rejectNextRead = true;
             throw { code: "planning_conflict" };
           }
           return {
@@ -1668,14 +1679,35 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     }),
   );
   await confirm();
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew log"));
-  expect(root.querySelector("h3")?.textContent).toBe("Preparation");
-  expect(callWS).toHaveBeenCalledWith({
+  const starts = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/start");
+  const expectedStart = {
     type: "brewery/batches/start",
     batch_id: "batch-1",
     expected_revision: 5,
     expected_recipe_revision: 2,
     instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
+  };
+  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  expect(starts()).toHaveLength(2);
+  expect(starts().at(-1)).toEqual(expectedStart);
+  expect(button("Start brew")).toHaveProperty("disabled", true);
+  await confirm();
+  expect(starts()).toHaveLength(2);
+
+  await click("Retry");
+  await vi.waitFor(() => expect(button("Start brew")).toHaveProperty("disabled", false));
+  expect(starts()).toHaveLength(2);
+  await confirm();
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew log"));
+  expect(root.querySelector("h3")?.textContent).toBe("Preparation");
+  expect(starts()).toHaveLength(3);
+  expect(starts().at(-1)).toEqual({
+    ...expectedStart,
+    expected_revision: 6,
+    expected_recipe_revision: 3,
   });
 });
 

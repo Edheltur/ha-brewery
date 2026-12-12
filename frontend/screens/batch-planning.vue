@@ -710,7 +710,9 @@ function start(values: FormValues) {
       @pending="exportPending = $event"
       @scale-outdated="refreshAfterExport"
     />
-    <template v-if="!reloadRequired || form || entry === 'date' || entry === 'grain'">
+    <template
+      v-if="!reloadRequired || form || entry === 'date' || entry === 'grain' || entry === 'start'"
+    >
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">

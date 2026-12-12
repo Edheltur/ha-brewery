@@ -107,6 +107,7 @@ class DensityTest(TestCase):
         assert "selector" in value
         assert "selector" in temperature
         self.assertEqual(form["data"], {})
+        self.assertEqual(value["label_key"], "instruments.synthetic.title")
         selector = value["selector"]
         assert "number" in selector
         self.assertEqual(selector["number"]["unit_of_measurement"], "brix")
