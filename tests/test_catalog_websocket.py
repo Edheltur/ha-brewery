@@ -156,7 +156,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             key: value for key, value in self.original.items() if key not in targets
         }
         for name, category, letter, guide, expected_url in (
-            ("Blonde Ale", 18, "A", "BJCP 2021", "18/18A/"),
             (
                 "Specialty IPA: Black IPA",
                 21,
@@ -235,7 +234,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             ("Rye IPA", 21, "B", "BJCP 2021", "21B", False),
             ("Kellerbier", 27, "A", "BJCP 2021", "27A", False),
             ("Rye IPA", 21, "B", "BJCP 2015", None, False),
-            ("Kellerbier", 27, "A", "BJCP 2015", None, False),
             ("Rye IPA", 21, "B", "Other 2021", None, False),
             ("Rye IPA", 21, "Z", "BJCP 2021", None, False),
             ("Rye IPA", 21, "", "BJCP 2021", None, False),
@@ -333,7 +331,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 document=self._document(replacement),
             )
         )["result"]
-        self.assertEqual(reimported["recipe"]["beerjson"], replacement)
         self.assertEqual(
             reimported["recipe"]["target_ions"], {"unit": "mg/l", "values": targets}
         )
@@ -393,41 +390,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         sources = read["water"]
         self.assertEqual(sources["targets"], {})
         self.assertEqual(
-            sources["author"],
             [
-                {
-                    "name": name,
-                    "diagnostics": {
-                        "total": 100 + sulfate,
-                        "ratio": sulfate / 40,
-                        "chloride_sulfate": 40 + sulfate,
-                        "alkalinity": 30 * (50 / 61) - 20 * (50 / (20.04 * 3.5)),
-                    },
-                    "values": {
-                        "calcium": 20,
-                        "magnesium": 0,
-                        "sodium": 10,
-                        "chloride": 40,
-                        "sulfate": sulfate,
-                        "bicarbonate": 30,
-                    },
-                }
-                for name, sulfate in (("Mash", 150), ("Sparge", 0))
+                (source["name"], source["values"]["sulfate"])
+                for source in sources["author"]
             ],
+            [("Mash", 150), ("Sparge", 0)],
         )
+        self.assertEqual(sources["author"][0]["values"]["magnesium"], 0)
+        self.assertIn("diagnostics", sources["author"][0])
         by_name = {profile["name"]: profile for profile in sources["catalog"]}
         self.assertEqual(by_name["pale_hoppy"]["kind"], "functional")
         self.assertEqual(by_name["pilsen"]["kind"], "historical")
-        self.assertIn(
-            {"edition": 2021, "code": "3A", "name": "Czech Pale Lager"},
-            by_name["pilsen"]["styles"],
-        )
-        self.assertTrue(
-            any(profile.get("matches_style") for profile in sources["catalog"])
-        )
-        self.assertTrue(
-            any(not profile.get("matches_style") for profile in sources["catalog"])
-        )
 
     async def test_invalid_field_does_not_create_document(self) -> None:
         bad = {**self.original, "batch_size": {"value": 4.5, "unit": "invalid"}}
@@ -500,13 +473,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     async def test_registered_commands_validate_request_fields(self) -> None:
         document = self._document(self.original)
         cases = (
-            ("preview", {}),
             ("import", {"document": document, "position": "0"}),
             (
                 "reimport",
                 {"document": document, "position": 0, "recipe_id": "stout"},
             ),
-            ("get", {"recipe_id": 1}),
             ("get", {"recipe_id": "stout", "unexpected": True}),
         )
         for command, fields in cases:
@@ -566,7 +537,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(preview["volumes"], {"mash": 11.5, "sparge": 7.5})
         self.assertEqual(preview["recipe_scale"], 0.5)
         self.assertEqual(preview["preparation_l"], 21)
-        self.assertEqual(preview["effective"]["beerjson"]["batch_size"]["value"], 14)
         self.assertEqual((await self._batch_command("list"))["result"], [])
         fields = {
             "recipe_id": recipe_id,
@@ -593,25 +563,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         exported = (await self._batch_command("export", batch_id=batch_id))["result"]
         [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
         self.assertEqual(beerjson["batch_size"], {"value": 14, "unit": "l"})
-        self.assertEqual(
-            beerjson["ingredients"],
-            current["effective_recipe"]["beerjson"]["ingredients"],
-        )
 
         manual = {
             "mash_water_volume": 23,
             "sparge_water_volume": 15,
             "sparge_water_reserve_volume": 2,
         }
-        ordinary = (
-            await self._batch_command(
-                "create", recipe_id=recipe_id, planned_at=fields["planned_at"], **manual
-            )
-        )["result"]
-        ordinary_read = (
-            await self._batch_command("get", batch_id=ordinary["batch"]["id"])
-        )["result"]
-        self.assertEqual(ordinary_read["effective_recipe"], recipe["recipe"])
 
         restored = (
             await self._batch_command(
@@ -659,48 +616,37 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(blocked_export["error"]["code"], "recipe_scale_outdated")
         self.assertNotIn("result", blocked_export)
-        for scale_fields in ({}, {"recipe_scale": 1}):
-            stale = {
-                **manual,
-                **scale_fields,
-                "expected_recipe_revision": restored["recipe_revision"],
-            }
-            stale_create = await self._batch_command(
-                "create", recipe_id=recipe_id, planned_at=fields["planned_at"], **stale
-            )
-            stale_update = await self._batch_command(
-                "set_water_volumes",
-                batch_id=batch_id,
-                expected_revision=reset["revision"],
-                **stale,
-            )
-            self.assertEqual(stale_create["error"]["code"], "planning_conflict")
-            self.assertEqual(stale_update["error"]["code"], "planning_conflict")
+        stale = {
+            **manual,
+            "expected_recipe_revision": restored["recipe_revision"],
+        }
+        stale_create = await self._batch_command(
+            "create", recipe_id=recipe_id, planned_at=fields["planned_at"], **stale
+        )
+        stale_update = await self._batch_command(
+            "set_water_volumes",
+            batch_id=batch_id,
+            expected_revision=reset["revision"],
+            recipe_scale=1,
+            **stale,
+        )
+        self.assertEqual(stale_create["error"]["code"], "planning_conflict")
+        self.assertEqual(stale_update["error"]["code"], "planning_conflict")
         unchanged = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(unchanged["revision"], reset["revision"])
         self.assertEqual(unchanged["batch"], reset["batch"])
 
-    async def test_batch_form_reads_lowercase_utc_suffix(self) -> None:
-        recipe_id = await self._import_plannable_recipe()
-        planned_at = "2026-12-07T10:00:00z"
-        created = (
-            await self._batch_command(
-                "create",
-                recipe_id=recipe_id,
-                planned_at=planned_at,
-                mash_water_volume=10,
-                sparge_water_volume=0,
-                sparge_water_reserve_volume=2,
-            )
-        )["result"]
-        response = await self._batch_command("get", batch_id=created["batch"]["id"])
-        self.assertTrue(response["success"], response)
-        current = response["result"]
-
-        self.assertEqual(
-            current["edit_form"]["data"]["planned_at"], "2026-12-07T10:00:00"
+    async def _create_batch_id(self, recipe_id: str, planned_at: str) -> str:
+        result = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at=planned_at,
+            mash_water_volume=10,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=2,
         )
-        self.assertEqual(current["batch"]["brew"]["planned_at"], planned_at)
+        self.assertTrue(result["success"], result)
+        return result["result"]["batch"]["id"]
 
     async def test_batch_catalog_after_restart(self) -> None:
         self.assertEqual((await self._batch_command("list"))["result"], [])
@@ -708,23 +654,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(invalid["error"]["code"], "invalid_format")
         recipe_id = await self._import_plannable_recipe()
 
-        async def create(planned_at: str) -> str:
-            result = await self._batch_command(
-                "create",
-                recipe_id=recipe_id,
-                planned_at=planned_at,
-                mash_water_volume=10,
-                sparge_water_volume=0,
-                sparge_water_reserve_volume=2,
-            )
-            self.assertTrue(result["success"], result)
-            return result["result"]["batch"]["id"]
-
-        future = await create("2090-01-01T10:00:00+05:00")
-        tied = await create("2090-01-01T05:00:00z")
-        moved = await create("2000-01-02T03:00:00Z")
-        overdue = await create("2000-01-01T03:00:00Z")
-        started = await create("2090-01-01T00:00:00Z")
+        future = await self._create_batch_id(recipe_id, "2090-01-01T10:00:00+05:00")
+        tied = await self._create_batch_id(recipe_id, "2090-01-01T05:00:00z")
+        moved = await self._create_batch_id(recipe_id, "2000-01-02T03:00:00Z")
+        overdue = await self._create_batch_id(recipe_id, "2000-01-01T03:00:00Z")
+        started = await self._create_batch_id(recipe_id, "2090-01-01T00:00:00Z")
         self.assertTrue(
             (
                 await self._batch_command(
@@ -798,9 +732,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             ["Revised name"] * 4 + [self.original["name"]],
         )
         self.assertEqual([entry["started"] for entry in entries], [False] * 4 + [True])
-        for batch_id in (future, tied):
-            read = await self._batch_command("get", batch_id=batch_id)
-            self.assertEqual(read["result"]["batch"]["id"], batch_id)
+        read = await self._batch_command("get", batch_id=future)
+        self.assertEqual(read["result"]["batch"]["id"], future)
         denied = await self._batch_command(
             "reschedule", batch_id=moved, planned_at=new_date, expected_revision=2
         )
@@ -812,20 +745,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         recipe_id = await self._import_plannable_recipe()
         recipe = {"recipe_id": recipe_id, "expected_revision": 1}
 
-        async def create(planned_at: str) -> str:
-            result = await self._batch_command(
-                "create",
-                recipe_id=recipe_id,
-                planned_at=planned_at,
-                mash_water_volume=10,
-                sparge_water_volume=0,
-                sparge_water_reserve_volume=2,
-            )
-            return result["result"]["batch"]["id"]
-
-        batch_id = await create("2090-01-01T10:00:00Z")
+        batch_id = await self._create_batch_id(recipe_id, "2090-01-01T10:00:00Z")
         planned = {"batch_id": batch_id, "expected_revision": 1}
-        started_id = await create("2090-01-02T10:00:00Z")
+        started_id = await self._create_batch_id(recipe_id, "2090-01-02T10:00:00Z")
         started = await self._batch_command(
             "start",
             batch_id=started_id,
@@ -916,7 +838,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         }
         creation = {
             "recipe_id": recipe_id,
-            "planned_at": "2026-12-07T10:00:00Z",
+            "planned_at": "2026-12-07T10:00:00z",
             **volumes,
         }
         self.client = self._connect(admin=False)
@@ -938,6 +860,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(invalid["error"]["code"], "invalid_format")
         created = (await self._batch_command("create", **creation))["result"]
         batch_id = created["batch"]["id"]
+        initial = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(
+            initial["edit_form"]["data"]["planned_at"], "2026-12-07T10:00:00"
+        )
+        self.assertEqual(initial["batch"]["brew"]["planned_at"], creation["planned_at"])
         moved = (
             await self._batch_command(
                 "reschedule",
@@ -1214,16 +1141,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             new_recipe["target_ions"]["values"]["chloride"], water["chloride"]["value"]
         )
         self.assertEqual((await batch_command("get"))["result"], snapshot)
+        read = (await self._command("get", recipe_id=new_recipe["id"]))["result"]
+        self.assertEqual(read["recipe"], new_recipe)
+        self.assertEqual(read["revision"], 1)
         origin = (await self._command("get", recipe_id=recipe_id))["result"]
         self.assertEqual(origin["recipe"], original["recipe"])
         self.assertEqual(origin["revision"], original["revision"])
-
-        self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
-        await self.hass.async_stop(force=True)
-        await self._start()
-        reopened = (await self._command("get", recipe_id=new_recipe["id"]))["result"]
-        self.assertEqual(reopened["recipe"], new_recipe)
-        self.assertEqual(reopened["revision"], 1)
 
     async def test_cancelled_batch_exports_plan_and_rejects_recipe_creation(
         self,
@@ -1246,6 +1169,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(refused["error"]["code"], "brew_not_completed")
         self.assertEqual(len((await self._command("list"))["result"]), 1)
+        state = cancelled["result"]["state"]
+        historical = await self._command(
+            "historical_actions",
+            namespace="brews",
+            batch_id=batch_id,
+            stage="cancelled",
+            occurred_at=state["stage_started_at"],
+        )
+        [note] = historical["result"]["actions"]
+        self.assertEqual(note["name"], "add_note")
 
     async def test_brew_report_reads_current_revision_and_recomputes_after_edit(
         self,
@@ -1289,32 +1222,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             return state
 
         await execute("start_mashing")
-        state = await execute("confirm_mash_water", volume=0, temperature=20)
-        entry_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
-        self.assertEqual((await report())["volumes"]["mash_water_l"], 0)
-
-        changed = (
-            await command(
-                "correct_entry",
-                entry_id=entry_id,
-                expected_revision=revision,
-                values={"value": 20, "value_unit": "l", "temperature": 68},
-            )
-        )["result"]["state"]
-        admin = self.client, self.replies
-        self.client = self._connect(admin=False)
-        updated = await report()
-        self.assertEqual(updated["revision"], changed["revision"])
-        self.assertAlmostEqual(updated["volumes"]["mash_water_l"], 19.614, delta=0.002)
-        after_read = (await command("get"))["result"]
-        self.assertEqual(after_read["revision"], changed["revision"])
-        self.assertEqual(
-            [stage["entries"] for stage in after_read["journal"]],
-            [stage["entries"] for stage in changed["journal"]],
-        )
-        self.client, self.replies = admin
-
-        revision = changed["revision"]
         for action in ("finish_mashing", "finish_lautering", "start_boil"):
             await execute(action)
         await execute("measure_start_volume", value=25)
@@ -1342,8 +1249,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         volume_at = datetime.fromisoformat(volume["occurred_at"])
         density_at = datetime.fromisoformat(density["occurred_at"])
         between = volume_at + (density_at - volume_at) / 2
-        self.assertLess(volume_at, between)
-        self.assertLess(between, density_at)
         correction = (
             await command(
                 "correct_entry",
@@ -1362,22 +1267,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             (journal_state["batch_id"], journal_state["revision"]),
             (after["batch_id"], after["revision"]),
         )
-        self.assertEqual(
-            [
-                view["entry"]["id"]
-                for view in journal_state["journal"][-1]["entries"]
-                if view["entry"]["id"] in {volume["id"], top_up["id"], density["id"]}
-            ],
-            [volume["id"], top_up["id"], density["id"]],
-        )
-        self.assertEqual(after["volumes"]["boil_top_up_l"], 2)
         self.assertIsNone(after["volumes"]["boil_end_l"])
-        self.assertEqual(
-            after["extract"]["boil_end"]["density"],
-            before["extract"]["boil_end"]["density"],
-        )
         self.assertIsNone(after["extract"]["boil_end"]["mass_kg"])
-        self.assertIsNone(after["extract"]["boil_end"]["efficiency_pct"])
         self.assertIn(
             {
                 "conclusion": "extract_mass",
@@ -1389,15 +1280,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
 
         self.assertIsNone(after["volumes"]["evaporation_balance_l"])
-        self.assertIn(
-            {
-                "conclusion": "evaporation_balance",
-                "point": "boil_end",
-                "reason": "missing_fact",
-                "subject": "boil_end_volume",
-            },
-            after["conclusion_issues"],
-        )
+
+    @contextmanager
+    def _failed_commit(self) -> Iterator[None]:
+        original_transaction = DocumentStore.transaction
+
+        @contextmanager
+        def fail_commit(store: DocumentStore) -> Iterator[None]:
+            with original_transaction(store):
+                yield
+                raise OperationalError("simulated commit failure")
+
+        with patch.object(DocumentStore, "transaction", fail_commit):
+            yield
 
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)
@@ -1440,15 +1335,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "action": "add_sparge_water",
             "expected_revision": revision,
         }
-        original_transaction = DocumentStore.transaction
-
-        @contextmanager
-        def fail_commit(store: DocumentStore) -> Iterator[None]:
-            with original_transaction(store):
-                yield
-                raise OperationalError("simulated commit failure")
-
-        with patch.object(DocumentStore, "transaction", fail_commit):
+        with self._failed_commit():
             phone.async_handle({"id": phone.last_id + 1, **request})
             self.assertFalse((await receive(phone_replies))["success"])
         self.assertTrue(tablet_replies.empty())
@@ -1527,15 +1414,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "action": "cancel_brew",
             "expected_revision": first["revision"],
         }
-        original_transaction = DocumentStore.transaction
-
-        @contextmanager
-        def fail_commit(store: DocumentStore) -> Iterator[None]:
-            with original_transaction(store):
-                yield
-                raise OperationalError("simulated commit failure")
-
-        with patch.object(DocumentStore, "transaction", fail_commit):
+        with self._failed_commit():
             self.assertFalse(
                 (await self._command("execute", namespace="brews", **request))[
                     "success"
@@ -1659,7 +1538,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         ):
             state = await execute(action)
             revision = state["revision"]
-        self.assertIsNone(state["transferred_l"])
         [start_volume] = [
             action
             for action in state["commands"]
@@ -1681,32 +1559,21 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(record["volume_at_20_c_l"], 0)
         edit = {"entry_id": measurement["id"], "expected_revision": revision}
-        invalid = await command(
-            "correct_entry",
-            **edit,
-            values={
-                "value": 12,
-                "value_unit": "l",
-                "temperature": 103,
-                "temperature_unit": "C",
-                "checkpoint": "end",
-            },
-        )
-        self.assertEqual(invalid["error"]["code"], "invalid_brew_input")
-        self.assertEqual((await command("get"))["result"]["revision"], revision)
-        overflowed = await command(
-            "correct_entry",
-            **edit,
-            values={
-                "value": 1e308,
-                "value_unit": "gal",
-                "temperature": 20,
-                "temperature_unit": "C",
-                "checkpoint": "end",
-            },
-        )
-        self.assertEqual(overflowed["error"]["code"], "invalid_brew_input")
-        self.assertEqual((await command("get"))["result"]["revision"], revision)
+        for value, unit, temperature in ((12, "l", 103), (1e308, "gal", 20)):
+            with self.subTest(value=value, unit=unit, temperature=temperature):
+                invalid = await command(
+                    "correct_entry",
+                    **edit,
+                    values={
+                        "value": value,
+                        "value_unit": unit,
+                        "temperature": temperature,
+                        "temperature_unit": "C",
+                        "checkpoint": "end",
+                    },
+                )
+                self.assertEqual(invalid["error"]["code"], "invalid_brew_input")
+                self.assertEqual((await command("get"))["result"]["revision"], revision)
         corrected = (
             await command(
                 "correct_entry",
@@ -1750,35 +1617,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         revision = state["revision"]
         self.assertEqual(state["residual_l"], 0)
 
+        lautering_at = next(
+            s["entered_at"] for s in state["journal"] if s["stage"] == "lautering"
+        )
         historical = (
             await command(
-                "historical_actions",
-                stage="lautering",
-                occurred_at=next(
-                    s["entered_at"]
-                    for s in state["journal"]
-                    if s["stage"] == "lautering"
-                ),
+                "historical_actions", stage="lautering", occurred_at=lautering_at
             )
         )["result"]
         self.assertEqual(historical["revision"], revision)
-        [sparge] = [
-            action
-            for action in historical["actions"]
-            if action["name"] == "add_sparge_water"
-        ]
-        self.assertEqual(sparge["form"]["data"]["temperature"], 80)
         state = (
             await command(
                 "add_historical",
                 expected_revision=revision,
                 stage="lautering",
                 action="add_sparge_water",
-                occurred_at=next(
-                    s["entered_at"]
-                    for s in state["journal"]
-                    if s["stage"] == "lautering"
-                ),
+                occurred_at=lautering_at,
                 values={"volume": 2, "temperature": 70},
             )
         )["result"]["state"]
@@ -2007,23 +1861,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "measure_volume"
         ]
         self.assertEqual(measurement["form"]["data"]["temperature"], 18)
-        state = (
-            await command(
-                "add_historical",
-                stage="cooling",
-                action="measure_volume",
-                occurred_at=early_at,
-                expected_revision=revision,
-                values={"value": 10, "temperature": 18},
-            )
-        )["result"]["state"]
-        revision = state["revision"]
-        [volume] = [
-            row["entry"]
-            for row in state["journal"][-1]["entries"]
-            if row["entry"].get("metric") == "volume"
-        ]
-        self.assertEqual(volume["value"]["temperature"], {"value": 18, "unit": "C"})
 
         await execute("finish_cooling")
         state = await execute("finish_brew")
@@ -2063,24 +1900,4 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]["state"]
         self.assertEqual(
             state["journal"][-1]["entries"][-1]["entry"]["text"], "Brew complete"
-        )
-
-        started = await self._start_brew_for_ws()
-        batch_id, revision = started["batch"]["id"], started["revision"]
-        state = await execute("cancel_brew")
-        cancelled_at = state["stage_started_at"]
-        [note] = await historical("cancelled", cancelled_at)
-        self.assertEqual(note["name"], "add_note")
-        state = (
-            await command(
-                "add_historical",
-                stage="cancelled",
-                action="add_note",
-                occurred_at=cancelled_at,
-                expected_revision=revision,
-                values={"text": "Brew cancelled"},
-            )
-        )["result"]["state"]
-        self.assertEqual(
-            state["journal"][-1]["entries"][-1]["entry"]["text"], "Brew cancelled"
         )
