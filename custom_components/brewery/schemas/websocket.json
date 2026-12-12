@@ -1006,6 +1006,25 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/batches/send_preparation": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "expected_recipe_revision": {"type": "integer"},
+                "selected": {"$ref": "#/$defs/SelectedPreparationTasks"}
+              },
+              "required": ["batch_id", "expected_revision", "expected_recipe_revision", "selected"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/PreparationSendResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/batches/set_cooling": {
           "type": "object",
           "properties": {
@@ -1172,6 +1191,7 @@
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_grain",
+        "brewery/batches/send_preparation",
         "brewery/batches/set_cooling",
         "brewery/batches/set_grain",
         "brewery/batches/preview_scaling",
@@ -1375,6 +1395,36 @@
       "required": ["form", "recipe_name", "recipe_revision", "water_targets"],
       "additionalProperties": false
     },
+    "PreparationTaskKind": {
+      "enum": ["freeze_prechiller_ice", "collect_ro_water"]
+    },
+    "SelectedPreparationTasks": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/PreparationTaskKind"},
+      "uniqueItems": true
+    },
+    "PreparationTask": {
+      "type": "object",
+      "properties": {
+        "kind": {"$ref": "#/$defs/PreparationTaskKind"},
+        "recipe_name": {"type": "string"},
+        "due_date": {"type": "string"},
+        "water_l": {"type": "number"}
+      },
+      "required": ["kind", "recipe_name"],
+      "additionalProperties": false
+    },
+    "PreparationSendResult": {
+      "type": "object",
+      "properties": {
+        "entity_id": {"type": "string"},
+        "added": {"$ref": "#/$defs/SelectedPreparationTasks"},
+        "failed": {"$ref": "#/$defs/SelectedPreparationTasks", "description": "Rows rejected before invoking todo.add_item."},
+        "uncertain": {"$ref": "#/$defs/SelectedPreparationTasks", "description": "Rows for which the service call did not confirm the outcome."}
+      },
+      "required": ["added", "failed", "uncertain"],
+      "additionalProperties": false
+    },
     "BatchPlanningResult": {
       "title": "BatchPlanningResult",
       "type": "object",
@@ -1398,6 +1448,7 @@
           ]
         },
         "suggest_ice": {"type": "boolean"},
+        "preparation_tasks": {"type": "array", "items": {"$ref": "#/$defs/PreparationTask"}},
         "start_form": { "$ref": "forms.json#/$defs/FormDefinition" },
         "edit_form": {
           "$ref": "forms.json#/$defs/FormDefinition",

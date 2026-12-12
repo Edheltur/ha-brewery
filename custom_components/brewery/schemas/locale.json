@@ -894,6 +894,7 @@
       "type": "object",
       "properties": {
         "list_title": { "$ref": "#/$defs/message" },
+        "title": { "$ref": "#/$defs/message" },
         "preparation": {
           "description": "Общие задачи подготовки. Использовать простые именованные поля, совместимые с Python и ICU.",
           "type": "object",
@@ -940,12 +941,12 @@
               "description": "Параметр count — число добавленных строк; ICU plural, только карточка."
             }
           },
-          "required": ["added_count", "partial_failure", "failed", "added"],
-          "maxProperties": 4,
+          "required": ["added_count", "partial_failure", "failed", "added", "stale", "uncertain", "sending", "unconfirmed", "check_unconfirmed"],
+          "maxProperties": 9,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["list_title", "preparation", "shopping", "actions", "fields", "results"],
+      "required": ["list_title", "title", "preparation", "shopping", "actions", "fields", "results"],
       "additionalProperties": false
     },
     "ui": {

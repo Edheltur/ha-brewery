@@ -5,7 +5,7 @@ import { createQuantityFormatter, quantityUnitLabel } from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
-const props = defineProps<{ recipe: RecipeResult["recipe"]["beerjson"] }>();
+const props = defineProps<{ recipe: RecipeResult["recipe"]["beerjson"]; disabled?: boolean }>();
 const emit = defineEmits<{ sending: [boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const ingredients = props.recipe.ingredients;
@@ -54,7 +54,7 @@ const rowLabel = (row: (typeof rows.value)[number]) =>
 
 async function send() {
   const client = hass.value;
-  if (!client || sending.value || !canSend.value) return;
+  if (!client || props.disabled || sending.value || !canSend.value) return;
 
   const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
   const items = quantities.value.map(({ row, quantity }) => ({
@@ -129,7 +129,7 @@ async function send() {
         {{ quantityUnitLabel(i18n, row.unit) }}
       </label>
     </div>
-    <ha-button :disabled="sending || !canSend" @click="send">
+    <ha-button :disabled="disabled || sending || !canSend" @click="send">
       {{ i18n.t("ui.shopping.send") }}
     </ha-button>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>

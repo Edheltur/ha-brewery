@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.auth.models import User
 from homeassistant.components.websocket_api import (
@@ -19,6 +19,8 @@ from homeassistant.components.websocket_api import (
 from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import slugify
 
 from custom_components import brewery
 from custom_components.brewery.adapters.websocket import STORAGE
@@ -518,6 +520,210 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "import", document=self._document(recipe), position=0
         )
         return imported["result"]["recipe"]["id"]
+
+    async def test_preparation_send_is_lazy_and_reports_each_service_call(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                expected_recipe_revision=1,
+                planned_at="2026-12-07T10:00:00+05:00",
+                mash_water_volume=20,
+                sparge_water_volume=5,
+                sparge_water_reserve_volume=1.125,
+                use_prechiller=True,
+            )
+        )["result"]
+        batch_id = created["batch"]["id"]
+        request = {
+            "batch_id": batch_id,
+            "expected_revision": created["revision"],
+            "expected_recipe_revision": 1,
+        }
+        flow = AsyncMock()
+        entries = []
+        self.hass.config_entries = SimpleNamespace(
+            flow=SimpleNamespace(async_init=flow), async_entries=lambda domain: entries
+        )
+        self.hass.config.language = "ru"
+        entity_id = "todo.preparation"
+        entry = SimpleNamespace(
+            entry_id="local-entry", data={"storage_key": slugify("Пивоварение")}
+        )
+
+        async def create_list(*args: object, **kwargs: object) -> None:
+            entries.append(entry)
+
+        flow.side_effect = create_list
+        registry = Mock()
+        registry.async_get_entity_id.return_value = entity_id
+        self.hass.states.async_set(entity_id, "0")
+        ice, water = "freeze_prechiller_ice", "collect_ro_water"
+        with (
+            patch(
+                "custom_components.brewery.adapters.preparation.er.async_get",
+                return_value=registry,
+            ),
+            patch.object(
+                type(self.hass.services), "async_call", new_callable=AsyncMock
+            ) as add,
+        ):
+            plan = (await self._batch_command("get", batch_id=batch_id))["result"]
+            name = self.original["name"]
+            self.assertEqual(
+                plan["preparation_tasks"],
+                [
+                    {"kind": ice, "recipe_name": name, "due_date": "2026-12-03"},
+                    {"kind": water, "recipe_name": name, "water_l": 26.125},
+                ],
+            )
+            empty = await self._batch_command(
+                "send_preparation", **request, selected=[]
+            )
+            self.assertEqual(
+                empty["result"], {"added": [], "failed": [], "uncertain": []}
+            )
+            flow.assert_not_awaited()
+            add.assert_not_awaited()
+
+            calendar: list[str] = []
+            persisted: list[str] = []
+
+            async def add_item(
+                domain: str, service: str, data: dict, **kwargs: object
+            ) -> None:
+                calendar.append(data["item"])
+                if len(calendar) == 1:
+                    raise HomeAssistantError(
+                        "Simulated save failure after calendar mutation"
+                    )
+                persisted[:] = calendar
+
+            add.side_effect = add_item
+            with self.assertLogs(
+                "custom_components.brewery.adapters.preparation", "WARNING"
+            ):
+                sent = await self._batch_command(
+                    "send_preparation", **request, selected=[ice, water]
+                )
+            self.assertEqual(
+                sent["result"],
+                {
+                    "entity_id": entity_id,
+                    "added": [water],
+                    "failed": [],
+                    "uncertain": [ice],
+                },
+            )
+            flow.assert_awaited_once_with(
+                "local_todo",
+                context={"source": "user"},
+                data={"todo_list_name": "Пивоварение"},
+            )
+            self.assertEqual(
+                [call.args for call in add.await_args_list],
+                [
+                    (
+                        "todo",
+                        "add_item",
+                        {
+                            "entity_id": entity_id,
+                            "item": f"Заморозить лёд для предохладителя · {name}",
+                            "due_date": "2026-12-03",
+                        },
+                    ),
+                    (
+                        "todo",
+                        "add_item",
+                        {
+                            "entity_id": entity_id,
+                            "item": f"Набрать осмотическую воду · {name}",
+                            "description": "26,13 л",
+                        },
+                    ),
+                ],
+            )
+            self.assertTrue(
+                all(call.kwargs["blocking"] for call in add.await_args_list)
+            )
+            self.assertEqual(
+                persisted,
+                [
+                    f"Заморозить лёд для предохладителя · {name}",
+                    f"Набрать осмотическую воду · {name}",
+                ],
+            )
+            self.hass.states.async_set(entity_id, "unavailable")
+            rejected = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                rejected["result"],
+                {
+                    "entity_id": entity_id,
+                    "added": [],
+                    "failed": [water],
+                    "uncertain": [],
+                },
+            )
+            self.assertEqual(add.await_count, 2)
+            renamed = "todo.renamed_preparation"
+            registry.async_get_entity_id.return_value = renamed
+            self.hass.states.async_remove(entity_id)
+            self.hass.states.async_set(renamed, "1")
+            retry = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                retry["result"],
+                {"entity_id": renamed, "added": [water], "failed": [], "uncertain": []},
+            )
+            registry.async_get_entity_id.assert_called_with(
+                "todo", "local_todo", entry.entry_id
+            )
+            self.assertEqual(add.await_args.args[2]["entity_id"], renamed)
+            self.assertEqual(
+                persisted.count(f"Заморозить лёд для предохладителя · {name}"), 1
+            )
+
+            moved = await self._batch_command(
+                "reschedule",
+                batch_id=batch_id,
+                expected_revision=created["revision"],
+                planned_at="2026-12-10T10:00:00+05:00",
+            )
+            self.assertTrue(moved["success"])
+            stale = await self._batch_command(
+                "send_preparation", **request, selected=[ice]
+            )
+            self.assertEqual(stale["error"]["code"], "planning_conflict")
+            read = (await self._batch_command("get", batch_id=batch_id))["result"]
+            self.assertEqual(read["preparation_tasks"][0]["due_date"], "2026-12-06")
+            recipe = {
+                key: value for key, value in self.original.items() if key != "mash"
+            }
+            new_name = "Porter {A}"
+            reimported = await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                expected_revision=1,
+                position=0,
+                document=self._document({**recipe, "name": new_name}),
+            )
+            self.assertTrue(reimported["success"])
+            stale_recipe = await self._batch_command(
+                "send_preparation",
+                batch_id=batch_id,
+                expected_revision=read["revision"],
+                expected_recipe_revision=1,
+                selected=[ice],
+            )
+            self.assertEqual(stale_recipe["error"]["code"], "planning_conflict")
+            read = (await self._batch_command("get", batch_id=batch_id))["result"]
+            self.assertEqual(read["preparation_tasks"][0]["recipe_name"], new_name)
+            flow.assert_awaited_once()
+            self.assertEqual(add.await_count, 3)
 
     async def test_grain_preview_uses_selected_effective_mass(self) -> None:
         recipe = {
