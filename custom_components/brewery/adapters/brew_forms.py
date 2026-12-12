@@ -302,9 +302,12 @@ def edit_form(
     )
     if "text" in entry:
         form["data"]["text"] = cast("str", entry["text"])
-    add_time(
-        form, datetime.fromisoformat(cast("str", entry["occurred_at"]).upper()), zone
-    )
+    if kind != "transition":
+        add_time(
+            form,
+            datetime.fromisoformat(cast("str", entry["occurred_at"]).upper()),
+            zone,
+        )
     return form
 
 
@@ -426,7 +429,10 @@ def edit_payload(
     ):
         raise ValueError("Unexpected correction fields")
     kind = entry["type"]
-    result: dict[str, object] = {"text": values.get("text") or None}
+    text = values.get("text")
+    if text is not None and not isinstance(text, str):
+        raise ValueError("A journal comment must be text")
+    result: dict[str, object] = {"text": text or None}
     if kind == "boil_conditions":
         result.update(boil_conditions_from_form(values))
     elif kind in _VOLUME_FACTS:

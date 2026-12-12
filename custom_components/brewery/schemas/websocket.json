@@ -125,7 +125,8 @@
             "kind": {"enum": ["transition"]},
             "name": {"type": "string"},
             "to": {"type": "string"},
-            "skipped_actions": {"type": "array", "items": {"type": "string"}}
+            "skipped_actions": {"type": "array", "items": {"type": "string"}},
+            "blocking_actions": {"type": "array", "items": {"type": "string"}}
           },
           "required": ["kind", "name", "to", "skipped_actions"],
           "additionalProperties": false

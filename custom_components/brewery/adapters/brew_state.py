@@ -235,6 +235,7 @@ def _commands(
                     "name": command.name,
                     "to": command.to,
                     "skipped_actions": list(command.skipped_actions),
+                    "blocking_actions": list(command.blocking_actions),
                 }
             )
         elif command.command is not None:
