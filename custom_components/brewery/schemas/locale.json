@@ -948,8 +948,8 @@
       "properties": {
         "density": {
           "$ref": "#/$defs/message_map",
-          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument"],
-          "maxProperties": 5
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument", "no_density_instruments"],
+          "maxProperties": 6
         },
         "form": {
           "$ref": "#/$defs/message_map",
@@ -1033,6 +1033,8 @@
             "enter_doses": {"type": "string"},
             "start": {"type": "string"},
             "started": {"type": "string"},
+            "instruments": {"type": "string"},
+            "instruments_notice": {"type": "string"},
             "status": {
               "type": "object",
               "properties": {
@@ -1089,6 +1091,8 @@
             "enter_doses",
             "start",
             "started",
+            "instruments",
+            "instruments_notice",
             "status"
           ],
           "additionalProperties": false

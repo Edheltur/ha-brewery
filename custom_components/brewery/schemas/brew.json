@@ -57,9 +57,8 @@
         },
         "instruments": {
           "type": "array",
-          "items": {"$ref": "instruments.json#/$defs/profile"}
+          "items": {"$ref": "instruments.json#/$defs/snapshot"}
         },
-        "default_density_instrument": {"$ref": "name.json"},
         "started_at": {
           "type": "string",
           "format": "date-time",

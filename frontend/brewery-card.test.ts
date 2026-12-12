@@ -1360,6 +1360,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let revision = 1;
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
+  let rejectNextRead = false;
   let rejectWaterSave = true;
   let status = "required";
   let date = "2026-12-09T14:00:00";
@@ -1371,7 +1372,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/recipes/get":
           return stout;
         case "brewery/batches/list":
-          return [];
+          return [
+            {
+              batch_id: planned.id,
+              recipe_id: planned.brew.recipe_id,
+              recipe_name: "Dry stout",
+              planned_at: planned.brew.planned_at,
+              started: false,
+            },
+          ];
         case "brewery/batches/create_form":
           return batchCreateForm({
             schema: planningSchema,
@@ -1380,6 +1389,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/batches/create":
           return { batch: planned, revision };
         case "brewery/batches/get":
+          if (rejectNextRead) {
+            rejectNextRead = false;
+            throw new Error("Connection lost");
+          }
           return {
             batch: planned,
             revision,
@@ -1387,14 +1400,19 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             water_targets: { calcium: 54.123, chloride: 100 },
             water_plan_status: status,
             start_form: {
-              data: {},
+              data: { instruments: [] },
               schema: [
                 {
-                  name: "instrument",
-                  label_key: "brew.journal.fields.instrument",
+                  name: "instruments",
+                  label_key: "ui.planning.instruments",
                   selector: {
                     select: {
+                      multiple: true,
                       options: [
+                        {
+                          value: "hydrometer_sg_20c",
+                          label_key: "instruments.hydrometer_sg_20c.title",
+                        },
                         {
                           value: "refractometer_brix_atc_32",
                           label_key: "instruments.refractometer_brix_atc_32.title",
@@ -1448,6 +1466,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             recipeRevision++;
             throw { code: "planning_conflict" };
           }
+          if (recipeRevision === 2) {
+            revision++;
+            recipeRevision++;
+            rejectNextRead = true;
+            throw { code: "planning_conflict" };
+          }
           return {
             batch: { ...planned, brew: { started_at: "2026-12-10T10:15:00Z" } },
             revision: ++revision,
@@ -1467,7 +1491,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     config: { time_zone: "Europe/Riga" },
     locale: { number_format: "language", time_format: "24" },
   };
-  const root = card.shadowRoot!;
+  let root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
       (element) => element.textContent?.trim() === label,
@@ -1627,29 +1651,63 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 
   await click("Start brew");
+  expect(root.textContent).toContain("The selected instruments are fixed");
+  await click("Cancel");
+  expect(
+    callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
+  ).toHaveLength(0);
+  await click("Start brew");
   await confirm();
+  expect(callWS).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
+  );
   await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
   expect(root.textContent).toContain("The water plan is out of date.");
   expect((button("Start brew") as HTMLButtonElement).disabled).toBe(true);
   expect(root.textContent).not.toContain("Brew started");
 
+  root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+  const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await vi.waitFor(() => expect(batchRow()).toBeTruthy());
+  batchRow()!.click();
   await calculateAndAccept();
   await click("Start brew");
   const instrument = root.querySelector("ha-selector")!;
   instrument.dispatchEvent(
     new CustomEvent("value-changed", {
-      detail: { value: "refractometer_brix_atc_32" },
+      detail: { value: ["hydrometer_sg_20c", "refractometer_brix_atc_32"] },
     }),
   );
   await confirm();
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew log"));
-  expect(root.querySelector("h3")?.textContent).toBe("Preparation");
-  expect(callWS).toHaveBeenCalledWith({
+  const starts = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/start");
+  const expectedStart = {
     type: "brewery/batches/start",
     batch_id: "batch-1",
     expected_revision: 5,
     expected_recipe_revision: 2,
-    instrument: "refractometer_brix_atc_32",
+    instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
+  };
+  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  expect(starts()).toHaveLength(2);
+  expect(starts().at(-1)).toEqual(expectedStart);
+  expect(button("Start brew")).toHaveProperty("disabled", true);
+  await confirm();
+  expect(starts()).toHaveLength(2);
+
+  await click("Retry");
+  await vi.waitFor(() => expect(button("Start brew")).toHaveProperty("disabled", false));
+  expect(starts()).toHaveLength(2);
+  await confirm();
+  await vi.waitFor(() => expect(root.textContent).toContain("Brew log"));
+  expect(root.querySelector("h3")?.textContent).toBe("Preparation");
+  expect(starts()).toHaveLength(3);
+  expect(starts().at(-1)).toEqual({
+    ...expectedStart,
+    expected_revision: 6,
+    expected_recipe_revision: 3,
   });
 });
 
@@ -2529,6 +2587,38 @@ function brewFixture(
     enter,
   };
 }
+
+it("explains an unavailable gravity reading without opening a form", async () => {
+  const fixture = brewFixture(
+    brewSnapshot({
+      stage: "boil",
+      commands: [
+        {
+          kind: "action",
+          name: "measure_end_density",
+          action_type: "measurement",
+          parameters: { unavailable_reason: "no_density_instruments" },
+          form: { schema: [], data: {} },
+          hints: [],
+          timing: [],
+        },
+      ],
+    }),
+    ({ type }) => {
+      throw new Error(String(type));
+    },
+  );
+  await fixture.open();
+  const button = () => fixture.button("Record end-of-boil gravity");
+  await vi.waitFor(() => expect(button()).toHaveProperty("disabled", true));
+  expect(fixture.root.textContent).toContain("No density instruments were selected at brew start.");
+  button()!.click();
+  await nextTick();
+  expect(fixture.root.querySelector("form")).toBeNull();
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+});
 
 const spargeCommands: BrewState["commands"] = [
   {

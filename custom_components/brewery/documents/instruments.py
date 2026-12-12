@@ -4,20 +4,31 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
+    from collections.abc import Sequence
+
+    from ..models.generated.instruments import InstrumentProfile, PhInstrumentProfile  # noqa: TID252
     from .schema_loader import DocumentLoader
 
 _CATALOG = Path(__file__).resolve().parents[1] / "data" / "instruments.json"
 
 
-def instrument_profiles(loader: DocumentLoader) -> dict[str, InstrumentProfile]:
+def instrument_profiles(
+    loader: DocumentLoader,
+) -> dict[str, InstrumentProfile | PhInstrumentProfile]:
     """Read the current catalog at the point where a profile can be selected."""
     return loader.instruments(_CATALOG.read_text(encoding="utf-8"))
 
 
-def select_instrument(loader: DocumentLoader, name: str) -> InstrumentProfile:
-    """Resolve a profile by name or reject an unknown selection."""
+def select_instruments(
+    loader: DocumentLoader, names: Sequence[str]
+) -> list[InstrumentProfile | PhInstrumentProfile]:
+    """Resolve the entire selection before storing any snapshots."""
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate instrument selection")
+    if not names:
+        return []
     profiles = instrument_profiles(loader)
-    if name not in profiles:
-        raise ValueError(f"Unknown instrument {name!r}")
-    return profiles[name]
+    for name in names:
+        if name not in profiles:
+            raise ValueError(f"Unknown instrument {name!r}")
+    return [profiles[name] for name in names]

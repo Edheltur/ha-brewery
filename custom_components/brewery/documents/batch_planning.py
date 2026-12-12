@@ -35,7 +35,7 @@ from ..domain.tempered_volumes import (
     TemperedVolume,
     with_temperature,
 )
-from .instruments import select_instrument
+from .instruments import select_instruments
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
 
@@ -406,7 +406,7 @@ class BatchPlanning:
         *,
         expected_revision: int,
         expected_recipe_revision: int,
-        instrument: str | None = None,
+        instruments: Sequence[str] = (),
     ) -> StoredDocument[Batch]:
         """Start the brew using the exact batch and recipe revisions reviewed."""
         with self._store.transaction():
@@ -452,13 +452,8 @@ class BatchPlanning:
                 "recipe": recipe,
                 "process": process,
                 "journal": [],
-                "instruments": [],
+                "instruments": select_instruments(self._loader, instruments),
             }
-            if instrument is not None:
-                started["instruments"].append(
-                    select_instrument(self._loader, instrument)
-                )
-                started["default_density_instrument"] = instrument
             batch["brew"] = started
             return self._update(batch, expected_revision)
 

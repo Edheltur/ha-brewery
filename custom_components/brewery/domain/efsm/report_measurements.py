@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Literal
 
 from custom_components.brewery.domain.density import (
     NormalizedDensity,
-    index_profiles,
+    density_profiles,
     normalize_density,
 )
 from custom_components.brewery.domain.tempered_volumes import TemperedVolume
@@ -95,7 +95,7 @@ def boil_checkpoint(
     density_order: tuple[datetime, int] | None = None
     volume_fact = None
     density_fact = None
-    profiles = index_profiles(brew["instruments"])
+    profiles = density_profiles(brew["instruments"])
     for time, index, entry in reversed(journal_order(brew)):
         if entry["stage"] != "boil":
             continue

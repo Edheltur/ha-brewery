@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "SelectedInstruments": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     "ActiveBrewEntry": {
       "title": "ActiveBrewEntry",
       "type": "object",
@@ -1120,7 +1121,7 @@
                 "batch_id": { "type": "string" },
                 "expected_revision": { "type": "integer" },
                 "expected_recipe_revision": { "type": "integer" },
-                "instrument": { "type": "string" }
+                "instruments": { "$ref": "#/$defs/SelectedInstruments" }
               },
               "required": ["batch_id", "expected_revision", "expected_recipe_revision"],
               "additionalProperties": false

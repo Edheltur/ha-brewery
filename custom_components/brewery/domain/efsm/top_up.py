@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
+    density_profiles,
     gravity_sg,
     normalize_density,
 )
@@ -77,7 +78,7 @@ def _recommended_top_up(
         return None
 
     volume, density = readings
-    profiles = {profile["name"]: profile for profile in brew["instruments"]}
+    profiles = density_profiles(brew["instruments"])
     name = density["instrument"]
     if name not in profiles:
         raise ValueError(f"Missing instrument snapshot {name!r}")

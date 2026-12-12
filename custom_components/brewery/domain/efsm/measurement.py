@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from custom_components.brewery.domain.density import density_profiles
 from custom_components.brewery.domain.density_pairs import available_pair_sources
 from custom_components.brewery.domain.efsm.journal import current_end_volume_l
 from custom_components.brewery.domain.efsm.transfer import (
@@ -15,12 +16,11 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
     from datetime import datetime
 
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
-    from custom_components.brewery.models.generated.instruments import InstrumentProfile
     from custom_components.brewery.models.generated.process import Action
 
 
@@ -29,9 +29,6 @@ BOIL_TEMPERATURE_C = 100
 
 class MeasurementHandler:
     """Combine the process-defined measurement context with the submitted reading."""
-
-    def __init__(self, profiles: Callable[[], Mapping[str, InstrumentProfile]]) -> None:
-        self._profiles = profiles
 
     def validate(self, action: Action) -> None:
         """Check the handler is bound to a measurement action."""
@@ -65,10 +62,7 @@ class MeasurementHandler:
             brew = context["brew"]
             if "recipe_id" in brew:
                 raise ValueError("Density measurement requires a started brew")
-            profiles = {
-                **self._profiles(),
-                **{profile["name"]: profile for profile in brew["instruments"]},
-            }
+            profiles = density_profiles(brew["instruments"])
             return {
                 **parameters,
                 "instruments": list(profiles.values()),
@@ -79,7 +73,14 @@ class MeasurementHandler:
                     parameters.get("checkpoint"),
                     observed_at,
                 ),
-                "default_density_instrument": brew.get("default_density_instrument"),
+                "default_density_instrument": next(iter(profiles))
+                if len(profiles) == 1
+                else None,
+                **(
+                    {"unavailable_reason": "no_density_instruments"}
+                    if not profiles
+                    else {}
+                ),
             }
         if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
             return {
@@ -128,6 +129,8 @@ class MeasurementHandler:
         measurement: Mapping[str, object] = action["parameters"]
         allowed = {"value", "instrument", "temperature"}
         if measurement["metric"] == "density":
+            if parameters.get("unavailable_reason"):
+                raise ValueError("No density instruments were selected at brew start")
             allowed.add("paired_with")
         if payload.keys() - allowed:
             raise ValueError("Unexpected measurement payload fields")

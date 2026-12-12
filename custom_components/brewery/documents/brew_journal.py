@@ -32,7 +32,6 @@ from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import TransferHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
-from .instruments import instrument_profiles, select_instrument
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -72,9 +71,7 @@ class BrewJournal:
             "acid_addition": AcidAdditionHandler(),
             "boil_conditions": BoilConditionsHandler(),
             "recipe_addition": RecipeAdditionHandler(),
-            "measurement": MeasurementHandler(
-                lambda: instrument_profiles(self._loader)
-            ),
+            "measurement": MeasurementHandler(),
             "note": NoteHandler(),
             "portioned_addition": SpargeWaterHandler(),
             "top_up_water": TopUpWaterHandler(),
@@ -414,18 +411,8 @@ class BrewJournal:
         *,
         preserve_transitions: bool = False,
     ) -> StoredDocument[Batch]:
-        profiles = list(brew["instruments"])
-        pinned = {profile["name"] for profile in profiles}
-        for entry in journal:
-            if entry["type"] == "measurement" and entry["metric"] == "density":
-                instrument = entry.get("instrument")
-                if not isinstance(instrument, str):
-                    raise ValueError("Expected an instrument name")
-                if instrument not in pinned:
-                    profiles.append(select_instrument(self._loader, instrument))
-                    pinned.add(instrument)
         updated = self._loader.batch_payload(
-            {**batch, "brew": {**brew, "instruments": profiles, "journal": journal}}
+            {**batch, "brew": {**brew, "journal": journal}}
         )
         if preserve_transitions:
             self._validate_accepted_exits(updated, self._started_brew(updated))

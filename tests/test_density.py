@@ -11,6 +11,7 @@ from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
     NormalizedDensity,
+    density_profiles,
     gravity_sg,
     normalize_density,
 )
@@ -39,7 +40,9 @@ _PROFILE: InstrumentProfile = {
 
 def _bundled_profiles() -> dict[str, InstrumentProfile]:
     data = Path("custom_components/brewery/data/instruments.json")
-    return DocumentLoader().instruments(data.read_text(encoding="utf-8"))
+    return density_profiles(
+        DocumentLoader().instruments(data.read_text(encoding="utf-8")).values()
+    )
 
 
 class DensityTest(TestCase):
@@ -100,19 +103,15 @@ class DensityTest(TestCase):
 
     def test_form_and_result_project_instrument_contract(self) -> None:
         form = density_form([_PROFILE], selected=_PROFILE["name"])
-        instrument, value, temperature = form["schema"]
-        self.assertEqual(instrument["name"], "instrument")
-        self.assertEqual(form["data"], {"instrument": "synthetic"})
-        self.assertEqual(
-            form["resets"],
-            [{"field": "instrument", "targets": ["value", "temperature"]}],
-        )
-        assert "alternatives" in value
-        assert "alternatives" in temperature
-        selector = value["alternatives"][0]["field"]["selector"]
+        value, temperature = form["schema"]
+        assert "selector" in value
+        assert "selector" in temperature
+        self.assertEqual(form["data"], {})
+        self.assertEqual(value["label_key"], "instruments.synthetic.title")
+        selector = value["selector"]
         assert "number" in selector
         self.assertEqual(selector["number"]["unit_of_measurement"], "brix")
-        self.assertTrue(temperature["alternatives"][0]["field"]["required"])
+        self.assertTrue(temperature["required"])
         self.assertEqual(
             density_projection(
                 {
@@ -257,9 +256,9 @@ class DensityTest(TestCase):
         self.assertEqual(profile["wcf"], 1.04)
         self.assertNotIn("accuracy_class", profile)
         form = density_form([profile], selected=profile["name"])
-        field = form["schema"][1]
-        assert "alternatives" in field
-        selector = field["alternatives"][0]["field"]["selector"]
+        field = form["schema"][0]
+        assert "selector" in field
+        selector = field["selector"]
         assert "number" in selector
         self.assertEqual(selector["number"]["unit_of_measurement"], "brix")
         self.assertEqual(selector["number"]["min"], 0)

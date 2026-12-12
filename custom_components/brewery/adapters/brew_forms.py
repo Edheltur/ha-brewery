@@ -262,12 +262,8 @@ def edit_form(
                 for control in form["schema"]
                 if control["name"] != "temperature"
             ]
-            form["resets"] = [
-                {
-                    "field": "instrument",
-                    "targets": ["value", "temperature", "temperature_unit"],
-                }
-            ]
+            if "resets" in form:
+                form["resets"][0]["targets"].append("temperature_unit")
             form["data"]["value"] = cast("Mapping[str, float]", entry["value"])["value"]
             _quantity(
                 form,
@@ -336,7 +332,9 @@ def _tempered(values: Mapping[str, object], name: str) -> dict[str, object]:
 def _density(
     values: Mapping[str, object], profiles: Mapping[str, InstrumentProfile]
 ) -> dict[str, object]:
-    instrument = values.get("instrument")
+    instrument = values.get(
+        "instrument", next(iter(profiles)) if len(profiles) == 1 else None
+    )
     if not isinstance(instrument, str) or instrument not in profiles:
         raise ValueError("Expected an available instrument")
     return {
@@ -377,9 +375,10 @@ def action_payload(
 ) -> dict[str, object]:
     """Convert component values to a domain command."""
     params = action.parameters
-    if values.keys() - {
-        control["name"] for control in action_form(action, stage)["schema"]
-    }:
+    fields = {control["name"] for control in action_form(action, stage)["schema"]}
+    if params.get("metric") == "density":
+        fields.add("instrument")
+    if values.keys() - fields:
         raise ValueError("Unexpected action fields")
     match action.action_type:
         case "measurement":
@@ -423,10 +422,10 @@ def edit_payload(
     form: FormDefinition,
 ) -> dict[str, object]:
     """Build one patch from all editable values in the form."""
-    if (
-        values.keys() - {control["name"] for control in form["schema"]}
-        or "occurred_at" in values
-    ):
+    fields = {control["name"] for control in form["schema"]}
+    if entry.get("metric") == "density":
+        fields.add("instrument")
+    if values.keys() - fields or "occurred_at" in values:
         raise ValueError("Unexpected correction fields")
     kind = entry["type"]
     text = values.get("text")
