@@ -516,6 +516,113 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         return imported["result"]["recipe"]["id"]
 
+    async def test_grain_preview_uses_selected_effective_mass(self) -> None:
+        recipe = {
+            **{key: value for key, value in self.original.items() if key != "mash"},
+            "ingredients": {
+                **self.original["ingredients"],
+                "fermentable_additions": [
+                    {
+                        **self.original["ingredients"]["fermentable_additions"][0],
+                        "name": name,
+                        "type": "grain",
+                        "grain_group": group,
+                        "amount": {"value": mass, "unit": unit},
+                    }
+                    for name, group, mass, unit in (
+                        ("Whole malt", "base", 4, "kg"),
+                        ("Flaked oats", "flaked", 0.5, "kg"),
+                        ("Crushed malt", "base", 0.5, "kg"),
+                        ("Volume-based grain", "base", 1, "l"),
+                    )
+                ],
+            },
+        }
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        fields = {
+            "recipe_id": imported["recipe"]["id"],
+            "expected_recipe_revision": imported["revision"],
+            "recipe_scale": 0.5,
+            "grain_conditioning": 2,
+        }
+        result = (
+            await self._batch_command("preview_grain", **fields, milling_indices=[0])
+        )["result"]
+        self.assertEqual([option["index"] for option in result["options"]], [0, 2])
+        grain = result["grain"]
+        self.assertEqual(grain["total_mass"], {"value": 2.5, "unit": "kg"})
+        self.assertEqual(grain["milling_mass"], {"value": 2, "unit": "kg"})
+        self.assertEqual(
+            grain["conditioning"]["water_mass"], {"value": 40, "unit": "g"}
+        )
+
+        create_fields = {
+            "recipe_id": fields["recipe_id"],
+            "expected_recipe_revision": fields["expected_recipe_revision"],
+            "planned_at": "2026-12-10T12:15:00Z",
+            "mash_water_volume": 20,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
+        created = (await self._batch_command("create", **create_fields))["result"]
+        batch_id = created["batch"]["id"]
+        self.assertNotIn("milling_indices", created["batch"]["clarifications"])
+
+        for index in (1, 3):
+            with self.subTest(index=index):
+                invalid = {"milling_indices": [index]}
+                preview = await self._batch_command(
+                    "preview_grain", **fields, **invalid
+                )
+                new = await self._batch_command("create", **create_fields, **invalid)
+
+                def store_legacy_selection(
+                    store: DocumentStore, selection: int = index
+                ) -> int:
+                    current = store.read("batch", batch_id)
+                    assert current is not None
+                    payload = current.payload
+                    payload["clarifications"] = {"milling_indices": [selection]}
+                    with store.transaction():
+                        return store.update(
+                            "batch",
+                            batch_id,
+                            payload,
+                            expected_revision=current.revision,
+                        ).revision
+
+                revision = await self.hass.data[STORAGE].async_run(
+                    store_legacy_selection
+                )
+                basis = {
+                    "batch_id": batch_id,
+                    "expected_revision": revision,
+                    "expected_recipe_revision": fields["expected_recipe_revision"],
+                }
+                read = (await self._batch_command("get", batch_id=batch_id))["result"]
+                self.assertEqual(read["batch"]["clarifications"], invalid)
+                saved = await self._batch_command("set_grain", **basis, **invalid)
+                started = await self._batch_command("start", **basis)
+                for reply in (preview, new, saved, started):
+                    self.assertEqual(
+                        reply["error"]["code"], "milling_selection_outdated"
+                    )
+                self.assertEqual(
+                    (await self._batch_command("get", batch_id=batch_id))["result"],
+                    read,
+                )
+
+        corrected = (
+            await self._batch_command("set_grain", **basis, milling_indices=[])
+        )["result"]
+        self.assertEqual(corrected["batch"]["clarifications"]["milling_indices"], [])
+        started = await self._batch_command(
+            "start", **(basis | {"expected_revision": corrected["revision"]})
+        )
+        self.assertIn("started_at", started["result"]["batch"]["brew"])
+
     async def test_scaling_preview_is_read_only_and_mutations_recheck_basis(
         self,
     ) -> None:

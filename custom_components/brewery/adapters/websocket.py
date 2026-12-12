@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
     WaterVolumesRequiredError,
@@ -544,6 +545,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
         "water_volumes_required",
         "Enter all three water volumes",
     ),
+    MillingSelectionOutdatedError: (
+        "milling_selection_outdated",
+        "Confirm the current selection of grain for milling",
+    ),
     WaterPlanRequiredError: (
         "water_plan_required",
         "Accept a water plan before starting",
@@ -805,6 +810,16 @@ def _command_schemas() -> dict[str, VolDictType]:
 
         return validate
 
+    batch = json.loads(_SCHEMA.with_name("batch.json").read_text(encoding="utf-8"))
+    milling_indices = Draft202012Validator(
+        batch["properties"]["clarifications"]["properties"]["milling_indices"]
+    )
+
+    def validate_milling_indices(value: object) -> object:
+        if not milling_indices.is_valid(value):
+            raise probatio.Invalid("Expected a list of distinct grain indices")
+        return value
+
     forms_path = _SCHEMA.with_name("forms.json")
     forms = json.loads(forms_path.read_text(encoding="utf-8"))
     form_values = Draft202012Validator({**forms, "$ref": "#/$defs/FormValues"})
@@ -828,6 +843,10 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("$ref", "#/$defs/WaterPlanUpdate"): mineralization_validator(
             "WaterPlanUpdate"
         ),
+        (
+            "$ref",
+            "batch.json#/properties/clarifications/properties/milling_indices",
+        ): validate_milling_indices,
         ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
     }
     schemas: dict[str, VolDictType] = {}
@@ -875,6 +894,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/delete": _admin_planning,
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
+        "brewery/batches/preview_grain": _async_planning,
+        "brewery/batches/set_grain": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,
         "brewery/batches/preview_draft_water_plan": _async_planning,
         "brewery/batches/preview_water_plan": _async_planning,

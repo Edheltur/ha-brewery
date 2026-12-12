@@ -1,0 +1,210 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from "vue";
+import { createQuantityFormatter } from "../quantity-format";
+import { callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
+import type { Commands } from "../websocket/models.jsonschema";
+import { useRecipeScreenUi } from "./recipe-screen-ui";
+
+type Preview = Commands["brewery/batches/preview_grain"]["result"];
+type Draft = Pick<
+  Commands["brewery/batches/preview_grain"]["request"],
+  "milling_indices" | "grain_conditioning"
+>;
+const props = defineProps<{
+  recipeId: string;
+  recipeRevision: number;
+  scale: number;
+  saved?: Draft;
+  editing?: boolean;
+  disabled?: boolean;
+}>();
+const emit = defineEmits<{
+  change: [draft: Draft, valid: boolean, defaults: number[]];
+  reload: [];
+}>();
+const { hass, i18n } = useRecipeScreenUi();
+const selection = shallowRef(props.saved?.milling_indices);
+const conditioning = ref(props.saved?.grain_conditioning?.toString() ?? "");
+const percentage = computed(() =>
+  conditioning.value === "" ? undefined : Number(conditioning.value),
+);
+const validPercentage = computed(() => {
+  const value = percentage.value;
+  return value === undefined || (Number.isFinite(value) && value >= 0 && value <= 100);
+});
+const preview = shallowRef<Preview>();
+const ready = ref(false);
+const error = ref(false);
+const retry = ref(0);
+const stale = ref(false);
+const invalidSavedSelection = ref(false);
+const formatter = computed(() =>
+  createQuantityFormatter(i18n.value, hass.value!.language, hass.value?.locale?.number_format),
+);
+const options = computed(() => preview.value?.options ?? []);
+const checked = computed(() =>
+  options.value
+    .filter(({ index }) => selection.value === undefined || selection.value.includes(index))
+    .map(({ index }) => index),
+);
+
+function payload(): Draft {
+  return {
+    ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
+    ...(percentage.value !== undefined ? { grain_conditioning: percentage.value } : {}),
+  };
+}
+
+function toggle(index: number, selected: boolean) {
+  selection.value = selected
+    ? [...checked.value, index].sort((a, b) => a - b)
+    : checked.value.filter((value) => value !== index);
+}
+
+watch(
+  [
+    () => props.recipeId,
+    () => props.recipeRevision,
+    () => props.scale,
+    selection,
+    conditioning,
+    retry,
+    () => Boolean(hass.value),
+  ],
+  async (_values, _previous, onCleanup) => {
+    const client = hass.value;
+    ready.value = false;
+    error.value = false;
+    stale.value = false;
+    if (props.editing) emit("change", payload(), false, []);
+    if (!client || !validPercentage.value) return;
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    try {
+      const result = await callBreweryWS(client, {
+        type: "brewery/batches/preview_grain",
+        recipe_id: props.recipeId,
+        expected_recipe_revision: props.recipeRevision,
+        recipe_scale: props.scale,
+        ...payload(),
+      });
+      if (!active) return;
+      preview.value = result;
+      ready.value = true;
+      if (props.editing) {
+        const draft = payload();
+        if (draft.milling_indices !== undefined) draft.milling_indices = checked.value;
+        emit("change", draft, true, checked.value);
+      }
+    } catch (failure) {
+      if (!active) return;
+      const code = wsErrorCode(failure);
+      if (code === "milling_selection_outdated" && selection.value?.length) {
+        invalidSavedSelection.value = true;
+        if (props.editing) selection.value = [];
+        return;
+      }
+      error.value = true;
+      stale.value = code === "planning_conflict";
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
+</script>
+
+<template>
+  <div v-if="preview?.grain.has_grain || editing || error || invalidSavedSelection">
+    <p v-if="invalidSavedSelection" role="alert">
+      {{ i18n.t("batch.messages.milling_selection_outdated") }}
+    </p>
+    <p v-if="ready && preview">
+      {{
+        i18n.translateDynamic("process.hints.total_mass", {
+          mass: formatter.quantity(preview.grain.total_mass, "source") ?? "",
+        })
+      }}
+    </p>
+    <p v-if="ready && preview">
+      {{ i18n.t("batch.fields.milling_indices") }} ·
+      {{ formatter.quantity(preview.grain.milling_mass, "source") }}
+    </p>
+    <ul v-if="!editing && ready && preview?.grain.requires_milling">
+      <li
+        v-for="option in options.filter(({ index }) => checked.includes(index))"
+        :key="option.index"
+      >
+        {{ option.name }} · {{ formatter.quantity(option.mass, "source") }}
+      </li>
+    </ul>
+    <fieldset v-if="editing && options.length" :disabled="disabled">
+      <legend>{{ i18n.t("batch.fields.milling_indices") }}</legend>
+      <label v-for="option in options" :key="option.index" class="grain-option">
+        <input
+          type="checkbox"
+          :checked="checked.includes(option.index)"
+          @change="toggle(option.index, ($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ option.name }} · {{ formatter.quantity(option.mass, "source") }}</span>
+      </label>
+      <label v-if="checked.length" class="conditioning">
+        <span>{{ i18n.t("batch.fields.grain_conditioning") }} (%)</span>
+        <input
+          type="number"
+          step="any"
+          min="0"
+          max="100"
+          :value="conditioning"
+          @input="conditioning = ($event.target as HTMLInputElement).value"
+        />
+      </label>
+    </fieldset>
+    <p v-if="ready && preview?.grain.conditioning">
+      {{
+        i18n.translateDynamic("process.hints.conditioning_instruction", {
+          grain: formatter.quantity(preview.grain.milling_mass, "source") ?? "",
+          percentage: formatter.quantity(preview.grain.conditioning.percentage, "source") ?? "",
+          water: formatter.quantity(preview.grain.conditioning.water_mass, "source") ?? "",
+        })
+      }}
+    </p>
+    <p
+      v-else-if="
+        ready && !editing && preview?.grain.requires_milling && saved?.grain_conditioning === 0
+      "
+    >
+      {{ i18n.t("batch.fields.grain_conditioning") }} · 0 %
+    </p>
+    <p v-if="error" role="alert">
+      {{ i18n.t("ui.planning.grain_preview_error") }}
+      <button type="button" :disabled="disabled" @click="stale ? emit('reload') : retry++">
+        {{ i18n.t("ui.actions.retry") }}
+      </button>
+    </p>
+  </div>
+</template>
+
+<style scoped>
+fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--divider-color);
+}
+.grain-option,
+.conditioning {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.conditioning {
+  flex-wrap: wrap;
+}
+.conditioning input {
+  width: 7em;
+  max-width: 100%;
+}
+</style>

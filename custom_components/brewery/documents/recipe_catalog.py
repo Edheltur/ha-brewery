@@ -154,6 +154,7 @@ class RecipeCatalog:
             clarifications = batch.get("clarifications")
             if clarifications is not None and "milling_indices" in clarifications:
                 del clarifications["milling_indices"]
+                clarifications["milling_selection_outdated"] = True
                 self._store.update(
                     "batch", batch["id"], batch, expected_revision=document.revision
                 )

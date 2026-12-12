@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
-from ..domain.calculations.brew_context import validate_grain_preparation
+from ..domain.calculations.brew_context import (
+    milling_options,
+    validate_grain_preparation,
+)
 from ..domain.calculations.mineralization import (
     MineralizationPlan,
     calculate_mineralization_plan,
@@ -60,6 +63,19 @@ _DATA = Path(__file__).resolve().parents[1] / "data"
 
 class BatchStartedError(ValueError):
     """The planned brew has already started."""
+
+
+class MillingSelectionOutdatedError(ValueError):
+    """The manual selection needs confirmation against the current recipe."""
+
+
+def validate_milling_selection(recipe: Recipe, indices: list[int]) -> None:
+    """Check that the chosen indices are eligible in this recipe."""
+    eligible = {index for index, _, _ in milling_options(recipe)}
+    if not eligible.issuperset(indices):
+        raise MillingSelectionOutdatedError(
+            "Milling indices must refer to eligible grain additions"
+        )
 
 
 class WaterPlanOutdatedError(ValueError):
@@ -254,6 +270,8 @@ class BatchPlanning:
                 )
             current = self._current_recipe(recipe_id, expected_recipe_revision)
             water_volume_defaults(current)
+            if clarifications is not None and "milling_indices" in clarifications:
+                validate_milling_selection(current, clarifications["milling_indices"])
             if recipe_scale is not None:
                 validate_scaled_water_volumes(
                     current, recipe_scale, mash_water_volume, sparge_water_volume
@@ -267,6 +285,39 @@ class BatchPlanning:
                 batch = self._loader.batch_payload(batch)
             self._store.insert(_BATCH, batch_id, batch)
         return StoredDocument(batch, revision=1)
+
+    def milling_recipe(
+        self, recipe_id: str, expected_recipe_revision: int, scale: float
+    ) -> Recipe:
+        """Read the exact recipe revision and apply the draft scale."""
+        recipe = self._current_recipe(recipe_id, expected_recipe_revision)
+        return scale_recipe(recipe, scale) if scale != 1 else recipe
+
+    def update_milling(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        expected_recipe_revision: int,
+        indices: list[int],
+        conditioning: float | None,
+    ) -> StoredDocument[Batch]:
+        """Confirm the selection and conditioning together on a planned batch."""
+        with self._store.transaction():
+            batch, brew = self._planned(batch_id, expected_revision)
+            recipe = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
+            validate_milling_selection(recipe, indices)
+            clarifications = batch.setdefault("clarifications", {})
+            clarifications["milling_indices"] = indices
+            clarifications.pop("milling_selection_outdated", None)
+            if conditioning is None:
+                clarifications.pop("grain_conditioning", None)
+            else:
+                clarifications["grain_conditioning"] = {
+                    "unit": "%",
+                    "value": conditioning,
+                }
+            return self._update(batch, expected_revision)
 
     def read(self, batch_id: str) -> StoredDocument[Batch] | None:
         """Read the stored batch and its revision."""
@@ -377,13 +428,12 @@ class BatchPlanning:
                     raise WaterPlanOutdatedError(batch_id)
                 batch["water_plan"] = _water_plan(*volumes)
 
-            selected = batch.get("clarifications", {}).get("milling_indices", [])
-            additions = recipe["beerjson"]["ingredients"]["fermentable_additions"]
-            if any(
-                index >= len(additions) or additions[index]["type"] != "grain"
-                for index in selected
-            ):
-                raise ValueError("Milling indices must refer to grain additions")
+            clarifications = batch.get("clarifications", {})
+            if clarifications.get("milling_selection_outdated"):
+                raise MillingSelectionOutdatedError(batch_id)
+            validate_milling_selection(
+                recipe, clarifications.get("milling_indices", [])
+            )
 
             validate_grain_preparation(recipe)
 
@@ -615,7 +665,10 @@ class BatchPlanning:
                     batch["water_plan"].pop("salt_additions_basis", None)
                     batch["water_plan"].pop("calculated_profiles_mg_l", None)
                 if "clarifications" in batch:
-                    batch["clarifications"].pop("milling_indices", None)
+                    clarifications = batch["clarifications"]
+                    if "milling_indices" in clarifications:
+                        del clarifications["milling_indices"]
+                        clarifications["milling_selection_outdated"] = True
             return self._update(batch, expected_revision)
 
     def delete(self, batch_id: str, *, expected_revision: int) -> None:

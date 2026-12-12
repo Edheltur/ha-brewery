@@ -14,6 +14,7 @@ import {
   type HomeAssistant,
 } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
+import GrainPlan from "./grain-plan.vue";
 import WaterPlanDetails from "./water-plan-details.vue";
 import { ions } from "../water-ions";
 import { planningTimestamp } from "./planning-date";
@@ -56,7 +57,35 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const entry = ref<"date" | "volumes" | "start">();
+const entry = ref<"date" | "volumes" | "grain" | "start">();
+type GrainDraft = Pick<
+  Commands["brewery/batches/preview_grain"]["request"],
+  "milling_indices" | "grain_conditioning"
+>;
+const grainDraft = shallowRef<GrainDraft>({});
+const grainReady = ref(false);
+const grainOptions = shallowRef<number[]>([]);
+const grainEdited = computed(() => Object.keys(grainDraft.value).length > 0);
+const grainOutdated = computed(
+  () => batch.value?.batch.clarifications?.milling_selection_outdated === true,
+);
+const grainRecipeRevision = computed(
+  () => batch.value?.recipe_revision ?? creationPlan.value?.recipe_revision,
+);
+const savedGrain = computed<GrainDraft>(() => {
+  const clarifications = batch.value?.batch.clarifications;
+  return {
+    milling_indices: clarifications?.milling_indices,
+    grain_conditioning: clarifications?.grain_conditioning?.value,
+  };
+});
+
+function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[]) {
+  grainOptions.value = defaults;
+  grainDraft.value = draft;
+  grainReady.value = valid;
+}
+
 const quote = shallowRef<{ calculation: Calculation; preview: Preview; recipeRevision: number }>();
 const mineralizationMode = computed(() => scaledDraft.value.mineralization_mode);
 const targets = computed<Partial<Record<(typeof ions)[number], number>>>(() => {
@@ -132,6 +161,7 @@ const status = computed(() => batch.value?.water_plan_status);
 const canStart = computed(
   () =>
     !batch.value?.scaling_outdated &&
+    !grainOutdated.value &&
     (status.value === "manual" ||
       status.value === "accepted" ||
       (status.value === "outdated" && !hasTargets.value)),
@@ -379,6 +409,8 @@ async function read(client: HomeAssistant, preserveForm = false) {
     const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed) return;
     batch.value = result;
+    if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
+      entry.value = undefined;
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
@@ -410,12 +442,14 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
     failure.value = await breweryWsError(client, error);
     if (
       errorCode === "planning_conflict" ||
+      errorCode === "milling_selection_outdated" ||
       errorCode === "water_plan_outdated" ||
       errorCode === "recipe_scale_outdated"
     ) {
-      if (errorCode !== "recipe_scale_outdated")
+      if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated")
         reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
-      const preserveForm = entry.value === "date" || Boolean(formView.value);
+      const preserveForm =
+        entry.value === "date" || entry.value === "grain" || Boolean(formView.value);
       if (!preserveForm) entry.value = undefined;
       quote.value = undefined;
       try {
@@ -540,7 +574,7 @@ function submit(values: FormValues) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
-      if (uncertainCreate.value) return;
+      if (uncertainCreate.value || (grainEdited.value && !grainReady.value)) return;
       await props.creation.create(client, {
         recipe_id: props.recipeId,
         planned_at,
@@ -548,6 +582,7 @@ function submit(values: FormValues) {
         expected_recipe_revision: creationPlan.value?.recipe_revision,
         ...scalingFields,
         ...acceptedFields,
+        ...grainDraft.value,
       });
       return;
     } else if (current && entry.value === "date") {
@@ -575,6 +610,30 @@ function submit(values: FormValues) {
     }
     entry.value = undefined;
     quote.value = undefined;
+    await read(client);
+  });
+}
+
+function saveGrain() {
+  const current = batch.value;
+  if (
+    !current ||
+    current.recipe_revision === undefined ||
+    reloadRequired.value ||
+    !grainReady.value
+  )
+    return;
+  const expected_recipe_revision = current.recipe_revision;
+  void run(async (client) => {
+    if (!client.user?.is_admin) return;
+    await callBreweryWS(client, {
+      type: "brewery/batches/set_grain",
+      ...revision(current),
+      ...grainDraft.value,
+      expected_recipe_revision,
+      milling_indices: grainDraft.value.milling_indices ?? grainOptions.value,
+    });
+    entry.value = undefined;
     await read(client);
   });
 }
@@ -630,7 +689,9 @@ function start(values: FormValues) {
     <button
       v-if="reloadRequired && !pending"
       type="button"
-      @click="run((client) => read(client, entry === 'date' || Boolean(formView)))"
+      @click="
+        run((client) => read(client, entry === 'date' || entry === 'grain' || Boolean(formView)))
+      "
     >
       {{ i18n.t("ui.actions.retry") }}
     </button>
@@ -644,7 +705,7 @@ function start(values: FormValues) {
       @pending="exportPending = $event"
       @scale-outdated="refreshAfterExport"
     />
-    <template v-if="!reloadRequired || form || entry === 'date'">
+    <template v-if="!reloadRequired || form || entry === 'date' || entry === 'grain'">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">
@@ -723,7 +784,10 @@ function start(values: FormValues) {
           :show-datetime-time-zone="!id"
           :confirm-label="i18n.t('ui.actions.save')"
           :confirm-disabled="
-            reloadRequired || (scaleRequired && !scaling) || (needsQuote && !quote)
+            reloadRequired ||
+            (scaleRequired && !scaling) ||
+            (needsQuote && !quote) ||
+            (!id && grainEdited && !grainReady)
           "
           @change="changePlanningForm"
           @confirm="submit"
@@ -746,6 +810,19 @@ function start(values: FormValues) {
               {{ i18n.t("ui.planning.preview_mineralization") }}
             </ha-button>
             <WaterPlanDetails v-if="quote" :preview="quote.preview" />
+            <template v-if="!id && grainRecipeRevision !== undefined">
+              <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+              <GrainPlan
+                :key="grainRecipeRevision"
+                :recipe-id="props.recipeId"
+                :recipe-revision="grainRecipeRevision"
+                :scale="scaling?.recipe_scale ?? 1"
+                :disabled="pending || (scaleRequired && !scaling)"
+                editing
+                @change="changeGrain"
+                @reload="run(read)"
+              />
+            </template>
           </template>
         </BreweryForm>
         <details v-if="targetRows.length">
@@ -771,6 +848,49 @@ function start(values: FormValues) {
           @click="entry = 'volumes'"
         >
           {{ i18n.t("ui.planning.edit_volumes") }}
+        </button>
+      </section>
+      <section
+        v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
+        :aria-label="i18n.t('ui.planning.grain_preparation')"
+      >
+        <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+        <p v-if="grainOutdated" role="alert">
+          {{ i18n.t("batch.messages.milling_selection_outdated") }}
+        </p>
+        <GrainPlan
+          v-if="'recipe_id' in batch.batch.brew"
+          :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${entry === 'grain' ? 'edit' : batch.revision}`"
+          :recipe-id="batch.batch.brew.recipe_id"
+          :recipe-revision="grainRecipeRevision"
+          :scale="batch.batch.recipe_scale ?? 1"
+          :saved="savedGrain"
+          :editing="entry === 'grain'"
+          :disabled="pending || reloadRequired"
+          @change="changeGrain"
+          @reload="run((client) => read(client, entry === 'grain'))"
+        />
+        <template v-if="entry === 'grain'">
+          <button
+            type="button"
+            :disabled="pending || reloadRequired || !grainReady"
+            @click="saveGrain"
+          >
+            {{
+              i18n.t(grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save")
+            }}
+          </button>
+          <button type="button" :disabled="pending" @click="cancelForm">
+            {{ i18n.t("ui.actions.cancel") }}
+          </button>
+        </template>
+        <button
+          v-else-if="!entry && hass?.user?.is_admin"
+          type="button"
+          :disabled="pending || reloadRequired"
+          @click="entry = 'grain'"
+        >
+          {{ i18n.t("batch.actions.select_milling_grain") }}
         </button>
       </section>
       <ha-button

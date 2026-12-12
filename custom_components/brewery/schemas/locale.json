@@ -996,6 +996,8 @@
         "planning": {
           "type": "object",
           "properties": {
+            "grain_preparation": {"type": "string"},
+            "grain_preview_error": {"type": "string"},
             "water_preparation": {"type": "string"},
             "water_targets": {"type": "string"},
             "mineralization": {"type": "string"},
@@ -1051,6 +1053,8 @@
             }
           },
           "required": [
+            "grain_preparation",
+            "grain_preview_error",
             "water_preparation",
             "water_targets",
             "mineralization",
