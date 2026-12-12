@@ -273,7 +273,12 @@ function execute(
 }
 
 function choose(command: BrewCommand, event?: MouseEvent) {
-  if (disabled.value || (command.kind === "transition" && command.blocking_actions?.length)) return;
+  if (
+    disabled.value ||
+    (command.kind === "transition" && command.blocking_actions?.length) ||
+    (command.kind === "action" && command.parameters.unavailable_reason)
+  )
+    return;
   failure.value = undefined;
   const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
   if (command.kind === "transition" && command.to === "cancelled") {
@@ -426,7 +431,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <ha-button
           v-if="hass?.user?.is_admin"
           appearance="outlined"
-          :disabled="disabled"
+          :disabled="disabled || Boolean(command.parameters.unavailable_reason)"
           @click="choose(command, $event)"
         >
           <ha-icon
@@ -438,6 +443,9 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           {{ title(command) }}
           <ha-spinner v-if="inFlight === command.name" slot="end" aria-hidden="true" />
         </ha-button>
+        <p v-if="command.parameters.unavailable_reason === 'no_density_instruments'">
+          {{ i18n.t("ui.density.no_density_instruments") }}
+        </p>
         <p v-for="({ key, args }, index) in command.hints" :key="index">
           {{ display.hint(key, args) }}
         </p>

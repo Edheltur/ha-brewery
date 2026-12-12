@@ -6,7 +6,7 @@ from datetime import datetime
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
-from ..density import extract_from_sg, gravity_sg, index_profiles
+from ..density import density_profiles, extract_from_sg, gravity_sg
 from ..density_pairs import wort_correction_factors
 from ..quantities import Mass, Volume, is_mass, temperature_c
 from ..tempered_volumes import (
@@ -154,7 +154,7 @@ def _observations(
     list[BoilConditions],
 ]:
     cooling, ph, densities, additions, boiling = [], [], [], [], []
-    profiles = index_profiles(brew["instruments"])
+    profiles = density_profiles(brew["instruments"])
     for _, _, entry in journal_order(brew):
         time = entry["occurred_at"]
         if entry["type"] == "ingredient_added":

@@ -798,14 +798,16 @@ def _command_schemas() -> dict[str, VolDictType]:
             raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
         return value
 
-    def mineralization_validator(definition: str) -> Callable[[object], object]:
+    def definition_validator(
+        definition: str, message: str
+    ) -> Callable[[object], object]:
         validator = Draft202012Validator(
             {"$defs": definitions, "$ref": f"#/$defs/{definition}"}
         )
 
         def validate(value: object) -> object:
             if not validator.is_valid(value):
-                raise probatio.Invalid("Expected a water calculation with confirmation")
+                raise probatio.Invalid(message)
             return value
 
         return validate
@@ -830,6 +832,9 @@ def _command_schemas() -> dict[str, VolDictType]:
         return value
 
     fields = {
+        ("$ref", "#/$defs/SelectedInstruments"): definition_validator(
+            "SelectedInstruments", "Expected a list of distinct instrument names"
+        ),
         ("type", "string"): str,
         ("type", "integer"): int,
         ("type", "boolean"): bool,
@@ -837,11 +842,11 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
         ("$ref", "ions.json"): validate_diagnostic_targets,
-        ("$ref", "#/$defs/WaterPlanAcceptance"): mineralization_validator(
-            "WaterPlanAcceptance"
+        ("$ref", "#/$defs/WaterPlanAcceptance"): definition_validator(
+            "WaterPlanAcceptance", "Expected a water calculation with confirmation"
         ),
-        ("$ref", "#/$defs/WaterPlanUpdate"): mineralization_validator(
-            "WaterPlanUpdate"
+        ("$ref", "#/$defs/WaterPlanUpdate"): definition_validator(
+            "WaterPlanUpdate", "Expected a water calculation with confirmation"
         ),
         (
             "$ref",

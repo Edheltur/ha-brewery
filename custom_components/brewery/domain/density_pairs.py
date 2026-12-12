@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from .density import (
     DensityUnavailable,
+    density_profiles,
     extract_from_sg,
     gravity_sg,
-    index_profiles,
     temperature_corrected_reading,
 )
 
@@ -176,7 +176,7 @@ def _sample_wcf(
 
 def wort_correction_factors(brew: StartedBrew) -> tuple[ProfileWcf, ...]:
     """Estimate WCF from the brew journal, whose density observations describe wort."""
-    profiles = index_profiles(brew["instruments"])
+    profiles = density_profiles(brew["instruments"])
     groups: dict[tuple[str, str], list[SampleWcf]] = {}
     for hydro, optical in linked_samples(brew, profiles):
         names = hydro["instrument"], optical["instrument"]

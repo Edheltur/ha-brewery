@@ -468,25 +468,51 @@ class BatchPlanningTest(unittest.TestCase):
                 batch_id,
                 expected_revision=accepted.revision,
                 expected_recipe_revision=recipe.revision,
-                instrument="nonexistent",
+                instruments=["hydrometer_sg_20c", "nonexistent"],
             )
         self.assertEqual(self.planning.read(batch_id), accepted)
+        with self.assertRaisesRegex(ValueError, "Duplicate instrument"):
+            self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+                instruments=["hydrometer_sg_20c", "hydrometer_sg_20c"],
+            )
+        self.assertEqual(self.planning.read(batch_id), accepted)
+        ph = {
+            "name": "test_ph",
+            "metric": "ph",
+            "principle": "ph_meter",
+            "unit": "pH",
+            "reading": {"minimum": 0, "maximum": 14},
+            "resolution": 0.01,
+            "recommended_c": {"minimum": 10, "maximum": 30},
+            "sources": ["https://example.test/fixture"],
+        }
+        original_catalog = SCHEMAS.parent / "data" / "instruments.json"
+        catalog = self.path.with_name("instruments.json")
+        data = json.loads(original_catalog.read_text(encoding="utf-8"))
+        data["profiles"].append(ph)
+        catalog.write_text(json.dumps(data), encoding="utf-8")
         before = datetime.now(UTC)
-        started = self.planning.start(
-            batch_id,
-            expected_revision=accepted.revision,
-            expected_recipe_revision=recipe.revision,
-            instrument="refractometer_brix_atc_32",
-        )
+        with patch("custom_components.brewery.documents.instruments._CATALOG", catalog):
+            started = self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+                instruments=[
+                    "hydrometer_sg_20c",
+                    "refractometer_brix_atc_32",
+                    "test_ph",
+                ],
+            )
         brew = started.payload["brew"]
         assert "started_at" in brew
         self.assertEqual(
-            brew["default_density_instrument"], "refractometer_brix_atc_32"
-        )
-        self.assertEqual(
             [profile["name"] for profile in brew["instruments"]],
-            ["refractometer_brix_atc_32"],
+            ["hydrometer_sg_20c", "refractometer_brix_atc_32", "test_ph"],
         )
+        self.assertEqual(brew["instruments"][-1], ph)
         self.assertNotIn("recipe_id", brew)
         self.assertEqual(brew["planned_at"], _PLANNED_AT)
         self.assertEqual(brew["journal"], [])

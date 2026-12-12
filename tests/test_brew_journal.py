@@ -208,6 +208,10 @@ class BrewJournalTest(TestCase):
             )
         process["stages"].append(stages["transfer"])
         process["stages"].append({"name": "pre_boil"})
+        catalog_profiles = self.loader.instruments(
+            (SCHEMAS.parent / "data" / "instruments.json").read_text(encoding="utf-8")
+        )
+        batch["brew"]["instruments"].extend(catalog_profiles.values())
         with open_document_store(self.path) as store:
             store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
 
@@ -678,7 +682,9 @@ class BrewJournalTest(TestCase):
             for revision, (name, payload) in enumerate(commands, start=1):
                 if name == "measure_density":
                     before = store.read("batch", self.batch_id)
-                    with self.assertRaisesRegex(ValueError, "Unknown instrument"):
+                    with self.assertRaisesRegex(
+                        ValueError, "Missing instrument snapshot"
+                    ):
                         journal.execute(
                             self.batch_id,
                             name,
@@ -1409,6 +1415,21 @@ class BrewJournalTest(TestCase):
             if item["name"] == "refractometer_brix_atc_32"
         )
 
+    def _add_snapshot_to_fixture(
+        self, store: DocumentStore, profile: dict[str, object]
+    ) -> None:
+        snapshot = self.loader.instruments(json.dumps({"profiles": [profile]}))
+        current = store.read("batch", self.batch_id)
+        assert current is not None
+        batch = self.loader.batch_payload(current.payload)
+        brew = batch["brew"]
+        assert "started_at" in brew
+        brew["instruments"].extend(snapshot.values())
+        with store.transaction():
+            store.update(
+                "batch", self.batch_id, batch, expected_revision=current.revision
+            )
+
     def test_optical_snapshot_survives_catalog_replacement_and_reopen(self) -> None:
         profile = self._optical_profile()
         profile = {
@@ -1426,6 +1447,7 @@ class BrewJournalTest(TestCase):
         catalog.write_text(json.dumps({"profiles": [profile]}), encoding="utf-8")
         with patch("custom_components.brewery.documents.instruments._CATALOG", catalog):
             with open_document_store(self.path) as store:
+                self._add_snapshot_to_fixture(store, profile)
                 self._set_gravity_target(store, 1.05, "sg")
                 self._start_boil_with_volume(store)
                 before = store.read("batch", self.batch_id)
@@ -1445,20 +1467,7 @@ class BrewJournalTest(TestCase):
                 offer = self._top_up_parameters(store)
                 self.assertIn("recommended_top_up_volume", offer)
 
-            catalog.write_text(
-                json.dumps(
-                    {
-                        "profiles": [
-                            {
-                                **profile,
-                                "wcf": 1.06,
-                                "accuracy_class": "replacement-class",
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
+            catalog.write_text('{"profiles": []}', encoding="utf-8")
             with open_document_store(self.path) as store:
                 self._submit_boil_command(store, "measure_density", sample)
                 brew = self._read_brew()
@@ -1498,17 +1507,13 @@ class BrewJournalTest(TestCase):
     def test_invalid_corrected_density_allows_manual_top_up(self) -> None:
         profile = self._optical_profile()
         profile = {**profile, "name": "test_invalid_result", "wcf": 0.01}
-        catalog = self.path.with_name("instruments.json")
-        catalog.write_text(json.dumps({"profiles": [profile]}), encoding="utf-8")
         sample = {
             "instrument": "test_invalid_result",
             "value": {"unit": "brix", "value": 12.48},
             "temperature": {"unit": "C", "value": 20},
         }
-        with (
-            patch("custom_components.brewery.documents.instruments._CATALOG", catalog),
-            open_document_store(self.path) as store,
-        ):
+        with open_document_store(self.path) as store:
+            self._add_snapshot_to_fixture(store, profile)
             self._set_gravity_target(store, 1.05, "sg")
             self._start_boil_with_volume(store)
             self._submit_boil_command(store, "measure_density", sample)
@@ -2316,8 +2321,9 @@ class BrewJournalTest(TestCase):
             assert progress is not None
             self.assertAlmostEqual(progress.added_l, recalculate_volume_l(4, 80, 20))
 
-    def test_correct_density_replaces_reading_and_pins_profile_atomically(self) -> None:
+    def test_correct_density_uses_frozen_profiles_atomically(self) -> None:
         with open_document_store(self.path) as store:
+            frozen = self._read_brew()["instruments"]
             self._set_gravity_target(store, 1.05, "sg")
             self._start_boil_with_volume(store)
             journal = BrewJournal(store, self.loader, {})
@@ -2347,6 +2353,30 @@ class BrewJournalTest(TestCase):
                     entry_id,
                     {"instrument": "refractometer_brix_atc_32"},
                     expected_revision=result.revision,
+                    observed_at=_FIRST,
+                )
+            self.assertEqual(store.read("batch", self.batch_id), before)
+            outside = {
+                "instrument": "unselected_profile",
+                "value": {"value": 12, "unit": "brix"},
+                "temperature": {"value": 20, "unit": "C"},
+            }
+            with self.assertRaisesRegex(ValueError, "Missing instrument snapshot"):
+                journal.correct_entry(
+                    self.batch_id,
+                    entry_id,
+                    outside,
+                    expected_revision=result.revision,
+                    observed_at=_FIRST,
+                )
+            with self.assertRaisesRegex(ValueError, "Missing instrument snapshot"):
+                journal.add_historical(
+                    self.batch_id,
+                    "boil",
+                    "measure_density",
+                    outside,
+                    expected_revision=result.revision,
+                    occurred_at=_FIRST,
                     observed_at=_FIRST,
                 )
             self.assertEqual(store.read("batch", self.batch_id), before)
@@ -2391,10 +2421,7 @@ class BrewJournalTest(TestCase):
             )
             updated = deleted.payload["brew"]
             assert "started_at" in updated
-            self.assertEqual(
-                [profile["name"] for profile in updated["instruments"]],
-                ["test_hydrometer", "refractometer_brix_atc_32"],
-            )
+            self.assertEqual(updated["instruments"], frozen)
             self.assertNotIn(
                 "recommended_top_up_volume", self._top_up_parameters(store)
             )
@@ -2762,6 +2789,7 @@ class BrewJournalTest(TestCase):
             )
             assert offer is not None
             profiles = offer.parameters["instruments"]
+            self.assertIsNone(offer.parameters["default_density_instrument"])
             sources = offer.parameters["pair_sources"]
             assert isinstance(profiles, list)
             assert isinstance(sources, dict)

@@ -276,32 +276,8 @@ def _initialize(connection: sqlite3.Connection) -> None:
     )
 
 
-def _add_calculated_water_profiles(connection: sqlite3.Connection) -> None:
-    # Old plans do not identify the catalog used to calculate the accepted doses.
-    connection.execute(
-        """
-        UPDATE documents
-        SET payload = json_set(payload, '$.water_plan.calculated_profiles_mg_l', NULL)
-        WHERE document_type = 'batch'
-          AND json_type(payload, '$.water_plan.salt_additions') = 'object'
-        """
-    )
-
-
-def _allow_recipe_scale(_connection: sqlite3.Connection) -> None:
-    """Version the new optional key. Existing batches imply a scale of one."""
-
-
-_FIRST_SUPPORTED_VERSION = 3
-
-
-def _allow_density_pairs(_connection: sqlite3.Connection) -> None:
-    """Old observations have no explicit sample link and need no rewrite."""
-
+_FIRST_SUPPORTED_VERSION = 7
 
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,
-    4: _add_calculated_water_profiles,
-    5: _allow_recipe_scale,
-    6: _allow_density_pairs,
 }

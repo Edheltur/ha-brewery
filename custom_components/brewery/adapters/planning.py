@@ -232,10 +232,10 @@ def _get(
             result["start_form"] = {
                 "schema": [
                     instrument_field(
-                        instrument_profiles(loader).values(), required=False
+                        instrument_profiles(loader).values(), multiple=True
                     )
                 ],
-                "data": {},
+                "data": {"instruments": []},
             }
             result["edit_form"] = _form(
                 (
@@ -517,7 +517,7 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                     batch_id,
                     expected_revision=revision,
                     expected_recipe_revision=msg["expected_recipe_revision"],
-                    instrument=msg.get("instrument"),
+                    instruments=msg.get("instruments", []),
                 )
             )
     raise AssertionError(f"Unknown planning command {msg['type']}")

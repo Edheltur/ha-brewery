@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.generated.instruments import (  # noqa: TID252
         InstrumentProfile,
         InstrumentRange,
+        PhInstrumentProfile,
         TableCorrection,
     )
     from ..models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
@@ -57,7 +58,7 @@ def _validate_axis(axis: Sequence[float]) -> None:
         raise ValueError("Expected a finite, strictly increasing correction axis")
 
 
-def validate_profile(profile: InstrumentProfile) -> None:
+def validate_profile(profile: InstrumentProfile | PhInstrumentProfile) -> None:
     """Check physical ranges and correction table invariants."""
     readings = profile["reading"]
     recommended = profile["recommended_c"]
@@ -67,6 +68,15 @@ def validate_profile(profile: InstrumentProfile) -> None:
         readings["maximum"] - readings["minimum"]
     ):
         raise ValueError("Invalid instrument resolution")
+    maximum_sample_c = profile.get("maximum_sample_c")
+    if maximum_sample_c is not None and (
+        not isfinite(maximum_sample_c) or recommended["maximum"] > maximum_sample_c
+    ):
+        raise ValueError("Invalid maximum sample temperature")
+    if profile["metric"] == "ph":
+        if not 0 <= readings["minimum"] < readings["maximum"] <= 14:
+            raise ValueError("Expected a pH scale within 0–14")
+        return
     if profile["unit"] == "sg":
         if readings["minimum"] <= 0:
             raise ValueError("Expected a positive SG scale")
@@ -83,11 +93,6 @@ def validate_profile(profile: InstrumentProfile) -> None:
     elif "wcf" in profile or correction["type"] == "atc":
         raise ValueError("Invalid correction for a hydrometer")
 
-    maximum_sample_c = profile.get("maximum_sample_c")
-    if maximum_sample_c is not None and (
-        not isfinite(maximum_sample_c) or recommended["maximum"] > maximum_sample_c
-    ):
-        raise ValueError("Invalid maximum sample temperature")
     if correction["type"] == "none":
         reference = correction.get("reference_c")
         if reference is not None and not _contains(recommended, reference):
@@ -131,11 +136,13 @@ def _validate_table(correction: TableCorrection) -> None:
         raise ValueError("Expected zero corrections at the reference temperature")
 
 
-def index_profiles(
-    profiles: Iterable[InstrumentProfile],
-) -> dict[str, InstrumentProfile]:
+def index_profiles[
+    Profile: (InstrumentProfile, InstrumentProfile | PhInstrumentProfile)
+](
+    profiles: Iterable[Profile],
+) -> dict[str, Profile]:
     """Validate profiles and index them by their stable names."""
-    indexed: dict[str, InstrumentProfile] = {}
+    indexed: dict[str, Profile] = {}
     for profile in profiles:
         name = profile["name"]
         if name in indexed:
@@ -143,6 +150,17 @@ def index_profiles(
         validate_profile(profile)
         indexed[name] = profile
     return indexed
+
+
+def density_profiles(
+    profiles: Iterable[InstrumentProfile | PhInstrumentProfile],
+) -> dict[str, InstrumentProfile]:
+    """Index the frozen profiles eligible for a density reading."""
+    return {
+        profile["name"]: profile
+        for profile in profiles
+        if profile["metric"] == "density"
+    }
 
 
 def extract_from_sg(sg: float) -> float:

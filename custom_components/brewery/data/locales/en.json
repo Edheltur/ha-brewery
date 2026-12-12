@@ -970,6 +970,7 @@
       "create_uncertain": "The connection was interrupted. Check the recipe catalog before trying again."
     },
     "density": {
+      "no_density_instruments": "No density instruments were selected at brew start.",
       "measure_with_another_instrument": "Measure with another instrument",
       "temperature_outside_correction": "The sample temperature is outside the correction range.",
       "reading_outside_table": "The reading is outside the correction table.",
@@ -1025,6 +1026,8 @@
       "edit_volumes": "Edit water preparation",
       "enter_doses": "Enter salt dosages",
       "start": "Start brew",
+      "instruments": "Measuring instruments",
+      "instruments_notice": "The selected instruments are fixed for this brew. Without instruments, wort samples are unavailable.",
       "started": "Brew started",
       "status": {
         "volumes_required": "Enter all three water volumes.",

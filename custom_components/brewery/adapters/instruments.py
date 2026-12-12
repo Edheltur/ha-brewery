@@ -15,25 +15,31 @@ if TYPE_CHECKING:
 
     from ..models.generated.brew import Measurement2  # noqa: TID252
     from ..models.generated.forms import (  # noqa: TID252
+        DependentFormField,
         FormDefinition,
         FormField,
         FormSchemaField,
         FormValues,
         Number,
     )
-    from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
+    from ..models.generated.instruments import InstrumentProfile, PhInstrumentProfile  # noqa: TID252
 
 
 def instrument_field(
-    profiles: Iterable[InstrumentProfile], *, required: bool
+    profiles: Iterable[InstrumentProfile | PhInstrumentProfile],
+    *,
+    multiple: bool = False,
 ) -> FormField:
     """Describe a single choice of an instrument by stable name."""
     return {
-        "name": "instrument",
-        "label_key": "brew.journal.fields.instrument",
-        "required": required,
+        "name": "instruments" if multiple else "instrument",
+        "label_key": "ui.planning.instruments"
+        if multiple
+        else "brew.journal.fields.instrument",
+        "required": not multiple,
         "selector": {
             "select": {
+                "multiple": multiple,
                 "options": [
                     {
                         "value": profile["name"],
@@ -65,53 +71,58 @@ def density_form(
 ) -> FormDefinition:
     """Describe a new density reading using instrument-dependent selectors."""
     choices = tuple(profiles)
-    schema: list[FormSchemaField] = [instrument_field(choices, required=True)]
-    schema.extend(
-        (
-            {
-                "name": "value",
-                "depends_on": "instrument",
-                "alternatives": [
-                    {
-                        "value": profile["name"],
-                        "field": {
-                            "name": "value",
-                            "label_key": "brew.journal.fields.value",
-                            "helper_key": f"instruments.{profile['name']}.description",
-                            "required": True,
-                            "selector": {
-                                "number": {
-                                    "mode": "box",
-                                    "step": "any",
-                                    "min": profile["reading"]["minimum"],
-                                    "max": profile["reading"]["maximum"],
-                                    "unit_of_measurement": profile["unit"],
-                                    "unit_label_key": f"units.recipe_target.{profile['unit']}",
-                                }
-                            },
+    if not choices:
+        return {"schema": [], "data": {}}
+    dependent_fields: list[DependentFormField] = [
+        {
+            "name": "value",
+            "depends_on": "instrument",
+            "alternatives": [
+                {
+                    "value": profile["name"],
+                    "field": {
+                        "name": "value",
+                        "label_key": "brew.journal.fields.value",
+                        "helper_key": f"instruments.{profile['name']}.description",
+                        "required": True,
+                        "selector": {
+                            "number": {
+                                "mode": "box",
+                                "step": "any",
+                                "min": profile["reading"]["minimum"],
+                                "max": profile["reading"]["maximum"],
+                                "unit_of_measurement": profile["unit"],
+                                "unit_label_key": f"units.recipe_target.{profile['unit']}",
+                            }
                         },
-                    }
-                    for profile in choices
-                ],
-            },
-            {
-                "name": "temperature",
-                "depends_on": "instrument",
-                "alternatives": [
-                    {
-                        "value": profile["name"],
-                        "field": {
-                            "name": "temperature",
-                            "label_key": "brew.journal.fields.temperature",
-                            "required": True,
-                            "selector": {"number": _temperature_selector(profile)},
-                        },
-                    }
-                    for profile in choices
-                ],
-            },
-        )
-    )
+                    },
+                }
+                for profile in choices
+            ],
+        },
+        {
+            "name": "temperature",
+            "depends_on": "instrument",
+            "alternatives": [
+                {
+                    "value": profile["name"],
+                    "field": {
+                        "name": "temperature",
+                        "label_key": "brew.journal.fields.temperature",
+                        "required": True,
+                        "selector": {"number": _temperature_selector(profile)},
+                    },
+                }
+                for profile in choices
+            ],
+        },
+    ]
+    if len(choices) == 1:
+        return {
+            "schema": [field["alternatives"][0]["field"] for field in dependent_fields],
+            "data": {},
+        }
+    schema: list[FormSchemaField] = [instrument_field(choices), *dependent_fields]
     data: FormValues = {} if selected is None else {"instrument": selected}
     return {
         "schema": schema,

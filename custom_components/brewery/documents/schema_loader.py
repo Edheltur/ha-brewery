@@ -13,7 +13,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ..domain.density import index_profiles, validate_reading
+from ..domain.density import density_profiles, index_profiles, validate_reading
 from ..domain.density_pairs import linked_samples
 from ..serialization import strict_json
 from ..serialization.strict_json import JsonValue
@@ -25,7 +25,11 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
-    from ..models.generated.instruments import InstrumentCatalog, InstrumentProfile
+    from ..models.generated.instruments import (
+        InstrumentCatalog,
+        InstrumentProfile,
+        PhInstrumentProfile,
+    )
     from ..models.generated.process import Process
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
@@ -267,10 +271,8 @@ class DocumentLoader:
     @staticmethod
     def _validate_instrument_snapshots(brew: Brew) -> None:
         if "recipe_id" not in brew:
-            profiles = index_profiles(brew["instruments"])
-            default = brew.get("default_density_instrument")
-            if default is not None and default not in profiles:
-                raise ValueError(f"Missing default instrument snapshot {default!r}")
+            index_profiles(brew["instruments"])
+            profiles = density_profiles(brew["instruments"])
             for entry in brew["journal"]:
                 if entry["type"] == "measurement" and entry["metric"] == "density":
                     name = entry["instrument"]
@@ -323,13 +325,18 @@ class DocumentLoader:
         """Read a brewery process document."""
         return cast("Process", self._load(document, "process.json"))
 
-    def instruments(self, document: str) -> dict[str, InstrumentProfile]:
+    def instruments(
+        self, document: str
+    ) -> dict[str, InstrumentProfile | PhInstrumentProfile]:
         """Resolve catalog tables into independently snapshotable profiles."""
         catalog = cast("InstrumentCatalog", self._load(document, "instruments.json"))
         tables = catalog.get("tables", {})
-        profiles: list[InstrumentProfile] = []
+        profiles: list[InstrumentProfile | PhInstrumentProfile] = []
         used_tables: set[str] = set()
         for profile in catalog["profiles"]:
+            if profile["metric"] == "ph":
+                profiles.append(profile)
+                continue
             correction = profile["correction"]
             if isinstance(correction, str):
                 if correction not in tables:

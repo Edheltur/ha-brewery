@@ -424,6 +424,14 @@ async function read(client: HomeAssistant, preserveForm = false) {
   reloadRequired.value = false;
 }
 
+const hasEditableDraft = computed(
+  () =>
+    entry.value === "date" ||
+    entry.value === "grain" ||
+    entry.value === "start" ||
+    Boolean(formView.value),
+);
+
 async function run(action: (client: HomeAssistant) => Promise<void>, loading = false) {
   const client = hass.value;
   if (!client || running.value || (!loading && pending.value)) return;
@@ -448,8 +456,7 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
     ) {
       if (errorCode === "planning_conflict" || errorCode === "water_plan_outdated")
         reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
-      const preserveForm =
-        entry.value === "date" || entry.value === "grain" || Boolean(formView.value);
+      const preserveForm = hasEditableDraft.value;
       if (!preserveForm) entry.value = undefined;
       quote.value = undefined;
       try {
@@ -649,7 +656,7 @@ function start(values: FormValues) {
       type: "brewery/batches/start",
       ...revision(current),
       expected_recipe_revision,
-      ...(typeof values.instrument === "string" ? { instrument: values.instrument } : {}),
+      instruments: Array.isArray(values.instruments) ? values.instruments : [],
     });
     batch.value = result;
     entry.value = undefined;
@@ -689,9 +696,7 @@ function start(values: FormValues) {
     <button
       v-if="reloadRequired && !pending"
       type="button"
-      @click="
-        run((client) => read(client, entry === 'date' || entry === 'grain' || Boolean(formView)))
-      "
+      @click="run((client) => read(client, hasEditableDraft))"
     >
       {{ i18n.t("ui.actions.retry") }}
     </button>
@@ -966,15 +971,19 @@ function start(values: FormValues) {
           @sending="shopping = $event"
         />
       </template>
-      <BreweryForm
-        v-if="entry === 'start' && batch?.start_form && hass?.user?.is_admin"
-        :definition="batch.start_form"
-        :hass="hass"
-        :i18n="i18n"
-        :pending="pending"
-        @confirm="start"
-        @cancel="cancelForm"
-      />
+      <template v-if="entry === 'start' && batch?.start_form && hass?.user?.is_admin">
+        <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
+        <BreweryForm
+          :definition="batch.start_form"
+          :hass="hass"
+          :i18n="i18n"
+          :pending="pending"
+          :confirm-disabled="reloadRequired || !canStart"
+          :confirm-label="i18n.t('ui.planning.start')"
+          @confirm="start"
+          @cancel="cancelForm"
+        />
+      </template>
       <button
         v-else-if="batch?.edit_form && !entry && hass?.user?.is_admin"
         type="button"

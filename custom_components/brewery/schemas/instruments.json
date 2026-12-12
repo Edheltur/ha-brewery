@@ -7,7 +7,10 @@
     "profiles": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/catalog_profile"
+        "oneOf": [
+          {"$ref": "#/$defs/catalog_profile"},
+          {"$ref": "#/$defs/ph_profile"}
+        ]
       }
     },
     "tables": {
@@ -39,6 +42,59 @@
       "required": [
         "minimum",
         "maximum"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot": {
+      "oneOf": [
+        {"$ref": "#/$defs/profile"},
+        {"$ref": "#/$defs/ph_profile"}
+      ]
+    },
+    "ph_profile": {
+      "title": "PhInstrumentProfile",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/profile/properties/name"
+        },
+        "reading": {
+          "$ref": "#/$defs/profile/properties/reading"
+        },
+        "resolution": {
+          "$ref": "#/$defs/profile/properties/resolution"
+        },
+        "accuracy_class": {
+          "$ref": "#/$defs/profile/properties/accuracy_class"
+        },
+        "recommended_c": {
+          "$ref": "#/$defs/profile/properties/recommended_c"
+        },
+        "sources": {
+          "$ref": "#/$defs/profile/properties/sources"
+        },
+        "maximum_sample_c": {
+          "$ref": "#/$defs/profile/properties/maximum_sample_c"
+        },
+        "metric": {
+          "const": "ph"
+        },
+        "principle": {
+          "const": "ph_meter"
+        },
+        "unit": {
+          "const": "pH"
+        }
+      },
+      "required": [
+        "name",
+        "metric",
+        "principle",
+        "unit",
+        "reading",
+        "resolution",
+        "recommended_c",
+        "sources"
       ],
       "additionalProperties": false
     },

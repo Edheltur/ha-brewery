@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..documents.brew_journal import BrewJournal
+from ..domain.density import density_profiles
 from ..domain.efsm import (
     AvailableTransition,
     CommandUnavailable,
@@ -16,7 +17,7 @@ from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
 from ..domain.storage.sqlite import RevisionConflictError
 from .brew_forms import action_payload, edit_form, edit_payload
 from .brew_report import report_result
-from .brew_state import historical_view, profiles_for, project, started
+from .brew_state import historical_view, project, started
 
 if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
@@ -41,7 +42,7 @@ def run_brew_command(
 
     def prepare_result(document: StoredDocument[Batch]) -> None:
         # A failed derivation must leave the journal and revision untouched.
-        prepared.update(project(journal, loader, document, now, zone))
+        prepared.update(project(journal, document, now, zone))
 
     journal = BrewJournal(store, loader, {}, prepare_result=prepare_result)
     batch_id = msg["batch_id"]
@@ -50,7 +51,7 @@ def run_brew_command(
     command = msg["type"].rsplit("/", 1)[-1]
 
     if command in {"get", "subscribe"}:
-        return project(journal, loader, current, now, zone)
+        return project(journal, current, now, zone)
     if command == "report":
         return report_result(current, now)
     if command == "historical_actions":
@@ -62,22 +63,22 @@ def run_brew_command(
     if current.revision != revision:
         return {
             "outcome": "revision_conflict",
-            "state": project(journal, loader, current, now, zone),
+            "state": project(journal, current, now, zone),
         }
 
     try:
-        _mutate(journal, loader, current, msg, now, zone)
+        _mutate(journal, current, msg, now, zone)
     except RevisionConflictError:
         current = journal.read(batch_id)
         return {
             "outcome": "revision_conflict",
-            "state": project(journal, loader, current, datetime.now(UTC), zone),
+            "state": project(journal, current, datetime.now(UTC), zone),
         }
     except StageExitConfirmationRequired as error:
         return {
             "outcome": "confirmation_required",
             "skipped_actions": list(error.actions),
-            "state": project(journal, loader, current, now, zone),
+            "state": project(journal, current, now, zone),
         }
 
     return {"outcome": "applied", "state": prepared}
@@ -85,7 +86,6 @@ def run_brew_command(
 
 def _mutate(
     journal: BrewJournal,
-    loader: DocumentLoader,
     current: StoredDocument[Batch],
     msg: dict[str, Any],
     now: datetime,
@@ -127,7 +127,7 @@ def _mutate(
         )
         if entry is None:
             raise ValueError("Unknown journal entry")
-        profiles = profiles_for(loader, brew)
+        profiles = density_profiles(brew["instruments"])
         time = _instant(entry["occurred_at"])
         state = StageState(entry["stage"], time)
         checkpoints = (

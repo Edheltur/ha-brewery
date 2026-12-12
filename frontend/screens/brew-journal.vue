@@ -136,7 +136,13 @@ async function lookup(values: FormValues) {
 
 function choose(action: HistoricalAction) {
   const current = draft.value;
-  if (current?.kind !== "choose" || !props.live || stale.value) return;
+  if (
+    current?.kind !== "choose" ||
+    !props.live ||
+    stale.value ||
+    action.parameters.unavailable_reason
+  )
+    return;
   const { occurred_at: _, ...data } = action.form.data;
   show({
     ...current,
@@ -354,14 +360,17 @@ function rows(stage: JournalStage) {
         <p><time :datetime="draft.occurredAt">{{ display.time(draft.occurredAt) }}</time></p>
         <template v-if="draft.kind === 'choose'">
           <p v-if="!draft.actions.length">{{ i18n.t("brew.journal.no_actions") }}</p>
-          <ha-button
-            v-for="action in draft.actions"
-            :key="action.name"
-            :disabled="!live || stale"
-            @click="choose(action)"
-          >
-            {{ display.command(stage.stage, action.name) }}
-          </ha-button>
+          <div v-for="action in draft.actions" :key="action.name">
+            <ha-button
+              :disabled="!live || stale || Boolean(action.parameters.unavailable_reason)"
+              @click="choose(action)"
+            >
+              {{ display.command(stage.stage, action.name) }}
+            </ha-button>
+            <p v-if="action.parameters.unavailable_reason === 'no_density_instruments'">
+              {{ i18n.t("ui.density.no_density_instruments") }}
+            </p>
+          </div>
           <ha-button appearance="plain" @click="cancel">{{
             i18n.t("ui.actions.cancel")
           }}</ha-button>

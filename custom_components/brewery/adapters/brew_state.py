@@ -5,8 +5,8 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from ..documents.instruments import instrument_profiles
 from ..domain.calculations.brew_context import build_brew_context
+from ..domain.density import density_profiles
 from ..domain.efsm import AvailableTransition, StageState
 from ..domain.efsm.addition_timing import build_action_time_plan
 from ..domain.efsm.hints import resolve_hints
@@ -27,13 +27,11 @@ if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
 
     from ..documents.brew_journal import BrewJournal
-    from ..documents.schema_loader import DocumentLoader
     from ..domain.efsm import AvailableAction
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch
     from ..models.generated.brew import StartedBrew
     from ..models.generated.forms import FormDefinition
-    from ..models.generated.instruments import InstrumentProfile
 
 
 class ActionView(TypedDict):
@@ -48,16 +46,6 @@ class ActionView(TypedDict):
 def started(batch: Batch) -> StartedBrew:
     """Narrow a batch already loaded through BrewJournal."""
     return cast("StartedBrew", batch["brew"])
-
-
-def profiles_for(
-    loader: DocumentLoader, brew: StartedBrew
-) -> dict[str, InstrumentProfile]:
-    """Prefer pinned profiles even if the catalog has changed."""
-    return {
-        **instrument_profiles(loader),
-        **{p["name"]: p for p in brew["instruments"]},
-    }
 
 
 def action_view(action: AvailableAction, stage: str, brew: StartedBrew) -> ActionView:
@@ -106,7 +94,6 @@ def historical_view(
 
 def project(
     journal: BrewJournal,
-    loader: DocumentLoader,
     current: StoredDocument[Batch],
     observed_at: datetime,
     zone: ZoneInfo,
@@ -118,11 +105,10 @@ def project(
     commands = _commands(journal, batch, brew, stage, observed_at)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
-    profiles = profiles_for(loader, brew)
+    profiles = density_profiles(brew["instruments"])
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
     checkpoint_options: dict[tuple[str, str], tuple[str | None, ...]] = {}
-    pinned_profiles = {profile["name"]: profile for profile in brew["instruments"]}
     for entry in sorted(
         brew["journal"],
         key=lambda item: datetime.fromisoformat(item["occurred_at"].upper()),
@@ -158,9 +144,7 @@ def project(
                 brew, entry["ingredient_kind"], entry["recipe_addition_index"]
             )
         if entry["type"] == "measurement" and entry["metric"] == "density":
-            view["density"] = density_projection(
-                entry, pinned_profiles[entry["instrument"]]
-            )
+            view["density"] = density_projection(entry, profiles[entry["instrument"]])
         if entry["id"] in durations:
             view["boil_seconds"] = durations[entry["id"]].total_seconds()
         entries[name].append(view)
