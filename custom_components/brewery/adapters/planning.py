@@ -22,6 +22,7 @@ from ..domain.calculations.brew_context import (
     grain_mass_kg,
     milling_options,
 )
+from ..domain.calculations.preparation import suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
@@ -228,6 +229,7 @@ def _get(
             )
             if not result["scaling_outdated"]:
                 result["effective_recipe"] = planning.recipe(batch)
+            result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
             result["water_plan_status"] = planning.water_plan_status(batch).value
             result["start_form"] = {
                 "schema": [
@@ -389,6 +391,15 @@ def _create_form(
     }
 
 
+def _cooling_clarifications(msg: dict[str, Any]) -> Clarifications:
+    result: Clarifications = {}
+    if "chiller_type" in msg:
+        result["chiller_type"] = msg["chiller_type"]
+    if "use_prechiller" in msg:
+        result["use_prechiller"] = msg["use_prechiller"]
+    return result
+
+
 def _create(planning: BatchPlanning, msg: dict[str, Any]) -> BatchResult:
     return _result(
         planning.create(
@@ -399,7 +410,10 @@ def _create(planning: BatchPlanning, msg: dict[str, Any]) -> BatchResult:
             sparge_water_reserve_volume=_number(msg["sparge_water_reserve_volume"]),
             expected_recipe_revision=msg.get("expected_recipe_revision"),
             mineralization=_acceptance(msg.get("mineralization")),
-            clarifications=_grain_clarifications(msg),
+            clarifications={
+                **_grain_clarifications(msg),
+                **_cooling_clarifications(msg),
+            },
             recipe_scale=_number(msg["recipe_scale"])
             if "recipe_scale" in msg
             else None,
@@ -463,6 +477,14 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
             return _result(
                 planning.reschedule(
                     batch_id, msg["planned_at"], expected_revision=revision
+                )
+            )
+        case "brewery/batches/set_cooling":
+            return _result(
+                planning.update_cooling(
+                    batch_id,
+                    expected_revision=revision,
+                    cooling=_cooling_clarifications(msg),
                 )
             )
         case "brewery/batches/set_grain":

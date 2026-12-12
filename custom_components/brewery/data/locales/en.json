@@ -991,6 +991,11 @@
       "unauthorized": "Only administrators can delete Brewery items."
     },
     "planning": {
+      "cooling": "Cooling",
+      "edit_cooling": "Edit cooling",
+      "chiller_unspecified": "Unspecified",
+      "prechiller_not_applicable": "Not applicable",
+      "prepare_ice": "Freeze ice for the pre-chiller 3–4 days before brewing.",
       "grain_preparation": "Grain preparation",
       "grain_preview_error": "Could not calculate grain preparation.",
       "keep_calculation": "Keep the calculation for unchanged volumes",

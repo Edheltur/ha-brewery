@@ -1357,6 +1357,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       },
     },
   };
+  let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
@@ -1365,7 +1366,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let status = "required";
   let date = "2026-12-09T14:00:00";
   const callWS = vi.fn(
-    async (request: { type: string; mineralization?: { confirmation: string } }) => {
+    async (request: {
+      type: string;
+      mineralization?: { confirmation: string };
+      chiller_type?: string;
+      use_prechiller?: boolean;
+    }) => {
       switch (request.type) {
         case "brewery/recipes/list":
           return [stout];
@@ -1387,14 +1393,19 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 },
           });
         case "brewery/batches/create":
+          cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision };
+        case "brewery/batches/set_cooling":
+          cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
+          return { batch: planned, revision: ++revision };
         case "brewery/batches/get":
           if (rejectNextRead) {
             rejectNextRead = false;
             throw new Error("Connection lost");
           }
           return {
-            batch: planned,
+            batch: { ...planned, clarifications: cooling },
+            suggest_ice: cooling.use_prechiller === true && cooling.chiller_type !== "none",
             revision,
             recipe_revision: recipeRevision,
             water_targets: { calcium: 54.123, chloride: 100 },
@@ -1575,6 +1586,16 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     false,
   );
   enter("sparge_water_volume", "0");
+  const selectChiller = (value: string) => {
+    const select = root.querySelector<HTMLSelectElement>("select")!;
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  };
+  const prechiller = () => root.querySelector<HTMLInputElement>(".cooling-fields input");
+  expect(root.querySelector("select")?.value).toBe("");
+  selectChiller("plate");
+  await nextTick();
+  prechiller()!.click();
   await confirm();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/create",
@@ -1584,6 +1605,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     mash_water_volume: 18.5,
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 2,
+    chiller_type: "plate",
+    use_prechiller: true,
   });
 
   await vi.waitFor(() => expect(root.querySelector("time")).toBeTruthy());
@@ -1650,6 +1673,32 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     },
   });
 
+  expect(root.textContent).toContain("Freeze ice for the pre-chiller");
+  await click("Edit cooling");
+  expect(root.querySelector("select")?.value).toBe("plate");
+  expect(prechiller()?.checked).toBe(true);
+  selectChiller("none");
+  await nextTick();
+  expect(prechiller()).toBeNull();
+  await click("Save");
+  expect(callWS).toHaveBeenCalledWith({
+    type: "brewery/batches/set_cooling",
+    batch_id: "batch-1",
+    expected_revision: 4,
+    chiller_type: "none",
+  });
+  await vi.waitFor(() => expect(root.textContent).toContain("Not applicable"));
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).toContain("Water plan accepted.");
+  await click("Edit cooling");
+  expect(root.querySelector("select")?.value).toBe("none");
+  expect(prechiller()).toBeNull();
+  selectChiller("");
+  await nextTick();
+  expect(prechiller()?.checked).toBe(false);
+  await click("Cancel");
+  expect(root.querySelector(".cooling-values li")?.textContent?.trim()).toBe("Chiller type: None");
+
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
   await click("Cancel");
@@ -1686,7 +1735,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const expectedStart = {
     type: "brewery/batches/start",
     batch_id: "batch-1",
-    expected_revision: 5,
+    expected_revision: 6,
     expected_recipe_revision: 2,
     instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
   };
@@ -1706,7 +1755,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(starts()).toHaveLength(3);
   expect(starts().at(-1)).toEqual({
     ...expectedStart,
-    expected_revision: 6,
+    expected_revision: 7,
     expected_recipe_revision: 3,
   });
 });

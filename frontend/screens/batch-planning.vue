@@ -14,6 +14,7 @@ import {
   type HomeAssistant,
 } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
+import CoolingFields from "./cooling-fields.vue";
 import GrainPlan from "./grain-plan.vue";
 import WaterPlanDetails from "./water-plan-details.vue";
 import { ions } from "../water-ions";
@@ -57,7 +58,7 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const entry = ref<"date" | "volumes" | "grain" | "start">();
+const entry = ref<"date" | "volumes" | "grain" | "cooling" | "start">();
 type GrainDraft = Pick<
   Commands["brewery/batches/preview_grain"]["request"],
   "milling_indices" | "grain_conditioning"
@@ -84,6 +85,36 @@ function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[]) {
   grainOptions.value = defaults;
   grainDraft.value = draft;
   grainReady.value = valid;
+}
+
+type CoolingDraft = Pick<
+  Commands["brewery/batches/set_cooling"]["request"],
+  "chiller_type" | "use_prechiller"
+>;
+const coolingDraft = shallowRef<CoolingDraft>({});
+const savedCooling = computed(() => batch.value?.batch.clarifications);
+const prechillerSummary = computed(() => {
+  const saved = savedCooling.value;
+  if (saved?.chiller_type === "none") return i18n.value.t("ui.planning.prechiller_not_applicable");
+  if (saved?.use_prechiller === undefined) return i18n.value.t("ui.planning.unknown");
+  return i18n.value.t(saved.use_prechiller ? "brew.report.yes" : "brew.report.no");
+});
+
+function editCooling() {
+  coolingDraft.value = {
+    chiller_type: savedCooling.value?.chiller_type,
+    use_prechiller:
+      savedCooling.value?.chiller_type === "none" ? undefined : savedCooling.value?.use_prechiller,
+  };
+  entry.value = "cooling";
+}
+
+function coolingFields(): CoolingDraft {
+  const { chiller_type, use_prechiller } = coolingDraft.value;
+  return {
+    ...(chiller_type !== undefined ? { chiller_type } : {}),
+    ...(chiller_type !== "none" && use_prechiller !== undefined ? { use_prechiller } : {}),
+  };
 }
 
 const quote = shallowRef<{ calculation: Calculation; preview: Preview; recipeRevision: number }>();
@@ -411,6 +442,7 @@ async function read(client: HomeAssistant, preserveForm = false) {
     batch.value = result;
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
+    if (entry.value === "cooling" && !result.edit_form) entry.value = undefined;
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
@@ -428,6 +460,7 @@ const hasEditableDraft = computed(
   () =>
     entry.value === "date" ||
     entry.value === "grain" ||
+    entry.value === "cooling" ||
     entry.value === "start" ||
     Boolean(formView.value),
 );
@@ -590,6 +623,7 @@ function submit(values: FormValues) {
         ...scalingFields,
         ...acceptedFields,
         ...grainDraft.value,
+        ...coolingFields(),
       });
       return;
     } else if (current && entry.value === "date") {
@@ -617,6 +651,21 @@ function submit(values: FormValues) {
     }
     entry.value = undefined;
     quote.value = undefined;
+    await read(client);
+  });
+}
+
+function saveCooling() {
+  const current = batch.value;
+  if (!current?.edit_form || reloadRequired.value) return;
+  void run(async (client) => {
+    if (!client.user?.is_admin) return;
+    await callBreweryWS(client, {
+      type: "brewery/batches/set_cooling",
+      ...revision(current),
+      ...coolingFields(),
+    });
+    entry.value = undefined;
     await read(client);
   });
 }
@@ -711,7 +760,14 @@ function start(values: FormValues) {
       @scale-outdated="refreshAfterExport"
     />
     <template
-      v-if="!reloadRequired || form || entry === 'date' || entry === 'grain' || entry === 'start'"
+      v-if="
+        !reloadRequired ||
+        form ||
+        entry === 'date' ||
+        entry === 'grain' ||
+        entry === 'cooling' ||
+        entry === 'start'
+      "
     >
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
@@ -830,6 +886,14 @@ function start(values: FormValues) {
                 @reload="run(read)"
               />
             </template>
+            <section v-if="!id">
+              <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+              <CoolingFields
+                v-model="coolingDraft"
+                :i18n="i18n"
+                :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
+              />
+            </section>
           </template>
         </BreweryForm>
         <details v-if="targetRows.length">
@@ -899,6 +963,43 @@ function start(values: FormValues) {
         >
           {{ i18n.t("batch.actions.select_milling_grain") }}
         </button>
+      </section>
+      <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
+        <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+        <template v-if="entry === 'cooling' && hass?.user?.is_admin">
+          <CoolingFields
+            v-model="coolingDraft"
+            :i18n="i18n"
+            :disabled="pending || reloadRequired"
+          />
+          <button type="button" :disabled="pending || reloadRequired" @click="saveCooling">
+            {{ i18n.t("ui.actions.save") }}
+          </button>
+          <button type="button" :disabled="pending" @click="cancelForm">
+            {{ i18n.t("ui.actions.cancel") }}
+          </button>
+        </template>
+        <template v-else>
+          <ul class="cooling-values">
+            <li>
+              {{ i18n.t("batch.fields.chiller_type") }}:
+              {{
+                savedCooling?.chiller_type
+                  ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
+                  : i18n.t("ui.planning.chiller_unspecified")
+              }}
+            </li>
+            <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
+          </ul>
+          <button
+            v-if="batch.edit_form && !entry && hass?.user?.is_admin"
+            type="button"
+            :disabled="pending || reloadRequired"
+            @click="editCooling"
+          >
+            {{ i18n.t("ui.planning.edit_cooling") }}
+          </button>
+        </template>
       </section>
       <ha-button
         v-if="batch?.completed_brew"
@@ -973,6 +1074,7 @@ function start(values: FormValues) {
           @sending="shopping = $event"
         />
       </template>
+      <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
       <template v-if="entry === 'start' && batch?.start_form && hass?.user?.is_admin">
         <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
         <BreweryForm
@@ -1000,10 +1102,12 @@ function start(values: FormValues) {
 
 <style scoped>
 .planned-start,
-.water-volumes {
+.water-volumes,
+.cooling-values {
   overflow-wrap: anywhere;
 }
-.water-volumes {
+.water-volumes,
+.cooling-values {
   list-style: none;
   padding: 0;
 }

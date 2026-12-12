@@ -798,12 +798,10 @@ def _command_schemas() -> dict[str, VolDictType]:
             raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
         return value
 
-    def definition_validator(
-        definition: str, message: str
+    def schema_validator(
+        schema: dict[str, Any], message: str
     ) -> Callable[[object], object]:
-        validator = Draft202012Validator(
-            {"$defs": definitions, "$ref": f"#/$defs/{definition}"}
-        )
+        validator = Draft202012Validator(schema)
 
         def validate(value: object) -> object:
             if not validator.is_valid(value):
@@ -812,15 +810,15 @@ def _command_schemas() -> dict[str, VolDictType]:
 
         return validate
 
-    batch = json.loads(_SCHEMA.with_name("batch.json").read_text(encoding="utf-8"))
-    milling_indices = Draft202012Validator(
-        batch["properties"]["clarifications"]["properties"]["milling_indices"]
-    )
+    def definition_validator(
+        definition: str, message: str
+    ) -> Callable[[object], object]:
+        return schema_validator(
+            {"$defs": definitions, "$ref": f"#/$defs/{definition}"}, message
+        )
 
-    def validate_milling_indices(value: object) -> object:
-        if not milling_indices.is_valid(value):
-            raise probatio.Invalid("Expected a list of distinct grain indices")
-        return value
+    batch = json.loads(_SCHEMA.with_name("batch.json").read_text(encoding="utf-8"))
+    clarifications = batch["properties"]["clarifications"]["properties"]
 
     forms_path = _SCHEMA.with_name("forms.json")
     forms = json.loads(forms_path.read_text(encoding="utf-8"))
@@ -851,7 +849,16 @@ def _command_schemas() -> dict[str, VolDictType]:
         (
             "$ref",
             "batch.json#/properties/clarifications/properties/milling_indices",
-        ): validate_milling_indices,
+        ): schema_validator(
+            clarifications["milling_indices"],
+            "Expected a list of distinct grain indices",
+        ),
+        (
+            "$ref",
+            "batch.json#/properties/clarifications/properties/chiller_type",
+        ): schema_validator(
+            clarifications["chiller_type"], "Expected a recognized chiller type"
+        ),
         ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
     }
     schemas: dict[str, VolDictType] = {}
@@ -900,6 +907,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/reschedule": _admin_planning,
         "brewery/batches/set_water_volumes": _admin_planning,
         "brewery/batches/preview_grain": _async_planning,
+        "brewery/batches/set_cooling": _admin_planning,
         "brewery/batches/set_grain": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,
         "brewery/batches/preview_draft_water_plan": _async_planning,

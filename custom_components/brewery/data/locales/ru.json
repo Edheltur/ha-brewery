@@ -991,6 +991,11 @@
       "unauthorized": "Удалять рецепты и партии могут только администраторы."
     },
     "planning": {
+      "cooling": "Охлаждение",
+      "edit_cooling": "Изменить охлаждение",
+      "chiller_unspecified": "Не задан",
+      "prechiller_not_applicable": "Неприменим",
+      "prepare_ice": "Заморозить лёд для пречиллера за 3–4 дня до варки.",
       "grain_preparation": "Подготовка засыпи",
       "grain_preview_error": "Не удалось рассчитать подготовку засыпи.",
       "keep_calculation": "Сохранить расчёт при прежних объёмах",
