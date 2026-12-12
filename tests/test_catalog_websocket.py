@@ -22,6 +22,9 @@ from homeassistant.core import HomeAssistant
 
 from custom_components import brewery
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.domain.calculations.brew_context import (
+    build_brew_context,
+)
 from custom_components.brewery.domain.storage.sqlite import DocumentStore
 from scripts.catalog_validation.schemas import SCHEMAS, load_validators
 
@@ -973,9 +976,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(creation_form["recipe_revision"], 1)
         self.assertEqual(creation_form["water_targets"], {})
         form = creation_form["form"]
-        self.assertEqual(form["data"], {"sparge_water_reserve_volume": 2})
         self.assertEqual(
-            {field["name"] for field in form["schema"]}, {*volumes, "planned_at"}
+            form["data"],
+            {
+                "sparge_water_reserve_volume": 2,
+                "chiller_type": "unspecified",
+                "use_prechiller": False,
+            },
+        )
+        self.assertEqual(
+            {field["name"] for field in form["schema"]},
+            {*volumes, "planned_at", "chiller_type", "use_prechiller"},
         )
         denied = await self._batch_command("create", **creation)
         self.assertEqual(denied["error"]["code"], "unauthorized")
@@ -1019,6 +1030,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 **volumes,
                 "mash_water_volume": 14.5,
                 "planned_at": "2026-12-08T10:00:00",
+                "chiller_type": "unspecified",
+                "use_prechiller": False,
             },
         )
 
@@ -1060,6 +1073,107 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self._batch_command("get", batch_id=batch_id))["result"], success
         )
+
+    async def test_batch_cooling_replaces_choices_without_touching_accepted_water(
+        self,
+    ) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        recipe = {"recipe_id": recipe_id, "expected_recipe_revision": 1}
+        volumes = {
+            "mash_water_volume": 20,
+            "sparge_water_volume": 5,
+            "sparge_water_reserve_volume": 0,
+        }
+        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        preview = (
+            await self._batch_command(
+                "preview_draft_water_plan", **recipe, **volumes, calculation=calculation
+            )
+        )["result"]
+        created = (
+            await self._batch_command(
+                "create",
+                **recipe,
+                **volumes,
+                planned_at="2026-12-07T10:00:00Z",
+                mineralization={
+                    "calculation": calculation,
+                    "confirmation": preview["confirmation"],
+                },
+                milling_indices=[],
+                use_prechiller=True,
+            )
+        )["result"]
+        batch_id = created["batch"]["id"]
+        plan = created["batch"]["water_plan"]
+        self.assertTrue(plan["salt_additions"])
+
+        async def read() -> dict:
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        loaded = await read()
+        self.assertEqual(
+            loaded["batch"]["clarifications"],
+            {"milling_indices": [], "use_prechiller": True},
+        )
+        self.assertTrue(loaded["suggest_ice"])
+
+        async def save(revision: int, **fields: object) -> dict:
+            return await self._batch_command(
+                "set_cooling", batch_id=batch_id, expected_revision=revision, **fields
+            )
+
+        invalid = await save(1, chiller_type="invalid")
+        self.assertFalse(invalid["success"])
+        self.assertEqual(await read(), loaded)
+
+        self.assertTrue(
+            (await save(1, chiller_type="none", use_prechiller=True))["success"]
+        )
+        no_chiller = await read()
+        self.assertEqual(
+            no_chiller["batch"]["clarifications"],
+            {"chiller_type": "none", "milling_indices": []},
+        )
+        self.assertFalse(no_chiller["suggest_ice"])
+        stale = await save(1, chiller_type="plate", use_prechiller=True)
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
+        self.assertEqual(await read(), no_chiller)
+
+        self.assertTrue((await save(2, use_prechiller=False))["success"])
+        unspecified = await read()
+        self.assertEqual(
+            unspecified["batch"]["clarifications"],
+            {"use_prechiller": False, "milling_indices": []},
+        )
+        self.assertFalse(unspecified["suggest_ice"])
+
+        self.assertTrue(
+            (await save(3, chiller_type="immersion", use_prechiller=True))["success"]
+        )
+        before_start = await read()
+        self.assertTrue(before_start["suggest_ice"])
+        self.assertEqual(before_start["water_plan_status"], "accepted")
+        self.assertEqual(before_start["batch"]["water_plan"], plan)
+        started = (
+            await self._batch_command(
+                "start",
+                batch_id=batch_id,
+                expected_revision=4,
+                expected_recipe_revision=1,
+            )
+        )["result"]
+        self.assertEqual(started["batch"]["water_plan"], plan)
+        self.assertEqual(
+            started["batch"]["clarifications"], before_start["batch"]["clarifications"]
+        )
+        self.assertTrue(
+            build_brew_context(started["batch"])["cooling"]["uses_immersion_chiller"]
+        )
+        self.assertFalse(
+            (await save(started["revision"], chiller_type="none"))["success"]
+        )
+        self.assertEqual((await read())["batch"], started["batch"])
 
     async def test_batch_water_plan_saves_with_creation_and_volume_edits(self) -> None:
         recipe_id = await self._import_plannable_recipe()

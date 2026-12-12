@@ -996,6 +996,11 @@
         "planning": {
           "type": "object",
           "properties": {
+            "cooling": {"type": "string"},
+            "edit_cooling": {"type": "string"},
+            "chiller_unspecified": {"type": "string"},
+            "prechiller_not_applicable": {"type": "string"},
+            "prepare_ice": {"type": "string"},
             "grain_preparation": {"type": "string"},
             "grain_preview_error": {"type": "string"},
             "water_preparation": {"type": "string"},
@@ -1055,6 +1060,11 @@
             }
           },
           "required": [
+            "cooling",
+            "edit_cooling",
+            "chiller_unspecified",
+            "prechiller_not_applicable",
+            "prepare_ice",
             "grain_preparation",
             "grain_preview_error",
             "water_preparation",
