@@ -191,14 +191,18 @@ def gravity_sg(value: float, unit: str) -> float | None:
 
 
 def validate_reading(
-    value: GravityType, temperature: TemperatureType, profile: InstrumentProfile
-) -> float:
-    """Check a primary fact and return its temperature in Celsius."""
+    value: GravityType, temperature: TemperatureType | None, profile: InstrumentProfile
+) -> float | None:
+    """Check a primary fact and return its temperature in Celsius, if recorded."""
     validate_profile(profile)
     if value["unit"] != profile["unit"] or not _contains(
         profile["reading"], value["value"]
     ):
         raise ValueError("Reading does not match the instrument scale")
+    if temperature is None:
+        if profile["correction"]["type"] != "atc":
+            raise ValueError("A hydrometer reading requires a sample temperature")
+        return None
     celsius = temperature_c(temperature)
     if "maximum_sample_c" in profile and celsius > profile["maximum_sample_c"]:
         raise ValueError("Sample temperature exceeds the instrument limit")
@@ -213,7 +217,7 @@ def outside_recommended_temperature(
 
 
 def normalize_density(
-    value: GravityType, temperature: TemperatureType, profile: InstrumentProfile
+    value: GravityType, temperature: TemperatureType | None, profile: InstrumentProfile
 ) -> NormalizedDensity | DensityUnavailable:
     """Convert a valid reading or report why its correction is unavailable."""
     reading = temperature_corrected_reading(value, temperature, profile)
@@ -224,11 +228,13 @@ def normalize_density(
 
 
 def temperature_corrected_reading(
-    value: GravityType, temperature: TemperatureType, profile: InstrumentProfile
+    value: GravityType, temperature: TemperatureType | None, profile: InstrumentProfile
 ) -> float | DensityUnavailable:
     """Return the reading in its instrument scale before any wort correction."""
     reading = value["value"]
     celsius = validate_reading(value, temperature, profile)
+    if celsius is None:
+        return reading
     correction = profile["correction"]
     if correction["type"] == "none":
         reference = correction.get("reference_c")

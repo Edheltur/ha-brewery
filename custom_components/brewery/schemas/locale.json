@@ -505,6 +505,11 @@
           "required": ["citric_acid", "lactic_acid_80_percent"],
           "maxProperties": 2
         },
+        "sample": {
+          "$ref": "#/$defs/message_map",
+          "required": ["hydrometer", "refractometer", "ph", "empty", "temperature_required", "no_instruments"],
+          "maxProperties": 6
+        },
         "journal": {
           "type": "object",
           "properties": {
@@ -514,6 +519,7 @@
               "required": [
                 "transition",
                 "measurement",
+                "sample",
                 "ingredient_added",
                 "sparge_water_added",
                 "boil_conditions",
@@ -522,7 +528,7 @@
                 "note",
                 "operation_completed"
               ],
-              "maxProperties": 9
+              "maxProperties": 10
             },
             "fields": {
               "description": "Поля редактирования и просмотра записей журнала.",

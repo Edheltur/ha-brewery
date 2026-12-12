@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { gravitySample, preparation, waterVolumes } from "./examples";
 import { collectValues, validFormDefinition, parseDecimal } from "./form-values";
-import type { FormField } from "./models.jsonschema";
+import type { FormDefinition, FormField } from "./models.jsonschema";
 
 describe("form confirmation", () => {
+  it("accepts only disjoint rows of adjacent fields in schema order", () => {
+    expect(validFormDefinition(waterVolumes)).toBe(true);
+    expect(validFormDefinition({ ...waterVolumes, rows: [["mash", "sparge"]] })).toBe(true);
+    for (const rows of [
+      [["mash"]],
+      [["mash", "unknown"]],
+      [["mash", "mash"]],
+      [["mash", "reserve"]],
+      [["sparge", "mash"]],
+      [
+        ["mash", "sparge"],
+        ["sparge", "reserve"],
+      ],
+    ]) {
+      const fromServer = JSON.parse(JSON.stringify({ ...waterVolumes, rows })) as FormDefinition;
+      expect(validFormDefinition(fromServer)).toBe(false);
+    }
+  });
+
   it("keeps precise quantities and zero and rejects a cleared required number", () => {
     expect(collectValues(waterVolumes.schema, { mash: 24.00001, sparge: 0, reserve: 2 })).toEqual({
       values: { mash: 24.00001, sparge: 0, reserve: 2 },

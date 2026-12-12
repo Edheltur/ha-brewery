@@ -63,6 +63,11 @@ export async function breweryWsError(hass: HomeAssistant | undefined, error: unk
         : undefined;
     const path: string | undefined =
       placeholders && Object.hasOwn(placeholders, "path") ? placeholders.path : undefined;
+    const fieldMessageKey: string | undefined =
+      error.code === "invalid_brew_input" && typeof placeholders?.field_message_key === "string"
+        ? placeholders.field_message_key
+        : undefined;
+    if (path !== undefined && fieldMessageKey) return { path, fieldMessageKey };
     try {
       const localize = await hass?.loadBackendTranslation?.("exceptions", ["brewery"]);
       const message = localize?.(

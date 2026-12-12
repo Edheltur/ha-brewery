@@ -8,7 +8,6 @@ from custom_components.brewery.domain.density import (
     DensityUnavailable,
     density_profiles,
     gravity_sg,
-    normalize_density,
 )
 from custom_components.brewery.domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -16,14 +15,16 @@ from custom_components.brewery.domain.tempered_volumes import (
     with_temperature,
 )
 
+from .report_measurements import observed_density
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from custom_components.brewery.domain.density import NormalizedDensity
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import (
         Measurement1,
-        Measurement2,
         StartedBrew,
     )
     from custom_components.brewery.models.generated.process import Action
@@ -34,31 +35,32 @@ if TYPE_CHECKING:
 
 def _pre_top_up_readings(
     brew: StartedBrew, stage: str, *, observed_at: datetime
-) -> tuple[Measurement1, Measurement2] | None:
+) -> tuple[Measurement1, NormalizedDensity | DensityUnavailable] | None:
     """Find both readings after the latest addition, in journal event order."""
     timeline = [
         (datetime.fromisoformat(entry["occurred_at"].upper()), index, entry)
         for index, entry in enumerate(brew["journal"])
         if entry["stage"] == stage
-        and entry["type"] in {"measurement", "top_up_water_added"}
+        and entry["type"] in {"measurement", "sample", "top_up_water_added"}
     ]
     volume: Measurement1 | None = None
-    density: Measurement2 | None = None
+    density: NormalizedDensity | DensityUnavailable | None = None
+    profiles = density_profiles(brew["instruments"])
     for occurred_at, _, entry in sorted(timeline, reverse=True):
         if occurred_at > observed_at:
             continue
         if entry["type"] == "top_up_water_added":
             break
-        if entry["type"] != "measurement":
+        if "checkpoint" in entry:
             continue
-        if volume is None and entry["metric"] == "volume" and "checkpoint" not in entry:
-            volume = entry
-        elif (
-            density is None
-            and entry["metric"] == "density"
-            and "checkpoint" not in entry
+        if (
+            volume is None
+            and entry["type"] == "measurement"
+            and entry["metric"] == "volume"
         ):
-            density = entry
+            volume = entry
+        elif density is None:
+            density = observed_density(entry, profiles)
         if volume is not None and density is not None:
             return volume, density
     return None
@@ -77,14 +79,7 @@ def _recommended_top_up(
     if readings is None:
         return None
 
-    volume, density = readings
-    profiles = density_profiles(brew["instruments"])
-    name = density["instrument"]
-    if name not in profiles:
-        raise ValueError(f"Missing instrument snapshot {name!r}")
-    gravity = normalize_density(
-        density["value"], density["temperature"], profiles[name]
-    )
+    volume, gravity = readings
     if isinstance(gravity, DensityUnavailable):
         return gravity
     if gravity.sg <= target_sg:

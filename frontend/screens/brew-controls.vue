@@ -103,7 +103,7 @@ const confirmation = shallowRef<{
   cancelling?: boolean;
   trigger: HTMLElement;
 }>();
-const failure = shallowRef<{ message?: string; path?: string }>();
+const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
 const disabled = computed(
   () => blocked.value || props.externalPending || !props.live || !hass.value?.user?.is_admin,
@@ -378,6 +378,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :hass="hass"
         :i18n="i18n"
         :pending="pending"
+        :errors="
+          failure?.path && failure.fieldMessageKey
+            ? { [failure.path]: failure.fieldMessageKey }
+            : undefined
+        "
+        @change="failure = undefined"
         :confirm-disabled="!live || draft.revision !== state.revision"
         @confirm="
           (values) =>
@@ -446,6 +452,9 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <p v-if="command.parameters.unavailable_reason === 'no_density_instruments'">
           {{ i18n.t("ui.density.no_density_instruments") }}
         </p>
+        <p v-else-if="command.parameters.unavailable_reason === 'no_sample_instruments'">
+          {{ i18n.t("brew.sample.no_instruments") }}
+        </p>
         <p v-for="({ key, args }, index) in command.hints" :key="index">
           {{ display.hint(key, args) }}
         </p>
@@ -475,7 +484,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </p>
       </div>
     </div>
-    <ha-alert v-if="failure && !confirmation" alert-type="error" role="alert">
+    <ha-alert
+      v-if="failure && !failure.fieldMessageKey && !confirmation"
+      alert-type="error"
+      role="alert"
+    >
       {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </ha-alert>

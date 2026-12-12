@@ -13,12 +13,31 @@ const currentEntries = computed(
 const latestMeasurements = computed(() => {
   const latest = new Map<string, (typeof currentEntries.value)[number]>();
   for (const row of currentEntries.value) {
+    if (row.entry.type === "sample") {
+      const checkpoint = row.entry.checkpoint ?? "";
+      if (row.entry.hydrometer || row.entry.refractometer)
+        latest.set(`sample:density:${checkpoint}`, row);
+      if (row.entry.ph) latest.set(`sample:ph:${checkpoint}`, row);
+      continue;
+    }
     if (row.entry.type !== "measurement") continue;
     const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;
     latest.set(key, row);
   }
-  return [...latest.values()].flatMap((row) => {
+  return [...new Set(latest.values())].flatMap((row) => {
     const { entry, density } = row;
+    if (entry.type === "sample") {
+      return [
+        {
+          key: entry.id,
+          label: journal.value.label(row),
+          amount: journal.value.facts(row).filter(Boolean).join(" · "),
+          temperature: undefined,
+          density: undefined,
+          reason: undefined,
+        },
+      ];
+    }
     if (entry.type !== "measurement") return [];
     const amount =
       "volume" in entry.value

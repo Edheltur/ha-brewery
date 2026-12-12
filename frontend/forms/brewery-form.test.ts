@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { createBreweryLocalization } from "../localization";
 import BreweryForm from "./brewery-form.vue";
-import { preparation } from "./examples";
+import { preparation, waterVolumes } from "./examples";
 import Poc from "./poc/poc.vue";
 
 it("lets the caller dismiss an invalid form definition", async ({ onTestFinished }) => {
@@ -35,6 +35,46 @@ it("lets the caller dismiss an invalid form definition", async ({ onTestFinished
   button?.click();
   expect(cancel).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it("submits grouped fields in schema order and omits a hidden member", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const confirm = vi.fn();
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const app = createApp(BreweryForm, {
+    definition: {
+      schema: [
+        waterVolumes.schema[0],
+        { ...waterVolumes.schema[1], visible: { field: "reserve", value: "hidden" } },
+        waterVolumes.schema[2],
+      ],
+      data: { mash: 24, sparge: 8, reserve: 2 },
+      rows: [["mash", "sparge"]],
+    },
+    i18n: state.get(),
+    hass: { language: "en", callWS: vi.fn() },
+    onConfirm: confirm,
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const grouped = root.querySelector(".field-row")!;
+  const fields = [...root.querySelectorAll("input")];
+  expect([...grouped.querySelectorAll("input")]).toEqual([fields[0]]);
+  expect(fields.map(({ value }) => value)).toEqual(["24", "2"]);
+  fields[0].focus();
+  fields[0].value = "26.5";
+  fields[0].dispatchEvent(new Event("input"));
+  await nextTick();
+  expect(document.activeElement).toBe(fields[0]);
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(confirm).toHaveBeenCalledWith({ mash: 26.5, reserve: 2 });
 });
 
 it("updates PoC form labels without replacing the input or losing the draft", async ({

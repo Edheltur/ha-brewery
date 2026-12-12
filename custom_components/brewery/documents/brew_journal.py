@@ -224,7 +224,7 @@ class BrewJournal:
         ) -> None:
             index = self._entry_index(journal, entry_id)
             entry = corrected_entry(journal[index], changes, occurred_at=occurred_at)
-            if entry["type"] == "measurement":
+            if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)

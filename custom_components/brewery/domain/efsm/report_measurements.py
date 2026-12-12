@@ -5,10 +5,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from custom_components.brewery.domain.density import (
+    DensityUnavailable,
     NormalizedDensity,
     density_profiles,
     normalize_density,
 )
+from custom_components.brewery.domain.samples import reference_density
 from custom_components.brewery.domain.tempered_volumes import TemperedVolume
 
 if TYPE_CHECKING:
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
         Measurement2,
         Note,
         OperationCompleted,
+        Sample,
         StartedBrew,
         Transfer,
         Transition,
@@ -42,6 +45,7 @@ def journal_order(
         | BoilConditions
         | WaterAddition
         | Transfer
+        | Sample
         | Note
         | OperationCompleted,
     ]
@@ -90,7 +94,8 @@ def boil_checkpoint(
 ) -> BoilCheckpoint:
     """Prefer a same-interval pair, while retaining independent facts if needed."""
     volume: Measurement1 | None = None
-    density: Measurement2 | None = None
+    density_seen = False
+    result: NormalizedDensity | None = None
     volume_order: tuple[datetime, int] | None = None
     density_order: tuple[datetime, int] | None = None
     volume_fact = None
@@ -102,21 +107,29 @@ def boil_checkpoint(
         if entry["type"] in {"top_up_water_added", "ingredient_added"}:
             if checkpoint == "end":
                 break
-            volume = density = None
+            volume = None
+            density_seen = False
             volume_order = density_order = None
             continue
-        if entry["type"] != "measurement" or entry.get("checkpoint") != checkpoint:
+        if entry.get("checkpoint") != checkpoint:
             continue
-        if volume is None and entry["metric"] == "volume":
+        if (
+            entry["type"] == "measurement"
+            and volume is None
+            and entry["metric"] == "volume"
+        ):
             volume, volume_order = entry, (time, index)
             if volume_fact is None:
                 volume_fact = TemperedVolume(entry["value"]), volume_order
-        elif density is None and entry["metric"] == "density":
-            density, density_order = entry, (time, index)
-            if density_fact is None:
-                density_fact = normalize_observation(entry, profiles), density_order
-        if volume is not None and density is not None:
-            result = normalize_observation(density, profiles)
+        elif not density_seen:
+            candidate = observed_density(entry, profiles)
+            if candidate is not None:
+                density_seen = True
+                density_order = (time, index)
+                result = candidate if isinstance(candidate, NormalizedDensity) else None
+                if density_fact is None:
+                    density_fact = result, density_order
+        if volume is not None and density_seen:
             if TYPE_CHECKING:
                 assert volume_order is not None
                 assert density_order is not None
@@ -136,6 +149,60 @@ def boil_checkpoint(
         if volume_fact is not None
         else (density_fact[1] if density_fact is not None else None),
     )
+
+
+def observed_density(
+    entry: Transition
+    | Measurement
+    | IngredientAdded
+    | BoilConditions
+    | WaterAddition
+    | Transfer
+    | Note
+    | OperationCompleted
+    | Sample,
+    profiles: Mapping[str, InstrumentProfile],
+) -> NormalizedDensity | DensityUnavailable | None:
+    """Distinguish a density attempt with no usable result from an unrelated fact."""
+    if entry["type"] == "sample":
+        return reference_density(entry, profiles)
+    if entry["type"] == "measurement" and entry["metric"] == "density":
+        return normalize_density(
+            entry["value"], entry["temperature"], profiles[entry["instrument"]]
+        )
+    return None
+
+
+def uses_atomic_samples(brew: StartedBrew) -> bool:
+    """Determine whether the pinned process offers the separate OG measurement."""
+    return any(
+        stage["name"] == "transfer"
+        and any(
+            "type" in command
+            and command["type"] == "measurement"
+            and command["parameters"]["metric"] == "sample"
+            and command["parameters"].get("checkpoint") == "end"
+            for command in stage.get("commands", ())
+        )
+        for stage in brew["process"]["stages"]
+    )
+
+
+def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
+    """Read the last transfer density attempt for a single or established homogeneous transfer."""
+    profiles = density_profiles(brew["instruments"])
+    if sum(entry["type"] == "transfer" for entry in brew["journal"]) > 1:
+        return None
+    for _, _, entry in reversed(journal_order(brew)):
+        if (
+            entry["type"] == "sample"
+            and entry["stage"] == "transfer"
+            and entry.get("checkpoint") == "end"
+        ):
+            result = reference_density(entry, profiles)
+            if result is not None:
+                return result if isinstance(result, NormalizedDensity) else None
+    return None
 
 
 def boil_boundary_readings(

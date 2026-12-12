@@ -41,10 +41,19 @@ function instrument(name: string) {
   return i18n.value.translateDynamic(`instruments.${name}.title`) ?? name;
 }
 
-function source(row: JournalEntry | undefined) {
+function source(row: JournalEntry | undefined, kind: "hydrometer" | "refractometer") {
   const entry = row?.entry;
-  if (entry?.type !== "measurement" || entry.metric !== "density") return "—";
-  return [display.value.quantity(entry.value), display.value.quantity(entry.temperature)]
+  const reading =
+    entry?.type === "sample"
+      ? entry[kind]
+      : entry?.type === "measurement" && entry.metric === "density"
+        ? entry
+        : undefined;
+  if (!reading) return "—";
+  return [
+    display.value.quantity(reading.value),
+    "temperature" in reading ? display.value.quantity(reading.temperature) : undefined,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -125,14 +134,16 @@ function factor(amount: number, signed = false) {
               <td>
                 {{ value(row.sample.hydrometer_plato, "plato") }}
                 <div class="hint">
-                  {{ i18n.t("brew.report.metrology.source") }}: {{ source(row.hydrometer) }}
+                  {{ i18n.t("brew.report.metrology.source") }}:
+                  {{ source(row.hydrometer, "hydrometer") }}
                 </div>
                 <div class="hint">{{ context(row.hydrometer) }}</div>
               </td>
               <td>
                 {{ value(row.sample.refractometer_brix_before_wcf, "brix") }}
                 <div class="hint">
-                  {{ i18n.t("brew.report.metrology.source") }}: {{ source(row.refractometer) }}
+                  {{ i18n.t("brew.report.metrology.source") }}:
+                  {{ source(row.refractometer, "refractometer") }}
                 </div>
                 <div class="hint">{{ context(row.refractometer) }}</div>
               </td>

@@ -1,6 +1,8 @@
 """Present instrument choices and measurement forms in the shared form contract."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from ..domain.density import (  # noqa: TID252
@@ -9,9 +11,10 @@ from ..domain.density import (  # noqa: TID252
     normalize_density,
     outside_recommended_temperature,
 )
+from ..domain.quantities import temperature_c  # noqa: TID252
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
 
     from ..models.generated.brew import Measurement2  # noqa: TID252
     from ..models.generated.forms import (  # noqa: TID252
@@ -180,3 +183,163 @@ def density_projection(
     if outside_recommended_temperature(measurement["temperature"], profile):
         projection["warning_key"] = "ui.density.outside_recommended_temperature"
     return projection
+
+
+def sample_form(
+    profiles: Iterable[InstrumentProfile | PhInstrumentProfile],
+    entry: Mapping[str, object] | None = None,
+) -> FormDefinition:
+    """Describe one optional reading of each available instrument principle."""
+    form: FormDefinition = {"schema": [], "data": {}}
+    profiles = tuple(profiles)
+    for kind in ("hydrometer", "refractometer", "ph"):
+        choices = [
+            profile
+            for profile in profiles
+            if (
+                profile["metric"] if profile["metric"] == "ph" else profile["principle"]
+            )
+            == kind
+        ]
+        if not choices:
+            continue
+        picker = f"{kind}_instrument"
+        temperature = f"{kind}_temperature"
+        if len(choices) > 1:
+            select = instrument_field(choices)
+            select["name"] = picker
+            select["label_key"] = f"brew.sample.{kind}"
+            select["required"] = False
+            form["schema"].append(select)
+            form.setdefault("resets", []).append(
+                {
+                    "field": picker,
+                    "targets": [kind, temperature] if kind == "hydrometer" else [kind],
+                }
+            )
+        fields: dict[str, list[FormField]] = {kind: []}
+        if kind == "hydrometer":
+            fields[temperature] = []
+            form.setdefault("rows", []).append([kind, temperature])
+        for profile in choices:
+            unit = profile["unit"]
+            fields[kind].append(
+                {
+                    "name": kind,
+                    "label_key": f"instruments.{profile['name']}.title",
+                    "helper_key": f"instruments.{profile['name']}.description",
+                    "selector": {
+                        "number": {
+                            "mode": "box",
+                            "step": "any",
+                            "unit_of_measurement": unit,
+                            "unit_label_key": f"units.acidity.{unit}"
+                            if kind == "ph"
+                            else f"units.recipe_target.{unit}",
+                            "min": profile["reading"]["minimum"],
+                            "max": profile["reading"]["maximum"],
+                        }
+                    },
+                }
+            )
+            if kind == "hydrometer" and profile["metric"] == "density":
+                fields[temperature].append(
+                    {
+                        "name": temperature,
+                        "label_key": "brew.journal.fields.temperature",
+                        "selector": {"number": _temperature_selector(profile)},
+                    }
+                )
+        for name, alternatives in fields.items():
+            form["schema"].append(
+                alternatives[0]
+                if len(choices) == 1
+                else {
+                    "name": name,
+                    "depends_on": picker,
+                    "alternatives": [
+                        {"value": profile["name"], "field": field}
+                        for profile, field in zip(choices, alternatives, strict=True)
+                    ],
+                }
+            )
+        original = entry.get(kind) if entry else None
+        if isinstance(original, Mapping):
+            if len(choices) > 1:
+                form["data"][picker] = original["instrument"]
+            form["data"][kind] = original["value"]["value"]
+            if kind == "hydrometer":
+                form["data"][temperature] = temperature_c(original["temperature"])
+    return form
+
+
+@dataclass
+class SampleFormError(ValueError):
+    """Report a server validation error at the corresponding form field."""
+
+    field: str
+    message_key: str
+
+
+def sample_payload(
+    values: Mapping[str, object],
+    profiles: Iterable[InstrumentProfile | PhInstrumentProfile],
+    entry: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Resolve server-owned scales and retain untouched original readings."""
+    result: dict[str, object] = {}
+    profiles = tuple(profiles)
+    for kind in ("hydrometer", "refractometer", "ph"):
+        reading = values.get(kind)
+        if reading is None:
+            continue
+        choices = {
+            profile["name"]: profile
+            for profile in profiles
+            if (
+                profile["metric"] if profile["metric"] == "ph" else profile["principle"]
+            )
+            == kind
+        }
+        name = (
+            next(iter(choices))
+            if len(choices) == 1
+            else values.get(f"{kind}_instrument")
+        )
+        if not isinstance(name, str) or name not in choices:
+            raise ValueError(f"Expected a pinned {kind} profile")
+        if (
+            not isinstance(reading, int | float)
+            or isinstance(reading, bool)
+            or not isfinite(reading)
+        ):
+            raise ValueError("Expected a finite sample reading")
+        original = entry.get(kind) if entry else None
+        if entry and isinstance(original, Mapping) and name == original["instrument"]:
+            quantity = original["value"]
+        else:
+            quantity = {"unit": choices[name]["unit"]}
+        fields = {"instrument": name, "value": {**quantity, "value": reading}}
+        if kind == "hydrometer":
+            temperature = values.get(f"{kind}_temperature")
+            if (
+                not isinstance(temperature, int | float)
+                or isinstance(temperature, bool)
+                or not isfinite(temperature)
+            ):
+                raise SampleFormError(
+                    "hydrometer_temperature", "brew.sample.temperature_required"
+                )
+            old = original.get("temperature") if isinstance(original, Mapping) else None
+            fields["temperature"] = (
+                old
+                if old is not None and temperature_c(old) == temperature
+                else {
+                    "unit": "C",
+                    "value": temperature,
+                }
+            )
+        result[kind] = fields
+    if entry is None and not result:
+        raise SampleFormError("base", "brew.sample.empty")
+    return result

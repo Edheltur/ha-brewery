@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest import TestCase
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
@@ -163,7 +164,13 @@ def _batch() -> dict:
         "journal": [
             {"id": f"entry_{index}", **entry} for index, entry in enumerate(entries)
         ],
-        "process": json.loads((data / "process.json").read_text()),
+        "process": json.loads(
+            (
+                Path(__file__).parent
+                / "fixtures"
+                / "process-with-separate-measurements.json"
+            ).read_text()
+        ),
         "instruments": [
             i
             for i in instruments

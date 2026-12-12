@@ -6,6 +6,16 @@ import unicodedata
 from .schemas import read_json
 
 REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
+# Earlier process snapshots can still be opened after upgrading.
+LEGACY_MEASUREMENT_COMMANDS = {
+    "mashing": {"measure_ph"},
+    "boil": {
+        "measure_start_density",
+        "measure_start_volume",
+        "measure_density",
+        "measure_end_density",
+    },
+}
 
 
 def check_keys(expected, actual, location, *, allow_missing=False):
@@ -47,7 +57,7 @@ def check_process_locale(processes, locale, location):
     yield from check_keys(stages, actual_stages, f"{location}.stages")
     for stage in sorted(stages.keys() & actual_stages.keys()):
         yield from check_keys(
-            stages[stage],
+            stages[stage] | LEGACY_MEASUREMENT_COMMANDS.get(stage, set()),
             actual_stages[stage].get("commands", {}),
             f"{location}.stages.{stage}.commands",
         )

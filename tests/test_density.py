@@ -85,6 +85,11 @@ class DensityTest(TestCase):
         sg = gravity_sg(12, "plato")
         assert sg is not None
         self.assertAlmostEqual(sg, 1.048, delta=0.0005)
+        self.assertEqual(
+            normalize_density(reading, None, profile), NormalizedDensity(sg)
+        )
+        with self.assertRaisesRegex(ValueError, "requires a sample temperature"):
+            normalize_density(reading, None, _PROFILE)
         for celsius in (10, 30):
             self.assertEqual(
                 normalize_density(reading, {"unit": "C", "value": celsius}, profile),

@@ -151,6 +151,7 @@
           "oneOf": [
             {"$ref": "brew.json#/$defs/transition"},
             {"$ref": "brew.json#/$defs/measurement"},
+            {"$ref": "brew.json#/$defs/sample"},
             {"$ref": "brew.json#/$defs/ingredient_added"},
             {"$ref": "brew.json#/$defs/boil_conditions"},
             {"$ref": "brew.json#/$defs/water_addition"},

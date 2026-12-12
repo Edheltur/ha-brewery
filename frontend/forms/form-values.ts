@@ -69,9 +69,25 @@ function selectorType({ selector }: FormField) {
   return Object.keys(selector)[0];
 }
 
-export function validFormDefinition({ schema, data, resets = [] }: FormDefinition): boolean {
+export function validFormDefinition({
+  schema,
+  data,
+  resets = [],
+  rows = [],
+}: FormDefinition): boolean {
   const fields = new Map(schema.map((field) => [field.name, field]));
   if (fields.size !== schema.length) return false;
+
+  const grouped = new Set<string>();
+  const indices = new Map(schema.map(({ name }, index) => [name, index]));
+  for (const row of rows) {
+    const start = indices.get(row[0]);
+    if (row.length < 2 || start === undefined) return false;
+    for (const [offset, name] of row.entries()) {
+      if (indices.get(name) !== start + offset || grouped.has(name)) return false;
+      grouped.add(name);
+    }
+  }
 
   function optionsFor(name: string) {
     const field = fields.get(name);

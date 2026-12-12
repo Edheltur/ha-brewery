@@ -165,6 +165,26 @@
         "https://www.ontariobeerkegs.com/refractometer-atc-led-tri.html",
         "https://eshop.czechminibreweries.com/product/rmkl-1/"
       ]
+    },
+    {
+      "name": "ph818",
+      "metric": "ph",
+      "principle": "ph_meter",
+      "unit": "pH",
+      "reading": {
+        "minimum": 0,
+        "maximum": 14
+      },
+      "resolution": 0.01,
+      "maximum_sample_c": 60,
+      "recommended_c": {
+        "minimum": 20,
+        "maximum": 25
+      },
+      "sources": [
+        "https://www.neonics.co.th/catalog/Catalog-PH818.pdf",
+        "https://www.ddmeter.com/products/ph-818-ph-tester-professional-ph-water-quality-tester-portable-pen-type-ph-meter-acidometer-for-aquarium-acidimeter-measure"
+      ]
     }
   ],
   "tables": {

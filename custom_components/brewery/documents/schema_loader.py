@@ -15,6 +15,7 @@ from referencing.jsonschema import DRAFT202012
 
 from ..domain.density import density_profiles, index_profiles, validate_reading
 from ..domain.density_pairs import linked_samples
+from ..domain.samples import validate_sample
 from ..serialization import strict_json
 from ..serialization.strict_json import JsonValue
 from .numbers import IntegralToken, parse_number
@@ -281,6 +282,8 @@ class DocumentLoader:
                     validate_reading(
                         entry["value"], entry["temperature"], profiles[name]
                     )
+                elif entry["type"] == "sample":
+                    validate_sample(entry, brew["instruments"])
             linked_samples(brew, profiles)
 
     def _load(self, document: str, schema_name: str) -> JsonValue:

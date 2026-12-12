@@ -180,7 +180,13 @@ class BrewJournalTest(TestCase):
                 }
             ],
         }
-        catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+        catalog = json.loads(
+            (
+                Path(__file__).parent
+                / "fixtures"
+                / "process-with-separate-measurements.json"
+            ).read_text()
+        )
         stages = {stage["name"]: stage for stage in catalog["stages"]}
         process = batch["brew"]["process"]
         process["stages"][1]["commands"].extend(

@@ -370,7 +370,8 @@ class ProcessExecutor[Context, Payload, Result]:
         if isinstance(stage, str) and any(
             not _is_transition(action)
             and action["type"] == "measurement"
-            and action["parameters"]["metric"] == entry["metric"]
+            and action["parameters"]["metric"]
+            == ("sample" if entry["type"] == "sample" else entry["metric"])
             and action["parameters"].get("checkpoint") == entry.get("checkpoint")
             and self._applies(action, facts)
             for action in self._commands.get(stage, {}).values()

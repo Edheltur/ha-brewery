@@ -139,10 +139,10 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "measure_ph",
+          "name": "measure_sample",
           "type": "measurement",
           "parameters": {
-            "metric": "ph"
+            "metric": "sample"
           },
           "on_stage_exit": "allow"
         },
@@ -190,10 +190,10 @@
       "planned_duration": "recipe_boil_time",
       "commands": [
         {
-          "name": "measure_start_density",
+          "name": "measure_pre_boil_sample",
           "type": "measurement",
           "parameters": {
-            "metric": "density",
+            "metric": "sample",
             "checkpoint": "start"
           },
           "on_stage_exit": "allow"
@@ -247,10 +247,10 @@
           "on_stage_exit": "allow"
         },
         {
-          "name": "measure_density",
+          "name": "measure_sample",
           "type": "measurement",
           "parameters": {
-            "metric": "density"
+            "metric": "sample"
           },
           "on_stage_exit": "allow"
         },
@@ -265,13 +265,13 @@
           "on_stage_exit": "allow"
         },
         {
-          "name": "measure_end_density",
+          "name": "measure_end_sample",
           "type": "measurement",
           "parameters": {
-            "metric": "density",
+            "metric": "sample",
             "checkpoint": "end"
           },
-          "on_stage_exit": "allow"
+          "on_stage_exit": "warn"
         },
         {
           "name": "measure_end_volume",
@@ -337,6 +337,15 @@
         {
           "name": "record_transfer",
           "type": "transfer",
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_og_sample",
+          "type": "measurement",
+          "parameters": {
+            "metric": "sample",
+            "checkpoint": "end"
+          },
           "on_stage_exit": "warn"
         },
         {

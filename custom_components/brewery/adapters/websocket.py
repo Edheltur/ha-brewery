@@ -59,6 +59,7 @@ from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
+from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 
 if TYPE_CHECKING:
@@ -692,6 +693,14 @@ def _notify_brew_commit(
         async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
 
 
+def _brew_input_placeholders(
+    error: ValueError | OverflowError,
+) -> dict[str, str] | None:
+    if isinstance(error, SampleFormError):
+        return {"path": error.field, "field_message_key": error.message_key}
+    return None
+
+
 @websocket_api.async_response
 async def _async_brew(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -748,10 +757,14 @@ async def _async_brew(
             "The brew action is unavailable",
         )
         return
-    except ValueError, OverflowError:
+    except (ValueError, OverflowError) as error:
         unsubscribe()
         _send_error(
-            connection, msg_id, "invalid_brew_input", "Check the brew action inputs"
+            connection,
+            msg_id,
+            "invalid_brew_input",
+            "Check the brew action inputs",
+            _brew_input_placeholders(error),
         )
         return
     except BaseException:

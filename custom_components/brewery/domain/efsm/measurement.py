@@ -1,13 +1,19 @@
 """Record wort measurements without converting the original readings."""
 
+from collections.abc import Mapping
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from custom_components.brewery.domain.density import density_profiles
+from custom_components.brewery.domain.density import NormalizedDensity, density_profiles
 from custom_components.brewery.domain.density_pairs import available_pair_sources
 from custom_components.brewery.domain.efsm.journal import current_end_volume_l
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     wort_temperature_default,
+)
+from custom_components.brewery.domain.samples import (
+    SAMPLE_READINGS,
+    reference_density,
 )
 from custom_components.brewery.domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -16,9 +22,6 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from datetime import datetime
-
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
@@ -58,6 +61,19 @@ class MeasurementHandler:
                     {"value": liters, "unit": "l"}, REFERENCE_TEMPERATURE_C
                 )
             return {**parameters, **defaults}
+        if parameters["metric"] == "sample":
+            brew = context["brew"]
+            if "recipe_id" in brew:
+                raise ValueError("A sample requires a started brew")
+            return {
+                **parameters,
+                "instruments": brew["instruments"],
+                **(
+                    {"unavailable_reason": "no_sample_instruments"}
+                    if not brew["instruments"]
+                    else {}
+                ),
+            }
         if parameters["metric"] == "density":
             brew = context["brew"]
             if "recipe_id" in brew:
@@ -97,6 +113,33 @@ class MeasurementHandler:
         if "recipe_id" in brew:
             return False
         parameters: Mapping[str, object] = action["parameters"]
+        if parameters["metric"] == "sample":
+            samples = [
+                (entry["occurred_at"], index, entry)
+                for index, entry in enumerate(brew["journal"])
+                if entry["type"] == "sample"
+                and entry["stage"] == state.stage
+                and entry.get("checkpoint") == parameters.get("checkpoint")
+                and ("hydrometer" in entry or "refractometer" in entry)
+            ]
+            if not samples:
+                return False
+            latest = max(
+                samples, key=lambda item: (datetime.fromisoformat(item[0]), item[1])
+            )
+            if state.stage == "boil" and parameters.get("checkpoint") == "end":
+                order = (datetime.fromisoformat(latest[0]), latest[1])
+                if any(
+                    entry["type"] == "top_up_water_added"
+                    and entry["stage"] == state.stage
+                    and (datetime.fromisoformat(entry["occurred_at"]), index) > order
+                    for index, entry in enumerate(brew["journal"])
+                ):
+                    return False
+            return isinstance(
+                reference_density(latest[2], density_profiles(brew["instruments"])),
+                NormalizedDensity,
+            )
         if parameters["metric"] == "volume" and parameters.get("checkpoint") == "end":
             if state.stage == "boil":
                 return (
@@ -127,6 +170,18 @@ class MeasurementHandler:
     ) -> Mapping[str, object]:
         """Build the entry for validation by the brew journal."""
         measurement: Mapping[str, object] = action["parameters"]
+        if measurement["metric"] == "sample":
+            if not payload or payload.keys() - set(SAMPLE_READINGS):
+                raise ValueError("Expected at least one sample reading")
+            optical = payload.get("refractometer")
+            if isinstance(optical, Mapping) and "temperature" in optical:
+                raise ValueError("A new ATC reading does not accept a temperature")
+            checkpoint = measurement.get("checkpoint")
+            return {
+                "type": "sample",
+                **({"checkpoint": checkpoint} if checkpoint else {}),
+                **payload,
+            }
         allowed = {"value", "instrument", "temperature"}
         if measurement["metric"] == "density":
             if parameters.get("unavailable_reason"):
