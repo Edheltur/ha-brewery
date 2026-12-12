@@ -95,12 +95,12 @@ ignore_imports = [
     "custom_components.brewery.domain.** -> custom_components.brewery.models.generated.**",
 ]
 
-unmatched_ignore_imports_alerting = "warn"
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
-name = "Domain is independent of transport and form models"
+name = "Domain and documents are independent of transport and form models"
 type = "forbidden"
-source_modules = ["custom_components.brewery.domain"]
+source_modules = ["custom_components.brewery.domain", "custom_components.brewery.documents"]
 forbidden_modules = [
     "custom_components.brewery.models.generated.websocket",
     "custom_components.brewery.models.generated.forms",
@@ -112,6 +112,42 @@ type = "layers"
 containers = ["custom_components.brewery.domain"]
 layers = ["calculations | efsm | storage", "density_pairs", "tempered_volumes | density", "quantities | interpolation"]
 exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Brewery integration package layers"
+type = "layers"
+containers = ["custom_components.brewery"]
+layers = ["adapters", "documents", "domain", "models | serialization"]
+
+[[tool.importlinter.contracts]]
+name = "Document and support packages are independent of Home Assistant"
+type = "forbidden"
+source_modules = [
+    "custom_components.brewery.documents",
+    "custom_components.brewery.models",
+    "custom_components.brewery.serialization",
+]
+forbidden_modules = ["homeassistant"]
+
+[[tool.importlinter.contracts]]
+name = "Storage and numerical libraries are used only through their owning modules"
+type = "forbidden"
+source_modules = ["custom_components.brewery"]
+forbidden_modules = ["sqlite3", "pint", "daqp", "numpy"]
+allow_indirect_imports = true
+ignore_imports = [
+    "custom_components.brewery.domain.storage.sqlite -> sqlite3",
+    "custom_components.brewery.domain.quantities -> pint",
+    "custom_components.brewery.domain.calculations.salt_optimization -> daqp",
+    "custom_components.brewery.domain.calculations.salt_optimization -> numpy",
+]
+unmatched_ignore_imports_alerting = "error"
+
+[[tool.importlinter.contracts]]
+name = "Domain does not import network or subprocess APIs"
+type = "forbidden"
+source_modules = ["custom_components.brewery.domain"]
+forbidden_modules = ["socket", "subprocess", "requests", "aiohttp"]
 
 [[tool.importlinter.contracts]]
 name = "No cyclic dependencies between sibling modules and packages"
