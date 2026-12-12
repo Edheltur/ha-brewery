@@ -1571,9 +1571,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     },
                 )
                 self.assertEqual(invalid["error"]["code"], "invalid_brew_input")
-                self.assertEqual(
-                    (await command("get"))["result"]["revision"], revision
-                )
+                self.assertEqual((await command("get"))["result"]["revision"], revision)
         corrected = (
             await command(
                 "correct_entry",
@@ -1609,6 +1607,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "record_transfer"
         )
         self.assertEqual(transfer["form"]["data"]["temperature"], 18)
+        state = await execute("record_transfer", volume=7, temperature=18)
+        revision = state["revision"]
+        self.assertGreater(state["transferred_l"], 7)
         self.assertIsNone(state["residual_l"])
         state = await execute("measure_residual", value=0, temperature=18)
         revision = state["revision"]
