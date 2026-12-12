@@ -581,24 +581,40 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             empty = await self._batch_command(
                 "send_preparation", **request, selected=[]
             )
-            self.assertEqual(empty["result"], {"added": [], "failed": []})
+            self.assertEqual(
+                empty["result"], {"added": [], "failed": [], "uncertain": []}
+            )
             flow.assert_not_awaited()
             add.assert_not_awaited()
 
+            calendar: list[str] = []
+            persisted: list[str] = []
+
+            async def add_item(
+                domain: str, service: str, data: dict, **kwargs: object
+            ) -> None:
+                calendar.append(data["item"])
+                if len(calendar) == 1:
+                    raise HomeAssistantError(
+                        "Simulated save failure after calendar mutation"
+                    )
+                persisted[:] = calendar
+
+            add.side_effect = add_item
             with self.assertLogs(
                 "custom_components.brewery.adapters.preparation", "WARNING"
             ):
-                add.side_effect = [
-                    None,
-                    HomeAssistantError("Simulated row failure"),
-                    None,
-                ]
                 sent = await self._batch_command(
                     "send_preparation", **request, selected=[ice, water]
                 )
             self.assertEqual(
                 sent["result"],
-                {"entity_id": entity_id, "added": [ice], "failed": [water]},
+                {
+                    "entity_id": entity_id,
+                    "added": [water],
+                    "failed": [],
+                    "uncertain": [ice],
+                },
             )
             flow.assert_awaited_once_with(
                 "local_todo",
@@ -631,6 +647,27 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertTrue(
                 all(call.kwargs["blocking"] for call in add.await_args_list)
             )
+            self.assertEqual(
+                persisted,
+                [
+                    f"Заморозить лёд для предохладителя · {name}",
+                    f"Набрать осмотическую воду · {name}",
+                ],
+            )
+            self.hass.states.async_set(entity_id, "unavailable")
+            rejected = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                rejected["result"],
+                {
+                    "entity_id": entity_id,
+                    "added": [],
+                    "failed": [water],
+                    "uncertain": [],
+                },
+            )
+            self.assertEqual(add.await_count, 2)
             renamed = "todo.renamed_preparation"
             registry.async_get_entity_id.return_value = renamed
             self.hass.states.async_remove(entity_id)
@@ -639,12 +676,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "send_preparation", **request, selected=[water]
             )
             self.assertEqual(
-                retry["result"], {"entity_id": renamed, "added": [water], "failed": []}
+                retry["result"],
+                {"entity_id": renamed, "added": [water], "failed": [], "uncertain": []},
             )
             registry.async_get_entity_id.assert_called_with(
                 "todo", "local_todo", entry.entry_id
             )
             self.assertEqual(add.await_args.args[2]["entity_id"], renamed)
+            self.assertEqual(
+                persisted.count(f"Заморозить лёд для предохладителя · {name}"), 1
+            )
 
             moved = await self._batch_command(
                 "reschedule",

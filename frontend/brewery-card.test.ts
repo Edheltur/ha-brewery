@@ -1043,8 +1043,14 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
       entity_id: "todo.brewery",
       added: ["freeze_prechiller_ice"],
       failed: ["collect_ro_water"],
+      uncertain: [],
     })
-    .mockResolvedValueOnce({ entity_id: "todo.renamed", added: ["collect_ro_water"], failed: [] });
+    .mockResolvedValueOnce({
+      entity_id: "todo.renamed",
+      added: ["collect_ro_water"],
+      failed: [],
+      uncertain: [],
+    });
   const { panel, root, request, ice, water } = await openPreparation(calls);
   const button = () => panel.querySelector("button")!;
   const [iceBox, waterBox] = panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
@@ -1080,6 +1086,48 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.renamed");
   expect(panel.querySelector('[role="alert"]')).toBeNull();
 });
+
+it.each([true, false])(
+  "excludes unconfirmed ice from retry when water succeeds = %s",
+  async (waterAdded) => {
+    const calls = vi
+      .fn()
+      .mockResolvedValueOnce({
+        entity_id: "todo.brewery",
+        added: waterAdded ? ["collect_ro_water"] : [],
+        failed: waterAdded ? [] : ["collect_ro_water"],
+        uncertain: ["freeze_prechiller_ice"],
+      })
+      .mockResolvedValueOnce({
+        entity_id: "todo.brewery",
+        added: ["collect_ro_water"],
+        failed: [],
+        uncertain: [],
+      });
+    const { panel, request, ice, water } = await openPreparation(calls);
+    panel.querySelector("button")!.click();
+    await vi.waitFor(() => {
+      expect(panel.textContent).toContain("Outcome unconfirmed");
+      expect(panel.textContent).toContain("Check the preparation list");
+    });
+    const [iceRow, waterRow] = panel.querySelectorAll("li");
+    expect(iceRow.textContent).toContain("Outcome unconfirmed");
+    expect(iceRow.querySelector("input")).toMatchObject({ disabled: true, checked: false });
+    expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
+    expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
+    const retry = panel.querySelector("button");
+    if (waterAdded) {
+      expect(retry).toBeNull();
+      expect(waterRow.textContent).toContain("Added");
+    } else {
+      expect(retry?.textContent).toContain("Retry failed items");
+      retry!.click();
+      await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+      expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
+      expect(iceRow.textContent).toContain("Outcome unconfirmed");
+    }
+  },
+);
 
 it("does not resend preparation when the WebSocket response is lost", async () => {
   const calls = vi.fn().mockRejectedValueOnce(new Error("Connection lost"));

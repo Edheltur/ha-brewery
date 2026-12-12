@@ -1418,9 +1418,10 @@
       "properties": {
         "entity_id": {"type": "string"},
         "added": {"$ref": "#/$defs/SelectedPreparationTasks"},
-        "failed": {"$ref": "#/$defs/SelectedPreparationTasks"}
+        "failed": {"$ref": "#/$defs/SelectedPreparationTasks", "description": "Rows rejected before invoking todo.add_item."},
+        "uncertain": {"$ref": "#/$defs/SelectedPreparationTasks", "description": "Rows for which the service call did not confirm the outcome."}
       },
-      "required": ["added", "failed"],
+      "required": ["added", "failed", "uncertain"],
       "additionalProperties": false
     },
     "BatchPlanningResult": {

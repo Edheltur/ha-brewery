@@ -625,7 +625,7 @@ async def _async_preparation(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     if not msg["selected"]:
-        connection.send_result(msg["id"], {"added": [], "failed": []})
+        connection.send_result(msg["id"], {"added": [], "failed": [], "uncertain": []})
         return
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return

@@ -22,7 +22,7 @@ const rows = ref(
   props.suggestions.map((task) => ({
     task,
     selected: true,
-    outcome: "" as "" | "added" | "failed",
+    outcome: "" as "" | "added" | "failed" | "unconfirmed",
   })),
 );
 const sending = ref(false);
@@ -34,6 +34,7 @@ const selected = computed(() =>
 );
 const added = computed(() => rows.value.filter(({ outcome }) => outcome === "added").length);
 const failed = computed(() => rows.value.some(({ outcome }) => outcome === "failed"));
+const unconfirmed = computed(() => rows.value.some(({ outcome }) => outcome === "unconfirmed"));
 const quantity = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -55,6 +56,9 @@ function applyResult(result: Result) {
   for (const row of rows.value) {
     if (result.added.includes(row.task.kind)) {
       row.outcome = "added";
+      row.selected = false;
+    } else if (result.uncertain.includes(row.task.kind)) {
+      row.outcome = "unconfirmed";
       row.selected = false;
     } else if (result.failed.includes(row.task.kind)) {
       row.outcome = "failed";
@@ -138,7 +142,7 @@ async function send() {
         {{ i18n.t("ui.actions.retry") }}
       </button>
       <a
-        v-if="entityId || issue === 'uncertain'"
+        v-if="entityId || unconfirmed || issue === 'uncertain'"
         :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'"
       >
         {{ i18n.t("tasks.actions.open_preparation_list") }}
@@ -147,6 +151,7 @@ async function send() {
     <p v-if="sending" role="status">{{ i18n.t("tasks.results.sending") }}</p>
     <p v-if="sent" role="status">{{ i18n.t("tasks.results.added_count", { count: added }) }}</p>
     <p v-if="failed" role="alert">{{ i18n.t("tasks.results.partial_failure") }}</p>
+    <p v-if="unconfirmed" role="alert">{{ i18n.t("tasks.results.check_unconfirmed") }}</p>
     <p v-if="issue" role="alert">{{ i18n.t(`tasks.results.${issue}`) }}</p>
   </ha-expansion-panel>
 </template>

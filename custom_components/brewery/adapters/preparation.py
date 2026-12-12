@@ -106,7 +106,7 @@ async def async_send_preparation(
     hass: HomeAssistant, context: Context, tasks: list[PreparationSuggestion]
 ) -> PreparationSendResult:
     """Send each row separately and report its confirmed service outcome."""
-    result: PreparationSendResult = {"added": [], "failed": []}
+    result: PreparationSendResult = {"added": [], "failed": [], "uncertain": []}
     if not tasks:
         return result
 
@@ -146,11 +146,12 @@ async def async_send_preparation(
             await hass.services.async_call(
                 "todo", "add_item", service_data, blocking=True, context=context
             )
-        except HomeAssistantError, OSError:
+        except Exception:
+            # Local to-do may mutate its calendar before raising a save error.
             _LOGGER.warning(
-                "Could not add preparation task %s", task.kind, exc_info=True
+                "Unconfirmed outcome for preparation task %s", task.kind, exc_info=True
             )
-            result["failed"].append(task.kind)
+            result["uncertain"].append(task.kind)
         else:
             result["added"].append(task.kind)
     return result

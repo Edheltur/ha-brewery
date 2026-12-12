@@ -957,6 +957,8 @@
       "sending": "Adding preparation tasks…",
       "added_count": "{count, plural, one {# item added} other {# items added}}",
       "partial_failure": "Some items could not be added.",
+      "unconfirmed": "Outcome unconfirmed",
+      "check_unconfirmed": "Check the preparation list for items with an unconfirmed outcome.",
       "failed": "Could not add this item",
       "stale": "The plan changed. Reload it to see current preparation tasks.",
       "uncertain": "The result is unknown. Check the preparation list before sending again.",
