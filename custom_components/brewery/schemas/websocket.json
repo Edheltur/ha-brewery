@@ -845,7 +845,7 @@
               "required": ["recipe_id"],
               "additionalProperties": false
             },
-            "result": { "$ref": "forms.json#/$defs/FormDefinition" }
+            "result": { "$ref": "#/$defs/BatchCreateForm" }
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -895,7 +895,8 @@
                 "sparge_water_volume": { "type": "number" },
                 "sparge_water_reserve_volume": { "type": "number" },
                 "recipe_scale": { "type": "number" },
-                "expected_recipe_revision": { "type": "integer" }
+                "expected_recipe_revision": { "type": "integer" },
+                "mineralization": { "$ref": "#/$defs/WaterPlanAcceptance" }
               },
               "required": ["recipe_id", "planned_at", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
               "additionalProperties": false
@@ -952,7 +953,8 @@
                 "sparge_water_volume": { "type": "number" },
                 "sparge_water_reserve_volume": { "type": "number" },
                 "recipe_scale": { "type": "number" },
-                "expected_recipe_revision": { "type": "integer" }
+                "expected_recipe_revision": { "type": "integer" },
+                "mineralization": { "$ref": "#/$defs/WaterPlanUpdate" }
               },
               "required": ["batch_id", "expected_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
               "additionalProperties": false
@@ -983,6 +985,33 @@
               "additionalProperties": false
             },
             "result": { "$ref": "#/$defs/RecipeScalingPreview" }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/preview_draft_water_plan": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "recipe_id": { "type": "string" },
+                "expected_recipe_revision": { "type": "integer" },
+                "batch_id": { "type": "string" },
+                "expected_revision": { "type": "integer" },
+                "mash_water_volume": { "type": "number" },
+                "sparge_water_volume": { "type": "number" },
+                "sparge_water_reserve_volume": { "type": "number" },
+                "calculation": { "$ref": "#/$defs/WaterCalculationRequest" }
+              },
+              "required": ["recipe_id", "expected_recipe_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume", "calculation"],
+              "dependentRequired": {
+                "batch_id": ["expected_revision"],
+                "expected_revision": ["batch_id"]
+              },
+              "additionalProperties": false
+            },
+            "result": { "$ref": "#/$defs/WaterPlanPreview" }
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -1061,6 +1090,7 @@
         "brewery/batches/reschedule",
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_scaling",
+        "brewery/batches/preview_draft_water_plan",
         "brewery/batches/preview_water_plan",
         "brewery/batches/accept_water_plan",
         "brewery/batches/start",
@@ -1226,6 +1256,18 @@
       "required": ["batch", "revision"],
       "additionalProperties": false
     },
+    "BatchCreateForm": {
+      "title": "BatchCreateForm",
+      "type": "object",
+      "properties": {
+        "form": { "$ref": "forms.json#/$defs/FormDefinition" },
+        "recipe_name": { "type": "string" },
+        "recipe_revision": { "type": "integer" },
+        "water_targets": { "$ref": "#/$defs/WaterTargetValues" }
+      },
+      "required": ["form", "recipe_name", "recipe_revision", "water_targets"],
+      "additionalProperties": false
+    },
     "BatchPlanningResult": {
       "title": "BatchPlanningResult",
       "type": "object",
@@ -1237,6 +1279,7 @@
         "recipe_name": { "type": "string" },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
         "scaling_outdated": { "type": "boolean" },
+        "water_targets": { "$ref": "#/$defs/WaterTargetValues" },
         "effective_recipe": { "$ref": "recipe.json" },
         "water_plan_status": {
           "enum": [
@@ -1279,6 +1322,22 @@
         "mash_ratio_l_kg": { "type": "number" }
       },
       "required": ["recipe_revision", "recipe_scale", "original", "effective"],
+      "additionalProperties": false
+    },
+    "WaterPlanUpdate": {
+      "anyOf": [
+        { "$ref": "#/$defs/WaterPlanAcceptance" },
+        { "type": "null" }
+      ]
+    },
+    "WaterPlanAcceptance": {
+      "title": "WaterPlanAcceptance",
+      "type": "object",
+      "properties": {
+        "calculation": { "$ref": "#/$defs/WaterCalculationRequest" },
+        "confirmation": { "type": "string" }
+      },
+      "required": ["calculation", "confirmation"],
       "additionalProperties": false
     },
     "WaterCalculationRequest": {

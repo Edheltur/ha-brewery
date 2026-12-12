@@ -298,9 +298,11 @@ function confirm() {
             {{ errorMessage(row.field.name) }}
           </div>
         </div>
+        <slot name="after-field" :name="row.field.name" />
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
+      <slot name="before-actions" />
     </template>
     <div class="actions">
       <button type="button" :disabled="validDefinition && pending" @click="emit('cancel')">

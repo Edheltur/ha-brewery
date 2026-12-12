@@ -29,6 +29,10 @@ const createRejections = new Set([
   "planning_unavailable",
   "recipe_not_found",
   "unsupported_mash",
+  "planning_conflict",
+  "water_plan_outdated",
+  "recipe_scale_outdated",
+  "salt_optimization_failed",
   "invalid_planning_field",
   "invalid_planning",
 ]);
@@ -70,36 +74,41 @@ export function createCardNavigation() {
       if (!navigation.state.get().entries.some((entry) => entry.key === target.key))
         creations.delete(target.key);
     }
+    async function create(client: HomeAssistant, request: CreateRequest, repeat = false) {
+      const attempt = state.get();
+      if (attempt ? attempt.phase !== "uncertain" || !repeat : repeat) return;
+      const original = attempt?.request ?? request;
+      state.set({ request: original, phase: "pending" });
+      let batchId: string;
+      try {
+        const result = await callBreweryWS(client, {
+          type: "brewery/batches/create",
+          ...original,
+        });
+        batchId = result.batch.id;
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          typeof error.code === "string" &&
+          createRejections.has(error.code)
+        ) {
+          clear();
+          throw error;
+        }
+        state.set({ request: original, phase: "uncertain" });
+        return;
+      }
+      navigation.replace({ ...screen, batchId }, target.key);
+      clear();
+    }
     return {
       state: readonlyType(state),
-      async create(client: HomeAssistant, request: CreateRequest, repeat = false) {
+      create,
+      repeat(client: HomeAssistant) {
         const attempt = state.get();
-        if (attempt ? attempt.phase !== "uncertain" || !repeat : repeat) return;
-        const original = attempt?.request ?? request;
-        state.set({ request: original, phase: "pending" });
-        let batchId: string;
-        try {
-          const result = await callBreweryWS(client, {
-            type: "brewery/batches/create",
-            ...original,
-          });
-          batchId = result.batch.id;
-        } catch (error) {
-          if (
-            error &&
-            typeof error === "object" &&
-            "code" in error &&
-            typeof error.code === "string" &&
-            createRejections.has(error.code)
-          ) {
-            clear();
-            throw error;
-          }
-          state.set({ request: original, phase: "uncertain" });
-          return;
-        }
-        navigation.replace({ ...screen, batchId }, target.key);
-        clear();
+        if (attempt?.phase === "uncertain") return create(client, attempt.request, true);
       },
     };
   }

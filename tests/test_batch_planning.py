@@ -12,6 +12,7 @@ from custom_components.brewery.documents.batch_planning import (
     BatchStartedError,
     DirectWaterCalculation,
     InverseWaterCalculation,
+    WaterPlanAcceptance,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
     WaterPlanStatus,
@@ -65,6 +66,132 @@ class BatchPlanningTest(unittest.TestCase):
         self.store = self.enterContext(open_document_store(self.path))
         self.catalog = RecipeCatalog(self.store, self.loader)
         self.planning = BatchPlanning(self.store, self.loader)
+
+    def test_draft_freshness_is_local_to_volumes_and_shared_for_recipe_targets(
+        self,
+    ) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = recipe.payload["id"]
+        volumes = (18.5, 0.0, 3.0)
+        calculation = DirectWaterCalculation({})
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, calculation, expected_recipe_revision=recipe.revision
+        )
+        options = {
+            "expected_recipe_revision": recipe.revision,
+            "mineralization": WaterPlanAcceptance(calculation, preview.confirmation),
+        }
+        first, second, third = (
+            self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES, **options)
+            for _ in range(3)
+        )
+        changed = self.planning.update_water_volumes(
+            first.payload["id"],
+            expected_revision=first.revision,
+            **(_VOLUMES | {"sparge_water_reserve_volume": 4}),
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(changed.payload), WaterPlanStatus.MANUAL
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(second.payload), WaterPlanStatus.ACCEPTED
+        )
+
+        updated = self.catalog.set_water_targets(
+            recipe_id, {"calcium": 50}, expected_revision=recipe.revision
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(changed.payload), WaterPlanStatus.REQUIRED
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(second.payload), WaterPlanStatus.OUTDATED
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(third.payload), WaterPlanStatus.OUTDATED
+        )
+        self.assertIsNone(self.planning.calculated_water_profiles(second.payload))
+        self.assertEqual(self.planning.read(second.payload["id"]), second)
+
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.create(
+                recipe_id,
+                _PLANNED_AT,
+                **_VOLUMES,
+                expected_recipe_revision=updated.revision,
+                mineralization=options["mineralization"],
+            )
+
+    def test_changed_available_salt_forms_invalidate_preview_and_planned_start(
+        self,
+    ) -> None:
+        original = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = original.payload["id"]
+        recipe = self.catalog.set_water_targets(
+            recipe_id, {"calcium": 50}, expected_revision=original.revision
+        )
+        salt = "calcium_chloride_dihydrate"
+        calculation = InverseWaterCalculation((salt,))
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id,
+            (18.5, 0, 3),
+            calculation,
+            expected_recipe_revision=recipe.revision,
+        )
+        acceptance = WaterPlanAcceptance(calculation, preview.confirmation)
+        options = {
+            "expected_recipe_revision": recipe.revision,
+            "mineralization": acceptance,
+        }
+        planned = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES, **options)
+        with patch.object(BatchPlanning, "_salt_catalog", {"salts": []}):
+            planning = BatchPlanning(self.store, self.loader)
+            with self.assertRaises(WaterPlanOutdatedError):
+                planning.create(recipe_id, _PLANNED_AT, **_VOLUMES, **options)
+            self.assertEqual(
+                planning.water_plan_status(planned.payload), WaterPlanStatus.OUTDATED
+            )
+            with self.assertRaises(WaterPlanOutdatedError):
+                planning.start(
+                    planned.payload["id"],
+                    expected_revision=planned.revision,
+                    expected_recipe_revision=recipe.revision,
+                )
+            self.assertEqual(planning.read(planned.payload["id"]), planned)
+
+    def test_water_save_rejects_a_changed_result_for_identical_inputs(self) -> None:
+        original = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = original.payload["id"]
+        recipe = self.catalog.set_water_targets(
+            recipe_id, {"calcium": 50}, expected_revision=original.revision
+        )
+        saved = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        draft = {
+            "batch_id": saved.payload["id"],
+            "expected_revision": saved.revision,
+            "expected_recipe_revision": recipe.revision,
+        }
+        salt = "calcium_chloride_dihydrate"
+        calculation = InverseWaterCalculation((salt,))
+        volumes = (20.0, 0.0, 3.0)
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, calculation, **draft
+        )
+        different = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, DirectWaterCalculation({salt: 0.01}), **draft
+        )
+        with (
+            patch(
+                "custom_components.brewery.documents.batch_planning.suggest_mineralization",
+                return_value=different.mineralization,
+            ),
+            self.assertRaises(WaterPlanOutdatedError),
+        ):
+            self.planning.update_water_volumes(
+                **draft,
+                **(_VOLUMES | {"mash_water_volume": volumes[0]}),
+                mineralization=WaterPlanAcceptance(calculation, preview.confirmation),
+            )
+        self.assertEqual(self.planning.read(saved.payload["id"]), saved)
 
     def test_proportional_water_volumes_and_recipe_from_either_anchor(self) -> None:
         recipe = self.catalog.import_new(
