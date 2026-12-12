@@ -2588,6 +2588,74 @@ function brewFixture(
   };
 }
 
+it("keeps a historical sample draft after a field error and submits the corrected reading", async () => {
+  const snapshot = brewSnapshot({
+    stage: "boil",
+    journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: 7200, entries: [] }],
+  });
+  const fixture = brewFixture(snapshot, (request) => {
+    if (request.type === "brewery/brews/historical_actions")
+      return {
+        revision: 1,
+        stage: "boil",
+        actions: [
+          {
+            name: "measure_end_sample",
+            action_type: "measurement",
+            parameters: {},
+            form: {
+              schema: ["hydrometer", "hydrometer_temperature"].map((name) => ({
+                name,
+                label_key: name === "hydrometer" ? "brew.sample.hydrometer" : "units.temperature",
+                selector: { number: { mode: "box", step: "any" } },
+              })),
+              rows: [["hydrometer", "hydrometer_temperature"]],
+              data: {},
+            },
+          },
+        ],
+      };
+    if (request.type !== "brewery/brews/add_historical") return undefined;
+    if (!Object.hasOwn(request.values as object, "hydrometer_temperature"))
+      throw {
+        code: "invalid_brew_input",
+        translation_domain: "brewery",
+        translation_key: "invalid_brew_input",
+        translation_placeholders: {
+          path: "hydrometer_temperature",
+          field_message_key: "brew.sample.temperature_required",
+        },
+      };
+    return { outcome: "applied", state: { ...snapshot, revision: 2 } };
+  });
+  await fixture.open();
+  await fixture.click("Brew log");
+  await fixture.click("Add entry");
+  await fixture.click("Choose action");
+  await fixture.click("Measure end-of-boil sample");
+  fixture.enter("hydrometer", "1.057");
+  await fixture.click("Save entry");
+  const hint = "Enter the hydrometer sample temperature.";
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain(hint));
+  expect(fixture.root.textContent).not.toContain("Could not complete the request");
+  expect(fixture.input("hydrometer").value).toBe("1.057");
+
+  fixture.enter("hydrometer_temperature", "20");
+  await nextTick();
+  expect(fixture.root.textContent).not.toContain(hint);
+  await fixture.click("Save entry");
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/add_historical",
+    batch_id: "batch-1",
+    stage: "boil",
+    occurred_at: brewObserved,
+    action: "measure_end_sample",
+    expected_revision: 1,
+    values: { hydrometer: 1.057, hydrometer_temperature: 20 },
+  });
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+});
+
 it("explains an unavailable gravity reading without opening a form", async () => {
   const fixture = brewFixture(
     brewSnapshot({

@@ -17,7 +17,12 @@ from .density import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
-    from ..models.generated.brew import Measurement2, StartedBrew  # noqa: TID252
+    from ..models.generated.brew import (  # noqa: TID252
+        Measurement2,
+        SampleHydrometer,
+        SampleRefractometer,
+        StartedBrew,
+    )
     from ..models.generated.instruments import InstrumentProfile  # noqa: TID252
 
 
@@ -137,16 +142,19 @@ def available_pair_sources(
 
 
 def _sample_wcf(
-    hydrometer: Measurement2,
-    refractometer: Measurement2,
+    hydrometer: Measurement2 | SampleHydrometer,
+    refractometer: Measurement2 | SampleRefractometer,
     hydro_profile: InstrumentProfile,
     optical_profile: InstrumentProfile,
+    ids: tuple[str, str],
 ) -> SampleWcf | None:
     hydro = temperature_corrected_reading(
         hydrometer["value"], hydrometer["temperature"], hydro_profile
     )
     optical = temperature_corrected_reading(
-        refractometer["value"], refractometer["temperature"], optical_profile
+        refractometer["value"],
+        refractometer["temperature"] if "type" in refractometer else None,
+        optical_profile,
     )
     if isinstance(hydro, DensityUnavailable) or isinstance(optical, DensityUnavailable):
         return None
@@ -165,8 +173,7 @@ def _sample_wcf(
     if not isfinite(wcf):
         return None
     return SampleWcf(
-        hydrometer["id"],
-        refractometer["id"],
+        *ids,
         wcf,
         optical_sg - hydro_sg,
         plato,
@@ -178,11 +185,31 @@ def wort_correction_factors(brew: StartedBrew) -> tuple[ProfileWcf, ...]:
     """Estimate WCF from the brew journal, whose density observations describe wort."""
     profiles = density_profiles(brew["instruments"])
     groups: dict[tuple[str, str], list[SampleWcf]] = {}
-    for hydro, optical in linked_samples(brew, profiles):
+
+    def record(
+        hydro: Measurement2 | SampleHydrometer,
+        optical: Measurement2 | SampleRefractometer,
+        ids: tuple[str, str],
+    ) -> None:
         names = hydro["instrument"], optical["instrument"]
-        sample = _sample_wcf(hydro, optical, profiles[names[0]], profiles[names[1]])
+        sample = _sample_wcf(
+            hydro, optical, profiles[names[0]], profiles[names[1]], ids
+        )
         if sample is not None:
             groups.setdefault(names, []).append(sample)
+
+    for hydro, optical in linked_samples(brew, profiles):
+        record(hydro, optical, (hydro["id"], optical["id"]))
+    for entry in brew["journal"]:
+        if (
+            entry["type"] == "sample"
+            and not entry.get("wcf_pair_broken")
+            and "hydrometer" in entry
+            and "refractometer" in entry
+        ):
+            record(
+                entry["hydrometer"], entry["refractometer"], (entry["id"], entry["id"])
+            )
     return tuple(
         ProfileWcf(hydro, optical, profiles[optical]["wcf"], tuple(samples))
         for (hydro, optical), samples in groups.items()

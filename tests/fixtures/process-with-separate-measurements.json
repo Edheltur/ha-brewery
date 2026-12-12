@@ -1,0 +1,375 @@
+{
+  "initial_stage": "preparation",
+  "stages": [
+    {
+      "name": "preparation",
+      "commands": [
+        {
+          "name": "mineralize_water",
+          "type": "confirm_operation",
+          "applicable_when": "/water/has_salt_additions",
+          "hints": [
+            {
+              "type": "list",
+              "source": "/water/salt_additions",
+              "item_key": "salt_amount",
+              "args": {
+                "salt": "/salt",
+                "vessel": "/vessel",
+                "amount": "/mass"
+              }
+            }
+          ],
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "weigh_grain",
+          "type": "confirm_operation",
+          "applicable_when": "/grain/has_grain",
+          "hints": [
+            {
+              "type": "list",
+              "source": "/grain/items",
+              "item_key": "ingredient_amount",
+              "args": {
+                "name": "/name",
+                "amount": "/mass"
+              }
+            },
+            {
+              "type": "text",
+              "key": "total_mass",
+              "args": {
+                "mass": "/grain/total_mass"
+              }
+            }
+          ],
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "condition_grain",
+          "type": "confirm_operation",
+          "applicable_when": "/grain/requires_conditioning",
+          "hints": [
+            {
+              "type": "text",
+              "key": "conditioning_instruction",
+              "args": {
+                "grain": "/grain/milling_mass",
+                "percentage": "/grain/conditioning/percentage",
+                "water": "/grain/conditioning/water_mass"
+              }
+            }
+          ],
+          "prerequisites": [
+            "weigh_grain"
+          ],
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "mill_grain",
+          "type": "confirm_operation",
+          "applicable_when": "/grain/requires_milling",
+          "hints": [
+            {
+              "type": "list",
+              "source": "/grain/milling_items",
+              "item_key": "ingredient_amount",
+              "args": {
+                "name": "/name",
+                "amount": "/mass"
+              }
+            },
+            {
+              "type": "text",
+              "key": "total_mass",
+              "args": {
+                "mass": "/grain/milling_mass"
+              }
+            }
+          ],
+          "prerequisites": [
+            "weigh_grain",
+            "condition_grain"
+          ],
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "start_mashing",
+          "to": "mashing"
+        }
+      ]
+    },
+    {
+      "name": "mashing",
+      "commands": [
+        {
+          "name": "confirm_mash_water",
+          "type": "measurement",
+          "parameters": {
+            "metric": "mash_water_volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_malt",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "malt",
+            "phase": "mash"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "add_hop",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "hop",
+            "phase": "mash"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "add_spice",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "miscellaneous",
+            "phase": "mash"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_ph",
+          "type": "measurement",
+          "parameters": {
+            "metric": "ph"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_acid",
+          "type": "acid_addition",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "finish_mashing",
+          "to": "lautering"
+        }
+      ]
+    },
+    {
+      "name": "lautering",
+      "commands": [
+        {
+          "name": "add_sparge_water",
+          "type": "portioned_addition",
+          "target": "sparge_water_volume",
+          "portion": {
+            "value": 2,
+            "unit": "l"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "finish_lautering",
+          "to": "pre_boil"
+        }
+      ]
+    },
+    {
+      "name": "pre_boil",
+      "commands": [
+        {
+          "name": "start_boil",
+          "to": "boil"
+        }
+      ]
+    },
+    {
+      "name": "boil",
+      "planned_duration": "recipe_boil_time",
+      "commands": [
+        {
+          "name": "measure_start_density",
+          "type": "measurement",
+          "parameters": {
+            "metric": "density",
+            "checkpoint": "start"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_start_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "start"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "add_hop",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "hop",
+            "phase": "boil"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "add_spice",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "miscellaneous",
+            "phase": "boil"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "insert_chiller",
+          "type": "confirm_operation",
+          "applicable_when": "/cooling/uses_immersion_chiller",
+          "timing": {
+            "relative_to": "stage_end",
+            "offset": {
+              "value": -10,
+              "unit": "min"
+            }
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_density",
+          "type": "measurement",
+          "parameters": {
+            "metric": "density"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "record_boil_conditions",
+          "type": "boil_conditions",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_top_up_water",
+          "type": "top_up_water",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_end_density",
+          "type": "measurement",
+          "parameters": {
+            "metric": "density",
+            "checkpoint": "end"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_end_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "finish_boil",
+          "to": "cooling"
+        }
+      ]
+    },
+    {
+      "name": "cooling",
+      "commands": [
+        {
+          "name": "measure_temperature",
+          "type": "measurement",
+          "parameters": {
+            "metric": "temperature"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_hop",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "hop",
+            "phase": "cooling"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "add_spice",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "miscellaneous",
+            "phase": "cooling"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "finish_cooling",
+          "to": "transfer"
+        }
+      ]
+    },
+    {
+      "name": "transfer",
+      "commands": [
+        {
+          "name": "record_transfer",
+          "type": "transfer",
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_residual",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "finish_brew",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "completed"
+    },
+    {
+      "name": "cancelled"
+    }
+  ],
+  "common_commands": [
+    {
+      "name": "add_note",
+      "type": "note",
+      "on_stage_exit": "allow"
+    },
+    {
+      "name": "cancel_brew",
+      "to": "cancelled"
+    }
+  ]
+}

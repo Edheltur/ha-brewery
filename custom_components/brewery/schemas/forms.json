@@ -8,6 +8,15 @@
       "properties": {
         "schema": { "type": "array", "items": { "$ref": "#/$defs/FormSchemaField" } },
         "data": { "$ref": "#/$defs/FormValues" },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/FormFieldName" }
+          }
+        },
         "resets": { "type": "array", "items": { "$ref": "#/$defs/FormReset" } }
       },
       "required": ["schema", "data"],

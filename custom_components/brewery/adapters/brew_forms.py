@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast, get_args
 from ..domain.quantities import temperature_c
 from ..models.generated.vendor.beerjson.measureable_units import VolumeUnitType
 from .boil_conditions import boil_conditions_form, boil_conditions_from_form
-from .instruments import density_form
+from .instruments import density_form, sample_form, sample_payload
 from .mash_water import mash_water_form, mash_water_from_form
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from ..domain.efsm import AvailableAction
     from ..models.generated.brew import StartedBrew
     from ..models.generated.forms import FormDefinition, FormField, FormSelector
-    from ..models.generated.instruments import InstrumentProfile
+    from ..models.generated.instruments import InstrumentProfile, PhInstrumentProfile
     from ..models.generated.tempered_volume import TemperedVolumeType
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
 
@@ -153,6 +153,13 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
     match action.action_type:
         case "measurement":
             metric = params["metric"]
+            if metric == "sample":
+                return sample_form(
+                    cast(
+                        "list[InstrumentProfile | PhInstrumentProfile]",
+                        params["instruments"],
+                    )
+                )
             if metric == "density":
                 return density_form(
                     cast("list[InstrumentProfile]", params["instruments"]),
@@ -238,11 +245,14 @@ def edit_form(
     profiles: Mapping[str, InstrumentProfile],
     checkpoints: tuple[str | None, ...],
     zone: ZoneInfo,
+    sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
 ) -> FormDefinition:
     """Describe editable fields using the original reading and units."""
     kind = entry["type"]
     form: FormDefinition = {"schema": [], "data": {}}
-    if kind == "boil_conditions":
+    if kind == "sample":
+        form = sample_form(sample_profiles, entry)
+    elif kind == "boil_conditions":
         form = boil_conditions_form(entry)
     elif kind in _VOLUME_FACTS:
         _volume(form, "volume", entry["volume"], edit=True)
@@ -279,20 +289,20 @@ def edit_form(
             )
         else:
             _quantity(form, "value", entry["value"], "pH", "units.acidity")
-        if len(checkpoints) > 1:
-            form["schema"].append(
-                _select(
-                    "checkpoint",
-                    {
-                        point
-                        or "intermediate": f"brew.checkpoints.{point or 'intermediate'}.title"
-                        for point in checkpoints
-                    },
-                )
+    if len(checkpoints) > 1:
+        form["schema"].append(
+            _select(
+                "checkpoint",
+                {
+                    point
+                    or "intermediate": f"brew.checkpoints.{point or 'intermediate'}.title"
+                    for point in checkpoints
+                },
             )
-            form["data"]["checkpoint"] = cast(
-                "str", entry.get("checkpoint", "intermediate")
-            )
+        )
+        form["data"]["checkpoint"] = cast(
+            "str", entry.get("checkpoint", "intermediate")
+        )
     form["schema"].append(
         field("text", {"text": {"multiline": True}}, required=kind == "note")
     )
@@ -350,6 +360,14 @@ def _measurement_payload(
     params: Mapping[str, object], stage: str, values: Mapping[str, object]
 ) -> dict[str, object]:
     match params["metric"]:
+        case "sample":
+            return sample_payload(
+                values,
+                cast(
+                    "list[InstrumentProfile | PhInstrumentProfile]",
+                    params["instruments"],
+                ),
+            )
         case "volume" if stage == "boil":
             return {"value": _reading(values, "value", "l")}
         case "mash_water_volume":
@@ -420,6 +438,7 @@ def edit_payload(
     values: Mapping[str, object],
     profiles: Mapping[str, InstrumentProfile],
     form: FormDefinition,
+    sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
 ) -> dict[str, object]:
     """Build one patch from all editable values in the form."""
     fields = {control["name"] for control in form["schema"]}
@@ -431,6 +450,15 @@ def edit_payload(
     text = values.get("text")
     if text is not None and not isinstance(text, str):
         raise ValueError("A journal comment must be text")
+    if kind == "sample":
+        patch = sample_payload(values, sample_profiles, entry)
+        if "text" in values:
+            patch["text"] = text or None
+        if "checkpoint" in values:
+            patch["checkpoint"] = (
+                None if values["checkpoint"] == "intermediate" else values["checkpoint"]
+            )
+        return patch
     result: dict[str, object] = {"text": text or None}
     if kind == "boil_conditions":
         result.update(boil_conditions_from_form(values))

@@ -33,17 +33,38 @@ const pending = ref(false);
 const confirming = ref(false);
 const stale = computed(() => draft.value && draft.value.revision !== props.state.revision);
 const blocked = computed(() => pending.value || confirming.value || Boolean(draft.value));
-const failure = shallowRef<{ message?: string; path?: string }>();
+const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const timeError = ref(false);
 const expanded = ref<Record<string, boolean>>({});
 const dialog = new AbortController();
 onScopeDispose(() => dialog.abort());
 defineExpose({ blocked });
 
+const fieldFailure = computed(() => {
+  const current = draft.value;
+  const error = failure.value;
+  const form =
+    current?.kind === "edit"
+      ? current.row.form
+      : current?.kind === "add"
+        ? current.form
+        : undefined;
+  return error?.path &&
+    error.fieldMessageKey &&
+    form?.schema.some(({ name }) => name === error.path)
+    ? { [error.path]: error.fieldMessageKey }
+    : undefined;
+});
+
+function change(field: string) {
+  if (field === "occurred_at") timeError.value = false;
+  if (field === failure.value?.path) failure.value = undefined;
+}
+
 const errors = computed(() =>
   timeError.value
     ? { occurred_at: i18n.value.t("brew.messages.invalid_local_time") ?? "" }
-    : undefined,
+    : fieldFailure.value,
 );
 
 function opening(stage: JournalStage) {
@@ -309,11 +330,7 @@ function rows(stage: JournalStage) {
             :confirm-label="i18n.t('brew.journal.actions.save_entry')"
             @confirm="save"
             @cancel="cancel"
-            @change="
-              (field) => {
-                if (field === 'occurred_at') timeError = false;
-              }
-            "
+            @change="change"
           />
           <ha-button
             v-if="draft.row.can_delete"
@@ -370,6 +387,9 @@ function rows(stage: JournalStage) {
             <p v-if="action.parameters.unavailable_reason === 'no_density_instruments'">
               {{ i18n.t("ui.density.no_density_instruments") }}
             </p>
+            <p v-else-if="action.parameters.unavailable_reason === 'no_sample_instruments'">
+              {{ i18n.t("brew.sample.no_instruments") }}
+            </p>
           </div>
           <ha-button appearance="plain" @click="cancel">{{
             i18n.t("ui.actions.cancel")
@@ -383,9 +403,11 @@ function rows(stage: JournalStage) {
             :i18n="i18n"
             :pending="pending"
             :confirm-disabled="!live || stale"
+            :errors="errors"
             :confirm-label="i18n.t('brew.journal.actions.save_entry')"
             @confirm="save"
             @cancel="cancel"
+            @change="change"
           />
         </template>
       </template>
@@ -399,7 +421,7 @@ function rows(stage: JournalStage) {
       {{ i18n.t("brew.journal.actions.add_entry") }}
     </ha-button>
     <ha-alert
-      v-if="draft?.stage === stage.stage && (failure || stale)"
+      v-if="draft?.stage === stage.stage && ((failure && !fieldFailure) || stale)"
       alert-type="error"
       role="alert"
     >

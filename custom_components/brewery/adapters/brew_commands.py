@@ -109,6 +109,8 @@ def _mutate(
                 raise ValueError("A transition takes no input")
             payload = {}
         elif offered.command is not None:
+            if offered.command.parameters.get("unavailable_reason"):
+                raise CommandUnavailable("Command is unavailable")
             payload = action_payload(offered.command, stage, values)
         else:
             raise CommandUnavailable("Command is unavailable")
@@ -130,20 +132,18 @@ def _mutate(
         profiles = density_profiles(brew["instruments"])
         time = _instant(entry["occurred_at"])
         state = StageState(entry["stage"], time)
+        metric = "sample" if entry["type"] == "sample" else entry.get("metric")
         checkpoints = (
-            journal.measurement_checkpoints(batch, state, entry["metric"])
-            if (
-                entry["type"] == "measurement"
-                and entry["metric"] in {"volume", "density"}
-            )
+            journal.measurement_checkpoints(batch, state, metric)
+            if metric in {"sample", "volume", "density"}
             else ()
         )
-        form = edit_form(entry, profiles, checkpoints, zone)
+        form = edit_form(entry, profiles, checkpoints, zone, tuple(brew["instruments"]))
         occurred_at = _instant(msg["occurred_at"]) if "occurred_at" in msg else None
         return journal.correct_entry(
             batch_id,
             msg["entry_id"],
-            edit_payload(entry, values, profiles, form),
+            edit_payload(entry, values, profiles, form, tuple(brew["instruments"])),
             expected_revision=revision,
             occurred_at=occurred_at,
             observed_at=now,

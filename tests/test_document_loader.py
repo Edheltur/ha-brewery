@@ -112,6 +112,42 @@ class DocumentLoaderTest(unittest.TestCase):
         ):
             self.loader.brew(json.dumps(brew))
 
+    def test_atomic_refractometer_rejects_temperature_on_load(self) -> None:
+        catalog = json.loads((DATA / "instruments.json").read_text())
+        profile = next(
+            item
+            for item in catalog["profiles"]
+            if item["name"] == "refractometer_brix_atc_32"
+        )
+        reading = {
+            "instrument": profile["name"],
+            "value": {"unit": "brix", "value": 12},
+        }
+        sample = {
+            "id": "sample",
+            "stage": "boil",
+            "occurred_at": self.brew_example["started_at"],
+            "type": "sample",
+            "refractometer": reading,
+        }
+        brew = {**self.brew_example, "journal": [sample], "instruments": [profile]}
+        self.assertEqual(self.loader.brew(json.dumps(brew))["journal"], [sample])
+        temperature = {"unit": "C", "value": 35}
+        reading["temperature"] = temperature
+        with self.assertRaisesRegex(DocumentValidationError, "temperature"):
+            self.loader.brew(json.dumps(brew))
+
+        legacy = {
+            "id": sample["id"],
+            "stage": sample["stage"],
+            "occurred_at": sample["occurred_at"],
+            "type": "measurement",
+            "metric": "density",
+            **reading,
+        }
+        brew["journal"] = [legacy]
+        self.assertEqual(self.loader.brew(json.dumps(brew))["journal"], [legacy])
+
     def test_reads_water_profiles_without_source_url(self) -> None:
         catalog = json.loads((DATA / "water_profiles.json").read_text())
         self.assertEqual(self.loader.water_profiles(json.dumps(catalog)), catalog)

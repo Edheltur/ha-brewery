@@ -109,6 +109,21 @@ const rows = computed<FormRow[]>((previous) =>
     return { ...row, control: "selector", config, group: selectorGroup(config) };
   }),
 );
+const layout = computed(() => {
+  const groups = new Map<string, string>();
+  for (const names of props.definition.rows ?? []) {
+    for (const name of names) groups.set(name, names[0]);
+  }
+  const visibleGroups = new Map<string, { key: string; grouped: boolean; fields: FormRow[] }>();
+  for (const row of rows.value) {
+    const group = groups.get(row.field.name);
+    const key = group ?? row.field.name;
+    const existing = visibleGroups.get(key);
+    if (existing) existing.fields.push(row);
+    else visibleGroups.set(key, { key, grouped: group !== undefined, fields: [row] });
+  }
+  return [...visibleGroups.values()];
+});
 const { state: components, stateOf } = useHaComponents(
   () => {
     const groups = rows.value.flatMap((row) => (row.control === "selector" ? [row.group] : []));
@@ -239,66 +254,75 @@ function confirm() {
     <template v-else>
       <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
       <div
-        v-for="row in rows"
-        :key="`${row.field.name}:${row.revision}`"
-        :inert="pending ?? false"
-        class="field"
-        :class="{ 'number-field': compact && row.control === 'number' }"
+        v-for="group in layout"
+        :key="group.key"
+        :class="group.grouped ? 'field-row' : 'ungrouped'"
+        :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
       >
-        <template v-if="row.control !== 'selector'">
-          <label :for="`${id}-${row.field.name}`"
-            >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
-          >
-          <div class="input">
-            <input
-              v-if="row.control === 'number'"
-              :id="`${id}-${row.field.name}`"
-              :value="numericInput[row.field.name] ?? ''"
-              type="text"
-              :inputmode="row.inputMode"
-              :disabled="pending"
-              :aria-required="row.field.required"
-              :aria-invalid="Boolean(errorMessage(row.field.name))"
-              :aria-describedby="`${id}-${row.field.name}-help`"
-              @input="numberChanged(row, $event)"
-            />
-            <input
-              v-else
-              :id="`${id}-${row.field.name}`"
-              :value="draft[row.field.name] ?? ''"
-              :type="row.type"
-              :step="row.type === 'datetime-local' ? 1 : undefined"
-              :disabled="pending"
-              :aria-required="row.field.required"
-              :aria-invalid="Boolean(errorMessage(row.field.name))"
-              :aria-describedby="`${id}-${row.field.name}-help`"
-              @input="dateChanged(row, $event)"
-            />
-            <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
+        <div
+          v-for="row in group.fields"
+          :key="`${row.field.name}:${row.revision}`"
+          :inert="pending ?? false"
+          class="field"
+          :class="{ 'number-field': compact && !group.grouped && row.control === 'number' }"
+        >
+          <template v-if="row.control !== 'selector'">
+            <label :for="`${id}-${row.field.name}`"
+              >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
+            >
+            <div class="input">
+              <input
+                v-if="row.control === 'number'"
+                :id="`${id}-${row.field.name}`"
+                :value="numericInput[row.field.name] ?? ''"
+                type="text"
+                :inputmode="row.inputMode"
+                :disabled="pending"
+                :aria-required="row.field.required"
+                :aria-invalid="Boolean(errorMessage(row.field.name))"
+                :aria-describedby="`${id}-${row.field.name}-help`"
+                @input="numberChanged(row, $event)"
+              />
+              <input
+                v-else
+                :id="`${id}-${row.field.name}`"
+                :value="draft[row.field.name] ?? ''"
+                :type="row.type"
+                :step="row.type === 'datetime-local' ? 1 : undefined"
+                :disabled="pending"
+                :aria-required="row.field.required"
+                :aria-invalid="Boolean(errorMessage(row.field.name))"
+                :aria-describedby="`${id}-${row.field.name}-help`"
+                @input="dateChanged(row, $event)"
+              />
+              <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
+            </div>
+          </template>
+          <ha-selector
+            v-else-if="stateOf('selector') === 'ready'"
+            :hass.prop="hass"
+            :name.prop="row.field.name"
+            :selector.prop="row.config"
+            :value.prop="draft[row.field.name]"
+            :label.prop="row.label"
+            :helper.prop="row.helper"
+            :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
+            :required.prop="row.field.required ?? false"
+            @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
+          />
+          <div :id="`${id}-${row.field.name}-help`" class="field-help">
+            <small
+              v-if="datetimeTimeZone && row.control === 'date' && row.type === 'datetime-local'"
+            >
+              {{ datetimeTimeZone }}
+            </small>
+            <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
+            <div v-if="errorMessage(row.field.name)" class="error" role="alert">
+              {{ errorMessage(row.field.name) }}
+            </div>
           </div>
-        </template>
-        <ha-selector
-          v-else-if="stateOf('selector') === 'ready'"
-          :hass.prop="hass"
-          :name.prop="row.field.name"
-          :selector.prop="row.config"
-          :value.prop="draft[row.field.name]"
-          :label.prop="row.label"
-          :helper.prop="row.helper"
-          :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
-          :required.prop="row.field.required ?? false"
-          @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
-        />
-        <div :id="`${id}-${row.field.name}-help`" class="field-help">
-          <small v-if="datetimeTimeZone && row.control === 'date' && row.type === 'datetime-local'">
-            {{ datetimeTimeZone }}
-          </small>
-          <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
-          <div v-if="errorMessage(row.field.name)" class="error" role="alert">
-            {{ errorMessage(row.field.name) }}
-          </div>
+          <slot name="after-field" :name="row.field.name" />
         </div>
-        <slot name="after-field" :name="row.field.name" />
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
@@ -362,8 +386,27 @@ input[aria-invalid="true"] {
 button:disabled {
   color: var(--disabled-text-color);
 }
-.compact {
+form {
   container-type: inline-size;
+}
+.ungrouped {
+  display: contents;
+}
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  --field-gap: 0.75rem;
+  --field-min-width: 13rem;
+  column-gap: var(--field-gap);
+}
+.field-row .field {
+  /* Switch every field to a full line when the whole row cannot fit. */
+  --row-min-width: calc(
+    var(--field-count) * (var(--field-min-width) + var(--field-gap)) - var(--field-gap)
+  );
+  flex: 1 1 clamp(0px, (var(--row-min-width) - 100%) * 1000, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .number-field {
   display: grid;
