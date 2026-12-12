@@ -1997,6 +1997,10 @@ it.each([
       deletion.reject(new Error("Connection lost"));
       await vi.waitFor(() => expect(root.textContent).toContain("Home Assistant did not confirm"));
       expect(calls(get)).toHaveLength(2);
+      card.remove();
+      document.body.append(card);
+      await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+      expect(root.textContent).toContain("Home Assistant did not confirm");
     }
     expect(calls(command)).toHaveLength(1);
   },
