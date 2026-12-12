@@ -50,7 +50,10 @@ function source(row: JournalEntry | undefined, kind: "hydrometer" | "refractomet
         ? entry
         : undefined;
   if (!reading) return "—";
-  return [display.value.quantity(reading.value), display.value.quantity(reading.temperature)]
+  return [
+    display.value.quantity(reading.value),
+    "temperature" in reading ? display.value.quantity(reading.temperature) : undefined,
+  ]
     .filter(Boolean)
     .join(" · ");
 }

@@ -16,6 +16,7 @@ from custom_components.brewery.documents.beerjson_import import import_recipe
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
 from custom_components.brewery.serialization.strict_json import dumps
+from scripts.catalog_validation.schemas import DATA
 
 _OBSERVED = _START + timedelta(hours=5)
 
@@ -233,6 +234,72 @@ class BeerJsonExportTest(TestCase):
         self.assertIn(
             "Boil top-up water with unknown mineral composition: 2 L", output["notes"]
         )
+
+    def test_completed_atomic_export_uses_only_comparable_transfer_gravity(
+        self,
+    ) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        transfer = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
+        )
+        transfer["commands"].append(
+            {
+                "name": "measure_og_sample",
+                "type": "measurement",
+                "parameters": {"metric": "sample", "checkpoint": "end"},
+                "on_stage_exit": "warn",
+            }
+        )
+        catalog = json.loads((DATA / "instruments.json").read_text())
+        brew["instruments"].append(
+            next(p for p in catalog["profiles"] if p["name"] == "ph818")
+        )
+        recipe = brew["recipe"]["beerjson"]
+        target = recipe.pop("original_gravity")
+        journal = brew["journal"]
+        _, second_transfer = [entry for entry in journal if entry["type"] == "transfer"]
+        journal.remove(second_transfer)
+
+        def output() -> dict:
+            [exported] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+            return exported
+
+        def sample(minute: int, **readings: object) -> dict:
+            return _entry(
+                minute,
+                "transfer",
+                "sample",
+                id=f"sample_{minute}",
+                checkpoint="end",
+                **readings,
+            )
+
+        def hydrometer(sg: float, celsius: float) -> dict:
+            return {
+                "instrument": "hydrometer_sg_20c",
+                "value": _quantity(sg, "sg"),
+                "temperature": _quantity(celsius, "C"),
+            }
+
+        self.assertNotIn("original_gravity", output())
+        journal.insert(-1, sample(158, hydrometer=hydrometer(1.057, 20)))
+        self.assertEqual(output()["original_gravity"], _quantity(1.057, "sg"))
+        journal.insert(
+            -1, sample(159, ph={"instrument": "ph818", "value": _quantity(5.2, "pH")})
+        )
+        self.assertEqual(output()["original_gravity"], _quantity(1.057, "sg"))
+        journal.insert(-1, sample(160, hydrometer=hydrometer(1.063, 21)))
+        self.assertNotIn("original_gravity", output())
+        recipe["original_gravity"] = target
+        exported = output()
+        self.assertEqual(exported["original_gravity"], target)
+        self.assertIn("Comparable fermenter gravity unavailable", exported["notes"])
+
+        journal.pop(-2)
+        journal.insert(-1, second_transfer)
+        recipe.pop("original_gravity")
+        self.assertNotIn("original_gravity", output())
 
     def test_noncompleted_brew_ignores_facts_and_uses_pinned_plan(self) -> None:
         raw = _batch()

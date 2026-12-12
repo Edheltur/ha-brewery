@@ -101,12 +101,8 @@ def boil_checkpoint(
     volume_fact = None
     density_fact = None
     profiles = density_profiles(brew["instruments"])
-    boundary_stage = (
-        sample_checkpoint_stage(brew, "start") if checkpoint == "start" else None
-    )
-    boundary_stage = boundary_stage or "boil"
     for time, index, entry in reversed(journal_order(brew)):
-        if entry["stage"] != boundary_stage:
+        if entry["stage"] != "boil":
             continue
         if entry["type"] in {"top_up_water_added", "ingredient_added"}:
             if checkpoint == "end":
@@ -177,27 +173,19 @@ def observed_density(
     return None
 
 
-def sample_checkpoint_stage(
-    brew: StartedBrew, checkpoint: Literal["start", "end"]
-) -> str | None:
-    """Locate a pre-boil sample or the dedicated OG sample in the pinned process."""
-    for stage in brew["process"]["stages"]:
-        if checkpoint == "end" and stage["name"] != "transfer":
-            continue
-        if any(
+def uses_atomic_samples(brew: StartedBrew) -> bool:
+    """Determine whether the pinned process offers the separate OG measurement."""
+    return any(
+        stage["name"] == "transfer"
+        and any(
             "type" in command
             and command["type"] == "measurement"
             and command["parameters"]["metric"] == "sample"
-            and command["parameters"].get("checkpoint") == checkpoint
+            and command["parameters"].get("checkpoint") == "end"
             for command in stage.get("commands", ())
-        ):
-            return stage["name"]
-    return None
-
-
-def uses_atomic_samples(brew: StartedBrew) -> bool:
-    """Determine whether the pinned process offers the separate OG measurement."""
-    return sample_checkpoint_stage(brew, "end") is not None
+        )
+        for stage in brew["process"]["stages"]
+    )
 
 
 def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:

@@ -180,8 +180,6 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
                     if stage in {"cooling", "transfer"}
                     else None,
                 )
-                if stage == "lautering":
-                    _quantity(form, "temperature", None, "C", "units.temperature")
             elif metric == "temperature":
                 _quantity(form, "value", None, "C", "units.temperature")
             else:

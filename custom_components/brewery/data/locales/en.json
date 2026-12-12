@@ -125,12 +125,6 @@
       "lautering": {
         "title": "Lautering and sparging",
         "commands": {
-          "measure_pre_boil_sample": {
-            "title": "Measure pre-boil sample"
-          },
-          "measure_start_volume": {
-            "title": "Measure pre-boil volume"
-          },
           "add_sparge_water": {
             "title": "Add {amount} of water"
           },
@@ -155,6 +149,9 @@
           },
           "measure_end_sample": {
             "title": "Measure end-of-boil sample"
+          },
+          "measure_pre_boil_sample": {
+            "title": "Measure pre-boil sample"
           },
           "measure_start_density": {
             "title": "Record pre-boil gravity"

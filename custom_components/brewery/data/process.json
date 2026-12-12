@@ -171,24 +171,6 @@
           "on_stage_exit": "warn"
         },
         {
-          "name": "measure_pre_boil_sample",
-          "type": "measurement",
-          "parameters": {
-            "metric": "sample",
-            "checkpoint": "start"
-          },
-          "on_stage_exit": "warn"
-        },
-        {
-          "name": "measure_start_volume",
-          "type": "measurement",
-          "parameters": {
-            "metric": "volume",
-            "checkpoint": "start"
-          },
-          "on_stage_exit": "warn"
-        },
-        {
           "name": "finish_lautering",
           "to": "pre_boil"
         }
@@ -207,6 +189,24 @@
       "name": "boil",
       "planned_duration": "recipe_boil_time",
       "commands": [
+        {
+          "name": "measure_pre_boil_sample",
+          "type": "measurement",
+          "parameters": {
+            "metric": "sample",
+            "checkpoint": "start"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_start_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "start"
+          },
+          "on_stage_exit": "warn"
+        },
         {
           "name": "add_hop",
           "type": "recipe_addition",

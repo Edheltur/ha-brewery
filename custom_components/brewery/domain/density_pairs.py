@@ -152,7 +152,9 @@ def _sample_wcf(
         hydrometer["value"], hydrometer["temperature"], hydro_profile
     )
     optical = temperature_corrected_reading(
-        refractometer["value"], refractometer.get("temperature"), optical_profile
+        refractometer["value"],
+        refractometer["temperature"] if "type" in refractometer else None,
+        optical_profile,
     )
     if isinstance(hydro, DensityUnavailable) or isinstance(optical, DensityUnavailable):
         return None

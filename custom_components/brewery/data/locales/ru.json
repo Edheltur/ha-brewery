@@ -125,12 +125,6 @@
       "lautering": {
         "title": "Фильтрация и промывка",
         "commands": {
-          "measure_pre_boil_sample": {
-            "title": "Измерить предкипельную пробу"
-          },
-          "measure_start_volume": {
-            "title": "Измерить предкипельный объём"
-          },
           "add_sparge_water": {
             "title": "Внести {amount} воды"
           },
@@ -155,6 +149,9 @@
           },
           "measure_end_sample": {
             "title": "Измерить пробу конца кипа"
+          },
+          "measure_pre_boil_sample": {
+            "title": "Измерить предкипельную пробу"
           },
           "measure_start_density": {
             "title": "Записать плотность в начале кипячения"

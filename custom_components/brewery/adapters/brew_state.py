@@ -161,13 +161,9 @@ def project(
                 projection["sg"] = density.sg
             elif isinstance(density, DensityUnavailable):
                 projection["reason_key"] = reason_key(density)
-            if any(
-                reading is not None
-                and (temperature := reading.get("temperature")) is not None
-                and outside_recommended_temperature(
-                    temperature, profiles[reading["instrument"]]
-                )
-                for reading in (entry.get("hydrometer"), entry.get("refractometer"))
+            hydrometer = entry.get("hydrometer")
+            if hydrometer and outside_recommended_temperature(
+                hydrometer["temperature"], profiles[hydrometer["instrument"]]
             ):
                 projection["warning_key"] = "ui.density.outside_recommended_temperature"
             if projection:

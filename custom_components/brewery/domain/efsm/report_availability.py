@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Literal
 
-from .report_measurements import sample_checkpoint_stage, uses_atomic_samples
+from .report_measurements import uses_atomic_samples
 from .report_models import ConclusionIssue
 
 if TYPE_CHECKING:
@@ -26,14 +26,9 @@ if TYPE_CHECKING:
 def _reading_metrics(
     brew: StartedBrew, checkpoint: Literal["start", "end"]
 ) -> set[str]:
-    stage = (
-        (sample_checkpoint_stage(brew, "start") or "boil")
-        if checkpoint == "start"
-        else "boil"
-    )
     metrics: set[str] = set()
     for entry in brew["journal"]:
-        if entry["stage"] != stage or entry.get("checkpoint") != checkpoint:
+        if entry["stage"] != "boil" or entry.get("checkpoint") != checkpoint:
             continue
         if entry["type"] == "measurement":
             metrics.add(entry["metric"])
@@ -81,7 +76,7 @@ def report_issues(
 
     stages_for_point = {
         "mashing": "mashing",
-        "boil_start": sample_checkpoint_stage(brew, "start") or "boil",
+        "boil_start": "boil",
         "boil_end": "boil",
         "fermenters": "transfer",
         "cooling": "cooling",

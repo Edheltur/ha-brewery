@@ -40,12 +40,31 @@ const dialog = new AbortController();
 onScopeDispose(() => dialog.abort());
 defineExpose({ blocked });
 
+const fieldFailure = computed(() => {
+  const current = draft.value;
+  const error = failure.value;
+  const form =
+    current?.kind === "edit"
+      ? current.row.form
+      : current?.kind === "add"
+        ? current.form
+        : undefined;
+  return error?.path &&
+    error.fieldMessageKey &&
+    form?.schema.some(({ name }) => name === error.path)
+    ? { [error.path]: error.fieldMessageKey }
+    : undefined;
+});
+
+function change(field: string) {
+  if (field === "occurred_at") timeError.value = false;
+  if (field === failure.value?.path) failure.value = undefined;
+}
+
 const errors = computed(() =>
   timeError.value
     ? { occurred_at: i18n.value.t("brew.messages.invalid_local_time") ?? "" }
-    : failure.value?.path && failure.value.fieldMessageKey
-      ? { [failure.value.path]: failure.value.fieldMessageKey }
-      : undefined,
+    : fieldFailure.value,
 );
 
 function opening(stage: JournalStage) {
@@ -311,11 +330,7 @@ function rows(stage: JournalStage) {
             :confirm-label="i18n.t('brew.journal.actions.save_entry')"
             @confirm="save"
             @cancel="cancel"
-            @change="
-              (field) => {
-                if (field === 'occurred_at') timeError = false;
-              }
-            "
+            @change="change"
           />
           <ha-button
             v-if="draft.row.can_delete"
@@ -388,9 +403,11 @@ function rows(stage: JournalStage) {
             :i18n="i18n"
             :pending="pending"
             :confirm-disabled="!live || stale"
+            :errors="errors"
             :confirm-label="i18n.t('brew.journal.actions.save_entry')"
             @confirm="save"
             @cancel="cancel"
+            @change="change"
           />
         </template>
       </template>
@@ -404,7 +421,7 @@ function rows(stage: JournalStage) {
       {{ i18n.t("brew.journal.actions.add_entry") }}
     </ha-button>
     <ha-alert
-      v-if="draft?.stage === stage.stage && (failure || stale)"
+      v-if="draft?.stage === stage.stage && ((failure && !fieldFailure) || stale)"
       alert-type="error"
       role="alert"
     >
