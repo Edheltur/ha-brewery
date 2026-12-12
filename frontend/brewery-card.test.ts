@@ -2771,7 +2771,9 @@ it.each(["saved", "unsaved"] as const)(
     fixture.card.addEventListener("haptic", (event) =>
       haptics.push((event as CustomEvent<string>).detail),
     );
-    await fixture.open();
+    await fixture.openBatch();
+    const planPosition = history.state;
+    await fixture.click("Open brew");
     const brewPosition = history.state;
     await fixture.click("Finish brew day");
     await vi.waitFor(() => expect(dialog()).not.toBeNull());
@@ -2793,9 +2795,9 @@ it.each(["saved", "unsaved"] as const)(
     expect(haptics).toEqual(outcome === "saved" ? ["warning"] : ["warning", "success"]);
     expect(history.state).toEqual(brewPosition);
     history.back();
-    await vi.waitFor(() =>
-      expect(fixture.root.querySelector("h2")?.textContent).toBe("Batch plan"),
-    );
+    await vi.waitFor(() => expect(history.state).toEqual(planPosition));
+    await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeNull());
+    expect(fixture.root.querySelector(".stage")).toBeNull();
   },
 );
 
