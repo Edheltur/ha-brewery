@@ -235,6 +235,88 @@ class BeerJsonExportTest(TestCase):
             "Boil top-up water with unknown mineral composition: 2 L", output["notes"]
         )
 
+    def test_export_distinguishes_before_heating_and_legacy_boil_start(self) -> None:
+        for before_heating in (False, True):
+            with self.subTest(before_heating=before_heating):
+                raw = _batch()
+                brew = raw["brew"]
+                plan_gravity = _quantity(1.040, "sg")
+                brew["recipe"]["beerjson"]["boil"]["boil_steps"] = [
+                    {"name": "Boil", "start_gravity": plan_gravity}
+                ]
+                stages = {stage["name"]: stage for stage in brew["process"]["stages"]}
+                stage_name, minute = "boil", 73
+                if before_heating:
+                    stage_name, minute = "lautering", 69
+                    for action in stages["boil"]["commands"][:]:
+                        if action.get("parameters", {}).get("checkpoint") == "start":
+                            stages["boil"]["commands"].remove(action)
+                            stages[stage_name]["commands"].append(action)
+                    for entry in brew["journal"]:
+                        if (
+                            entry["stage"] == "boil"
+                            and entry.get("checkpoint") == "start"
+                        ):
+                            entry.update(
+                                stage=stage_name,
+                                occurred_at=_entry(minute, stage_name, "note")[
+                                    "occurred_at"
+                                ],
+                            )
+
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                self.assertEqual(output["boil"]["pre_boil_size"]["unit"], "l")
+                self.assertAlmostEqual(output["boil"]["pre_boil_size"]["value"], 25)
+                [step] = output["boil"]["boil_steps"]
+                if before_heating:
+                    self.assertIn(
+                        "Pre-boil volume before heating: 25 L", output["notes"]
+                    )
+                    self.assertIn(
+                        "Recorded pre-boil gravity before heating: 1.048 SG",
+                        output["notes"],
+                    )
+                    self.assertEqual(step["start_gravity"], plan_gravity)
+                else:
+                    self.assertIn("Boil start volume: 25 L", output["notes"])
+                    self.assertEqual(step["start_gravity"], _quantity(1.048, "sg"))
+
+                # The final attempt is after the first density and in the same interval.
+                journal = brew["journal"]
+                index = max(
+                    index
+                    for index, entry in enumerate(journal)
+                    if entry["stage"] == stage_name
+                    and entry.get("checkpoint") == "start"
+                )
+                density = next(
+                    entry
+                    for entry in journal
+                    if entry["stage"] == stage_name
+                    and entry.get("checkpoint") == "start"
+                    and entry.get("metric") == "density"
+                )
+                journal.insert(
+                    index + 1,
+                    {
+                        **density,
+                        "id": "invalid_start",
+                        "occurred_at": journal[index]["occurred_at"],
+                        "temperature": _quantity(21, "C"),
+                    },
+                )
+                [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+                self.assertEqual(output["boil"]["pre_boil_size"]["unit"], "l")
+                self.assertAlmostEqual(output["boil"]["pre_boil_size"]["value"], 25)
+                self.assertEqual(
+                    output["boil"]["boil_steps"][0]["start_gravity"], plan_gravity
+                )
+                self.assertIn(
+                    "retained from the recipe without a comparable measurement",
+                    output["notes"],
+                )
+                self.assertNotIn("Recorded pre-boil gravity", output["notes"])
+
     def test_completed_atomic_export_uses_only_comparable_transfer_gravity(
         self,
     ) -> None:

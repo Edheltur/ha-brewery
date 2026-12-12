@@ -472,6 +472,7 @@
         "chiller_type": {"enum": ["immersion", "counterflow", "plate", "none", null]},
         "cooling_target_c": {"type": ["number", "null"]},
         "conclusion_issues": {"type": "array", "items": {"$ref": "#/$defs/BrewReportConclusionIssue"}},
+        "start_before_heating": {"type": "boolean"},
         "batch_id": {"type": "string"},
         "revision": {"type": "integer"},
         "observed_at": {"type": "string"},

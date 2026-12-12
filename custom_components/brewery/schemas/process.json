@@ -310,6 +310,7 @@
                     "metric": {
                       "enum": ["volume", "density", "sample"]
                     },
+                    "temperature_input": {"const": true},
                     "checkpoint": {
                       "enum": [
                         "start",
@@ -320,6 +321,11 @@
                   "required": [
                     "metric"
                   ],
+                  "dependentSchemas": {
+                    "temperature_input": {
+                      "properties": {"metric": {"const": "volume"}}
+                    }
+                  },
                   "additionalProperties": false
                 },
                 {

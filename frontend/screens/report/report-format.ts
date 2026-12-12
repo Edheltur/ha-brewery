@@ -1,4 +1,5 @@
 import { computed } from "vue";
+import type { BrewReport } from "../use-brew-report";
 import { createQuantityFormatter } from "../../quantity-format";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 
@@ -9,6 +10,16 @@ export function useReportFormat() {
   );
   return {
     i18n,
+    checkpointText: (report: BrewReport, key: string) => {
+      const beforeHeating = {
+        boil_start: "before_heating",
+        "points.boil_start": "before_heating",
+        "subjects.boil_start_readings": "before_heating_readings",
+        "subjects.boil_start_volume": "before_heating_volume",
+      }[key];
+      const label = report.start_before_heating && beforeHeating ? beforeHeating : key;
+      return i18n.value.translateDynamic(`brew.report.${label}`) ?? "";
+    },
     text: (key: string, values?: Record<string, number | string>) =>
       i18n.value.translateDynamic(key, values) ?? "",
     value: (value: number | null, unit: string, signed = false) =>

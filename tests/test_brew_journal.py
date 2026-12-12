@@ -707,6 +707,11 @@ class BrewJournalTest(TestCase):
                     occurred_at=_FIRST,
                 )
 
+            last_volume = self._read_brew()["journal"][-1]
+            assert last_volume["type"] == "measurement"
+            assert last_volume["metric"] == "volume"
+            self.assertEqual(last_volume["value"], _tempered(25, 100))
+
             view = journal.inspect_commands(self.batch_id)
             self.assertIn(AvailableTransition("finish_boil", "cooling"), view.payload)
             cooling = journal.execute(
@@ -1100,6 +1105,8 @@ class BrewJournalTest(TestCase):
             )
             self.assertIsNone(recommendation())
             self.assertAlmostEqual(recommendation(later), 2.2)
+            submit("measure_volume", {"value": {"value": next_hot_l, "unit": "l"}})
+            self.assertAlmostEqual(recommendation(), 2.2)
 
     def test_mash_water_suggestion_requires_explicit_confirmation(self) -> None:
         with open_document_store(self.path) as store:
@@ -1856,6 +1863,89 @@ class BrewJournalTest(TestCase):
                 occurred_at=_SECOND,
             )
             self.assertIsNone(sparge_progress(result.payload))
+
+    def test_current_sparge_offer_keeps_manual_portion_across_plan_states(self) -> None:
+        data = SCHEMAS.parent / "data"
+        process = json.loads((data / "process.json").read_text())
+        sparge = [
+            action
+            for stage in process["stages"]
+            if stage["name"] == "lautering"
+            for action in stage["commands"]
+            if action.get("type") == "portioned_addition"
+        ]
+        for plan_l in (None, 0, 1):
+            with self.subTest(plan_l=plan_l), open_document_store(self.path) as store:
+                # The fixture has a shorter preparation path; pin the supplied sparge commands.
+                current = store.read("batch", self.batch_id)
+                assert current is not None
+                original = current.payload
+                batch = self.loader.batch_payload(original)
+                brew = batch["brew"]
+                assert "started_at" in brew
+                stage = next(
+                    stage
+                    for stage in brew["process"]["stages"]
+                    if stage["name"] == "lautering"
+                )
+                stage["commands"] = [
+                    action
+                    for action in stage["commands"]
+                    if "to" in action or action["type"] != "portioned_addition"
+                ] + sparge
+                with store.transaction():
+                    store.update(
+                        "batch",
+                        self.batch_id,
+                        batch,
+                        expected_revision=current.revision,
+                    )
+                journal = self._start_lautering(store, plan_l)
+                inspected = journal.inspect_commands(self.batch_id)
+                offers = {
+                    item.name: item.command.parameters
+                    for item in inspected.payload
+                    if isinstance(item, ActionAvailability) and item.command is not None
+                }
+                manual = {
+                    "manual": True,
+                    "default_temperature": {"value": 80, "unit": "C"},
+                }
+                self.assertEqual(offers["add_manual_sparge_water"], manual)
+                self.assertEqual("add_sparge_water" in offers, plan_l == 1)
+                if plan_l == 1:
+                    self.assertEqual(
+                        offers["add_sparge_water"]["volume"]["temperature"],
+                        {"value": 80, "unit": "C"},
+                    )
+                    served = journal.execute(
+                        self.batch_id,
+                        "add_sparge_water",
+                        {},
+                        expected_revision=inspected.revision,
+                        occurred_at=_FIRST,
+                    )
+                    self.assertIsNone(self._sparge_offer(journal)[1])
+                    self.assertTrue(
+                        any(
+                            isinstance(item, ActionAvailability)
+                            and item.name == "add_manual_sparge_water"
+                            and item.command is not None
+                            for item in journal.inspect_commands(self.batch_id).payload
+                        )
+                    )
+                    progress = sparge_progress(served.payload)
+                    assert progress is not None
+                    self.assertEqual(progress.remaining_l, 0)
+                final = store.read("batch", self.batch_id)
+                assert final is not None
+                with store.transaction():
+                    store.update(
+                        "batch",
+                        self.batch_id,
+                        original,
+                        expected_revision=final.revision,
+                    )
 
     def test_sparge_uses_absolute_remainder_tolerance(self) -> None:
         with open_document_store(self.path) as store:

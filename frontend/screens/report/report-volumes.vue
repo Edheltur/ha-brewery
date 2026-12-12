@@ -5,7 +5,7 @@ import ReportBar from "./report-bar.vue";
 import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport }>();
-const { i18n, value } = useReportFormat();
+const { i18n, value, checkpointText } = useReportFormat();
 const water = computed(
   () =>
     [
@@ -79,7 +79,7 @@ const balance = computed(() => {
     </dl>
     <div v-for="row in rows" :key="row.key">
       <dl>
-        <dt>{{ i18n.t(`brew.report.${row.key}`) }}</dt>
+        <dt>{{ checkpointText(report, `${row.key}`) }}</dt>
         <dd>{{ value(row.actual, "l") }}</dd>
       </dl>
       <ReportBar

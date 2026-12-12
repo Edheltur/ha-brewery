@@ -5,7 +5,7 @@ import ReportBar from "./report-bar.vue";
 import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport }>();
-const { i18n, value } = useReportFormat();
+const { i18n, value, checkpointText } = useReportFormat();
 const points = computed(
   () =>
     [
@@ -56,7 +56,7 @@ const balance = computed(() => {
     </p>
     <h4>{{ i18n.t("brew.report.extract_mass") }}</h4>
     <div v-for="point in points" :key="point.key">
-      <strong>{{ i18n.t(`brew.report.points.${point.key}`) }}</strong>
+      <strong>{{ checkpointText(report, `points.${point.key}`) }}</strong>
       <dl>
         <dt>{{ i18n.t("brew.report.potential") }}</dt>
         <dd>{{ value(point.data.potential_kg, "kg") }}</dd>
@@ -91,7 +91,7 @@ const balance = computed(() => {
       </thead>
       <tbody>
         <tr v-for="point in points" :key="point.key">
-          <th scope="row">{{ i18n.t(`brew.report.points.${point.key}`) }}</th>
+          <th scope="row">{{ checkpointText(report, `points.${point.key}`) }}</th>
           <td>{{ value(point.data.extract_kg_per_kg, "kg/kg") }}</td>
         </tr>
       </tbody>

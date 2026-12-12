@@ -2891,6 +2891,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     haptics.push((event as CustomEvent<string>).detail),
   );
   await fixture.open();
+  expect(fixture.root.textContent).toContain("80 °C");
   await fixture.click("Add 2 L of water");
   await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
   expect(fixture.root.textContent).toContain("1.95 L at 20 °C");
@@ -2932,6 +2933,55 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   document.body.append(fixture.card);
   await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
 });
+
+it.each([true, false])(
+  "keeps an older pH independent of the latest pre-boil density (%s)",
+  async (usable) => {
+    const sample = (
+      id: string,
+      value: number,
+      temperature: number,
+    ): BrewState["journal"][number]["entries"][number] => ({
+      entry: {
+        id,
+        stage: "lautering",
+        occurred_at: brewStart,
+        type: "sample",
+        checkpoint: "start",
+        hydrometer: {
+          instrument: "hydrometer_sg_20c",
+          value: { value, unit: "sg" },
+          temperature: { value: temperature, unit: "C" },
+        },
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    });
+    const first = sample("first", 1.052, 20);
+    if (first.entry.type !== "sample") throw new Error("Expected sample");
+    first.entry.ph = { instrument: "ph818", value: { value: 5.32, unit: "pH" } };
+    first.density = { sg: 1.052 };
+    const last = sample("last", 1.055, usable ? 20 : 21);
+    last.density = usable
+      ? { sg: 1.055 }
+      : { reason_key: "ui.density.temperature_outside_correction" };
+    const initial = brewSnapshot({
+      journal: [
+        { stage: "lautering", entered_at: brewStart, duration_seconds: 50, entries: [first, last] },
+      ],
+    });
+    const fixture = brewFixture(initial, () => undefined);
+    await fixture.open();
+    const observations = () => fixture.root.querySelector("dl.measurements")?.textContent ?? "";
+    await vi.waitFor(() => expect(observations()).toContain("5.32"));
+    expect(observations()).not.toContain("1.052");
+    fixture.push({ ...initial, stage: "pre_boil", revision: 2, sparge: null });
+    await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+    expect(observations()).toContain("5.32");
+    expect(observations()).toContain("1.055");
+    expect(observations()).not.toContain("1.052");
+  },
+);
 
 const localField = {
   name: "occurred_at",

@@ -246,6 +246,7 @@ def historical_action_fields(
         if (
             measurement["metric"] in {"volume", "mash_water_volume"}
             and state.stage != "lautering"
+            and not measurement.get("temperature_input")
         ):
             if payload.keys() != {"value"}:
                 raise ValueError("Expected the measured volume")

@@ -52,10 +52,13 @@ const latestMeasurements = computed(() => {
         {
           key: entry.id,
           label: journal.value.label(row),
-          amount:
-            props.state.stage === "boil" && !entry.checkpoint
-              ? journal.value.measurement(entry.ph?.value)
-              : journal.value.facts(row).filter(Boolean).join(" · "),
+          amount: journal.value
+            .facts(row, {
+              includeDensity: latest.get(`sample:density:${entry.checkpoint ?? ""}`) === row,
+              includePh: latest.get(`sample:ph:${entry.checkpoint ?? ""}`) === row,
+            })
+            .filter(Boolean)
+            .join(" · "),
           temperature: undefined,
           density: undefined,
           reason: undefined,

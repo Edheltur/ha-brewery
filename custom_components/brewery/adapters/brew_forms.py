@@ -186,9 +186,7 @@ def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinitio
             form,
             "value",
             params.get("suggested_volume"),
-            temperature=params.get("default_temperature")
-            if stage in {"cooling", "transfer"}
-            else None,
+            temperature=params.get("default_temperature"),
         )
         if stage == "lautering":
             _quantity(form, "temperature", None, "C", "units.temperature")
@@ -399,7 +397,7 @@ def _measurement_payload(
             if values.get("value") not in (None, ""):
                 result["volume"] = _reading(values, "value", "l")
             return result
-        case "volume" if stage == "boil":
+        case "volume" if stage == "boil" and not params.get("temperature_input"):
             return {"value": _reading(values, "value", "l")}
         case "mash_water_volume":
             return dict(mash_water_from_form(values))

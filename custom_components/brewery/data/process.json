@@ -303,7 +303,8 @@
           "type": "measurement",
           "parameters": {
             "metric": "volume",
-            "checkpoint": "end"
+            "checkpoint": "end",
+            "temperature_input": true
           },
           "on_stage_exit": "warn"
         },

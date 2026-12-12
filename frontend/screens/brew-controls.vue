@@ -501,6 +501,14 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <p v-else-if="command.parameters.unavailable_reason === 'no_sample_instruments'">
           {{ i18n.t("brew.sample.no_instruments") }}
         </p>
+        <p
+          v-if="
+            command.action_type === 'portioned_addition' &&
+            isTemperedVolume(command.parameters.volume)
+          "
+        >
+          {{ display.quantity(command.parameters.volume.temperature) }}
+        </p>
         <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
           {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
         </p>

@@ -236,7 +236,7 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
-  function facts(row: JournalEntry) {
+  function facts(row: JournalEntry, { includeDensity = true, includePh = true } = {}) {
     const { entry } = row;
     const { quantity } = display;
     const t = i18n.translateDynamic;
@@ -247,7 +247,10 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
     switch (entry.type) {
       case "sample":
         return [
-          ...[entry.hydrometer, entry.refractometer, entry.ph].flatMap((reading) =>
+          ...[
+            ...(includeDensity ? [entry.hydrometer, entry.refractometer] : []),
+            ...(includePh ? [entry.ph] : []),
+          ].flatMap((reading) =>
             reading
               ? [
                   t(`instruments.${reading.instrument}.title`),
@@ -256,13 +259,17 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
                 ]
               : [],
           ),
-          row.density && "sg" in row.density
-            ? quantity({ value: row.density.sg, unit: "sg" })
-            : undefined,
-          row.density?.warning_key ? t(row.density.warning_key) : undefined,
-          row.density && "reason_key" in row.density && row.density.reason_key
-            ? t(row.density.reason_key)
-            : undefined,
+          ...(includeDensity
+            ? [
+                row.density && "sg" in row.density
+                  ? quantity({ value: row.density.sg, unit: "sg" })
+                  : undefined,
+                row.density?.warning_key ? t(row.density.warning_key) : undefined,
+                row.density && "reason_key" in row.density && row.density.reason_key
+                  ? t(row.density.reason_key)
+                  : undefined,
+              ]
+            : []),
         ];
       case "measurement":
         if ("volume" in entry.value) return volume(entry.value);

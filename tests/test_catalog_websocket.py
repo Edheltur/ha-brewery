@@ -3,7 +3,7 @@ import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from sqlite3 import OperationalError
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -26,6 +26,7 @@ from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
 from custom_components.brewery.domain.storage.sqlite import DocumentStore
+from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from scripts.catalog_validation.schemas import SCHEMAS, load_validators
 
 
@@ -1833,7 +1834,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             recommendation(await record("observe_wort", value=23, temperature=100))
         )
 
-        await record("measure_end_volume", value=22)
+        await record("measure_end_volume", value=22, temperature=100)
         await record(
             "measure_end_sample",
             **{**hydro, "hydrometer": 1.06, "hydrometer_temperature": 20},
@@ -1985,16 +1986,111 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute(
             "measure_pre_boil_sample", hydrometer=1.05, hydrometer_temperature=20
         )
+        self.assertTrue((await report())["start_before_heating"])
+        await execute("add_manual_sparge_water", volume=1, temperature=80)
         await execute("measure_start_volume", value=25, temperature=76)
+        separated = await report()
+        self.assertIsNone(separated["extract"]["boil_start"]["mass_kg"])
+        self.assertEqual(separated["extract"]["boil_start"]["density"]["sg"], 1.05)
+        self.assertIsNotNone(separated["volumes"]["boil_start_l"])
+
+        latest = await execute(
+            "measure_pre_boil_sample", hydrometer=1.052, hydrometer_temperature=20
+        )
+        sparge, volume_entry, sample = [
+            row["entry"] for row in latest["journal"][-1]["entries"][-3:]
+        ]
+        self.assertGreater((await report())["extract"]["boil_start"]["mass_kg"], 0)
+
+        for occurred_at, paired in (
+            (volume_entry["occurred_at"], True),
+            (
+                (
+                    datetime.fromisoformat(volume_entry["occurred_at"])
+                    - timedelta(microseconds=1)
+                ).isoformat(),
+                False,
+            ),
+            (sample["occurred_at"], True),
+        ):
+            corrected = (
+                await command(
+                    "correct_entry",
+                    entry_id=sample["id"],
+                    expected_revision=revision,
+                    occurred_at=occurred_at,
+                    values={"hydrometer": 1.052, "hydrometer_temperature": 20},
+                )
+            )["result"]
+            revision = corrected["state"]["revision"]
+            # Put the sparge at the volume instant: its earlier position in the journal wins the tie.
+            if occurred_at == volume_entry["occurred_at"]:
+                corrected = (
+                    await command(
+                        "correct_entry",
+                        entry_id=sparge["id"],
+                        expected_revision=revision,
+                        occurred_at=occurred_at,
+                        values={"volume": 1, "temperature": 80},
+                    )
+                )["result"]
+                revision = corrected["state"]["revision"]
+            self.assertEqual(
+                (await report())["extract"]["boil_start"]["mass_kg"] is not None, paired
+            )
         await execute("finish_lautering")
         await execute("start_boil")
         top_up_values = {"volume": 2, "temperature": 20}
         top_up = (await execute("add_top_up_water", **top_up_values))["journal"][-1][
             "entries"
         ][-1]["entry"]
-        volume = (await execute("measure_end_volume", value=22))["journal"][-1][
-            "entries"
-        ][-1]["entry"]
+        boil_state = (await command("get"))["result"]
+        live = next(
+            row["form"]
+            for row in boil_state["commands"]
+            if row["name"] == "measure_end_volume"
+        )
+        self.assertEqual(live["data"]["temperature"], 100)
+        self.assertEqual(
+            [field["name"] for field in live["schema"] if field["required"]],
+            ["value", "temperature"],
+        )
+
+        historical = (
+            await command(
+                "historical_actions", stage="boil", occurred_at=top_up["occurred_at"]
+            )
+        )["result"]
+        retro_form = next(
+            row["form"]
+            for row in historical["actions"]
+            if row["name"] == "measure_end_volume"
+        )
+        self.assertEqual(retro_form["data"]["temperature"], 100)
+        retro = (
+            await command(
+                "add_historical",
+                stage="boil",
+                action="measure_end_volume",
+                occurred_at=top_up["occurred_at"],
+                expected_revision=revision,
+                values={"value": 20, "temperature": 95},
+            )
+        )["result"]["state"]
+        revision = retro["revision"]
+        self.assertEqual(
+            retro["journal"][-1]["entries"][-1]["entry"]["value"],
+            {
+                "volume": {"value": 20, "unit": "l"},
+                "temperature": {"value": 95, "unit": "C"},
+            },
+        )
+        expected_end = recalculate_volume_l(20, 95, 20)
+        self.assertAlmostEqual((await report())["volumes"]["boil_end_l"], expected_end)
+        volume = (await execute("measure_end_volume", value=20, temperature=95))[
+            "journal"
+        ][-1]["entries"][-1]["entry"]
+        self.assertEqual(volume["value"]["temperature"], {"value": 95, "unit": "C"})
         density = (
             await execute(
                 "measure_end_sample",
@@ -2006,20 +2102,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         before = await report()
         self.assertEqual(before["revision"], revision)
         self.assertAlmostEqual(before["volumes"]["boil_start_l"], 24.41, delta=0.1)
-        self.assertEqual(before["extract"]["boil_start"]["density"]["sg"], 1.05)
+        self.assertEqual(before["extract"]["boil_start"]["density"]["sg"], 1.052)
         self.assertGreater(before["volumes"]["evaporation_balance_l"], 0)
-        self.assertGreater(before["volumes"]["boil_end_l"], 0)
+        self.assertAlmostEqual(before["volumes"]["boil_end_l"], expected_end)
         self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
 
-        volume_at = datetime.fromisoformat(volume["occurred_at"])
-        density_at = datetime.fromisoformat(density["occurred_at"])
-        between = volume_at + (density_at - volume_at) / 2
         correction = (
             await command(
                 "correct_entry",
                 entry_id=top_up["id"],
                 expected_revision=revision,
-                occurred_at=between.isoformat(),
+                occurred_at=density["occurred_at"],
                 values=top_up_values,
             )
         )["result"]
@@ -2700,6 +2793,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "observe_wort"
         ]
         self.assertEqual(measurement["form"]["data"]["temperature"], 18)
+
+        later = state["journal"][-1]["entries"][-1]["entry"]
+        tied = (
+            await command(
+                "correct_entry",
+                entry_id=later["id"],
+                expected_revision=revision,
+                occurred_at=early_at,
+                values={"value": 12, "temperature": 25},
+            )
+        )["result"]["state"]
+        revision = tied["revision"]
+        self.assertEqual(
+            [point["temperature_c"] for point in tied["cooling"]], [18, 25]
+        )
+        self.assertIsNone(tied["cooling_c_per_minute"])
 
         await execute("finish_cooling")
         state = await execute("finish_brew")

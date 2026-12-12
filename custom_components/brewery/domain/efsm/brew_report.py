@@ -25,6 +25,7 @@ from .report_measurements import (
     journal_order,
     normalize_observation,
     observed_density,
+    pre_boil_checkpoint_stage,
     transfer_gravity,
     uses_atomic_samples,
 )
@@ -543,4 +544,5 @@ def calculate_brew_report(
             average_cooling_rate,
             wcf,
         ),
+        start_before_heating=pre_boil_checkpoint_stage(brew) != "boil",
     )

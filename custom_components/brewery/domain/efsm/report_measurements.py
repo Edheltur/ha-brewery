@@ -120,8 +120,12 @@ def boil_checkpoint(
     density_fact = None
     profiles = density_profiles(brew["instruments"])
     stage = pre_boil_checkpoint_stage(brew) if checkpoint == "start" else "boil"
+    separated = False
     for time, index, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage:
+            continue
+        if stage != "boil" and entry["type"] == "sparge_water_added":
+            separated |= volume is not None or density_seen
             continue
         if stage == "boil" and entry["type"] in {
             "top_up_water_added",
@@ -158,7 +162,7 @@ def boil_checkpoint(
             return BoilCheckpoint(
                 TemperedVolume(volume["value"]),
                 result,
-                result is not None,
+                result is not None and not separated,
                 max(volume_order, density_order)
                 if result is not None
                 else volume_order,

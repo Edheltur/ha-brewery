@@ -98,7 +98,10 @@ class MeasurementHandler:
                     else {}
                 ),
             }
-        if parameters["metric"] == "wort_observation" and state.stage == "boil":
+        if state.stage == "boil" and (
+            parameters["metric"] == "wort_observation"
+            or parameters.get("temperature_input")
+        ):
             return {
                 **parameters,
                 "default_temperature": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
@@ -223,6 +226,18 @@ class MeasurementHandler:
             raise ValueError(
                 "Expected the confirmed mash water volume with temperature"
             )
+        if measurement.get("temperature_input"):
+            if payload.keys() != {"value"}:
+                raise ValueError("Expected the measured volume with temperature")
+            return {
+                "type": "measurement",
+                **{
+                    key: value
+                    for key, value in measurement.items()
+                    if key != "temperature_input"
+                },
+                "value": payload["value"],
+            }
         if measurement["metric"] == "volume" and state.stage == "boil":
             if payload.keys() != {"value"}:
                 raise ValueError("Expected a boil volume without temperature")
