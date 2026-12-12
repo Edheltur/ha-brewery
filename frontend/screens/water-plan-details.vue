@@ -56,6 +56,16 @@ const vessels = computed(() =>
     ];
   }),
 );
+const gramsPerUnit = { mg: 0.001, g: 1, kg: 1000, lb: 453.59237, oz: 28.349523125 };
+const totals = computed(() => {
+  const sums = new Map<string, number>();
+  for (const { masses } of vessels.value) {
+    for (const { salt, value, unit } of masses) {
+      sums.set(salt, (sums.get(salt) ?? 0) + value * gramsPerUnit[unit]);
+    }
+  }
+  return [...sums].map(([salt, value]) => ({ salt, value, unit: "g" as const }));
+});
 </script>
 
 <template>
@@ -93,6 +103,15 @@ const vessels = computed(() =>
           </tr>
         </tbody>
       </table>
+    </section>
+    <section v-if="totals.length">
+      <h4>{{ i18n.t("ui.planning.total_salt_doses") }}</h4>
+      <ul>
+        <li v-for="mass in totals" :key="mass.salt">
+          {{ i18n.translateDynamic(`salts.${mass.salt}.title`) ?? mass.salt }} ·
+          {{ formatter.quantity(mass, "saltDose") }}
+        </li>
+      </ul>
     </section>
   </details>
 </template>

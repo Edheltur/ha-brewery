@@ -965,6 +965,7 @@
       "without_calculation": "Without a calculation",
       "preview_mineralization": "Preview mineralization",
       "water_details": "Salt amounts and concentrations",
+      "total_salt_doses": "Total salt amounts",
       "scale_recipe": "Scale recipe",
       "restore_original_volumes": "Restore original water volumes",
       "scaling_error": "This recipe or water input cannot be scaled.",

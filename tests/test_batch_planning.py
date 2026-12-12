@@ -158,6 +158,41 @@ class BatchPlanningTest(unittest.TestCase):
                 )
             self.assertEqual(planning.read(planned.payload["id"]), planned)
 
+    def test_water_save_rejects_a_changed_result_for_identical_inputs(self) -> None:
+        original = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = original.payload["id"]
+        recipe = self.catalog.set_water_targets(
+            recipe_id, {"calcium": 50}, expected_revision=original.revision
+        )
+        saved = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        draft = {
+            "batch_id": saved.payload["id"],
+            "expected_revision": saved.revision,
+            "expected_recipe_revision": recipe.revision,
+        }
+        salt = "calcium_chloride_dihydrate"
+        calculation = InverseWaterCalculation((salt,))
+        volumes = (20.0, 0.0, 3.0)
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, calculation, **draft
+        )
+        different = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, DirectWaterCalculation({salt: 0.01}), **draft
+        )
+        with (
+            patch(
+                "custom_components.brewery.documents.batch_planning.suggest_mineralization",
+                return_value=different.mineralization,
+            ),
+            self.assertRaises(WaterPlanOutdatedError),
+        ):
+            self.planning.update_water_volumes(
+                **draft,
+                **(_VOLUMES | {"mash_water_volume": volumes[0]}),
+                mineralization=WaterPlanAcceptance(calculation, preview.confirmation),
+            )
+        self.assertEqual(self.planning.read(saved.payload["id"]), saved)
+
     def test_proportional_water_volumes_and_recipe_from_either_anchor(self) -> None:
         recipe = self.catalog.import_new(
             self._beerjson(

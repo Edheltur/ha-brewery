@@ -997,6 +997,7 @@
             "without_calculation": {"type": "string"},
             "preview_mineralization": {"type": "string"},
             "water_details": {"type": "string"},
+            "total_salt_doses": {"type": "string"},
             "keep_calculation": {"type": "string"},
 
             "scale_recipe": {"type": "string"},
@@ -1051,6 +1052,7 @@
             "without_calculation",
             "preview_mineralization",
             "water_details",
+            "total_salt_doses",
             "keep_calculation",
             "scale_recipe",
             "restore_original_volumes",

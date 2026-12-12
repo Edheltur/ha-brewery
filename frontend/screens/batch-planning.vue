@@ -758,7 +758,9 @@ function start(values: FormValues) {
           </ul>
         </details>
         <WaterPlanDetails
-          v-if="!entry && displayVolumes && (status === 'accepted' || !batch?.edit_form)"
+          v-if="
+            !entry && displayVolumes?.salt_additions && (status === 'accepted' || !batch?.edit_form)
+          "
           :plan="displayVolumes"
           :targets="targets"
         />

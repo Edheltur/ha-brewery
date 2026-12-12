@@ -175,6 +175,52 @@ function mountCatalog(
   return card;
 }
 
+it.each([
+  ["manual water preparation", undefined],
+  ["accepted preparation without salts", {}],
+])("distinguishes %s in a started batch", async (_scenario, saltAdditions) => {
+  const plannedAt = "2026-12-09T14:00:00Z";
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: "batch-1",
+            recipe_id: "stout",
+            recipe_name: stout.recipe.beerjson.name,
+            planned_at: plannedAt,
+            started: true,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: {
+            id: "batch-1",
+            brew: { planned_at: plannedAt, started_at: plannedAt, recipe: stout.recipe },
+            water_plan: {
+              mash_water_volume: {
+                volume: { value: 20, unit: "l" },
+                temperature: { value: 20, unit: "C" },
+              },
+              ...(saltAdditions === undefined ? {} : { salt_additions: saltAdditions }),
+            },
+          },
+          revision: 1,
+        };
+      default:
+        throw new Error(type);
+    }
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() => expect(root.querySelector(".water-volumes")).toBeTruthy());
+  expect(root.textContent?.includes("No salt additions")).toBe(saltAdditions !== undefined);
+});
+
 it("opens saved batches independently of recipes and refreshes on return", async () => {
   const planned = {
     batch_id: "batch-1",
@@ -1403,6 +1449,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       ["Chloride", "96 mg/l", "-4 mg/l"],
     ]);
     expect(rows(sparge!)).toEqual([["Calcium", "54.125 mg/l", "0.002 mg/l"]]);
+    const total = [...root.querySelectorAll("details section")].find(
+      (section) => section.querySelector("h4")?.textContent === "Total salt amounts",
+    );
+    expect(total?.querySelector("li")?.textContent).toContain("4.1 g");
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();

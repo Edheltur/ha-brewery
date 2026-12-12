@@ -570,8 +570,8 @@ class BatchPlanning:
     ) -> tuple[WaterPlanPreview, str]:
         volumes = _volumes(plan)
         basis = self._salt_basis(recipe, volumes)
-        token = _fingerprint((basis, draft_id, calculation))
-        if confirmation is not None and confirmation != token:
+        inputs = _fingerprint((basis, draft_id, calculation))
+        if confirmation is not None and confirmation.partition(".")[0] != inputs:
             raise WaterPlanOutdatedError(draft_id or recipe["id"])
         mash, sparge, reserve = volumes
         targets = recipe_targets_mg_l(recipe)
@@ -596,6 +596,9 @@ class BatchPlanning:
                 self._salt_catalog,
                 sparge_reserve_volume=reserve_volume,
             )
+        token = f"{inputs}.{_fingerprint(mineralization)}"
+        if confirmation is not None and confirmation != token:
+            raise WaterPlanOutdatedError(draft_id or recipe["id"])
         return WaterPlanPreview(mineralization, token), basis
 
     def change_recipe(

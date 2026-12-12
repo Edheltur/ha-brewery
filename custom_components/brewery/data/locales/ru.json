@@ -965,6 +965,7 @@
       "without_calculation": "Без расчёта",
       "preview_mineralization": "Рассчитать минерализацию",
       "water_details": "Навески и концентрации",
+      "total_salt_doses": "Суммарные навески",
       "scale_recipe": "Масштабировать рецептуру",
       "restore_original_volumes": "Восстановить исходные объёмы",
       "scaling_error": "Проверьте рецептуру и введённые объёмы для масштабирования.",
