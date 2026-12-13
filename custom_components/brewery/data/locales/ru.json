@@ -125,6 +125,15 @@
       "lautering": {
         "title": "Фильтрация и промывка",
         "commands": {
+          "measure_pre_boil_sample": {
+            "title": "Измерить предкипельную плотность"
+          },
+          "measure_start_volume": {
+            "title": "Измерить предкипельный объём"
+          },
+          "add_manual_sparge_water": {
+            "title": "Внести другую порцию воды"
+          },
           "add_sparge_water": {
             "title": "Внести {amount} воды"
           },
@@ -136,6 +145,12 @@
       "pre_boil": {
         "title": "Подготовка к кипячению",
         "commands": {
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
           "start_boil": {
             "title": "Начать кипячение"
           }
@@ -144,6 +159,9 @@
       "boil": {
         "title": "Кипячение",
         "commands": {
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
           "measure_sample": {
             "title": "Измерить пробу"
           },
@@ -194,6 +212,9 @@
       "cooling": {
         "title": "Охлаждение",
         "commands": {
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
           "measure_temperature": {
             "title": "Измерить температуру сусла"
           },
@@ -436,6 +457,9 @@
       "mash_water": "Заторная вода",
       "sparge_water": "Промывочная вода",
       "top_up": "Долив при кипячении",
+      "before_heating": "До нагрева сусла",
+      "before_heating_readings": "замеры до нагрева сусла",
+      "before_heating_volume": "объём до нагрева сусла",
       "boil_start": "Начало кипячения",
       "boil_end": "Конец кипячения",
       "residual": "Остаток в котле",
@@ -701,6 +725,13 @@
     },
     "messages": {
       "sparge_progress": "Внесено промывочной воды: {actual} из {planned}",
+      "pre_boil_gravity_hint": "После полного стекания и перемешивания сусла.",
+      "pre_boil_volume_hint": "После возврата сусла в котёл, до нагрева.",
+      "kettle_volume": "Объём в котле при 20 °C",
+      "kettle_gravity_target": "Цель плотности",
+      "kettle_volume_target": "Цель объёма в котле",
+      "last_wort_reading": "Последний замер: {time}",
+      "checkpoint_skipped": "Выход без этих замеров ограничит расчёты в отчёте.",
       "recommended_top_up": "Рекомендуемый долив: {amount}",
       "remaining_ingredients": "{count, plural, one {Остался # ингредиент} few {Осталось # ингредиента} many {Осталось # ингредиентов} other {Осталось # ингредиента}}",
       "stale_measurement": "Замер мог устареть.",

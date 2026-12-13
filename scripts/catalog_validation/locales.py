@@ -9,8 +9,11 @@ REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
 # Earlier process snapshots can still be opened after upgrading.
 LEGACY_MEASUREMENT_COMMANDS = {
     "mashing": {"measure_ph"},
+    "cooling": {"measure_temperature", "measure_volume"},
     "boil": {
+        "measure_pre_boil_sample",
         "measure_start_density",
+        "measure_volume",
         "measure_start_volume",
         "measure_density",
         "measure_end_density",

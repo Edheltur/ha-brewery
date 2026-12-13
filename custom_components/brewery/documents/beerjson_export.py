@@ -192,7 +192,13 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
     unambiguous_boil = not boil_steps or step is not None
     _apply_additions(recipe, report, boil if unambiguous_boil else None, notes)
     for label, value, unit in (
-        ("Boil start volume", volumes.boil_start_l, "L"),
+        (
+            "Pre-boil volume before heating"
+            if report.start_before_heating
+            else "Boil start volume",
+            volumes.boil_start_l,
+            "L",
+        ),
         ("Boil end volume", volumes.boil_end_l, "L"),
         (
             "Boil top-up water with unknown mineral composition",
@@ -235,10 +241,19 @@ def _matching_boil_step(steps: list[BoilStepType]) -> BoilStepType | None:
 
 
 def _apply_boil_gravity(
-    step: BoilStepType | None, report: BrewReport, notes: list[str]
+    step: BoilStepType | None,
+    report: BrewReport,
+    notes: list[str],
 ) -> None:
     start = report.extract.boil_start.density
     end = report.extract.boil_end.density
+    if report.start_before_heating and start is not None:
+        notes.append(f"Recorded pre-boil gravity before heating: {start.sg:g} SG.")
+        start = None
+    if step is not None and start is None and "start_gravity" in step:
+        notes.append(
+            "Boil step start gravity retained from the recipe without a comparable measurement."
+        )
     if step is None:
         if start is not None:
             notes.append(f"Recorded boil start gravity: {start.sg:g} SG.")

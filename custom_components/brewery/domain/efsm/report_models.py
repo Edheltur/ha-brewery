@@ -199,6 +199,7 @@ class BrewReport:
     boil_conditions: list[BoilConditions]
     wcf: tuple[ProfileWcf, ...]
     conclusion_issues: list[ConclusionIssue]
+    start_before_heating: bool
 
 
 @dataclass(frozen=True, slots=True)

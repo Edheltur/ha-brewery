@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { BrewReport } from "../use-brew-report";
-import { useRecipeScreenUi } from "../recipe-screen-ui";
+import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport }>();
-const { i18n } = useRecipeScreenUi();
+const { i18n, checkpointText } = useReportFormat();
 const groups = computed(() => {
   type Issue = BrewReport["conclusion_issues"][number];
   type Reason = Exclude<Issue["reason"], "not_applicable" | "future_stage" | "stage_in_progress">;
@@ -42,7 +42,7 @@ const groups = computed(() => {
               ({ conclusion, point }) =>
                 i18n.t(`brew.report.conclusions.${conclusion}`) +
                 (["extract_mass", "efficiency", "specific_extract_yield"].includes(conclusion)
-                  ? " · " + i18n.t(`brew.report.points.${point}`)
+                  ? " · " + checkpointText(report, `points.${point}`)
                   : ""),
             )
             .join(", ")
@@ -50,7 +50,7 @@ const groups = computed(() => {
         <div>
           {{
             i18n.t(`brew.report.reasons.${reason}`, {
-              subject: i18n.t(`brew.report.subjects.${subject}`) ?? "",
+              subject: checkpointText(report, `subjects.${subject}`) ?? "",
             })
           }}
         </div>

@@ -3056,6 +3056,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     haptics.push((event as CustomEvent<string>).detail),
   );
   await fixture.open();
+  expect(fixture.root.textContent).toContain("80 °C");
   await fixture.click("Add 2 L of water");
   await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
   expect(fixture.root.textContent).toContain("1.95 L at 20 °C");
@@ -3097,6 +3098,55 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   document.body.append(fixture.card);
   await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
 });
+
+it.each([true, false])(
+  "keeps an older pH independent of the latest pre-boil density (%s)",
+  async (usable) => {
+    const sample = (
+      id: string,
+      value: number,
+      temperature: number,
+    ): BrewState["journal"][number]["entries"][number] => ({
+      entry: {
+        id,
+        stage: "lautering",
+        occurred_at: brewStart,
+        type: "sample",
+        checkpoint: "start",
+        hydrometer: {
+          instrument: "hydrometer_sg_20c",
+          value: { value, unit: "sg" },
+          temperature: { value: temperature, unit: "C" },
+        },
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    });
+    const first = sample("first", 1.052, 20);
+    if (first.entry.type !== "sample") throw new Error("Expected sample");
+    first.entry.ph = { instrument: "ph818", value: { value: 5.32, unit: "pH" } };
+    first.density = { sg: 1.052 };
+    const last = sample("last", 1.055, usable ? 20 : 21);
+    last.density = usable
+      ? { sg: 1.055 }
+      : { reason_key: "ui.density.temperature_outside_correction" };
+    const initial = brewSnapshot({
+      journal: [
+        { stage: "lautering", entered_at: brewStart, duration_seconds: 50, entries: [first, last] },
+      ],
+    });
+    const fixture = brewFixture(initial, () => undefined);
+    await fixture.open();
+    const observations = () => fixture.root.querySelector("dl.measurements")?.textContent ?? "";
+    await vi.waitFor(() => expect(observations()).toContain("5.32"));
+    expect(observations()).not.toContain("1.052");
+    fixture.push({ ...initial, stage: "pre_boil", revision: 2, sparge: null });
+    await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+    expect(observations()).toContain("5.32");
+    expect(observations()).toContain("1.055");
+    expect(observations()).not.toContain("1.052");
+  },
+);
 
 const localField = {
   name: "occurred_at",
@@ -3891,7 +3941,16 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
         kind: "action",
         name: "add_top_up_water",
         action_type: "top_up_water",
-        parameters: { recommended_top_up_volume: { volume: reading, temperature } },
+        parameters: {
+          recommended_top_up_volume: { volume: reading, temperature },
+          kettle: {
+            volume_l: 20,
+            volume_estimated: false,
+            density_sg: 1.06,
+            density_stale: false,
+            target_sg: 1.05,
+          },
+        },
         form: {
           schema: [
             {
@@ -3930,14 +3989,28 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
   };
   fixture.push(changed);
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 68 °F"));
-  fixture.push({ ...snapshot, revision: 3 });
+  delete action.parameters.recommended_top_up_volume;
+  action.parameters.kettle = {
+    volume_l: 22,
+    volume_estimated: true,
+    density_sg: 1.06,
+    density_stale: true,
+    target_sg: 1.05,
+  };
+  fixture.push({ ...changed, revision: 3 });
+  await vi.waitFor(() => {
+    expect(fixture.root.querySelector("s")?.textContent).toContain("1.06 SG");
+    expect(fixture.root.textContent).toContain("≈ 22");
+    expect(fixture.root.textContent).not.toContain("Recommended top-up:");
+  });
+  fixture.push({ ...snapshot, revision: 4 });
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("2.12547");
   await fixture.click("Confirm");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
-    expected_revision: 3,
+    expected_revision: 4,
     action: "add_top_up_water",
     values: { volume: 2.12547, temperature: 20 },
   });
@@ -4280,6 +4353,7 @@ function brewReport(revision: number, overrides: Partial<BrewReport> = {}): Brew
     revision,
     observed_at: brewObserved,
     stage: "completed",
+    start_before_heating: false,
     elapsed_seconds: 3600,
     stages: [
       {
@@ -4392,6 +4466,67 @@ function completedBrewWithNote(batch_id: string, note: string): BrewState {
     ],
   });
 }
+
+it.each([
+  {
+    beforeHeating: true,
+    label: "Before wort heating",
+    otherLabel: "Start of boil",
+    readings: "readings before wort heating",
+    volume: "volume before wort heating",
+  },
+  {
+    beforeHeating: false,
+    label: "Start of boil",
+    otherLabel: "Before wort heating",
+    readings: "start-of-boil readings",
+    volume: "start-of-boil volume",
+  },
+])(
+  "labels report checkpoints from the pinned process ($beforeHeating)",
+  async ({ beforeHeating, label, otherLabel, readings, volume }) => {
+    const report = brewReport(1, {
+      start_before_heating: beforeHeating,
+      conclusion_issues: [
+        {
+          conclusion: "extract_mass",
+          point: "boil_start",
+          reason: "unusable_pair",
+          subject: "boil_start_readings",
+        },
+        {
+          conclusion: "evaporation_balance",
+          point: "boil_start",
+          reason: "missing_fact",
+          subject: "boil_start_volume",
+        },
+      ],
+    });
+    const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+      if (type === "brewery/brews/report") return report;
+      throw new Error(String(type));
+    });
+    await fixture.open();
+    await fixture.click("Brew report");
+
+    function section(heading: string) {
+      return [...fixture.root.querySelectorAll(".report > section")].find(
+        (element) => element.querySelector("h3")?.textContent?.trim() === heading,
+      );
+    }
+    await vi.waitFor(() => expect(section("Volume balance")).toBeDefined());
+    for (const heading of ["Volume balance", "Efficiency and extract", "Boiling"]) {
+      const content = section(heading)?.textContent;
+      expect(content).toContain(label);
+      expect(content).not.toContain(otherLabel);
+    }
+    const completeness = section("Analytical completeness")?.textContent;
+    expect(completeness).toContain(label);
+    expect(completeness).not.toContain(otherLabel);
+    expect(completeness).toContain(readings);
+    expect(completeness).toContain(volume);
+  },
+);
 
 it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
   const snapshot = completedBrewWithNote("batch-1", "Boil sample");

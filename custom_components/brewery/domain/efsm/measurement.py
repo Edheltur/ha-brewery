@@ -98,7 +98,18 @@ class MeasurementHandler:
                     else {}
                 ),
             }
-        if parameters["metric"] == "volume" and state.stage in {"cooling", "transfer"}:
+        if state.stage == "boil" and (
+            parameters["metric"] == "wort_observation"
+            or parameters.get("temperature_input")
+        ):
+            return {
+                **parameters,
+                "default_temperature": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
+            }
+        if parameters["metric"] in {"volume", "wort_observation"} and state.stage in {
+            "cooling",
+            "transfer",
+        }:
             return {
                 **parameters,
                 "default_temperature": wort_temperature_default(
@@ -150,10 +161,15 @@ class MeasurementHandler:
                 )
             if state.stage == "transfer":
                 return current_residual_l(brew) is not None
+        metrics = (
+            {"temperature", "volume"}
+            if parameters["metric"] == "wort_observation"
+            else {parameters["metric"]}
+        )
         return any(
             entry["type"] == "measurement"
             and entry["stage"] == state.stage
-            and entry["metric"] == parameters["metric"]
+            and entry["metric"] in metrics
             and entry.get("checkpoint") == parameters.get("checkpoint")
             for entry in brew["journal"]
         )
@@ -182,6 +198,23 @@ class MeasurementHandler:
                 **({"checkpoint": checkpoint} if checkpoint else {}),
                 **payload,
             }
+        if measurement["metric"] == "wort_observation":
+            if (
+                payload.keys() - {"volume", "temperature"}
+                or "temperature" not in payload
+            ):
+                raise ValueError("Expected wort temperature and optional volume")
+            if "volume" in payload:
+                return {
+                    "type": "measurement",
+                    "metric": "volume",
+                    "value": dict(payload),
+                }
+            return {
+                "type": "measurement",
+                "metric": "temperature",
+                "value": payload["temperature"],
+            }
         allowed = {"value", "instrument", "temperature"}
         if measurement["metric"] == "density":
             if parameters.get("unavailable_reason"):
@@ -193,6 +226,18 @@ class MeasurementHandler:
             raise ValueError(
                 "Expected the confirmed mash water volume with temperature"
             )
+        if measurement.get("temperature_input"):
+            if payload.keys() != {"value"}:
+                raise ValueError("Expected the measured volume with temperature")
+            return {
+                "type": "measurement",
+                **{
+                    key: value
+                    for key, value in measurement.items()
+                    if key != "temperature_input"
+                },
+                "value": payload["value"],
+            }
         if measurement["metric"] == "volume" and state.stage == "boil":
             if payload.keys() != {"value"}:
                 raise ValueError("Expected a boil volume without temperature")

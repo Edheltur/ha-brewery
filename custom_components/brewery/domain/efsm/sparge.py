@@ -57,6 +57,14 @@ def sparge_progress(batch: Batch) -> SpargeProgress | None:
     )
 
 
+def manual_sparge_parameters() -> dict[str, object]:
+    """Describe the measured portion shared by live and historical entry."""
+    return {
+        "manual": True,
+        "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
+    }
+
+
 class SpargeWaterHandler:
     """Offer and record sparge water using the current journal."""
 
@@ -65,8 +73,9 @@ class SpargeWaterHandler:
         if (
             action["type"] != "portioned_addition"
             or action.get("target") != "sparge_water_volume"
-            or "portion" not in action
-            or Volume(action["portion"]).magnitude_in("l") <= 0
+            or (
+                "portion" in action and Volume(action["portion"]).magnitude_in("l") <= 0
+            )
         ):
             raise ValueError("Expected a positive portion of sparge water")
 
@@ -80,11 +89,22 @@ class SpargeWaterHandler:
     ) -> Mapping[str, object] | None:
         """Offer a manual input or the exact volume that execution will record."""
         plan = context.get("water_plan")
+        if "portion" not in action:
+            return manual_sparge_parameters()
         if plan is None or "sparge_water_volume" not in plan:
-            return {
-                "manual": True,
-                "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
-            }
+            brew = context["brew"]
+            if "recipe_id" not in brew and any(
+                stage["name"] == state.stage
+                and any(
+                    "type" in command
+                    and command["type"] == "portioned_addition"
+                    and "portion" not in command
+                    for command in stage.get("commands", ())
+                )
+                for stage in brew["process"]["stages"]
+            ):
+                return None
+            return manual_sparge_parameters()
         progress = sparge_progress(context)
         if progress is None or progress.remaining_l == 0:
             return None

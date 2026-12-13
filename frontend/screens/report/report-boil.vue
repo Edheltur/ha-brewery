@@ -8,7 +8,7 @@ import { boilTimeline } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport }>();
 const { hass } = useRecipeScreenUi();
-const { i18n, text, value } = useReportFormat();
+const { i18n, text, value, checkpointText } = useReportFormat();
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "boil"));
 const timeline = computed(() =>
   stage.value ? boilTimeline(stage.value, props.report.boil_conditions) : undefined,
@@ -50,7 +50,7 @@ function lidClass(open: boolean | null) {
         {{ stage?.finished ? value(stage.elapsed_seconds, text("brew.report.seconds")) : "—" }}
       </dd>
       <template v-for="[key, amount, unit, signed] in rows" :key="key">
-        <dt>{{ i18n.t(`brew.report.${key}`) }}</dt>
+        <dt>{{ checkpointText(report, `${key}`) }}</dt>
         <dd>{{ value(amount, unit, signed) }}</dd>
       </template>
     </dl>

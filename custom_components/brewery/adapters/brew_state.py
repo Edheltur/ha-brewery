@@ -14,6 +14,7 @@ from ..domain.density import (
 )
 from ..domain.efsm import AvailableTransition, StageState
 from ..domain.efsm.addition_timing import build_action_time_plan
+from ..domain.efsm.brew_report import cooling_history, cooling_rate
 from ..domain.efsm.hints import resolve_hints
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.journal_corrections import (
@@ -172,9 +173,16 @@ def project(
             view["boil_seconds"] = durations[entry["id"]].total_seconds()
         entries[name].append(view)
 
-    progress = sparge_progress(batch)
+    progress = sparge_progress(batch) if stage.stage == "lautering" else None
+    cooling = (
+        cooling_history(brew, observed_at=observed_at)
+        if stage.stage == "cooling"
+        else []
+    )
     return {
         "batch_id": batch["id"],
+        "cooling": [asdict(point) for point in cooling],
+        "cooling_c_per_minute": cooling_rate(cooling),
         "revision": current.revision,
         "stage": stage.stage,
         "stage_started_at": stage.entered_at.isoformat(),
