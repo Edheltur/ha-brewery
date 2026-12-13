@@ -17,20 +17,90 @@ if TYPE_CHECKING:
 
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
-    from custom_components.brewery.models.generated.brew import StartedBrew
+    from custom_components.brewery.models.generated.brew import (
+        Brew,
+        StartedBrew,
+        Transfer,
+    )
     from custom_components.brewery.models.generated.process import Action
+    from custom_components.brewery.models.generated.tempered_volume import (
+        TemperedVolumeType,
+    )
     from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
         TemperatureType,
     )
 
 
-def transferred_volume_l(brew: StartedBrew) -> float:
-    """Sum actual transfers in liters at 20 °C."""
-    return fsum(
-        TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
+def transfer_pair(entry: Transfer) -> TemperedVolumeType | None:
+    """Return a complete pair without filling in missing readings."""
+    if "volume" in entry:
+        return entry["volume"]
+    if "measured_volume" in entry and "temperature" in entry:
+        return {"volume": entry["measured_volume"], "temperature": entry["temperature"]}
+    return None
+
+
+def transfers(brew: StartedBrew) -> list[Transfer]:
+    """Read the recorded physical transfers in journal order."""
+    return [
+        entry
         for entry in brew["journal"]
-        if entry["stage"] == "transfer" and entry["type"] == "transfer"
+        if entry["type"] == "transfer" and entry["stage"] == "transfer"
+    ]
+
+
+def validate_transfers(brew: Brew) -> None:
+    """Check journal transfer fields against the pinned process and recipe."""
+    if "recipe_id" in brew:
+        return
+    accepts_optional_readings = any(
+        stage["name"] == "transfer"
+        and any(
+            command.get("type") == "wort_transfer"
+            for command in stage.get("commands", [])
+        )
+        for stage in brew["process"]["stages"]
     )
+    choices = yeast_names(brew)
+    for entry in transfers(brew):
+        if ("yeast_index" in entry) != accepts_optional_readings:
+            raise ValueError("Transfer fields do not match the pinned process")
+        index = entry.get("yeast_index")
+        if index is not None and not 0 <= index < len(choices):
+            raise ValueError("Unknown pinned yeast position")
+
+
+def transferred_volume_l(brew: StartedBrew) -> float | None:
+    """Sum transfers at 20 °C only when every transfer has a complete pair."""
+    pairs = [transfer_pair(entry) for entry in transfers(brew)]
+    if not pairs or None in pairs:
+        return None
+    return fsum(
+        TemperedVolume(pair).liters_at(REFERENCE_TEMPERATURE_C)
+        for pair in pairs
+        if pair is not None
+    )
+
+
+def yeast_names(brew: StartedBrew) -> list[str]:
+    """Get yeast choices in pinned recipe order."""
+    return [
+        culture["name"]
+        for culture in brew["recipe"]["beerjson"]["ingredients"].get(
+            "culture_additions", []
+        )
+    ]
+
+
+def yeast_fields(
+    brew: StartedBrew, index: object, occurred_at: datetime
+) -> dict[str, object]:
+    """Record a pinned yeast reference and its own factual time."""
+    if index is None:
+        return {"yeast_index": None}
+    if type(index) is not int or not 0 <= index < len(yeast_names(brew)):
+        raise ValueError("Expected a yeast position from the pinned recipe")
+    return {"yeast_index": index, "yeast_occurred_at": occurred_at.isoformat()}
 
 
 def current_residual_l(brew: StartedBrew) -> float | None:
@@ -49,7 +119,11 @@ def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> Temperat
         if entry["stage"] not in {"cooling", "transfer"}:
             continue
         if entry["type"] == "transfer":
-            temperature = entry["volume"]["temperature"]
+            temperature = (
+                entry["volume"]["temperature"]
+                if "volume" in entry
+                else entry.get("temperature")
+            )
         elif entry["type"] == "measurement" and entry["metric"] == "volume":
             temperature = entry["value"]["temperature"]
         elif entry["type"] == "measurement" and entry["metric"] == "temperature":
@@ -58,7 +132,8 @@ def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> Temperat
             continue
         occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
         if (
-            occurred_at <= observed_at
+            temperature is not None
+            and occurred_at <= observed_at
             and (latest_time is None or occurred_at >= latest_time)
             and (0 <= temperature_c(temperature) <= MAX_TEMPERATURE_C)
         ):
@@ -71,7 +146,12 @@ class TransferHandler:
 
     def validate(self, action: Action) -> None:
         """Check the handler is bound to a transfer action."""
-        if action["type"] != "transfer":
+        if action["type"] not in {
+            "transfer",
+            "wort_transfer",
+            "transfer_yeast",
+            "transfer_readings",
+        }:
             raise ValueError("Expected a transfer action")
 
     def offer(
@@ -81,21 +161,42 @@ class TransferHandler:
         context: Batch,
         *,
         observed_at: datetime,
-    ) -> Mapping[str, object]:
-        """Offer manual entry of the transferred volume and optional device."""
+    ) -> Mapping[str, object] | None:
+        """Offer readings or yeast choices for the pinned process."""
+        kind = action["type"]
+        brew = context["brew"]
+        if kind == "transfer_readings" or "recipe_id" in brew:
+            return None
+        if kind == "transfer":
+            return {
+                "default_temperature": wort_temperature_default(
+                    context, observed_at=observed_at
+                )
+            }
+        choices = yeast_names(brew)
+        if kind == "transfer_yeast":
+            entries = [entry["id"] for entry in transfers(brew)]
+            return (
+                {"yeast_choices": choices, "transfer_ids": entries} if entries else None
+            )
         return {
+            "yeast_choices": choices,
             "default_temperature": wort_temperature_default(
                 context, observed_at=observed_at
-            )
+            ),
         }
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check whether at least one transfer was recorded in the stage."""
         brew = context["brew"]
-        return "recipe_id" not in brew and any(
-            entry["type"] == "transfer" and entry["stage"] == state.stage
-            for entry in brew["journal"]
-        )
+        if "recipe_id" in brew:
+            return False
+        entries = transfers(brew)
+        if action["type"] == "transfer_yeast":
+            return all(entry.get("yeast_index") is not None for entry in entries)
+        if action["type"] == "transfer_readings":
+            return all(transfer_pair(entry) is not None for entry in entries)
+        return bool(entries)
 
     def execute(
         self,
@@ -108,6 +209,30 @@ class TransferHandler:
         occurred_at: datetime,
     ) -> Mapping[str, object]:
         """Build a transfer entry for validation by the brew journal."""
-        if payload.keys() - {"volume", "fermentation_device_id"}:
+        kind = action["type"]
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            raise ValueError("Expected a started brew")
+        if kind == "wort_transfer":
+            if payload.keys() - {"measured_volume", "temperature", "yeast_index"}:
+                raise ValueError("Unexpected transfer payload fields")
+            entered = yeast_fields(brew, payload.get("yeast_index"), occurred_at)
+            return {"type": "transfer", **payload, **entered}
+        if kind == "transfer_yeast":
+            if payload.keys() != {"entry_id", "yeast_index"}:
+                raise ValueError("Expected a transfer and a yeast choice")
+            if not any(
+                entry["id"] == payload["entry_id"]
+                and "yeast_index" in entry
+                and (entry["yeast_index"] is None) != (payload["yeast_index"] is None)
+                for entry in transfers(brew)
+            ):
+                raise ValueError("The yeast confirmation is unavailable")
+            return {
+                "type": "transfer_yeast",
+                "entry_id": payload["entry_id"],
+                **yeast_fields(brew, payload["yeast_index"], occurred_at),
+            }
+        if kind != "transfer" or payload.keys() - {"volume", "fermentation_device_id"}:
             raise ValueError("Unexpected transfer payload fields")
         return {"type": "transfer", **payload}

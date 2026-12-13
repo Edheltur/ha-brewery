@@ -27,7 +27,13 @@ from ..domain.efsm.journal_corrections import (
     stage_intervals,
 )
 from ..domain.efsm.sparge import sparge_progress
-from ..domain.efsm.transfer import current_residual_l, transferred_volume_l
+from ..domain.efsm.transfer import (
+    current_residual_l,
+    transfer_pair,
+    transferred_volume_l,
+    yeast_names,
+)
+from ..domain.quantities import Volume
 from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
@@ -43,9 +49,10 @@ if TYPE_CHECKING:
     from ..domain.efsm.addition_timing import PlannedActionTime
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch
-    from ..models.generated.brew import StartedBrew
+    from ..models.generated.brew import StartedBrew, Transfer
     from ..models.generated.brew_context import BrewContext
     from ..models.generated.forms import FormDefinition
+    from ..models.generated.tempered_volume import TemperedVolumeType
 
 
 class ActionView(TypedDict):
@@ -106,6 +113,28 @@ def historical_view(
     return {"revision": current.revision, "stage": stage, "actions": views}
 
 
+def _project_volume_and_yeast(
+    view: dict[str, object], brew: StartedBrew, entry: Mapping[str, object]
+) -> None:
+    pair = None
+    if entry["type"] == "transfer":
+        transfer = cast("Transfer", entry)
+        pair = transfer_pair(transfer)
+        if (yeast_index := transfer.get("yeast_index")) is not None:
+            view["yeast_name"] = yeast_names(brew)[yeast_index]
+    elif entry["type"] in {"sparge_water_added", "top_up_water_added"}:
+        pair = cast("TemperedVolumeType", entry["volume"])
+    elif entry["type"] == "measurement" and entry["metric"] in {
+        "volume",
+        "mash_water_volume",
+    }:
+        pair = cast("TemperedVolumeType", entry["value"])
+    if pair is not None:
+        view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
+            REFERENCE_TEMPERATURE_C
+        )
+
+
 def project(
     journal: BrewJournal,
     current: StoredDocument[Batch],
@@ -154,21 +183,13 @@ def project(
                 zone,
                 tuple(brew["instruments"]),
                 dose=recipe_dose(brew, entry),
+                yeast_choices=yeast_names(brew)
+                if entry["type"] == "transfer"
+                else None,
             ),
             "can_delete": entry["type"] != "transition",
         }
-        pair = None
-        if entry["type"] in {"sparge_water_added", "top_up_water_added", "transfer"}:
-            pair = entry["volume"]
-        elif entry["type"] == "measurement" and entry["metric"] in {
-            "volume",
-            "mash_water_volume",
-        }:
-            pair = entry["value"]
-        if pair is not None:
-            view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
-                REFERENCE_TEMPERATURE_C
-            )
+        _project_volume_and_yeast(view, brew, entry)
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] != "acid":
             view["ingredient"] = recipe_ingredient(
                 brew, entry["ingredient_kind"], entry["recipe_addition_index"]
@@ -216,9 +237,12 @@ def project(
         "sparge": None
         if progress is None
         else {**asdict(progress), "remaining_l": progress.remaining_l},
-        "transferred_l": transferred_volume_l(brew)
-        if any(entry["type"] == "transfer" for entry in brew["journal"])
-        else None,
+        "transferred_l": transferred_volume_l(brew),
+        **(
+            {"planned_transfer_l": Volume(recipe["batch_size"]).magnitude_in("l")}
+            if stage.stage == "transfer"
+            else {}
+        ),
         "residual_l": current_residual_l(brew),
         "journal": [
             {

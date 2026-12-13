@@ -1,23 +1,31 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
-import { breweryWsError } from "../websocket/home-assistant";
+import type { ReimportTarget } from "../card-navigation";
+import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ canBack: boolean }>();
+const props = defineProps<{ canBack: boolean; target?: ReimportTarget }>();
 const emit = defineEmits<{ back: []; imported: [id: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
 
-type Draft = { file: File; document: string; options: RecipePreview[]; position?: number };
+type Draft = {
+  file: File;
+  document: string;
+  options: RecipePreview[];
+  position?: number;
+  planned?: number;
+};
 type ImportState =
   | { phase: "empty" }
   | { phase: "previewing"; file: File }
   | { phase: "preview-failed"; file: File; failure: CatalogFailure }
   | { phase: "ready"; draft: Draft; failure?: CatalogFailure }
-  | { phase: "submitting"; draft: Draft };
+  | { phase: "submitting"; draft: Draft }
+  | { phase: "verify"; draft: Draft; failure: CatalogFailure };
 
 const state = shallowRef<ImportState>({ phase: "empty" });
 const draft = computed(() => ("draft" in state.value ? state.value.draft : undefined));
@@ -40,7 +48,7 @@ let disposed = false;
 onScopeDispose(() => (disposed = true));
 
 function clearPreview() {
-  if (!pending.value) state.value = { phase: "empty" };
+  if (!pending.value && state.value.phase !== "verify") state.value = { phase: "empty" };
 }
 
 watch(allowed, (canImport) => {
@@ -49,7 +57,14 @@ watch(allowed, (canImport) => {
 
 async function previewFile(chosen?: File) {
   const client = hass.value;
-  if (!client || !allowed.value || !chosen || state.value.phase === "submitting") return;
+  if (
+    !client ||
+    !allowed.value ||
+    !chosen ||
+    state.value.phase === "submitting" ||
+    state.value.phase === "verify"
+  )
+    return;
 
   const preview = { phase: "previewing", file: chosen } as const;
   state.value = preview;
@@ -57,7 +72,11 @@ async function previewFile(chosen?: File) {
   try {
     const document = await chosen.text();
     if (!isCurrent()) return;
-    const options = await recipeCatalog(client).preview(document);
+    const target = props.target;
+    const [options, batches] = await Promise.all([
+      recipeCatalog(client).preview(document),
+      target ? callBreweryWS(client, { type: "brewery/batches/list" }) : [],
+    ]);
     if (isCurrent()) {
       state.value = {
         phase: "ready",
@@ -65,9 +84,13 @@ async function previewFile(chosen?: File) {
           file: chosen,
           document,
           options,
+          planned: target
+            ? batches.filter((batch) => batch.recipe_id === target.id && !batch.started).length
+            : undefined,
           position: options.length === 1 ? options[0].position : undefined,
         },
       };
+      if (!target && options.length === 1) await importSelected();
     }
   } catch (error) {
     if (!isCurrent()) return;
@@ -85,13 +108,40 @@ async function importSelected() {
 
   state.value = { phase: "submitting", draft };
   try {
-    const result = await recipeCatalog(client).importRecipe(draft.document, draft.position);
+    const catalog = recipeCatalog(client);
+    const target = props.target;
+    const result = target
+      ? await catalog.reimportRecipe({
+          document: draft.document,
+          position: draft.position,
+          recipe_id: target.id,
+          expected_revision: target.revision,
+        })
+      : await catalog.importRecipe(draft.document, draft.position);
     if (disposed) return;
+    state.value = { phase: "empty" };
     if (allowed.value) emit("imported", result.recipe.id);
-    else state.value = { phase: "empty" };
   } catch (error) {
     if (disposed) return;
+    const code = wsErrorCode(error);
     const failure = await breweryWsError(hass.value, error);
+    if (disposed) return;
+    if (code === "revision_conflict" || typeof code !== "string" || code === "unknown_error") {
+      state.value = {
+        phase: "verify",
+        draft,
+        failure: {
+          path: undefined,
+          message:
+            i18n.value.t(
+              code === "revision_conflict"
+                ? "ui.catalog.reimport_conflict"
+                : "ui.catalog.import_uncertain",
+            ) ?? "",
+        },
+      };
+      return;
+    }
     if (!disposed)
       state.value = allowed.value ? { phase: "ready", draft, failure } : { phase: "empty" };
   }
@@ -104,7 +154,11 @@ defineExpose({ pending });
     :requires="
       !allowed ? [] : draft && draft.options.length > 1 ? ['upload', 'radios'] : ['upload']
     "
-    :title="allowed ? i18n.t('ui.catalog.import_recipe') : undefined"
+    :title="
+      allowed
+        ? i18n.t(target ? 'recipe.actions.reimport_recipe' : 'ui.catalog.import_recipe')
+        : undefined
+    "
     :pending="pending"
     :failure="failure"
     :can-back="canBack"
@@ -112,12 +166,13 @@ defineExpose({ pending });
     @back="!pending && emit('back')"
   >
     <template v-if="allowed">
+      <p v-if="target">{{ i18n.t("ui.catalog.reimport_target", { name: target.name }) }}</p>
       <ha-file-upload
         accept=".json,application/json"
         :label="i18n.t('ui.catalog.choose_file')"
         :value.prop="file"
-        :disabled.prop="pending"
-        :inert="pending"
+        :disabled.prop="pending || state.phase === 'verify'"
+        :inert="pending || state.phase === 'verify'"
         @file-picked="previewFile($event.detail.files[0])"
         @files-cleared="clearPreview"
       />
@@ -145,12 +200,17 @@ defineExpose({ pending });
             >{{ entry.name }}</ha-radio-option
           >
         </ha-radio-group>
+        <p v-if="target && draft.planned !== undefined">
+          {{ i18n.t("ui.catalog.reimport_effect", { count: draft.planned }) }}
+        </p>
         <ha-button
           appearance="filled"
           variant="brand"
-          :disabled="selected === undefined || pending"
+          :disabled="selected === undefined || pending || state.phase === 'verify'"
           @click="importSelected"
-          >{{ i18n.t("ui.catalog.import_recipe") }}</ha-button
+          >{{
+            i18n.t(target ? "recipe.actions.reimport_recipe" : "ui.catalog.import_recipe")
+          }}</ha-button
         >
       </template>
     </template>

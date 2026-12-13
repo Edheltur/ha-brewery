@@ -15,6 +15,7 @@ from referencing.jsonschema import DRAFT202012
 
 from ..domain.density import density_profiles, index_profiles, validate_reading
 from ..domain.density_pairs import linked_samples
+from ..domain.efsm.transfer import validate_transfers
 from ..domain.samples import validate_sample
 from ..serialization import strict_json
 from ..serialization.strict_json import JsonValue
@@ -267,6 +268,7 @@ class DocumentLoader:
         """Validate an already decoded batch payload."""
         batch = cast("Batch", self._validate_and_normalize(document, "batch.json"))
         self._validate_instrument_snapshots(batch["brew"])
+        validate_transfers(batch["brew"])
         return batch
 
     @staticmethod
@@ -316,12 +318,14 @@ class DocumentLoader:
         """Read a brewery batch document."""
         batch = cast("Batch", self._load(document, "batch.json"))
         self._validate_instrument_snapshots(batch["brew"])
+        validate_transfers(batch["brew"])
         return batch
 
     def brew(self, document: str) -> Brew:
         """Read a brewery brew document."""
         brew = cast("Brew", self._load(document, "brew.json"))
         self._validate_instrument_snapshots(brew)
+        validate_transfers(brew)
         return brew
 
     def process(self, document: str) -> Process:

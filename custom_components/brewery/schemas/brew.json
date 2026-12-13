@@ -488,6 +488,28 @@
           },
           "description": "Фактический положительный объём, отправленный в ферментер."
         },
+        "measured_volume": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {"value": {"exclusiveMinimum": 0, "maximum": 1.7976931348623157e+308}},
+          "description": "Исходный объём перелива."
+        },
+        "temperature": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
+          "if": {"properties": {"unit": {"const": "C"}}},
+          "then": {"properties": {"value": {"minimum": 0, "maximum": 102}}},
+          "else": {"properties": {"value": {"minimum": 32, "maximum": 215.6}}},
+          "description": "Исходная температура перелива."
+        },
+        "yeast_index": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Позиция внесённых дрожжей в закреплённом рецепте."
+        },
+        "yeast_occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Фактическое время внесения дрожжей."
+        },
         "fermentation_device_id": {
           "type": "string",
           "minLength": 1,
@@ -495,12 +517,24 @@
         }
       },
       "required": [
-        "type",
-        "volume"
+        "type"
       ],
       "allOf": [
         {
           "$ref": "#/$defs/journal_entry"
+        },
+        {
+          "if": {"required": ["yeast_index"]},
+          "then": {
+            "not": {"anyOf": [{"required": ["volume"]}, {"required": ["fermentation_device_id"]}]},
+            "if": {"properties": {"yeast_index": {"type": "integer"}}},
+            "then": {"required": ["yeast_occurred_at"]},
+            "else": {"not": {"required": ["yeast_occurred_at"]}}
+          },
+          "else": {
+            "required": ["volume"],
+            "not": {"anyOf": [{"required": ["measured_volume"]}, {"required": ["temperature"]}, {"required": ["yeast_occurred_at"]}]}
+          }
         }
       ],
       "unevaluatedProperties": false

@@ -95,8 +95,14 @@ provideRecipeScreenUi(() => props.hass);
     ref="active"
     :key="current.key"
     :can-back="current.canBack"
+    :target="screen.target"
     @back="back()"
-    @imported="(id) => navigation.replace({ name: 'recipe', id })"
+    @imported="
+      (id) =>
+        screen.name === 'import' && screen.target
+          ? back()
+          : navigation.replace({ name: 'recipe', id })
+    "
   />
   <RecipeDetails
     v-else-if="screen.name === 'recipe'"
@@ -105,6 +111,7 @@ provideRecipeScreenUi(() => props.hass);
     :deletion="navigation.deletion(screen)"
     :key="current.key"
     @plan="screen.name === 'recipe' && navigation.openPlanning(screen.id)"
+    @reimport="(target) => navigation.push({ name: 'import', target })"
     :can-back="current.canBack"
     @back="back()"
     @catalog="returnToCatalog"

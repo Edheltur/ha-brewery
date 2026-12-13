@@ -204,12 +204,12 @@ flowchart TD
     s_boil -->|Закончить кипячение| s_cooling
     s_boil -->|Отменить варку| end_boil_1[" "]
     style end_boil_1 fill:none,stroke:none
-    a_cooling["Измерить сусло<br/>Внести хмель<br/>Внести специи<br/>Добавить заметку"]
+    a_cooling["Измерить сусло<br/>Внести хмель<br/>Внести специи<br/>Подтвердить готовность ферментера<br/>Добавить заметку"]
     s_cooling -.- a_cooling
     s_cooling -->|Закончить охлаждение| s_transfer
     s_cooling -->|Отменить варку| end_cooling_1[" "]
     style end_cooling_1 fill:none,stroke:none
-    a_transfer["Записать перелив<br/>Измерить пробу OG<br/>Записать остаток в котле<br/>Добавить заметку"]
+    a_transfer["Записать перелив<br/>Внести дрожжи<br/>Объём и температура переливов<br/>Измерить пробу OG<br/>Записать остаток в котле<br/>Добавить заметку"]
     s_transfer -.- a_transfer
     s_transfer -->|Завершить варочный день| s_completed
     s_transfer -->|Отменить варку| end_transfer_1[" "]

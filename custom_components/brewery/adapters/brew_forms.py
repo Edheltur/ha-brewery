@@ -16,7 +16,13 @@ if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
 
     from ..domain.efsm import AvailableAction
-    from ..models.generated.forms import FormDefinition, FormField, FormSelector, Number
+    from ..models.generated.forms import (
+        FormDefinition,
+        FormField,
+        FormOption,
+        FormSelector,
+        Number,
+    )
     from ..models.generated.instruments import InstrumentProfile, PhInstrumentProfile
     from ..models.generated.tempered_volume import TemperedVolumeType
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
@@ -116,6 +122,76 @@ def _volume(
         )
 
 
+def _yeast_selector(choices: list[str], *, allow_unpitched: bool) -> FormField:
+    options: list[FormOption] = [
+        {
+            "value": str(index),
+            "label": name,
+            "label_key": "brew.journal.fields.yeast_index",
+        }
+        for index, name in enumerate(choices)
+    ]
+    if allow_unpitched:
+        options.insert(
+            0, {"value": "none", "label_key": "brew.journal.fields.yeast_unpitched"}
+        )
+    return field(
+        "yeast_index", {"select": {"options": options}}, required=not allow_unpitched
+    )
+
+
+def _transfer_readings(
+    form: FormDefinition, entry: Mapping[str, object], *, edit: bool = False
+) -> None:
+    temperature = entry.get("temperature")
+    if not edit and temperature is not None:
+        temperature = {
+            "value": temperature_c(cast("TemperatureType", temperature)),
+            "unit": "C",
+        }
+    _quantity(
+        form,
+        "volume",
+        entry.get("measured_volume"),
+        "l",
+        "units.volume",
+        _VOLUME_UNITS if edit else (),
+    )
+    _quantity(
+        form,
+        "temperature",
+        temperature,
+        "C",
+        "units.temperature",
+        ("C", "F") if edit else (),
+    )
+    for control in form["schema"]:
+        if "selector" in control and control["name"] in {"volume", "temperature"}:
+            control["required"] = False
+    if not edit:
+        form["rows"] = [["volume", "temperature"]]
+
+
+def _yeast_index(value: object, choices: list[str]) -> int | None:
+    if value is None or value == "none":
+        return None
+    if not isinstance(value, str) or value not in map(str, range(len(choices))):
+        raise ValueError("Expected a pinned yeast position")
+    return int(value)
+
+
+def _optional_transfer_readings(values: Mapping[str, object]) -> dict[str, object]:
+    return {
+        key: _reading(values, name, values.get(f"{name}_unit", unit))
+        if values.get(name) is not None and values[name] != ""
+        else None
+        for key, name, unit in (
+            ("measured_volume", "volume", "l"),
+            ("temperature", "temperature", "C"),
+        )
+    }
+
+
 def _dose(acid: str) -> FormField:
     unit = _ACIDS[acid]
     group = "mass" if unit == "mg" else "volume"
@@ -182,6 +258,20 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
     match action.action_type:
         case "measurement":
             return _measurement_form(params, stage)
+        case "wort_transfer":
+            _transfer_readings(form, {"temperature": params["default_temperature"]})
+            form["schema"].append(
+                _yeast_selector(
+                    cast("list[str]", params["yeast_choices"]), allow_unpitched=True
+                )
+            )
+            form["data"]["yeast_index"] = "none"
+        case "transfer_yeast":
+            form["schema"].append(
+                _yeast_selector(
+                    cast("list[str]", params["yeast_choices"]), allow_unpitched=False
+                )
+            )
         case "portioned_addition" | "transfer" | "top_up_water":
             if action.action_type != "portioned_addition" or params.get("manual"):
                 _volume(
@@ -238,6 +328,38 @@ def add_time(form: FormDefinition, moment: datetime, zone: ZoneInfo) -> None:
     )
 
 
+def _edit_transfer_form(
+    form: FormDefinition,
+    entry: Mapping[str, object],
+    yeast_choices: list[str],
+    zone: ZoneInfo,
+) -> None:
+    _transfer_readings(form, entry, edit=True)
+    form["schema"].append(_yeast_selector(yeast_choices, allow_unpitched=True))
+    index = entry["yeast_index"]
+    form["data"]["yeast_index"] = "none" if index is None else str(index)
+    form["schema"].append(field("yeast_occurred_at", {"datetime": {}}, required=False))
+    if isinstance(moment := entry.get("yeast_occurred_at"), str):
+        form["data"]["yeast_occurred_at"] = (
+            datetime.fromisoformat(moment)
+            .astimezone(zone)
+            .replace(tzinfo=None)
+            .isoformat(timespec="seconds")
+        )
+
+
+def _volume_edit_control(
+    form: FormDefinition,
+    entry: Mapping[str, object],
+    yeast_choices: list[str] | None,
+    zone: ZoneInfo,
+) -> None:
+    if "yeast_index" in entry:
+        _edit_transfer_form(form, entry, yeast_choices or [], zone)
+    else:
+        _volume(form, "volume", entry["volume"], edit=True)
+
+
 def edit_form(
     entry: Mapping[str, object],
     profiles: Mapping[str, InstrumentProfile],
@@ -246,6 +368,7 @@ def edit_form(
     sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
     *,
     dose: Mapping[str, object] | None = None,
+    yeast_choices: list[str] | None = None,
 ) -> FormDefinition:
     """Describe editable fields using the original reading and units."""
     kind = entry["type"]
@@ -255,7 +378,7 @@ def edit_form(
     elif kind == "boil_conditions":
         form = boil_conditions_form(entry)
     elif kind in _VOLUME_FACTS:
-        _volume(form, "volume", entry["volume"], edit=True)
+        _volume_edit_control(form, entry, yeast_choices, zone)
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
         form["schema"].append(_dose(cast("str", entry["ingredient"])))
         form["data"]["amount"] = cast("Mapping[str, float]", entry["amount"])["value"]
@@ -401,6 +524,29 @@ def _measurement_payload(
             return {"value": _reading(values, "value", "pH")}
 
 
+def _transfer_action_payload(
+    action: AvailableAction, values: Mapping[str, object]
+) -> dict[str, object]:
+    parameters = action.parameters
+    index = _yeast_index(
+        values.get("yeast_index"), cast("list[str]", parameters["yeast_choices"])
+    )
+    if action.action_type == "wort_transfer":
+        return {
+            **{
+                key: value
+                for key, value in _optional_transfer_readings(values).items()
+                if value is not None
+            },
+            "yeast_index": index,
+        }
+    if "yeast_index" not in values or values.get("entry_id") not in cast(
+        "list[str]", parameters["transfer_ids"]
+    ):
+        raise ValueError("Expected a transfer and yeast choice")
+    return {"entry_id": values["entry_id"], "yeast_index": index}
+
+
 def action_payload(
     action: AvailableAction, stage: str, values: Mapping[str, object]
 ) -> dict[str, object]:
@@ -409,11 +555,15 @@ def action_payload(
     fields = {control["name"] for control in action_form(action, stage)["schema"]}
     if params.get("metric") == "density":
         fields.add("instrument")
+    if action.action_type == "transfer_yeast":
+        fields.add("entry_id")
     if values.keys() - fields:
         raise ValueError("Unexpected action fields")
     match action.action_type:
         case "measurement":
             return _measurement_payload(params, stage, values)
+        case "wort_transfer" | "transfer_yeast":
+            return _transfer_action_payload(action, values)
         case "portioned_addition" | "top_up_water" | "transfer":
             if action.action_type == "portioned_addition" and not params.get("manual"):
                 return {}
@@ -455,6 +605,35 @@ def _actual_recipe_dose(
     return actual
 
 
+def _edit_transfer_payload(
+    values: Mapping[str, object], yeast_choices: list[str]
+) -> dict[str, object]:
+    result = _optional_transfer_readings(values)
+    index = _yeast_index(values.get("yeast_index"), yeast_choices)
+    result["yeast_index"] = index
+    if index is None:
+        result["yeast_occurred_at"] = None
+    elif "yeast_occurred_at" in values:
+        moment = values["yeast_occurred_at"]
+        if (
+            not isinstance(moment, str)
+            or datetime.fromisoformat(moment).utcoffset() is None
+        ):
+            raise ValueError("An explicit yeast timestamp is required")
+        result["yeast_occurred_at"] = datetime.fromisoformat(moment).isoformat()
+    return result
+
+
+def _volume_edit_payload(
+    entry: Mapping[str, object],
+    values: Mapping[str, object],
+    yeast_choices: list[str] | None,
+) -> dict[str, object]:
+    if "yeast_index" in entry:
+        return _edit_transfer_payload(values, yeast_choices or [])
+    return {"volume": _tempered(values, "volume")}
+
+
 def edit_payload(
     entry: Mapping[str, object],
     values: Mapping[str, object],
@@ -463,6 +642,7 @@ def edit_payload(
     sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
     *,
     dose: Mapping[str, object] | None = None,
+    yeast_choices: list[str] | None = None,
 ) -> dict[str, object]:
     """Build one patch from all editable values in the form."""
     fields = {control["name"] for control in form["schema"]}
@@ -487,7 +667,7 @@ def edit_payload(
     if kind == "boil_conditions":
         result.update(boil_conditions_from_form(values))
     elif kind in _VOLUME_FACTS:
-        result["volume"] = _tempered(values, "volume")
+        result.update(_volume_edit_payload(entry, values, yeast_choices))
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
         result["amount"] = _reading(
             values, "amount", _ACIDS[cast("str", entry["ingredient"])]

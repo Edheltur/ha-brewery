@@ -55,6 +55,14 @@
           }
         },
         "ingredients": {
+          "culture_additions": [
+            {
+              "name": "US-05",
+              "type": "ale",
+              "form": "dry",
+              "amount": {"value": 11.5, "unit": "g"}
+            }
+          ],
           "fermentable_additions": [
             {
               "name": "Pale Ale",

@@ -374,7 +374,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   ).toHaveLength(2);
 });
 
-it("displays the chosen file and confirms a single recipe without a selection", async () => {
+it("imports a single recipe as soon as the chosen file is previewed", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/list") return [];
@@ -384,15 +384,6 @@ it("displays the chosen file and confirms a single recipe without a selection", 
   const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const input = await openImport(root);
   chooseFile(input, "example");
-  const confirm = () => root.querySelectorAll("ha-button")[1];
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
-
-  expect(input.value?.name).toBe("recipes.json");
-  expect(root.textContent).toContain("Dry stout");
-  expect(root.querySelector("ha-radio-group")).toBeNull();
-  expect(root.textContent).not.toContain("Choose a recipe");
-
-  confirm().click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/recipes/import",
@@ -612,9 +603,7 @@ it("locks an import while it is pending and leaves another card independently us
   const input = await openImport(first);
   chooseFile(input, "example");
   const confirm = () => first.querySelectorAll("ha-button")[1];
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
-
-  confirm().click();
+  await vi.waitFor(() => expect(confirm()?.disabled).toBe(true));
   confirm().click();
   chooseFile(input, "another file");
   await nextTick();
@@ -659,9 +648,6 @@ it("retains the selected recipe for retry after a failed import", async () => {
   ).shadowRoot!;
   chooseFile(await openImport(root), "example");
   const confirm = () => root.querySelectorAll("ha-button")[1];
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
-
-  confirm().click();
   await vi.waitFor(() =>
     expect(root.querySelector("[role=alert]")?.textContent).toContain("Import failed"),
   );
@@ -5913,4 +5899,241 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       ).toEqual(labels),
     );
   }
+});
+
+it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
+  "records and toggles yeast on a physical transfer with choices $choices",
+  async ({ choices }) => {
+    const strain = choices.at(-1)!;
+    const yeastIndex = choices.length - 1;
+    const row = {
+      entry: {
+        type: "transfer" as const,
+        id: "transfer-1",
+        stage: "transfer",
+        occurred_at: brewObserved,
+        yeast_index: null,
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    };
+    const snapshot = (revision: number, entry?: BrewState["journal"][number]["entries"][number]) =>
+      brewSnapshot({
+        stage: "transfer",
+        revision,
+        transferred_l: null,
+        planned_transfer_l: 20,
+        residual_l: null,
+        commands: [
+          {
+            kind: "action",
+            name: "record_transfer",
+            action_type: "wort_transfer",
+            parameters: {},
+            form: {
+              schema: [
+                {
+                  name: "volume",
+                  label_key: "brew.journal.fields.volume",
+                  required: false,
+                  selector: { number: { mode: "box", step: "any" } },
+                },
+                {
+                  name: "temperature",
+                  label_key: "brew.journal.fields.temperature",
+                  required: false,
+                  selector: { number: { mode: "box", step: "any" } },
+                },
+              ],
+              data: { temperature: 18 },
+              rows: [["volume", "temperature"]],
+            },
+            hints: [],
+            timing: [],
+          },
+          ...(entry
+            ? [
+                {
+                  kind: "action" as const,
+                  name: "record_transfer_yeast",
+                  action_type: "transfer_yeast",
+                  parameters: { yeast_choices: choices, transfer_ids: ["transfer-1"] },
+                  form: {
+                    schema: [
+                      {
+                        name: "yeast_index",
+                        label_key: "brew.journal.fields.yeast_index",
+                        required: true,
+                        selector: {
+                          select: {
+                            options: choices.map((name, index) => ({
+                              value: String(index),
+                              label: name,
+                              label_key: "brew.journal.fields.yeast_index",
+                            })),
+                          },
+                        },
+                      },
+                    ],
+                    data: {},
+                  },
+                  hints: [],
+                  timing: [],
+                } satisfies BrewState["commands"][number],
+              ]
+            : []),
+        ],
+        journal: [
+          {
+            stage: "transfer",
+            entered_at: brewStart,
+            duration_seconds: 30,
+            entries: entry ? [entry] : [],
+          },
+        ],
+      });
+    const results = [
+      snapshot(2, row),
+      snapshot(3, {
+        ...row,
+        yeast_name: strain,
+        entry: {
+          ...row.entry,
+          yeast_index: yeastIndex,
+          yeast_occurred_at: "2026-01-01T10:01:00+00:00",
+        },
+      }),
+      snapshot(4, row),
+    ];
+    const fixture = brewFixture(snapshot(1), () => ({
+      outcome: "applied",
+      state: results.shift(),
+    }));
+    const yeastButton = (label: string) =>
+      fixture.root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    await fixture.open();
+    expect(yeastButton("Not pitched")).toBeNull();
+    await fixture.click("Record transfer");
+    await vi.waitFor(() => expect(fixture.input("temperature")?.value).toBe("18"));
+    expect(fixture.input("volume")?.value).toBe("");
+    fixture.input("temperature")!.value = "";
+    fixture.input("temperature")!.dispatchEvent(new Event("input", { bubbles: true }));
+    fixture.root.querySelector("form")!.requestSubmit();
+    const writes = () =>
+      fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
+    await vi.waitFor(() => expect(yeastButton("Not pitched")).toBeTruthy());
+    expect(writes()[0]).toMatchObject({ action: "record_transfer", values: {} });
+    expect((writes()[0]!.values as Record<string, unknown>).temperature ?? "").toBe("");
+
+    await fixture.click("Not pitched");
+    if (choices.length > 1) {
+      await vi.waitFor(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
+      const selector = fixture.root.querySelector<HTMLElement & { value?: string }>("ha-selector")!;
+      expect(selector.value ?? "").toBe("");
+      expect(writes()).toHaveLength(1);
+      selector.dispatchEvent(
+        new CustomEvent("value-changed", { detail: { value: String(yeastIndex) } }),
+      );
+      fixture.root.querySelector("form")!.requestSubmit();
+    }
+    await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-pressed")).toBe("true"));
+    expect(writes()[1]).toMatchObject({
+      action: "record_transfer_yeast",
+      expected_revision: 2,
+      values: { entry_id: "transfer-1", yeast_index: String(yeastIndex) },
+    });
+    yeastButton(strain)!.click();
+    await vi.waitFor(() =>
+      expect(yeastButton("Not pitched")?.getAttribute("aria-pressed")).toBe("false"),
+    );
+    expect(writes()[2]).toMatchObject({
+      action: "record_transfer_yeast",
+      expected_revision: 3,
+      values: { entry_id: "transfer-1", yeast_index: "none" },
+    });
+  },
+);
+
+it("reimports from recipe details only after confirmation and preserves the recipe after a yeast refusal", async () => {
+  const path = "$.beerjson.recipes[0].ingredients.culture_additions";
+  const requestFailed = "Add yeast in the recipe editor";
+  let current = stout;
+  const callWS = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [current];
+      case "brewery/recipes/get":
+        return current;
+      case "brewery/batches/list":
+        return [
+          { recipe_id: stout.recipe.id, started: false },
+          { recipe_id: stout.recipe.id, started: true },
+          { recipe_id: "other", started: false },
+        ];
+      case "brewery/recipes/preview":
+        return [{ position: 0, name: "Revised stout" }];
+      case "brewery/recipes/reimport":
+        if (request.document === "missing yeast") {
+          throw {
+            code: "missing_yeast",
+            translation_domain: "brewery",
+            translation_key: "missing_yeast",
+            translation_placeholders: { path },
+          };
+        }
+        current = {
+          ...stout,
+          revision: stout.revision + 1,
+          recipe: {
+            ...stout.recipe,
+            beerjson: { ...stout.recipe.beerjson, name: "Revised stout" },
+          },
+        };
+        return current;
+      default:
+        throw new Error(String(request.type));
+    }
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    true,
+    async () => (_key, values) => `${requestFailed}. ${values?.path}`,
+  ).shadowRoot!;
+  const reimport = () =>
+    [...root.querySelectorAll("ha-button")].find(
+      (button) => button.textContent?.trim() === "Reimport recipe",
+    );
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/recipes/reimport");
+  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+  await vi.waitFor(() => expect(reimport()).toBeTruthy());
+  reimport()!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
+  const file = root.querySelector<FileUpload>("ha-file-upload")!;
+  chooseFile(file, "missing yeast");
+  await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
+  expect(writes()).toHaveLength(0);
+  reimport()!.click();
+  await vi.waitFor(() =>
+    expect(root.querySelector("[role=alert]")?.textContent).toContain(requestFailed),
+  );
+  expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
+  expect(current).toBe(stout);
+  chooseFile(file, "valid recipe");
+  await nextTick();
+  await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
+  reimport()!.click();
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Revised stout"));
+  expect(writes()).toEqual(
+    ["missing yeast", "valid recipe"].map((document) => ({
+      type: "brewery/recipes/reimport",
+      recipe_id: stout.recipe.id,
+      expected_revision: stout.revision,
+      document,
+      position: 0,
+    })),
+  );
 });

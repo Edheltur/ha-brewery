@@ -88,6 +88,10 @@ def validate_timeline(
     intervals = stage_intervals(brew, journal, observed_at=observed_at)
     for entry in journal:
         historical_stage(intervals, entry["stage"], _moment(entry["occurred_at"]))
+        if "yeast_occurred_at" in entry:
+            historical_stage(
+                intervals, entry["stage"], _moment(entry["yeast_occurred_at"])
+            )
 
 
 def stage_durations(
@@ -135,6 +139,12 @@ def _validate_dose_correction(
         raise ValueError("The correction changes the dose unit")
 
 
+def _volume_fields(entry: Mapping[str, object]) -> tuple[str, ...]:
+    if "yeast_index" in entry:
+        return ("measured_volume", "temperature", "yeast_index", "yeast_occurred_at")
+    return ("volume",)
+
+
 def corrected_entry(
     entry: Mapping[str, object],
     changes: Mapping[str, object],
@@ -154,7 +164,7 @@ def corrected_entry(
     elif kind == "sample":
         editable.update(("checkpoint", "hydrometer", "refractometer", "ph"))
     elif kind in {"sparge_water_added", "top_up_water_added", "transfer"}:
-        editable.add("volume")
+        editable.update(_volume_fields(entry))
     elif kind == "ingredient_added":
         editable.add("amount")
         _validate_dose_correction(entry, changes, planned_dose)
@@ -167,7 +177,13 @@ def corrected_entry(
     if kind == "sample":
         _invalidate_wcf_on_profile_change(entry, changes, updated)
     for key, value in changes.items():
-        if value is None and key in {"text", "checkpoint"}:
+        if value is None and key in {
+            "text",
+            "checkpoint",
+            "measured_volume",
+            "temperature",
+            "yeast_occurred_at",
+        }:
             updated.pop(key, None)
         elif kind == "sample" and key in {"hydrometer", "refractometer", "ph"}:
             _patch_sample_reading(updated, key, value)
@@ -230,6 +246,8 @@ def historical_parameters(
 ) -> Mapping[str, object] | None:
     """Offer historical fields without live progress gating or suggested doses."""
     match action["type"]:
+        case "transfer_yeast" | "transfer_readings":
+            return None
         case "portioned_addition":
             return manual_sparge_parameters()
         case "top_up_water":
@@ -252,6 +270,8 @@ def historical_action_fields(
     """Build a missing fact using the historical context and actual quantities."""
     kind = action["type"]
     parameters: Mapping[str, object] = {}
+    if kind in {"transfer_yeast", "transfer_readings"}:
+        raise ValueError("Use the transfer correction for historical yeast")
     if kind == "recipe_addition":
         offered = historical_parameters(
             action, state, batch, handler, occurred_at=occurred_at

@@ -162,6 +162,7 @@
         },
         "form": {"$ref": "forms.json#/$defs/FormDefinition"},
         "can_delete": {"type": "boolean"},
+        "yeast_name": {"type": "string"},
         "volume_at_20_c_l": {"type": "number"},
         "ingredient": {"oneOf": [{"type": "object", "additionalProperties": true}, {"type": "null"}]},
         "boil_seconds": {"type": "number"},
@@ -386,6 +387,7 @@
         "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
         "cooling_c_per_minute": {"type": ["number", "null"]},
         "sparge": {"oneOf": [{"$ref": "#/$defs/BrewSparge"}, {"type": "null"}]},
+        "planned_transfer_l": {"type": "number"},
         "transferred_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},
         "residual_l": {"oneOf": [{"type": "number"}, {"type": "null"}]},
         "journal": {"type": "array", "items": {"$ref": "#/$defs/BrewJournalStage"}}

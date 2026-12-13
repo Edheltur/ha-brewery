@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
+import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
@@ -47,6 +48,7 @@ const secondaryCommands = computed(() =>
       command.kind === "action" &&
       command.action_type !== "confirm_operation" &&
       command.action_type !== "note" &&
+      command.action_type !== "transfer_yeast" &&
       !(props.state.additions?.length && command.action_type === "recipe_addition"),
   ),
 );
@@ -129,7 +131,12 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
-const draft = shallowRef<{ stage: string; revision: number; action: BrewAction }>();
+const draft = shallowRef<{
+  stage: string;
+  revision: number;
+  action: BrewAction;
+  transferId?: string;
+}>();
 const draftPh = shallowRef<number>();
 watch(
   draft,
@@ -449,6 +456,43 @@ function toggleAddition(row: (typeof additions.value)[number]) {
   }
 }
 
+const transfers = computed(
+  () =>
+    props.state.journal
+      .find(({ stage }) => stage === "transfer")
+      ?.entries.flatMap((row) =>
+        row.entry.type === "transfer" ? [{ ...row, entry: row.entry }] : [],
+      ) ?? [],
+);
+const yeastCommand = computed(() =>
+  props.state.commands.find(
+    (command): command is BrewAction =>
+      command.kind === "action" && command.action_type === "transfer_yeast",
+  ),
+);
+
+function toggleYeast(row: (typeof transfers.value)[number]) {
+  const command = yeastCommand.value;
+  if (!command || disabled.value) return;
+  const choices = command.parameters.yeast_choices;
+  if (!Array.isArray(choices) || !choices.length) return;
+  const id = row.entry.id;
+  const index = row.entry.yeast_index;
+  if (index !== null || choices.length === 1) {
+    void execute(command, props.state.revision, {
+      entry_id: id,
+      yeast_index: index === null ? "0" : "none",
+    });
+    return;
+  }
+  draft.value = {
+    stage: props.state.stage,
+    revision: props.state.revision,
+    action: command,
+    transferId: id,
+  };
+}
+
 function toggleOperation(row: (typeof operations.value)[number]) {
   if (disabled.value) return;
   if (!row.fact) {
@@ -531,14 +575,42 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       {{ i18n.t("brew.fields.sparge_water_remaining") }} ·
       {{ display.volumeAtReference(state.sparge.remaining_l, "calculatedWater") }}
     </p>
-    <p v-if="state.transferred_l !== null">
-      {{ i18n.t("brew.fields.total_transfer_volume") }} ·
-      {{ display.volumeAtReference(state.transferred_l) }}
-    </p>
-    <p v-if="state.residual_l !== null">
-      {{ i18n.t("brew.fields.residual_volume") }} ·
-      {{ display.volumeAtReference(state.residual_l) }}
-    </p>
+    <template v-if="state.stage === 'transfer'">
+      <dl class="kettle">
+        <dt>{{ i18n.t("brew.fields.total_transfer_volume") }}</dt>
+        <dd>
+          {{ state.transferred_l === null ? "—" : display.volumeAtReference(state.transferred_l) }}
+        </dd>
+        <template v-if="state.planned_transfer_l !== undefined">
+          <dt>{{ i18n.t("brew.report.plan") }}</dt>
+          <dd>{{ display.volumeAtReference(state.planned_transfer_l) }}</dd>
+        </template>
+        <dt>{{ i18n.t("brew.fields.residual_volume") }}</dt>
+        <dd>{{ state.residual_l === null ? "—" : display.volumeAtReference(state.residual_l) }}</dd>
+      </dl>
+      <ol v-if="transfers.length" class="operations">
+        <li v-for="row in transfers" :key="row.entry.id">
+          <span>
+            {{ display.time(row.entry.occurred_at) }} ·
+            {{ display.quantity(row.entry.volume?.volume ?? row.entry.measured_volume) || "—" }} ·
+            {{ display.quantity(row.entry.volume?.temperature ?? row.entry.temperature) || "—" }}
+          </span>
+          <BrewAdditionRow
+            v-if="row.entry.yeast_index !== undefined"
+            icon="mdi:flask-outline"
+            :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
+            :detail="
+              row.entry.yeast_occurred_at ? display.time(row.entry.yeast_occurred_at) : undefined
+            "
+            :pressed="row.entry.yeast_index !== null"
+            :pending="Boolean(yeastCommand && inFlight === yeastCommand.name)"
+            :disabled="disabled || !yeastCommand"
+            @toggle="toggleYeast(row)"
+          />
+        </li>
+      </ol>
+      <p v-else>{{ i18n.t("brew.journal.empty") }}</p>
+    </template>
 
     <template v-if="draft && hass">
       <h4>{{ display.command(draft.stage, draft.action.name) }}</h4>
@@ -563,7 +635,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           (values) =>
             draft &&
             draft.revision === state.revision &&
-            execute(draft.action, draft.revision, values)
+            execute(
+              draft.action,
+              draft.revision,
+              draft.transferId ? { ...values, entry_id: draft.transferId } : values,
+            )
         "
         @cancel="
           draft = undefined;

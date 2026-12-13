@@ -10,9 +10,11 @@ type BrewScreen = {
   recipeId?: string;
   recipeName?: string;
 };
+export type ReimportTarget = { id: string; name: string; revision: number };
+
 type Screen =
   | { name: "catalog" }
-  | { name: "import" }
+  | { name: "import"; target?: ReimportTarget }
   | { name: "recipe"; id: string }
   | Planning
   | BrewScreen;

@@ -239,6 +239,9 @@
           "add_spice": {
             "title": "Add spices"
           },
+          "prepare_fermenter": {
+            "title": "Confirm fermenter readiness"
+          },
           "finish_cooling": {
             "title": "Finish cooling"
           }
@@ -252,6 +255,12 @@
           },
           "record_transfer": {
             "title": "Record transfer"
+          },
+          "record_transfer_yeast": {
+            "title": "Record yeast"
+          },
+          "measure_transfer_readings": {
+            "title": "Transfer volume and temperature"
           },
           "measure_residual": {
             "title": "Record kettle residual volume"
@@ -713,6 +722,9 @@
         "lid_position_closed": "Closed",
         "power_w": "Declared heating power",
         "lid_open": "Lid position",
+        "yeast_index": "Yeast",
+        "yeast_occurred_at": "Yeast pitched at",
+        "yeast_unpitched": "Not pitched",
         "fermentation_device_id": "Fermentation device",
         "text": "Text"
       },
@@ -1221,6 +1233,10 @@
       "batches_empty": "No batches yet.",
       "batches_failed": "Could not load the batch catalog.",
       "batch_planned": "Planned",
+      "reimport_target": "Replace recipe {name}",
+      "reimport_effect": "Planned batches: {count}. Their plans may need to be updated. Started brews keep their snapshots.",
+      "reimport_conflict": "The recipe changed. Open its card again before replacing it.",
+      "import_uncertain": "The save result is unknown. Check the recipe in the catalog before repeating the import.",
       "empty_file": "This file contains no recipes.",
       "title": "Recipe catalog",
       "import_file": "Import BeerJSON",

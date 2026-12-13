@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
-import type { CardDeletion } from "../card-navigation";
+import type { CardDeletion, ReimportTarget } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -17,7 +17,12 @@ const props = defineProps<{
   canBack: boolean;
   deletion: CardDeletion;
 }>();
-const emit = defineEmits<{ back: []; plan: []; catalog: [uncertain?: boolean] }>();
+const emit = defineEmits<{
+  back: [];
+  plan: [];
+  catalog: [uncertain?: boolean];
+  reimport: [target: ReimportTarget];
+}>();
 const { hass, i18n } = useRecipeScreenUi();
 
 type Load =
@@ -149,6 +154,15 @@ function waterSaved(result: RecipeResult) {
     <div v-if="load.phase === 'ready'" class="planning-actions">
       <ha-button v-if="hass?.user?.is_admin" :disabled="pending" @click="emit('plan')">
         {{ i18n.t("ui.planning.create") }}
+      </ha-button>
+      <ha-button
+        v-if="hass?.user?.is_admin && recipe"
+        :disabled="pending || confirming"
+        @click="
+          emit('reimport', { id, name: recipe.recipe.beerjson.name, revision: recipe.revision })
+        "
+      >
+        {{ i18n.t("recipe.actions.reimport_recipe") }}
       </ha-button>
     </div>
     <RecipeExportActions
