@@ -1,3 +1,4 @@
+import type { BrewState } from "../../websocket/models.jsonschema";
 import type { ChartPoint } from "../../charts/pchip";
 import type { JournalEntry, JournalStage, journalDisplay } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
@@ -99,4 +100,15 @@ export function chemistryEventLabel(
   return row.entry.type === "top_up_water_added"
     ? [display.label(row), ...facts].filter(Boolean).join(" · ")
     : facts.join(" · ") || display.label(row);
+}
+
+export function mashPhBand(
+  origin: string,
+  stages: BrewReport["stages"],
+  target: BrewState["mash_ph_target"],
+) {
+  const mash = stages.find(({ stage }) => stage === "mashing");
+  if (!mash || !target || mash.elapsed_seconds <= 0) return undefined;
+  const start = relativeSeconds(origin, mash.entered_at);
+  return { start, end: start + mash.elapsed_seconds, low: target.lower, high: target.upper };
 }

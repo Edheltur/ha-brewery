@@ -22,6 +22,16 @@
     "clarifications": {
       "type": "object",
       "properties": {
+        "mash_ph_target": {
+          "title": "MashPhTarget",
+          "type": "object",
+          "properties": {
+            "lower": {"type": "number", "minimum": 0, "maximum": 14},
+            "upper": {"type": "number", "minimum": 0, "maximum": 14}
+          },
+          "required": ["lower", "upper"],
+          "additionalProperties": false
+        },
         "use_prechiller": {
           "type": "boolean"
         },

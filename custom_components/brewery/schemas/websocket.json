@@ -347,6 +347,7 @@
         "batch_id": {"type": "string"},
         "revision": {"type": "integer"},
         "stage": {"type": "string"},
+        "mash_ph_target": {"$ref": "batch.json#/properties/clarifications/properties/mash_ph_target"},
         "stage_started_at": {"type": "string"},
         "started_at": {"type": "string"},
         "observed_at": {"type": "string"},
@@ -1079,6 +1080,7 @@
                 "recipe_scale": { "type": "number" },
                 "expected_recipe_revision": { "type": "integer" },
                 "mineralization": { "$ref": "#/$defs/WaterPlanAcceptance" },
+                "mash_ph_target": {"$ref": "batch.json#/properties/clarifications/properties/mash_ph_target"},
                 "chiller_type": {"$ref": "batch.json#/properties/clarifications/properties/chiller_type"},
                 "use_prechiller": {"type": "boolean"},
                 "milling_indices": { "$ref": "batch.json#/properties/clarifications/properties/milling_indices" },
@@ -1185,6 +1187,24 @@
               "additionalProperties": false
             },
             "result": {"$ref": "#/$defs/PreparationSendResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/batches/set_mash_ph_target": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "mash_ph_target": {"$ref": "batch.json#/properties/clarifications/properties/mash_ph_target"}
+              },
+              "required": ["batch_id", "expected_revision", "mash_ph_target"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BatchResult"}
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -1356,6 +1376,7 @@
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_grain",
         "brewery/batches/send_preparation",
+        "brewery/batches/set_mash_ph_target",
         "brewery/batches/set_cooling",
         "brewery/batches/set_grain",
         "brewery/batches/preview_scaling",
@@ -1547,12 +1568,26 @@
       "required": ["options", "grain"],
       "additionalProperties": false
     },
+    "AuthorMashPh": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "step": {"type": "string"},
+          "at": {"enum": ["start", "end"]},
+          "value": {"type": "number"}
+        },
+        "required": ["step", "at", "value"],
+        "additionalProperties": false
+      }
+    },
     "BatchCreateForm": {
       "title": "BatchCreateForm",
       "type": "object",
       "properties": {
         "form": { "$ref": "forms.json#/$defs/FormDefinition" },
         "recipe_name": { "type": "string" },
+        "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "recipe_revision": { "type": "integer" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" }
       },
@@ -1602,6 +1637,7 @@
         "scaling_outdated": { "type": "boolean" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" },
         "effective_recipe": { "$ref": "recipe.json" },
+        "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "water_plan_status": {
           "enum": [
             "volumes_required",
