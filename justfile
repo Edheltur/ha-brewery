@@ -7,7 +7,7 @@ setup: setup-backend setup-frontend
 
 # Install locked Python development dependencies.
 setup-backend:
-    uv sync --locked
+    uv sync --locked --no-progress
 
 # Install locked frontend dependencies.
 setup-frontend:
@@ -36,7 +36,7 @@ lint-backend: generate
     uv run --no-sync python scripts/check_integration_layout.py
     uv run --no-sync ruff check .
     uv run --no-sync ruff format --check .
-    uv run --no-sync lint-imports
+    uv run --no-sync lint-imports --no-logo
 
 # Check frontend lint and formatting.
 lint-frontend:
@@ -64,7 +64,7 @@ contracts:
 
 # Run Python source tests.
 test-backend: generate
-    uv run --no-sync python -m unittest discover -s tests
+    uv run --no-sync python -m unittest discover -q -s tests
 
 # Run frontend source tests.
 test-frontend:
@@ -85,7 +85,8 @@ build: generate build-frontend
 
 # Build the Lovelace card in dist/card.
 build-frontend:
-    npm exec --no -- vite build --config frontend/vite.config.ts
+    npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts
+    @echo "Built Lovelace card in dist/card."
 
 # Smoke-test the existing HACS ZIP and its packaged imports.
 check-package:
