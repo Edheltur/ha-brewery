@@ -10,6 +10,7 @@ import {
   chemistryEvents,
   chemistryLine,
   chemistryObservations,
+  mashPhBand,
   ogTarget,
 } from "./report-chemistry";
 import { useReportFormat } from "./report-format";
@@ -64,6 +65,9 @@ function eventMarks(events: typeof acids.value) {
     label: chemistryEventLabel(row, display.value),
   }));
 }
+const phBand = computed(() =>
+  mashPhBand(props.state.started_at, props.report.stages, props.state.mash_ph_target),
+);
 const phAnnotations = computed(() => [...stages.value, ...eventMarks(acids.value)]);
 const densityAnnotations = computed(() => [...stages.value, ...eventMarks(changes.value)]);
 const maxTime = computed(() =>
@@ -83,8 +87,16 @@ const target = computed(() =>
 <template>
   <section>
     <h3>{{ text("brew.measurements.ph.title") }}</h3>
+    <p>
+      {{ text("ui.planning.mash_ph_target") }} ·
+      {{
+        state.mash_ph_target
+          ? `${value(state.mash_ph_target.lower, "1")}–${value(state.mash_ph_target.upper, "1")}`
+          : text("ui.planning.unknown")
+      }}
+    </p>
     <ReportChart
-      v-if="ph.length"
+      v-if="ph.length || phBand"
       :points="phPoints"
       mode="line"
       :locale="hass?.language ?? 'en'"
@@ -98,10 +110,11 @@ const target = computed(() =>
       :x-min="0"
       :x-max="maxTime"
       :x-annotations="phAnnotations"
+      :band="phBand"
       :show-values="false"
       color="#9474D4"
     />
-    <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
+    <p v-if="!ph.length" class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <details v-if="ph.length || acids.length">
       <summary>{{ text("brew.report.chart_values") }}</summary>
       <table v-if="ph.length">

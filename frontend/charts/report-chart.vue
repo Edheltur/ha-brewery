@@ -25,6 +25,7 @@ const props = withDefaults(
     showValues?: boolean;
     xAnnotations?: readonly Annotation[];
     yAnnotations?: readonly Annotation[];
+    band?: Readonly<{ start: number; end: number; low: number; high: number }>;
     pointAnnotations?: readonly PointAnnotation[];
   }>(),
   { showValues: true },
@@ -51,7 +52,8 @@ watchEffect(
     failed.value = false;
     plotBounds.value = undefined;
     const container = host.value;
-    if (!container || !samples.value.length) return;
+    const band = props.band;
+    if (!container || (!samples.value.length && !band)) return;
 
     const mode = props.mode;
     const name = props.title;
@@ -67,6 +69,7 @@ watchEffect(
     const targets = [
       ...(props.yAnnotations ?? []).map(({ value }) => value),
       ...(props.pointAnnotations ?? []).map(({ y }) => y),
+      ...(band ? [band.low, band.high] : []),
     ];
     const actualMin = Math.min(...actualValues);
     const actualMax = Math.max(...actualValues);
@@ -98,13 +101,25 @@ watchEffect(
               { name, type: "line", data: samplePchip(points) },
               { name, type: "scatter", data: points.filter(({ y }) => y !== null) },
             ]
-          : [{ name, data: points }],
+          : band
+            ? [
+                {
+                  type: "rangeArea",
+                  data: [
+                    { x: band.start, y: [band.low, band.high] },
+                    { x: band.end, y: [band.low, band.high] },
+                  ],
+                },
+                { name, type: "line", data: points },
+              ]
+            : [{ name, data: points }],
+      ...(band ? { fill: { opacity: [0.2, 1] } } : {}),
       colors: [color, color],
       stroke: {
         curve: mode === "stepline" ? "stepline" : "straight",
-        width: mode === "scatter" ? 0 : 2,
+        width: band ? [0, 2] : mode === "scatter" ? 0 : 2,
       },
-      markers: { size: mode === "pchip" ? [0, 4] : 4 },
+      markers: { size: band || mode === "pchip" ? [0, 4] : 4 },
       dataLabels: { enabled: false },
       tooltip: { enabled: false },
       legend: { show: false },
@@ -203,7 +218,7 @@ watchEffect(
 <template>
   <figure class="report-chart">
     <figcaption>{{ title }} · {{ yLabel }}</figcaption>
-    <div v-if="samples.length" ref="host" class="plot" aria-hidden="true"></div>
+    <div v-if="samples.length || band" ref="host" class="plot" aria-hidden="true"></div>
     <div
       v-if="plotBounds && hasPlotFooter"
       class="plot-footer"

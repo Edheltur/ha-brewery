@@ -112,6 +112,7 @@ def project(
     commands = _commands(journal, batch, brew, stage, observed_at)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
+    target = batch.get("clarifications", {}).get("mash_ph_target")
     profiles = density_profiles(brew["instruments"])
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
@@ -189,6 +190,7 @@ def project(
         "started_at": brew["started_at"],
         "observed_at": observed_at.isoformat(),
         "time_zone": zone.key,
+        **({"mash_ph_target": target} if target is not None else {}),
         "commands": commands,
         "sparge": None
         if progress is None

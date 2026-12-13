@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation, RecipeCreation } from "../card-navigation";
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
-import { createQuantityFormatter } from "../quantity-format";
+import { createQuantityFormatter, createRegionalNumberFormatter } from "../quantity-format";
 import {
   breweryWsError,
   callBreweryWS,
@@ -21,6 +21,7 @@ import { planningTimestamp } from "./planning-date";
 import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
+import MashPhReference from "./mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
@@ -58,7 +59,7 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const entry = ref<"date" | "volumes" | "grain" | "cooling" | "start">();
+const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start">();
 type GrainDraft = Pick<
   Commands["brewery/batches/preview_grain"]["request"],
   "milling_indices" | "grain_conditioning"
@@ -134,6 +135,84 @@ function coolingFields(values: FormValues): CoolingDraft {
       : {}),
     ...(typeof use_prechiller === "boolean" ? { use_prechiller } : {}),
   };
+}
+
+const mashPhNames = new Set(["mash_ph_lower", "mash_ph_upper"]);
+const mashPhFormView = useTemplateRef<InstanceType<typeof BreweryForm>>("mashPhFormView");
+const mashPhDraft = shallowRef<FormValues>();
+const mashPhBase = computed(() => (id ? batch.value?.edit_form : createForm.value));
+const mashPhForm = computed<FormDefinition | undefined>(() => {
+  const base = mashPhBase.value;
+  const schema = base?.schema.filter(({ name }) => mashPhNames.has(name));
+  return base && schema?.length ? { data: base.data, schema } : undefined;
+});
+const savedMashPh = computed(() => {
+  const saved = batch.value?.batch.clarifications?.mash_ph_target;
+  const planned = batch.value?.edit_form;
+  return saved ?? (planned && mashPhTarget(planned.data));
+});
+const phNumber = computed(
+  () =>
+    createRegionalNumberFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 20,
+    }).format,
+);
+const authorMashPh = computed(
+  () => batch.value?.author_mash_ph ?? creationPlan.value?.author_mash_ph,
+);
+
+function mashPhTarget(values: FormValues) {
+  const { mash_ph_lower: lower, mash_ph_upper: upper } = values;
+  if (
+    typeof lower === "number" &&
+    typeof upper === "number" &&
+    0 <= lower &&
+    lower < upper &&
+    upper <= 14
+  )
+    return { lower, upper };
+  return undefined;
+}
+
+const invalidMashPh = computed(
+  () => !!mashPhForm.value && !mashPhTarget(mashPhDraft.value ?? mashPhForm.value.data),
+);
+
+function editMashPh() {
+  mashPhDraft.value = undefined;
+  entry.value = "mash_ph";
+}
+
+function restoreMashPh() {
+  const defaults = mashPhBase.value?.data;
+  if (
+    typeof defaults?.mash_ph_lower_default !== "number" ||
+    typeof defaults.mash_ph_upper_default !== "number"
+  )
+    return;
+  const values = {
+    mash_ph_lower: defaults.mash_ph_lower_default,
+    mash_ph_upper: defaults.mash_ph_upper_default,
+  };
+  (id ? mashPhFormView.value : formView.value)?.setNumbers(values);
+  mashPhDraft.value = values;
+}
+
+function saveMashPh(values: FormValues) {
+  const current = batch.value;
+  const target = mashPhTarget(values);
+  if (!current?.edit_form || reloadRequired.value || !target) return;
+  void run(async (client) => {
+    if (!client.user?.is_admin) return;
+    await callBreweryWS(client, {
+      type: "brewery/batches/set_mash_ph_target",
+      ...revision(current),
+      mash_ph_target: target,
+    });
+    entry.value = undefined;
+    await read(client);
+  });
 }
 
 const quote = shallowRef<{ calculation: Calculation; preview: Preview; recipeRevision: number }>();
@@ -240,7 +319,8 @@ const waterForm = computed<FormDefinition | undefined>(() => {
   const base = id ? batch.value?.edit_form : createForm.value;
   if (!base || (id && entry.value !== "volumes")) return undefined;
   const schema: FormSchemaField[] = base.schema.filter(
-    ({ name }) => !coolingNames.has(name) && (!id || name !== "planned_at"),
+    ({ name }) =>
+      !coolingNames.has(name) && !mashPhNames.has(name) && (!id || name !== "planned_at"),
   );
   schema.push(
     {
@@ -293,9 +373,15 @@ const form = computed<FormDefinition | undefined>(() => {
   const water = waterForm.value;
   const creation = createForm.value;
   if (!water || id || !creation) return water;
-  return { ...water, schema: [...water.schema, ...coolingSchema(creation)] };
+  return {
+    ...water,
+    schema: [...water.schema, ...(mashPhForm.value?.schema ?? []), ...coolingSchema(creation)],
+  };
 });
 
+const firstWaterField = computed(
+  () => waterForm.value?.schema.find(({ name }) => name !== "planned_at")?.name,
+);
 const planningControlsSlot = id ? "before-actions" : "before-field";
 
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
@@ -341,6 +427,10 @@ watch(
 );
 
 function changePlanningForm(name: string, values: FormValues) {
+  if (mashPhNames.has(name)) {
+    mashPhDraft.value = values;
+    return;
+  }
   if (coolingNames.has(name)) {
     changeCooling(name, values);
     return;
@@ -481,7 +571,8 @@ async function read(client: HomeAssistant, preserveForm = false) {
     batch.value = result;
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
-    if (entry.value === "cooling" && !result.edit_form) entry.value = undefined;
+    if ((entry.value === "cooling" || entry.value === "mash_ph") && !result.edit_form)
+      entry.value = undefined;
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
@@ -500,6 +591,7 @@ const hasEditableDraft = computed(
     entry.value === "date" ||
     entry.value === "grain" ||
     entry.value === "cooling" ||
+    entry.value === "mash_ph" ||
     entry.value === "start" ||
     Boolean(formView.value),
 );
@@ -654,6 +746,8 @@ function submit(values: FormValues) {
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
       if (uncertainCreate.value || (grainEdited.value && !grainReady.value)) return;
+      const target = mashPhTarget(values);
+      if (mashPhForm.value && !target) return;
       await props.creation.create(client, {
         recipe_id: props.recipeId,
         planned_at,
@@ -663,6 +757,7 @@ function submit(values: FormValues) {
         ...acceptedFields,
         ...grainDraft.value,
         ...coolingFields(values),
+        ...(target ? { mash_ph_target: target } : {}),
       });
       return;
     } else if (current && entry.value === "date") {
@@ -805,6 +900,7 @@ function start(values: FormValues) {
         entry === 'date' ||
         entry === 'grain' ||
         entry === 'cooling' ||
+        entry === 'mash_ph' ||
         entry === 'start'
       "
     >
@@ -889,19 +985,27 @@ function start(values: FormValues) {
             reloadRequired ||
             (scaleRequired && !scaling) ||
             (needsQuote && !quote) ||
-            (!id && grainEdited && !grainReady)
+            (!id && ((grainEdited && !grainReady) || invalidMashPh))
           "
           @change="changePlanningForm"
           @confirm="submit"
           @cancel="cancelForm"
         >
-          <template #after-field="{ name }">
-            <h3 v-if="!id && name === 'planned_at'">
+          <template #[planningControlsSlot]="slot">
+            <h3
+              v-if="!id && 'fieldName' in slot && slot.fieldName === firstWaterField"
+              class="planning-group"
+            >
               {{ i18n.t("ui.planning.water_preparation") }}
             </h3>
-          </template>
-          <template #[planningControlsSlot]="slot">
-            <template v-if="id || ('fieldName' in slot && slot.fieldName === 'chiller_type')">
+            <div
+              v-if="
+                id ||
+                ('fieldName' in slot &&
+                  slot.fieldName === (mashPhForm ? 'mash_ph_lower' : 'chiller_type'))
+              "
+              class="planning-group"
+            >
               <ha-button
                 v-if="mineralizationMode === 'direct' || mineralizationMode === 'inverse'"
                 :disabled="
@@ -928,8 +1032,20 @@ function start(values: FormValues) {
                   @reload="run(read)"
                 />
               </template>
-              <h3 v-if="!id">{{ i18n.t("ui.planning.cooling") }}</h3>
-            </template>
+              <template v-if="!id && mashPhForm">
+                <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+                <MashPhReference
+                  :points="authorMashPh"
+                  :number="phNumber"
+                  :invalid="invalidMashPh"
+                  :disabled="pending || reloadRequired"
+                  @restore="restoreMashPh"
+                />
+              </template>
+            </div>
+            <h3 v-if="!id && 'fieldName' in slot && slot.fieldName === 'chiller_type'">
+              {{ i18n.t("ui.planning.cooling") }}
+            </h3>
           </template>
         </BreweryForm>
         <details v-if="targetRows.length">
@@ -999,6 +1115,49 @@ function start(values: FormValues) {
         >
           {{ i18n.t("batch.actions.select_milling_grain") }}
         </button>
+      </section>
+      <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
+        <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+        <BreweryForm
+          v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+          ref="mashPhFormView"
+          :definition="mashPhForm"
+          :hass="hass"
+          :i18n="i18n"
+          :pending="pending"
+          :confirm-disabled="reloadRequired || invalidMashPh"
+          :confirm-label="i18n.t('ui.actions.save')"
+          @change="(_, values) => (mashPhDraft = values)"
+          @confirm="saveMashPh"
+          @cancel="cancelForm"
+        >
+          <template #before-actions>
+            <MashPhReference
+              :points="authorMashPh"
+              :number="phNumber"
+              :invalid="invalidMashPh"
+              :disabled="pending || reloadRequired"
+              @restore="restoreMashPh"
+            />
+          </template>
+        </BreweryForm>
+        <template v-else>
+          <p>
+            {{
+              savedMashPh
+                ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
+                : i18n.t("ui.planning.unknown")
+            }}
+          </p>
+          <button
+            v-if="mashPhForm && !entry && hass?.user?.is_admin"
+            type="button"
+            :disabled="pending || reloadRequired"
+            @click="editMashPh"
+          >
+            {{ i18n.t("ui.planning.edit_mash_ph") }}
+          </button>
+        </template>
       </section>
       <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
         <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
@@ -1155,6 +1314,12 @@ function start(values: FormValues) {
 </template>
 
 <style scoped>
+.planning-group {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .planned-start,
 .water-volumes,
 .cooling-values {

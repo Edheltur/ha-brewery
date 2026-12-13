@@ -758,7 +758,11 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(changed.revision, batch.revision + 1)
         self.assertEqual(
             changed.payload["clarifications"],
-            {"chiller_type": "immersion", "milling_selection_outdated": True},
+            {
+                "chiller_type": "immersion",
+                "milling_selection_outdated": True,
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
         self.assertEqual(changed.payload["water_plan"], batch.payload["water_plan"])
 
@@ -829,7 +833,11 @@ class BatchPlanningTest(unittest.TestCase):
         refreshed = self.planning.read(another.payload["id"])
         assert refreshed is not None
         self.assertEqual(
-            refreshed.payload["clarifications"], {"milling_selection_outdated": True}
+            refreshed.payload["clarifications"],
+            {
+                "milling_selection_outdated": True,
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
 
     def test_milling_save_checks_each_revision_and_preserves_accepted_water(
@@ -1169,7 +1177,11 @@ class BatchPlanningTest(unittest.TestCase):
         )
         self.assertEqual(
             relinked.payload["clarifications"],
-            {"chiller_type": "immersion", "milling_selection_outdated": True},
+            {
+                "chiller_type": "immersion",
+                "milling_selection_outdated": True,
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
         self.assertEqual(
             relinked.payload["water_plan"],

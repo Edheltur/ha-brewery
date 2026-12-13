@@ -113,6 +113,46 @@ watch(
   { immediate: true, flush: "sync" },
 );
 const draft = shallowRef<{ stage: string; revision: number; action: BrewAction }>();
+const draftPh = shallowRef<number>();
+watch(
+  draft,
+  () => {
+    draftPh.value = undefined;
+  },
+  { flush: "sync" },
+);
+const latestMashPh = computed(() => {
+  const mash = props.state.journal.findLast(({ stage }) => stage === "mashing");
+  for (const { entry } of [...(mash?.entries ?? [])].reverse()) {
+    if (entry.type === "sample" && entry.ph)
+      return { value: entry.ph.value.value, time: entry.occurred_at };
+    if (entry.type === "measurement" && entry.metric === "ph")
+      return { value: entry.value.value, time: entry.occurred_at };
+  }
+  return undefined;
+});
+const mashPhAge = computed(() => {
+  const reading = latestMashPh.value;
+  if (!reading) return undefined;
+  const now =
+    props.elapsed === undefined
+      ? Date.parse(props.state.observed_at)
+      : Date.parse(props.state.stage_started_at) + props.elapsed * 1000;
+  return display.value.duration(Math.max(0, (now - Date.parse(reading.time)) / 1000));
+});
+function phNumber(value: number) {
+  return display.value.measurement({ value, unit: "pH" });
+}
+function phStatus(value: number) {
+  const target = props.state.mash_ph_target;
+  if (!target) return undefined;
+  return i18n.value.t(
+    value >= target.lower && value <= target.upper
+      ? "ui.planning.mash_ph_within"
+      : "ui.planning.mash_ph_outside",
+  );
+}
+
 const confirmation = shallowRef<{
   stage: string;
   revision: number;
@@ -374,6 +414,24 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         {{ display.timer(elapsed) }}
       </time>
     </header>
+    <div v-if="state.stage === 'mashing'">
+      <p>
+        {{ i18n.t("ui.planning.mash_ph_target") }} ·
+        {{
+          state.mash_ph_target
+            ? `${phNumber(state.mash_ph_target.lower)}–${phNumber(state.mash_ph_target.upper)}`
+            : i18n.t("ui.planning.unknown")
+        }}
+      </p>
+      <p>
+        {{ i18n.t("ui.planning.latest_mash_ph") }} ·
+        {{ latestMashPh ? phNumber(latestMashPh.value) : i18n.t("ui.states.no_data") }}
+        <template v-if="latestMashPh && mashPhAge">
+          · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge }) }}
+          <template v-if="state.mash_ph_target">· {{ phStatus(latestMashPh.value) }}</template>
+        </template>
+      </p>
+    </div>
     <div v-if="state.sparge">
       <p>
         {{
@@ -429,7 +487,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             ? { [failure.path]: failure.fieldMessageKey }
             : undefined
         "
-        @change="failure = undefined"
+        @change="
+          (_, values) => {
+            failure = undefined;
+            draftPh = typeof values.ph === 'number' ? values.ph : undefined;
+          }
+        "
         :confirm-disabled="!live || draft.revision !== state.revision"
         @confirm="
           (values) =>
@@ -441,7 +504,20 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           draft = undefined;
           failure = undefined;
         "
-      />
+      >
+        <template #before-field="{ fieldName }">
+          <small
+            v-if="
+              fieldName === 'ph' &&
+              draft.stage === 'mashing' &&
+              draftPh !== undefined &&
+              state.mash_ph_target
+            "
+          >
+            {{ phStatus(draftPh) }}
+          </small>
+        </template>
+      </BreweryForm>
       <p v-if="draft.revision !== state.revision" role="status">
         {{ i18n.t("brew.messages.revision_conflict") }}
       </p>
