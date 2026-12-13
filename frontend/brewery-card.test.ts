@@ -4188,6 +4188,7 @@ function brewReport(revision: number, overrides: Partial<BrewReport> = {}): Brew
     revision,
     observed_at: brewObserved,
     stage: "completed",
+    start_before_heating: false,
     elapsed_seconds: 3600,
     stages: [
       {
@@ -4300,6 +4301,67 @@ function completedBrewWithNote(batch_id: string, note: string): BrewState {
     ],
   });
 }
+
+it.each([
+  {
+    beforeHeating: true,
+    label: "Before wort heating",
+    otherLabel: "Start of boil",
+    readings: "readings before wort heating",
+    volume: "volume before wort heating",
+  },
+  {
+    beforeHeating: false,
+    label: "Start of boil",
+    otherLabel: "Before wort heating",
+    readings: "start-of-boil readings",
+    volume: "start-of-boil volume",
+  },
+])(
+  "labels report checkpoints from the pinned process ($beforeHeating)",
+  async ({ beforeHeating, label, otherLabel, readings, volume }) => {
+    const report = brewReport(1, {
+      start_before_heating: beforeHeating,
+      conclusion_issues: [
+        {
+          conclusion: "extract_mass",
+          point: "boil_start",
+          reason: "unusable_pair",
+          subject: "boil_start_readings",
+        },
+        {
+          conclusion: "evaporation_balance",
+          point: "boil_start",
+          reason: "missing_fact",
+          subject: "boil_start_volume",
+        },
+      ],
+    });
+    const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+      if (type === "brewery/brews/report") return report;
+      throw new Error(String(type));
+    });
+    await fixture.open();
+    await fixture.click("Brew report");
+
+    function section(heading: string) {
+      return [...fixture.root.querySelectorAll(".report > section")].find(
+        (element) => element.querySelector("h3")?.textContent?.trim() === heading,
+      );
+    }
+    await vi.waitFor(() => expect(section("Volume balance")).toBeDefined());
+    for (const heading of ["Volume balance", "Efficiency and extract", "Boiling"]) {
+      const content = section(heading)?.textContent;
+      expect(content).toContain(label);
+      expect(content).not.toContain(otherLabel);
+    }
+    const completeness = section("Analytical completeness")?.textContent;
+    expect(completeness).toContain(label);
+    expect(completeness).not.toContain(otherLabel);
+    expect(completeness).toContain(readings);
+    expect(completeness).toContain(volume);
+  },
+);
 
 it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
   const snapshot = completedBrewWithNote("batch-1", "Boil sample");

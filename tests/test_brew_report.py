@@ -202,6 +202,7 @@ class BrewReportTest(TestCase):
         )
         before = deepcopy(raw)
         report = self._report(raw)
+        self.assertIs(report.start_before_heating, False)
         volumes, extract = report.volumes, report.extract
 
         self.assertEqual(raw, before)

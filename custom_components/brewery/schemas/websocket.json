@@ -491,7 +491,7 @@
         "wcf": {"type": "array", "items": {"$ref": "#/$defs/BrewReportProfileWcf"}}
       },
       "required": [
-        "chiller_type", "cooling_target_c", "conclusion_issues",
+        "chiller_type", "cooling_target_c", "conclusion_issues", "start_before_heating",
         "batch_id",
         "revision",
         "observed_at",

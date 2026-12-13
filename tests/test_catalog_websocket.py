@@ -1951,17 +1951,25 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 name, namespace="brews", batch_id=batch_id, **fields
             )
 
+        validator = load_validators()["websocket.json"]
+        report_schema = validator.evolve(
+            schema={**validator.schema, "$ref": "#/$defs/BrewReport"}
+        )
+
         async def report() -> dict[str, Any]:
             result = (await command("report"))["result"]
-            validator = load_validators()["websocket.json"]
-            validator.evolve(
-                schema={**validator.schema, "$ref": "#/$defs/BrewReport"}
-            ).validate(result)
+            report_schema.validate(result)
             return result
 
         admin = self.client, self.replies
         self.client = self._connect(admin=False)
         initial = await report()
+        self.assertIs(initial["start_before_heating"], True)
+        without_checkpoint_semantics = dict(initial)
+        del without_checkpoint_semantics["start_before_heating"]
+        [error] = list(report_schema.iter_errors(without_checkpoint_semantics))
+        self.assertEqual(error.validator, "required")
+        self.assertIn("start_before_heating", error.message)
         self.assertEqual(initial["revision"], revision)
         self.assertIsNone(initial["volumes"]["mash_water_l"])
         self.assertIsNone(initial["extract"]["boil_start"]["mass_kg"])
