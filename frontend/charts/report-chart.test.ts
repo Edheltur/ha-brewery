@@ -299,3 +299,25 @@ it("draws the pH target between the mash boundaries, keeping the recorded points
     { name: "Cooling", type: "line", data: points },
   ]);
 });
+
+it("mounts the mash band without inventing pH samples", async () => {
+  const panel = await ready({
+    points: [],
+    band: { start: 20, end: 70, low: 5.2, high: 5.6 },
+  });
+  const series = panel.chart().options.series;
+  expect(series).toEqual([
+    {
+      type: "rangeArea",
+      data: [
+        { x: 20, y: [5.2, 5.6] },
+        { x: 70, y: [5.2, 5.6] },
+      ],
+    },
+    { name: "Cooling", type: "line", data: [] },
+  ]);
+  panel.chart().rendering.resolve();
+  await flush();
+  expect(panel.visibleChart()).toBe("5.2,5.6");
+  expect(panel.measurements()).toEqual([]);
+});

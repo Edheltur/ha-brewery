@@ -27,7 +27,10 @@ from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
-from custom_components.brewery.domain.storage.sqlite import DocumentStore
+from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
+    StoredDocument,
+)
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from scripts.catalog_validation.schemas import SCHEMAS, load_validators
 
@@ -1415,6 +1418,114 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             state = reply["result"]["state"]
         self.assertEqual(state["stage"], "lautering")
         self.assertEqual(state["mash_ph_target"], desired)
+
+    async def test_legacy_mash_ph_plan_and_started_snapshot(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-07T10:00:00Z",
+                mash_water_volume=20,
+                sparge_water_volume=5,
+                sparge_water_reserve_volume=0,
+            )
+        )["result"]
+        batch_id = created["batch"]["id"]
+        storage = self.hass.data[STORAGE]
+
+        def without_goal(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                assert current is not None
+                del current.payload["clarifications"]["mash_ph_target"]
+                return store.update(
+                    "batch",
+                    batch_id,
+                    current.payload,
+                    expected_revision=current.revision,
+                )
+
+        planned = await storage.async_run(without_goal)
+        read = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(read["revision"], planned.revision)
+        self.assertEqual(read["batch"], planned.payload)
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)),
+            planned,
+        )
+        form = read["edit_form"]["data"]
+        result = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=planned.revision,
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(result["success"], result)
+        self.assertEqual(
+            result["result"]["batch"]["clarifications"]["mash_ph_target"],
+            {
+                "lower": form["mash_ph_lower"],
+                "upper": form["mash_ph_upper"],
+            },
+        )
+
+        async def mash_without_sample(state: dict, goal: dict | None) -> dict:
+            for action in ("start_mashing", "finish_mashing"):
+                changed = await self._command(
+                    "execute",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    action=action,
+                    expected_revision=state["revision"],
+                    confirm_skips=True,
+                    values={},
+                )
+                self.assertTrue(changed["success"], changed)
+                state = changed["result"]["state"]
+                self.assertEqual(state.get("mash_ph_target"), goal)
+            self.assertEqual(state["stage"], "lautering")
+            return state
+
+        modern = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        await mash_without_sample(
+            modern, result["result"]["batch"]["clarifications"]["mash_ph_target"]
+        )
+
+        def store_historical(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                assert current is not None
+                legacy = result["result"]["batch"]
+                del legacy["clarifications"]["mash_ph_target"]
+                return store.update(
+                    "batch", batch_id, legacy, expected_revision=current.revision
+                )
+
+        historical = await storage.async_run(store_historical)
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        self.assertNotIn("mash_ph_target", state)
+        self.assertEqual(state["revision"], historical.revision)
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)),
+            historical,
+        )
+        state = await mash_without_sample(state, None)
+        self.assertNotIn("mash_ph_target", state)
+        persisted = await storage.async_run(lambda store: store.read("batch", batch_id))
+        assert persisted is not None
+        self.assertEqual(persisted.revision, historical.revision + 2)
+        original = historical.payload
+        after = persisted.payload
+        self.assertEqual({**after, "brew": {**after["brew"], "journal": []}}, original)
+        self.assertEqual(
+            [entry["type"] for entry in after["brew"]["journal"]],
+            ["transition", "transition"],
+        )
 
     async def test_batch_cooling_replaces_choices_without_touching_accepted_water(
         self,

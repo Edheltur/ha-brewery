@@ -146,7 +146,11 @@ const mashPhForm = computed<FormDefinition | undefined>(() => {
   const schema = base?.schema.filter(({ name }) => mashPhNames.has(name));
   return base && schema?.length ? { data: base.data, schema } : undefined;
 });
-const savedMashPh = computed(() => batch.value?.batch.clarifications?.mash_ph_target);
+const savedMashPh = computed(() => {
+  const saved = batch.value?.batch.clarifications?.mash_ph_target;
+  const planned = batch.value?.edit_form;
+  return saved ?? (planned && mashPhTarget(planned.data));
+});
 const phNumber = computed(
   () =>
     createRegionalNumberFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format, {
@@ -371,10 +375,13 @@ const form = computed<FormDefinition | undefined>(() => {
   if (!water || id || !creation) return water;
   return {
     ...water,
-    schema: [...water.schema, ...coolingSchema(creation), ...(mashPhForm.value?.schema ?? [])],
+    schema: [...water.schema, ...(mashPhForm.value?.schema ?? []), ...coolingSchema(creation)],
   };
 });
 
+const firstWaterField = computed(
+  () => waterForm.value?.schema.find(({ name }) => name !== "planned_at")?.name,
+);
 const planningControlsSlot = id ? "before-actions" : "before-field";
 
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
@@ -984,23 +991,21 @@ function start(values: FormValues) {
           @confirm="submit"
           @cancel="cancelForm"
         >
-          <template #after-field="{ name }">
-            <h3 v-if="!id && name === 'planned_at'">
+          <template #[planningControlsSlot]="slot">
+            <h3
+              v-if="!id && 'fieldName' in slot && slot.fieldName === firstWaterField"
+              class="planning-group"
+            >
               {{ i18n.t("ui.planning.water_preparation") }}
             </h3>
-          </template>
-          <template #[planningControlsSlot]="slot">
-            <div v-if="!id && 'fieldName' in slot && slot.fieldName === 'mash_ph_lower'">
-              <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-              <MashPhReference
-                :points="authorMashPh"
-                :number="phNumber"
-                :invalid="invalidMashPh"
-                :disabled="pending || reloadRequired"
-                @restore="restoreMashPh"
-              />
-            </div>
-            <template v-if="id || ('fieldName' in slot && slot.fieldName === 'chiller_type')">
+            <div
+              v-if="
+                id ||
+                ('fieldName' in slot &&
+                  slot.fieldName === (mashPhForm ? 'mash_ph_lower' : 'chiller_type'))
+              "
+              class="planning-group"
+            >
               <ha-button
                 v-if="mineralizationMode === 'direct' || mineralizationMode === 'inverse'"
                 :disabled="
@@ -1027,8 +1032,20 @@ function start(values: FormValues) {
                   @reload="run(read)"
                 />
               </template>
-              <h3 v-if="!id">{{ i18n.t("ui.planning.cooling") }}</h3>
-            </template>
+              <template v-if="!id && mashPhForm">
+                <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+                <MashPhReference
+                  :points="authorMashPh"
+                  :number="phNumber"
+                  :invalid="invalidMashPh"
+                  :disabled="pending || reloadRequired"
+                  @restore="restoreMashPh"
+                />
+              </template>
+            </div>
+            <h3 v-if="!id && 'fieldName' in slot && slot.fieldName === 'chiller_type'">
+              {{ i18n.t("ui.planning.cooling") }}
+            </h3>
           </template>
         </BreweryForm>
         <details v-if="targetRows.length">
@@ -1099,42 +1116,6 @@ function start(values: FormValues) {
           {{ i18n.t("batch.actions.select_milling_grain") }}
         </button>
       </section>
-      <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
-        <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
-        <BreweryForm
-          v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
-          :definition="coolingForm"
-          :hass="hass"
-          :i18n="i18n"
-          :pending="pending"
-          :confirm-disabled="reloadRequired"
-          :confirm-label="i18n.t('ui.actions.save')"
-          @change="changeCooling"
-          @confirm="saveCooling"
-          @cancel="cancelForm"
-        />
-        <template v-else>
-          <ul class="cooling-values">
-            <li>
-              {{ i18n.t("batch.fields.chiller_type") }}:
-              {{
-                savedCooling?.chiller_type
-                  ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
-                  : i18n.t("ui.planning.chiller_unspecified")
-              }}
-            </li>
-            <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
-          </ul>
-          <button
-            v-if="batch.edit_form && !entry && hass?.user?.is_admin"
-            type="button"
-            :disabled="pending || reloadRequired"
-            @click="editCooling"
-          >
-            {{ i18n.t("ui.planning.edit_cooling") }}
-          </button>
-        </template>
-      </section>
       <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
         <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
         <BreweryForm
@@ -1175,6 +1156,42 @@ function start(values: FormValues) {
             @click="editMashPh"
           >
             {{ i18n.t("ui.planning.edit_mash_ph") }}
+          </button>
+        </template>
+      </section>
+      <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
+        <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+        <BreweryForm
+          v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
+          :definition="coolingForm"
+          :hass="hass"
+          :i18n="i18n"
+          :pending="pending"
+          :confirm-disabled="reloadRequired"
+          :confirm-label="i18n.t('ui.actions.save')"
+          @change="changeCooling"
+          @confirm="saveCooling"
+          @cancel="cancelForm"
+        />
+        <template v-else>
+          <ul class="cooling-values">
+            <li>
+              {{ i18n.t("batch.fields.chiller_type") }}:
+              {{
+                savedCooling?.chiller_type
+                  ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
+                  : i18n.t("ui.planning.chiller_unspecified")
+              }}
+            </li>
+            <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
+          </ul>
+          <button
+            v-if="batch.edit_form && !entry && hass?.user?.is_admin"
+            type="button"
+            :disabled="pending || reloadRequired"
+            @click="editCooling"
+          >
+            {{ i18n.t("ui.planning.edit_cooling") }}
           </button>
         </template>
       </section>
@@ -1297,6 +1314,12 @@ function start(values: FormValues) {
 </template>
 
 <style scoped>
+.planning-group {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .planned-start,
 .water-volumes,
 .cooling-values {

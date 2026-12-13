@@ -1379,6 +1379,19 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
+const mashPhFields = ["lower", "upper"].map((limit) => ({
+  name: `mash_ph_${limit}`,
+  label_key: `ui.planning.mash_ph_${limit}`,
+  required: true,
+  selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
+}));
+const mashPhDefaults = {
+  mash_ph_lower: 5.2,
+  mash_ph_upper: 5.6,
+  mash_ph_lower_default: 5.2,
+  mash_ph_upper_default: 5.6,
+};
+
 it("validates and restores a mash pH draft and submits it with the plan", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
@@ -1391,27 +1404,22 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
       case "brewery/batches/create_form":
         return {
           ...batchCreateForm({
-            schema: [
-              ...planningSchema,
-              ...["lower", "upper"].map((limit) => ({
-                name: `mash_ph_${limit}`,
-                label_key: `ui.planning.mash_ph_${limit}`,
-                required: true,
-                selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
-              })),
-            ],
+            schema: [...planningSchema, ...mashPhFields],
             data: {
               planned_at: "2026-12-10T12:15:00",
               mash_water_volume: 23,
               sparge_water_volume: 10,
               sparge_water_reserve_volume: 2,
-              mash_ph_lower: 5.2,
-              mash_ph_upper: 5.6,
-              mash_ph_lower_default: 5.2,
-              mash_ph_upper_default: 5.6,
+              ...mashPhDefaults,
             },
           }),
-          author_mash_ph: [{ step: "Rest", at: "start", value: 5.1 }],
+          author_mash_ph: [
+            {
+              step: "Длинная подпись паузы осахаривания с контрольным измерением кислотности",
+              at: "start",
+              value: 5.1,
+            },
+          ],
         };
       case "brewery/batches/create":
         return Promise.withResolvers<unknown>().promise;
@@ -1437,8 +1445,16 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
     lower().value = value;
     lower().dispatchEvent(new Event("input"));
   };
-  await vi.waitFor(() => expect(lower()?.value).toBe("5.2"));
-  expect(root.textContent).toContain("Start of rest");
+  await vi.waitFor(() => expect(lower()?.value, root.textContent).toBe("5.2"));
+  expect(
+    [...root.querySelectorAll("form h3")].map((heading) => heading.textContent?.trim()),
+  ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
+  const group = lower().closest(".field")?.querySelector(".planning-group");
+  expect(group?.textContent).toContain(
+    "Длинная подпись паузы осахаривания с контрольным измерением кислотности",
+  );
+  expect(group?.textContent).toContain("Start of rest");
+  expect(group?.textContent).toContain("Restore 5.20–5.60");
   enter("5.9");
   await vi.waitFor(() => expect(button("Save").disabled).toBe(true));
   button("Restore 5.20–5.60").click();
@@ -1454,6 +1470,115 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
       }),
     ),
   );
+});
+
+it("shows the effective pH for a legacy plan and retries an edited range only on Save", async () => {
+  const planned = {
+    id: "batch-1",
+    brew: { recipe_id: "stout", planned_at: "2026-12-10T10:15:00Z" },
+  };
+  let revision = 1;
+  let target: { lower: number; upper: number } | undefined;
+  let failRead = false;
+  const callWS = vi.fn(async (request: { type: string; mash_ph_target?: typeof target }) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: planned.id,
+            recipe_id: "stout",
+            recipe_name: "Dry stout",
+            planned_at: planned.brew.planned_at,
+            started: false,
+          },
+        ];
+      case "brewery/batches/get":
+        if (failRead) {
+          failRead = false;
+          throw new Error("Connection interrupted");
+        }
+        return {
+          batch: { ...planned, ...(target ? { clarifications: { mash_ph_target: target } } : {}) },
+          revision,
+          recipe_revision: 1,
+          edit_form: {
+            schema: mashPhFields,
+            data: target
+              ? { ...mashPhDefaults, mash_ph_lower: target.lower, mash_ph_upper: target.upper }
+              : mashPhDefaults,
+          },
+        };
+      case "brewery/batches/set_mash_ph_target":
+        if (revision++ === 1) {
+          target = { lower: 5.1, upper: 5.5 };
+          failRead = true;
+          throw { code: "planning_conflict" };
+        }
+        target = request.mash_ph_target;
+        return { batch: planned, revision };
+      default:
+        throw new Error(request.type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+  };
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent?.trim() === label,
+    );
+  const click = async (label: string) => {
+    await vi.waitFor(() => expect(button(label)?.disabled).toBe(false));
+    button(label)!.click();
+    await nextTick();
+  };
+  const input = (limit: string) =>
+    root.querySelector<HTMLInputElement>(`input[id$="-mash_ph_${limit}"]`)!;
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/set_mash_ph_target");
+  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+  root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+  const summary = () => root.querySelector('section[aria-label="Mash pH target"]');
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.20–5.60"));
+  expect(writes()).toEqual([]);
+  const headings = [...root.querySelectorAll("section h3")].map((node) => node.textContent?.trim());
+  expect(
+    headings.filter((text) =>
+      ["Water preparation", "Grain preparation", "Mash pH target", "Cooling"].includes(text ?? ""),
+    ),
+  ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
+  await click("Edit mash pH target");
+  expect(input("lower").value).toBe("5.2");
+  input("lower").value = "5.31";
+  input("lower").dispatchEvent(new Event("input"));
+  await click("Save");
+  await vi.waitFor(() => expect(button("Retry")).toBeTruthy());
+  expect(button("Save")?.disabled).toBe(true);
+  await click("Retry");
+  await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+  expect(writes()).toHaveLength(1);
+  expect(input("lower").value).toBe("5.31");
+  expect(input("upper").value).toBe("5.6");
+  await click("Save");
+  expect(writes()).toEqual(
+    [1, 2].map((expected_revision) => ({
+      type: "brewery/batches/set_mash_ph_target",
+      batch_id: planned.id,
+      expected_revision,
+      mash_ph_target: { lower: 5.31, upper: 5.6 },
+    })),
+  );
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.31–5.60"));
+  await click("Edit mash pH target");
+  expect(input("lower").value).toBe("5.31");
 });
 
 it.each([
@@ -2985,6 +3110,67 @@ function brewFixture(
     enter,
   };
 }
+
+it("compares the entered mash sample locally until the brewer saves it", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mashing",
+    sparge: null,
+    mash_ph_target: { lower: 5.2, upper: 5.6 },
+    commands: [
+      {
+        kind: "action",
+        name: "measure_sample",
+        action_type: "measurement",
+        parameters: {},
+        timing: [],
+        hints: [],
+        form: {
+          schema: [
+            {
+              name: "ph",
+              label_key: "brew.measurements.ph.title",
+              selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
+            },
+          ],
+          data: {},
+        },
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, (request) =>
+    request.type === "brewery/brews/execute"
+      ? { outcome: "applied", state: { ...snapshot, revision: 2 } }
+      : undefined,
+  );
+  const writes = () =>
+    fixture.callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/brews/execute");
+  await fixture.open();
+  await fixture.click("Measure sample");
+  await vi.waitFor(() => expect(fixture.input("ph")).toBeTruthy());
+  fixture.enter("ph", "5.4");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector("form")?.textContent).toContain("Within target"),
+  );
+  fixture.enter("ph", "5.9");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector("form")?.textContent).toContain("Outside target"),
+  );
+  expect(writes()).toEqual([]);
+  fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
+  await vi.waitFor(() =>
+    expect(writes()).toEqual([
+      {
+        type: "brewery/brews/execute",
+        batch_id: "batch-1",
+        action: "measure_sample",
+        expected_revision: 1,
+        values: { ph: 5.9 },
+      },
+    ]),
+  );
+});
 
 it("shows a mash reading outside the pinned target and leaves the transition available", async () => {
   const snapshot = brewSnapshot({
