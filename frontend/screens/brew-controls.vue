@@ -5,6 +5,8 @@ import { forwardHaptic } from "../ha-haptic";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
+import BrewProgram from "./brew-program.vue";
+import BrewReadinessGroup from "./brew-readiness-group.vue";
 import { stageAppearance } from "./brew-stage-appearance";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormValues } from "../forms/models.jsonschema";
@@ -91,6 +93,19 @@ const operations = computed(() => {
     return fact || available.has(name) ? [{ name, command, fact }] : [];
   });
 });
+
+const readinessGroups = {
+  prepare_grain: "grain",
+  mineralize_water: "water",
+  prepare_brewery: "brewery",
+  prepare_instruments: "instruments",
+} as const;
+const readiness = computed(() =>
+  Object.entries(readinessGroups).flatMap(([name, section]) => {
+    const row = operations.value.find((operation) => operation.name === name);
+    return row ? [{ ...row, section }] : [];
+  }),
+);
 
 watch(
   () => props.state,
@@ -446,7 +461,44 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         {{ i18n.t("brew.messages.revision_conflict") }}
       </p>
     </template>
-    <div v-if="!draft && operations.length" class="operations">
+    <div v-if="!draft && state.stage === 'preparation' && state.stage_program" class="operations">
+      <p class="readiness-count" role="status">
+        {{
+          i18n.t("brew.preparation.ready", {
+            ready: readiness.filter((row) => row.fact).length,
+            total: readiness.length,
+          })
+        }}
+      </p>
+      <BrewReadinessGroup
+        v-for="row in readiness"
+        :key="row.name"
+        :label="display.command(state.stage, row.name)"
+        :checked="Boolean(row.fact)"
+        :pending="inFlight === row.name"
+        :disabled="disabled || (row.fact !== undefined && !row.fact.can_delete)"
+        :status="i18n.t('ui.states.loading')"
+        @toggle="toggleOperation(row)"
+      >
+        <BrewProgram
+          :program="state.stage_program"
+          :section="row.section"
+          :time-zone="state.time_zone"
+        />
+      </BrewReadinessGroup>
+    </div>
+    <BrewProgram
+      v-if="
+        state.stage_program && (state.stage === 'mash_water_heating' || state.stage === 'mashing')
+      "
+      :program="state.stage_program"
+      :section="state.stage === 'mash_water_heating' ? 'heating' : undefined"
+      :time-zone="state.time_zone"
+    />
+    <div
+      v-if="!draft && operations.length && !(state.stage === 'preparation' && state.stage_program)"
+      class="operations"
+    >
       <BrewOperationRow
         v-for="row in operations"
         :key="row.name"
@@ -647,6 +699,9 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.readiness-count {
+  margin: 0;
 }
 .operation-detail {
   display: block;

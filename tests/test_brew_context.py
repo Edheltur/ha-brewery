@@ -2,6 +2,7 @@
 
 import unittest
 from copy import deepcopy
+from pathlib import Path
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
@@ -9,7 +10,7 @@ from custom_components.brewery.domain.calculations.brew_context import (
 )
 from custom_components.brewery.domain.efsm.hints import resolve_hints
 from custom_components.brewery.models.generated.batch import Batch
-from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import load_validators, read_json
 
 
 class BrewContextTest(unittest.TestCase):
@@ -52,7 +53,12 @@ class BrewContextTest(unittest.TestCase):
         self.validators["brew_context.json"].validate(context)
         grain = context["grain"]
         self.assertEqual(grain["total_mass"], {"value": 5, "unit": "kg"})
-        self.assertEqual(grain["milling_items"], [grain["items"][0]])
+        self.assertEqual(
+            [item["mill"] for item in grain["items"]], [True, False, False]
+        )
+        self.assertEqual(
+            [item["name"] for item in grain["milling_items"]], ["Pale Ale"]
+        )
         self.assertEqual(grain["items"][0]["mass"], {"value": 4000, "unit": "g"})
         self.assertEqual(
             grain["conditioning"]["water_mass"], {"value": 80, "unit": "g"}
@@ -168,8 +174,12 @@ class BrewContextTest(unittest.TestCase):
             ],
         )
 
-    def test_bundled_conditioning_hint_uses_the_calculated_mass(self) -> None:
-        process = read_json(DATA / "process.json")
+    def test_legacy_conditioning_hint_uses_the_calculated_mass(self) -> None:
+        process = read_json(
+            Path(__file__).parent
+            / "fixtures"
+            / "process-with-separate-measurements.json"
+        )
         action = next(
             command
             for stage in process["stages"]

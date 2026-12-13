@@ -62,7 +62,7 @@ class AdditionTimingTest(unittest.TestCase):
                 for row in plan
             ],
             [
-                ("mashing", "add_malt", 0),
+                ("mash_water_heating", None, 0),
                 ("boil", "add_hop", 2),
                 ("boil", "insert_chiller", None),
                 ("boil", "add_hop", 0),
@@ -195,4 +195,4 @@ class AdditionTimingTest(unittest.TestCase):
         ]
         assert spice.addition is not None
         self.assertEqual(spice.addition.index, 1)
-        self.assertEqual(spice.elapsed_seconds, 0)
+        self.assertIsNone(spice.elapsed_seconds)

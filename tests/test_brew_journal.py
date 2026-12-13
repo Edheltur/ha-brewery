@@ -2713,7 +2713,13 @@ class BrewJournalTest(TestCase):
             batch = self.loader.batch_payload(current.payload)
             brew = batch["brew"]
             assert "started_at" in brew
-            catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+            catalog = json.loads(
+                (
+                    Path(__file__).parent
+                    / "fixtures"
+                    / "process-with-separate-measurements.json"
+                ).read_text()
+            )
             preparation = next(
                 stage for stage in catalog["stages"] if stage["name"] == "preparation"
             )

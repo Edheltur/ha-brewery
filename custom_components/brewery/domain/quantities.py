@@ -12,6 +12,7 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
     MassType,
     MassUnitType,
     TemperatureUnitType,
+    UnitType,
     VolumeType,
     VolumeUnitType,
 )
@@ -23,8 +24,8 @@ _DECIMAL_REGISTRY = UnitRegistry(non_int_type=Decimal)
 _MASS_UNITS = frozenset(get_args(MassUnitType.__value__))
 
 
-def is_mass(amount: MassType | VolumeType) -> TypeIs[MassType]:
-    """Distinguish mass from volume in BeerJSON ingredient amounts."""
+def is_mass(amount: MassType | VolumeType | UnitType) -> TypeIs[MassType]:
+    """Identify mass quantities in BeerJSON ingredient amounts."""
     return amount["unit"] in _MASS_UNITS
 
 

@@ -56,12 +56,16 @@ def validate_grain_preparation(recipe: Recipe) -> None:
             )
 
 
+def _eligible_for_milling(addition: FermentableAdditionType) -> bool:
+    return addition.get("grain_group") != "flaked"
+
+
 def milling_options(
     recipe: Recipe,
 ) -> Iterator[tuple[int, FermentableAdditionType, MassType]]:
     """Yield the indexed grain additions eligible for milling."""
     for index, addition, amount in _grain_additions(recipe):
-        if addition.get("grain_group") != "flaked":
+        if _eligible_for_milling(addition):
             yield index, addition, amount
 
 
@@ -71,10 +75,16 @@ def grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
     indices = set(selected) if selected is not None else None
     items: list[Item] = []
     milling_items: list[MillingItem] = []
-    for _, addition, amount in _grain_additions(recipe):
-        items.append({"name": addition["name"], "mass": amount.copy()})
-    for index, addition, amount in milling_options(recipe):
-        if indices is None or index in indices:
+    for index, addition, amount in _grain_additions(recipe):
+        mill = _eligible_for_milling(addition) and (indices is None or index in indices)
+        items.append(
+            {
+                "name": addition["name"],
+                "mass": amount.copy(),
+                "mill": mill,
+            }
+        )
+        if mill:
             milling_items.append({"name": addition["name"], "mass": amount.copy()})
 
     milling_mass = Mass(

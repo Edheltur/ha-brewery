@@ -5,95 +5,36 @@
       "name": "preparation",
       "commands": [
         {
+          "name": "prepare_grain",
+          "type": "confirm_operation",
+          "applicable_when": "/grain/has_grain",
+          "on_stage_exit": "block"
+        },
+        {
           "name": "mineralize_water",
           "type": "confirm_operation",
           "applicable_when": "/water/has_salt_additions",
-          "hints": [
-            {
-              "type": "list",
-              "source": "/water/salt_additions",
-              "item_key": "salt_amount",
-              "args": {
-                "salt": "/salt",
-                "vessel": "/vessel",
-                "amount": "/mass"
-              }
-            }
-          ],
-          "on_stage_exit": "warn"
+          "on_stage_exit": "block"
         },
         {
-          "name": "weigh_grain",
+          "name": "prepare_brewery",
           "type": "confirm_operation",
-          "applicable_when": "/grain/has_grain",
-          "hints": [
-            {
-              "type": "list",
-              "source": "/grain/items",
-              "item_key": "ingredient_amount",
-              "args": {
-                "name": "/name",
-                "amount": "/mass"
-              }
-            },
-            {
-              "type": "text",
-              "key": "total_mass",
-              "args": {
-                "mass": "/grain/total_mass"
-              }
-            }
-          ],
-          "on_stage_exit": "warn"
+          "on_stage_exit": "block"
         },
         {
-          "name": "condition_grain",
+          "name": "prepare_instruments",
           "type": "confirm_operation",
-          "applicable_when": "/grain/requires_conditioning",
-          "hints": [
-            {
-              "type": "text",
-              "key": "conditioning_instruction",
-              "args": {
-                "grain": "/grain/milling_mass",
-                "percentage": "/grain/conditioning/percentage",
-                "water": "/grain/conditioning/water_mass"
-              }
-            }
-          ],
-          "prerequisites": [
-            "weigh_grain"
-          ],
-          "on_stage_exit": "warn"
+          "on_stage_exit": "block"
         },
         {
-          "name": "mill_grain",
-          "type": "confirm_operation",
-          "applicable_when": "/grain/requires_milling",
-          "hints": [
-            {
-              "type": "list",
-              "source": "/grain/milling_items",
-              "item_key": "ingredient_amount",
-              "args": {
-                "name": "/name",
-                "amount": "/mass"
-              }
-            },
-            {
-              "type": "text",
-              "key": "total_mass",
-              "args": {
-                "mass": "/grain/milling_mass"
-              }
-            }
-          ],
-          "prerequisites": [
-            "weigh_grain",
-            "condition_grain"
-          ],
-          "on_stage_exit": "warn"
-        },
+          "name": "start_mash_water_heating",
+          "to": "mash_water_heating"
+        }
+      ]
+    },
+    {
+      "name": "mash_water_heating",
+      "commands": [
         {
           "name": "start_mashing",
           "to": "mashing"

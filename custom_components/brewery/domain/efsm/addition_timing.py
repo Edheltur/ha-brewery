@@ -9,7 +9,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     from ...models.generated.brew import StartedBrew  # noqa: TID252
-    from ...models.generated.process import Timing  # noqa: TID252
+    from ...models.generated.process import (  # noqa: TID252
+        Process,
+        Timing,
+    )
     from ...models.generated.vendor.beerjson.boil_step import (  # noqa: TID252
         BoilStepType,
     )
@@ -17,7 +20,10 @@ if TYPE_CHECKING:
         MashStepType,
     )
     from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
+        MassType,
         TimeType,
+        UnitType,
+        VolumeType,
     )
     from ...models.generated.vendor.beerjson.recipe import RecipeType  # noqa: TID252
     from ...models.generated.vendor.beerjson.timing import TimingType  # noqa: TID252
@@ -35,6 +41,9 @@ class RecipeAddition:
     kind: IngredientKind
     index: int
     timing: TimingType
+    name: str
+    amount: MassType | VolumeType | UnitType
+    supported: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,21 +82,61 @@ def _elapsed(timing: Timing | None, duration: TimeType | None) -> int | None:
     return max(0, offset)
 
 
-def _recipe_additions(recipe: RecipeType) -> Iterator[RecipeAddition]:
+def has_mash_water_heating(process: Process) -> bool:
+    """Identify snapshots that confirm the initial charge at the heating exit."""
+    return any(stage["name"] == "mash_water_heating" for stage in process["stages"])
+
+
+def _recipe_additions(
+    recipe: RecipeType, *, include_finings: bool
+) -> Iterator[RecipeAddition]:
     ingredients = recipe["ingredients"]
     for index, grain in enumerate(ingredients["fermentable_additions"]):
         if grain["type"] == "grain":
-            yield RecipeAddition("malt", index, deepcopy(grain.get("timing", {})))
-    for index, hop in enumerate(ingredients.get("hop_additions", [])):
-        yield RecipeAddition("hop", index, deepcopy(hop.get("timing", {})))
-    for index, misc in enumerate(ingredients.get("miscellaneous_additions", [])):
-        if misc["type"] == "spice":
             yield RecipeAddition(
-                "miscellaneous", index, deepcopy(misc.get("timing", {}))
+                "malt",
+                index,
+                deepcopy(grain.get("timing", {})),
+                grain["name"],
+                grain["amount"].copy(),
+            )
+    for index, hop in enumerate(ingredients.get("hop_additions", [])):
+        yield RecipeAddition(
+            "hop",
+            index,
+            deepcopy(hop.get("timing", {})),
+            hop["name"],
+            hop["amount"].copy(),
+        )
+    for index, misc in enumerate(ingredients.get("miscellaneous_additions", [])):
+        supported = misc["type"] == "spice" or (
+            include_finings and misc["type"] == "fining"
+        )
+        if supported or (include_finings and misc["type"] != "water agent"):
+            yield RecipeAddition(
+                "miscellaneous",
+                index,
+                deepcopy(misc.get("timing", {})),
+                misc["name"],
+                misc["amount"].copy(),
+                supported,
             )
 
 
+def _initial_charge(addition: RecipeAddition, phase: Phase | None) -> bool:
+    timing = addition.timing
+    if phase != "mash" or timing.keys() & {"step", "pH", "specific_gravity"}:
+        return False
+    if timing.get("continuous"):
+        return False
+    if "time" in timing:
+        return timing["time"]["value"] == 0
+    return addition.kind == "malt" and "use" not in timing and "duration" not in timing
+
+
 def _phase(addition: RecipeAddition) -> Phase | None:
+    if not addition.supported:
+        return None
     timing = addition.timing
     use = timing.get("use")
     if use == "add_to_mash" or (use is None and addition.kind == "malt"):
@@ -162,6 +211,42 @@ def _normalize(recipe: RecipeType, timing: TimingType, phase: Phase) -> Timing |
     return {"relative_to": "stage_start", "offset": time.copy()}
 
 
+def _addition_elapsed(
+    timing: Timing | None, duration: TimeType | None, phase: Phase, *, strict: bool
+) -> int | None:
+    if strict and phase == "boil" and timing is not None:
+        start, _ = _boil_times(timing, duration)
+        return start
+    return _elapsed(timing, duration)
+
+
+def _boil_times(
+    timing: Timing, duration: TimeType | None
+) -> tuple[int | None, int | None]:
+    offset = duration_seconds(timing["offset"])
+    total = duration_seconds(duration) if duration is not None else None
+    start: int | None
+    end: int | None
+    if timing["relative_to"] == "stage_start":
+        start = offset
+        end = total - start if total is not None else None
+    else:
+        end = -offset
+        start = total - end if total is not None else None
+    if (start is not None and start < 0) or (end is not None and end < 0):
+        return None, None
+    return start, end
+
+
+def boil_times(
+    row: PlannedActionTime, boil_time: TimeType | None
+) -> tuple[int | None, int | None]:
+    """Get both reference times, preserving unknown and out-of-range values."""
+    if row.stage != "boil" or row.timing is None:
+        return None, None
+    return _boil_times(row.timing, boil_time)
+
+
 def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     """Compute stage-ordered times, followed by additions without a command.
 
@@ -171,7 +256,11 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     recipe = brew["recipe"]["beerjson"]
     process = brew["process"]
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
-    additions = [(addition, _phase(addition)) for addition in _recipe_additions(recipe)]
+    heating = has_mash_water_heating(process)
+    additions = [
+        (addition, _phase(addition))
+        for addition in _recipe_additions(recipe, include_finings=heating)
+    ]
     placed: set[tuple[IngredientKind, int]] = set()
     plan: list[PlannedActionTime] = []
     for stage in process["stages"]:
@@ -179,6 +268,13 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
             boil_time if stage.get("planned_duration") == "recipe_boil_time" else None
         )
         stage_plan: list[PlannedActionTime] = []
+        if stage["name"] == "mash_water_heating":
+            for addition, phase in additions:
+                if _initial_charge(addition, phase):
+                    stage_plan.append(
+                        PlannedActionTime(stage["name"], None, None, None, addition)
+                    )
+                    placed.add((addition.kind, addition.index))
         commands = stage.get("commands", [])
         if any("to" in command for command in commands):
             commands = commands + process.get("common_commands", [])
@@ -189,7 +285,8 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                 parameters = command["parameters"]
                 for addition, phase in additions:
                     if (
-                        phase != parameters["phase"]
+                        (heating and _initial_charge(addition, phase))
+                        or phase != parameters["phase"]
                         or addition.kind != parameters["ingredient_kind"]
                     ):
                         continue
@@ -199,7 +296,7 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                             stage["name"],
                             command["name"],
                             timing,
-                            _elapsed(timing, duration),
+                            _addition_elapsed(timing, duration, phase, strict=heating),
                             addition,
                         )
                     )

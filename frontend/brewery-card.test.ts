@@ -5226,3 +5226,161 @@ it("allows system Back from automatic entry without reopening the sole active br
   history.back();
   await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
 });
+
+function preparationSnapshot() {
+  const operation = {
+    kind: "action",
+    name: "prepare_brewery",
+    action_type: "confirm_operation",
+    parameters: {},
+    form: { schema: [], data: {} },
+    hints: [],
+    timing: [],
+  } satisfies BrewState["commands"][number];
+  const transition = {
+    kind: "transition",
+    name: "start_mash_water_heating",
+    to: "mash_water_heating",
+    blocking_actions: [operation.name],
+    skipped_actions: [],
+  } satisfies BrewState["commands"][number];
+  return brewSnapshot({
+    stage: "preparation",
+    sparge: null,
+    stage_program: {
+      mash_water: { value: 21, unit: "l" },
+      heating_temperature: { value: 73, unit: "C" },
+      mash: {
+        seconds: 2700,
+        rests: [{ name: "Saccharification", seconds: 2700, temperature: { value: 65, unit: "C" } }],
+      },
+      boil: {
+        seconds: 3600,
+        additions: [
+          {
+            kind: "miscellaneous",
+            index: 1,
+            name: "Whirlfloc",
+            amount: { value: 1, unit: "unit" },
+            from_start_seconds: 3000,
+            to_end_seconds: 600,
+          },
+        ],
+      },
+    },
+    commands: [operation, transition],
+  });
+}
+
+it("opens the same readiness program from the catalog and the current brew card", async () => {
+  const snapshot = preparationSnapshot();
+  const catalog = brewFixture(snapshot, () => {
+    throw new Error("Unexpected write");
+  });
+  const current = currentFixture([snapshot], [currentBatch(snapshot.batch_id)]).mount();
+  await catalog.open();
+
+  for (const card of [catalog.card, current]) {
+    const root = card.shadowRoot!;
+    await vi.waitFor(() =>
+      expect(root.querySelector(".stage h3")?.textContent).toBe("Preparation"),
+    );
+    expect(root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 1");
+    expect(currentButton(card, "Start heating mash water")).toHaveProperty("disabled", true);
+    const group = root.querySelector<HTMLDetailsElement>(".operations details")!;
+    expect(group.open).toBe(false);
+    group.querySelector("summary")!.click();
+    expect(group.open).toBe(true);
+    const boil = group.querySelector('table[aria-label="Boil program"]')!;
+    expect(boil.querySelector("tbody tr")?.textContent).toMatch(/Whirlfloc.*50 min.*10 min/);
+    expect(group.textContent).toContain("Saccharification");
+  }
+});
+
+it("collapses confirmed readiness and sends the initial charge transition once", async () => {
+  const snapshot = preparationSnapshot();
+  const [operation, transition] = snapshot.commands;
+  if (!operation || transition?.kind !== "transition")
+    throw new Error("Invalid preparation fixture");
+  const preparing = brewSnapshot({
+    ...snapshot,
+    revision: 2,
+    commands: [{ ...transition, blocking_actions: [] }],
+    journal: [
+      {
+        stage: "preparation",
+        entered_at: brewStart,
+        duration_seconds: 30,
+        entries: [
+          {
+            entry: {
+              type: "operation_completed",
+              action: operation.name,
+              stage: "preparation",
+              id: "brewery-ready",
+              occurred_at: brewObserved,
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+  const heating = brewSnapshot({
+    ...snapshot,
+    revision: 3,
+    stage: "mash_water_heating",
+    stage_program: {
+      initial_grain: { value: 4, unit: "kg" },
+      mash_water: snapshot.stage_program!.mash_water,
+    },
+    commands: [{ kind: "transition", name: "start_mashing", to: "mashing", skipped_actions: [] }],
+  });
+  const mashing = brewSnapshot({
+    ...snapshot,
+    revision: 4,
+    stage: "mashing",
+    stage_program: { mash: snapshot.stage_program!.mash },
+    commands: [],
+  });
+  const result = Promise.withResolvers<unknown>();
+  const fixture = brewFixture(snapshot, ({ action }) => {
+    if (action === operation.name) return { outcome: "applied", state: preparing };
+    if (action === transition.name) return { outcome: "applied", state: heating };
+    if (action === "start_mashing") return result.promise;
+    throw new Error(String(action));
+  });
+  await fixture.open();
+  const group = fixture.root.querySelector<HTMLDetailsElement>(".operations details")!;
+  group.querySelector("summary")!.click();
+  await fixture.click("Brewery ready");
+  await vi.waitFor(() => expect(group.open).toBe(false));
+  expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 1");
+  group.querySelector("summary")!.click();
+  expect(group.open).toBe(true);
+  expect(fixture.button("Brewery ready")?.getAttribute("aria-pressed")).toBe("true");
+  await fixture.click("Start heating mash water");
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
+  const start = fixture.button("Start mash")!;
+  start.click();
+  start.click();
+  expect(
+    fixture.callWS.mock.calls
+      .map(([request]) => request)
+      .filter((request) => request.action === "start_mashing"),
+  ).toEqual([
+    {
+      type: "brewery/brews/execute",
+      action: "start_mashing",
+      batch_id: snapshot.batch_id,
+      expected_revision: 3,
+    },
+  ]);
+  result.resolve({ outcome: "applied", state: mashing });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Mashing"),
+  );
+  expect(fixture.button("Start mash")).toBeUndefined();
+  expect(fixture.root.textContent).toContain("Saccharification");
+});

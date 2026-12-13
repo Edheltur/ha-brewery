@@ -1,0 +1,111 @@
+"""Card projection for readiness, mash water heating and the rest schedule."""
+
+from math import fsum
+from typing import TYPE_CHECKING
+
+from ..domain.efsm.addition_timing import (  # noqa: TID252
+    boil_times,
+    duration_seconds,
+    has_mash_water_heating,
+)
+from ..domain.quantities import Mass, is_mass  # noqa: TID252
+from ..domain.tempered_volumes import (  # noqa: TID252
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+)
+
+if TYPE_CHECKING:
+    from ..domain.efsm.addition_timing import PlannedActionTime  # noqa: TID252
+    from ..models.generated.batch import Batch  # noqa: TID252
+    from ..models.generated.brew import StartedBrew  # noqa: TID252
+    from ..models.generated.brew_context import BrewContext  # noqa: TID252
+    from ..models.generated.vendor.beerjson.mash_step import MashStepType  # noqa: TID252
+
+
+def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
+    pauses = [step for step in steps if step["type"] != "sparge"]
+    durations = [duration_seconds(step["step_time"]) for step in pauses]
+    rests = [
+        {
+            "name": step["name"],
+            "temperature": step["step_temperature"],
+            "seconds": seconds,
+        }
+        for step, seconds in zip(pauses, durations, strict=True)
+    ]
+    return {"rests": rests, "seconds": sum(durations)}
+
+
+def stage_program(
+    batch: Batch,
+    brew: StartedBrew,
+    stage: str,
+    plan: tuple[PlannedActionTime, ...],
+    context: BrewContext,
+) -> dict[str, object] | None:
+    """Expose the relevant frozen program for the active stage."""
+    if stage not in {"preparation", "mash_water_heating", "mashing"}:
+        return None
+    if not has_mash_water_heating(brew["process"]):
+        return None
+    recipe = brew["recipe"]["beerjson"]
+    steps = recipe["mash"]["mash_steps"] if "mash" in recipe else []
+    if stage == "mashing":
+        return {"mash": _mash_program(steps)}
+
+    water_plan = batch.get("water_plan", {})
+    result: dict[str, object] = {}
+    if "mash_water_volume" in water_plan:
+        result["mash_water"] = water_plan["mash_water_volume"]["volume"]
+    if steps and steps[0]["type"] == "infusion" and "infuse_temperature" in steps[0]:
+        result["heating_temperature"] = steps[0]["infuse_temperature"]
+
+    if stage == "mash_water_heating":
+        masses = [
+            Mass(row.addition.amount).magnitude_in("kg")
+            for row in plan
+            if row.stage == stage
+            and row.addition is not None
+            and row.addition.kind == "malt"
+            and is_mass(row.addition.amount)
+        ]
+        if masses:
+            result["initial_grain"] = {"unit": "kg", "value": fsum(masses)}
+        return result
+
+    result["grain"] = context["grain"]
+    result["salts"] = context["water"].get("salt_additions", [])
+    sparge = water_plan.get("sparge_water_volume")
+    reserve = water_plan.get("sparge_water_reserve_volume")
+    if sparge is not None and reserve is not None:
+        result["sparge_with_reserve"] = {
+            "unit": "l",
+            "value": sum(
+                TemperedVolume(volume).liters_at(REFERENCE_TEMPERATURE_C)
+                for volume in (sparge, reserve)
+            ),
+        }
+    result["instruments"] = [instrument["name"] for instrument in brew["instruments"]]
+    result["mash"] = _mash_program(steps)
+    boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
+    positions = []
+    for row in plan:
+        if row.stage != "boil" or row.addition is None:
+            continue
+        start, end = boil_times(row, boil_time)
+        positions.append(
+            {
+                "kind": row.addition.kind,
+                "index": row.addition.index,
+                "name": row.addition.name,
+                "amount": row.addition.amount,
+                "from_start_seconds": start,
+                "to_end_seconds": end,
+            }
+        )
+    result["boil"] = {
+        "seconds": duration_seconds(boil_time) if boil_time is not None else None,
+        "additions": positions,
+    }
+    result["incomplete_additions"] = any(row.stage is None for row in plan)
+    return result

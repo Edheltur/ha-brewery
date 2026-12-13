@@ -3,6 +3,7 @@ const boil = { icon: "mdi:fire", light: "#B23C70", dark: "#ED70A3" };
 
 export const brewStageAppearance = new Map([
   ["preparation", preparation],
+  ["mash_water_heating", { icon: "mdi:thermometer-water", light: "#006D80", dark: "#66C9E1" }],
   ["mashing", { icon: "mdi:barley", light: "#8C6335", dark: "#C29B72" }],
   ["lautering", { icon: "mdi:filter-outline", light: "#607B20", dark: "#A8C85C" }],
   ["pre_boil", boil],
