@@ -144,12 +144,28 @@ function time(seconds: number | null) {
       </thead>
       <tbody>
         <tr v-for="addition in program.boil.additions" :key="`${addition.kind}:${addition.index}`">
-          <td>{{ addition.name }} · {{ display.quantity(addition.amount) }}</td>
+          <td>
+            {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }}
+          </td>
           <td class="quantity">{{ time(addition.from_start_seconds) }}</td>
           <td class="quantity">{{ time(addition.to_end_seconds) }}</td>
         </tr>
       </tbody>
     </table>
+    <template v-for="group in program.other_additions" :key="group.stage">
+      <h4>{{ display.stage(group.stage) }}</h4>
+      <ul>
+        <li v-for="addition in group.additions" :key="`${addition.kind}:${addition.index}`">
+          {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }}
+          <template v-if="addition.temperature">
+            · {{ display.quantity(addition.temperature) }}</template
+          >
+          <template v-else-if="addition.phase !== 'cooling'">
+            · {{ time(addition.from_start_seconds) }}</template
+          >
+        </li>
+      </ul>
+    </template>
     <p v-if="program.incomplete_additions">{{ i18n.t("brew.preparation.incomplete_additions") }}</p>
   </template>
 

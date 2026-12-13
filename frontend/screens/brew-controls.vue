@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
+import BrewAdditions from "./brew-additions.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
@@ -45,7 +46,8 @@ const secondaryCommands = computed(() =>
     (command): command is BrewAction =>
       command.kind === "action" &&
       command.action_type !== "confirm_operation" &&
-      command.action_type !== "note",
+      command.action_type !== "note" &&
+      !(props.state.additions?.length && command.action_type === "recipe_addition"),
   ),
 );
 const kettle = computed(() => {
@@ -399,6 +401,54 @@ function confirmTransition() {
   void execute(command, current.revision, undefined, !current.cancelling, current.trigger);
 }
 
+const additions = computed(() =>
+  (props.state.additions ?? []).map((position) => {
+    const key = `${position.kind}:${position.index}`;
+    const fact = props.state.journal
+      .find(({ stage }) => stage === props.state.stage)
+      ?.entries.find(
+        ({ entry }) =>
+          entry.type === "ingredient_added" &&
+          entry.ingredient_kind === position.kind &&
+          entry.recipe_addition_index === position.index,
+      );
+    const command = props.state.commands.find(
+      (candidate): candidate is BrewAction =>
+        candidate.kind === "action" &&
+        candidate.name === position.command &&
+        candidate.timing.some((timing) => timing.recipe_addition_index === position.index),
+    );
+    return { position, key, fact, command };
+  }),
+);
+
+function toggleAddition(row: (typeof additions.value)[number]) {
+  if (disabled.value) return;
+  const common = {
+    batch_id: props.state.batch_id,
+    expected_revision: props.state.revision,
+  };
+  if (row.fact?.can_delete) {
+    void commit(
+      { ...common, type: "brewery/brews/delete_entry", entry_id: row.fact.entry.id },
+      row.key,
+      row.command,
+      "selection",
+    );
+  } else if (!row.fact && row.command) {
+    void commit(
+      {
+        ...common,
+        type: "brewery/brews/execute",
+        action: row.command.name,
+        values: { recipe_addition_index: String(row.position.index) },
+      },
+      row.key,
+      row.command,
+    );
+  }
+}
+
 function toggleOperation(row: (typeof operations.value)[number]) {
   if (disabled.value) return;
   if (!row.fact) {
@@ -605,6 +655,15 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </span>
       </BrewOperationRow>
     </div>
+    <BrewAdditions
+      v-if="!draft && additions.length"
+      class="operations"
+      :rows="additions"
+      :display="display"
+      :pending="inFlight"
+      :disabled="disabled"
+      @toggle="toggleAddition"
+    />
     <BrewMeasurements :state="state" />
     <div v-if="!draft && secondaryCommands.length" class="commands">
       <div v-for="command in secondaryCommands" :key="command.name" class="command">

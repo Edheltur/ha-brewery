@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.generated.brew import StartedBrew  # noqa: TID252
     from ..models.generated.brew_context import BrewContext  # noqa: TID252
     from ..models.generated.vendor.beerjson.mash_step import MashStepType  # noqa: TID252
+    from ..models.generated.vendor.beerjson.measureable_units import TimeType  # noqa: TID252
 
 
 def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
@@ -97,24 +98,49 @@ def stage_program(
     result["instruments"] = [instrument["name"] for instrument in brew["instruments"]]
     result["mash"] = _mash_program(steps)
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
-    positions = []
+    result["boil"] = {
+        "seconds": duration_seconds(boil_time) if boil_time is not None else None,
+        "additions": addition_rows(plan, "boil", boil_time),
+    }
+    result["other_additions"] = [
+        {"stage": name, "additions": rows}
+        for name in dict.fromkeys(
+            row.stage for row in plan if row.stage not in {None, "boil"}
+        )
+        if name is not None and (rows := addition_rows(plan, name, boil_time))
+    ]
+    result["incomplete_additions"] = any(row.stage is None for row in plan)
+    return result
+
+
+def addition_rows(
+    plan: tuple[PlannedActionTime, ...], stage: str, boil_time: TimeType | None
+) -> list[dict[str, object]]:
+    """Project the same numbered positions for preparation and active controls."""
+    positions: list[dict[str, object]] = []
     for row in plan:
-        if row.stage != "boil" or row.addition is None:
+        addition = row.addition
+        if row.stage != stage or addition is None or row.command is None:
             continue
         start, end = boil_times(row, boil_time)
         positions.append(
             {
-                "kind": row.addition.kind,
-                "index": row.addition.index,
-                "name": row.addition.name,
-                "amount": row.addition.amount,
-                "from_start_seconds": start,
+                "kind": addition.kind,
+                "index": addition.index,
+                "number": len(positions) + 1,
+                "name": addition.name,
+                "amount": addition.amount,
+                "command": row.command,
+                "from_start_seconds": start
+                if row.phase == "boil"
+                else row.elapsed_seconds,
+                "phase": row.phase,
+                "temperature": row.temperature,
+                "step": addition.timing.get("step"),
+                "step_offset_seconds": duration_seconds(addition.timing["time"])
+                if "step" in addition.timing and "time" in addition.timing
+                else None,
                 "to_end_seconds": end,
             }
         )
-    result["boil"] = {
-        "seconds": duration_seconds(boil_time) if boil_time is not None else None,
-        "additions": positions,
-    }
-    result["incomplete_additions"] = any(row.stage is None for row in plan)
-    return result
+    return positions

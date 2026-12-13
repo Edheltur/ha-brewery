@@ -281,6 +281,10 @@ def edit_form(
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
         form["schema"].append(_dose(cast("str", entry["ingredient"])))
         form["data"]["amount"] = cast("Mapping[str, float]", entry["amount"])["value"]
+    elif kind == "ingredient_added" and "amount" in entry:
+        dose = cast("Mapping[str, str | float]", entry["amount"])
+        form["schema"].append(_number("amount", str(dose["unit"])))
+        form["data"]["amount"] = dose["value"]
     elif kind == "measurement":
         metric = entry["metric"]
         if metric in {"volume", "mash_water_volume"}:
@@ -462,6 +466,16 @@ def action_payload(
             return dict(values)
 
 
+def _actual_recipe_dose(
+    entry: Mapping[str, object], values: Mapping[str, object]
+) -> dict[str, object]:
+    amount = cast("Mapping[str, str]", entry["amount"])
+    actual = _reading(values, "amount", amount["unit"])
+    if cast("float", actual["value"]) < 0:
+        raise ValueError("A recipe addition dose cannot be negative")
+    return actual
+
+
 def edit_payload(
     entry: Mapping[str, object],
     values: Mapping[str, object],
@@ -497,6 +511,8 @@ def edit_payload(
         result["amount"] = _reading(
             values, "amount", _ACIDS[cast("str", entry["ingredient"])]
         )
+    elif kind == "ingredient_added" and "amount" in values:
+        result["amount"] = _actual_recipe_dose(entry, values)
     elif kind == "measurement":
         metric = entry["metric"]
         if metric in {"volume", "mash_water_volume"}:

@@ -323,7 +323,12 @@ def _recipe_extract(
     additions = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     ordered = journal_order(brew)
     confirmed = {
-        entry["recipe_addition_index"]: (time, index, entry["stage"])
+        entry["recipe_addition_index"]: (
+            time,
+            index,
+            entry["stage"],
+            entry.get("amount"),
+        )
         for time, index, entry in ordered
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] == "malt"
     }
@@ -334,7 +339,7 @@ def _recipe_extract(
             and entry["to"] == "mashing"
         ):
             confirmed.update(
-                (addition.index, (time, index, entry["to"]))
+                (addition.index, (time, index, entry["to"], None))
                 for addition in initial_charge(build_action_time_plan(brew))
                 if addition.kind == "malt"
             )
@@ -375,9 +380,11 @@ def _recipe_extract(
             fermenters.append(None)
             continue
 
-        time, journal_index, stage = fact
+        time, journal_index, stage, actual = fact
         order = (time, journal_index)
-        potential = extract_potential_kg(addition)
+        amount = amount.copy()
+        amount["value"] = (actual or amount)["value"]
+        potential = extract_potential_kg({**addition, "amount": amount})
         fermenters.append(potential)
         if stage == "mashing":
             mash.append(potential)

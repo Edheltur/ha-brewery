@@ -5570,6 +5570,12 @@ function preparationSnapshot() {
             kind: "miscellaneous",
             index: 1,
             name: "Whirlfloc",
+            number: 1,
+            command: "add_miscellaneous",
+            phase: "boil",
+            temperature: null,
+            step: null,
+            step_offset_seconds: null,
             amount: { value: 1, unit: "unit" },
             from_start_seconds: 3000,
             to_end_seconds: 600,
@@ -5699,4 +5705,97 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   );
   expect(fixture.button("Start mash")).toBeUndefined();
   expect(fixture.root.textContent).toContain("Saccharification");
+});
+
+it("confirms identical boil additions independently from the active brew and removes an earlier fact", async () => {
+  const planned = preparationSnapshot().stage_program!.boil!.additions[0]!;
+  const additions = [0, 1].map((index) => ({ ...planned, index, number: index + 1 }));
+  const snapshot = (revision: number, confirmed: number[]) =>
+    brewSnapshot({
+      stage: "boil",
+      revision,
+      additions,
+      commands: [
+        {
+          kind: "action",
+          name: planned.command,
+          action_type: "recipe_addition",
+          parameters: {},
+          form: { schema: [], data: {} },
+          hints: [],
+          timing: additions
+            .filter(({ index }) => !confirmed.includes(index))
+            .map(({ index }) => ({ recipe_addition_index: index, timing: null, due_at: null })),
+        },
+      ],
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: confirmed.map((index) => ({
+            entry: {
+              type: "ingredient_added",
+              ingredient_kind: "miscellaneous",
+              recipe_addition_index: index,
+              id: `addition-${index}`,
+              stage: "boil",
+              occurred_at: brewObserved,
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          })),
+        },
+      ],
+    });
+  const results = [snapshot(2, [0]), snapshot(3, [0, 1]), snapshot(4, [1])];
+  let refuseRemoval = true;
+  const fixture = brewFixture(snapshot(1, []), (request) => {
+    if (request.type === "brewery/brews/delete_entry" && refuseRemoval) {
+      refuseRemoval = false;
+      throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+    }
+    return { outcome: "applied", state: results.shift() };
+  });
+  await fixture.open();
+  const buttons = () => [
+    ...fixture.root.querySelectorAll<HTMLButtonElement>('button[aria-label*="Whirlfloc"]'),
+  ];
+  for (const [index, revision] of [
+    [0, 1],
+    [1, 2],
+  ] as const) {
+    await vi.waitFor(() => expect(buttons()).toHaveLength(2));
+    const button = buttons()[index]!;
+    expect(button.getAttribute("aria-label")).toMatch(new RegExp(`^${index + 1}\\.`));
+    button.click();
+    button.click();
+    await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("true"));
+    expect(fixture.callWS).toHaveBeenLastCalledWith({
+      type: "brewery/brews/execute",
+      batch_id: "batch-1",
+      expected_revision: revision,
+      action: planned.command,
+      values: { recipe_addition_index: String(index) },
+    });
+  }
+  buttons()[0]!.click();
+  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(buttons().map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+  buttons()[0]!.click();
+  await vi.waitFor(() =>
+    expect(buttons().map((button) => button.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]),
+  );
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/delete_entry",
+    batch_id: "batch-1",
+    expected_revision: 3,
+    entry_id: "addition-0",
+  });
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
+  ).toHaveLength(2);
 });

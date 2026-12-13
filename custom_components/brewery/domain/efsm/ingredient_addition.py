@@ -86,11 +86,25 @@ class RecipeAdditionHandler:
             or index not in indices
         ):
             raise ValueError("Recipe addition position is unavailable")
-        return {
-            "type": "ingredient_added",
-            "ingredient_kind": parameters["ingredient_kind"],
-            _INDEX: index,
-        }
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            raise ValueError("Recipe addition requires a started brew")
+        kind = parameters["ingredient_kind"]
+        for row in build_action_time_plan(brew):
+            addition = row.addition
+            if (
+                row.stage == state.stage
+                and row.command == action["name"]
+                and addition is not None
+                and (addition.kind, addition.index) == (kind, index)
+            ):
+                return {
+                    "type": "ingredient_added",
+                    "ingredient_kind": kind,
+                    _INDEX: index,
+                    "amount": addition.amount,
+                }
+        raise ValueError("Recipe addition position is unavailable")
 
 
 class AcidAdditionHandler:

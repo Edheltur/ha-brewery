@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     )
     from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
         MassType,
+        TemperatureType,
         TimeType,
         UnitType,
         VolumeType,
@@ -55,6 +56,8 @@ class PlannedActionTime:
     timing: Timing | None
     elapsed_seconds: int | None
     addition: RecipeAddition | None = None
+    phase: Phase | None = None
+    temperature: TemperatureType | None = None
 
     def due_at(self, entered_at: datetime) -> datetime | None:
         """Resolve the time using the actual entry instant of this action's stage."""
@@ -153,6 +156,18 @@ def _phase(addition: RecipeAddition) -> Phase | None:
     return None
 
 
+def _steep_temperature(
+    recipe: RecipeType, timing: TimingType, phase: Phase
+) -> TemperatureType | None:
+    if phase != "cooling" or "step" not in timing or "boil" not in recipe:
+        return None
+    steps = recipe["boil"].get("boil_steps", [])
+    step = timing["step"]
+    if 1 <= step <= len(steps) and "end_temperature" in steps[step - 1]:
+        return steps[step - 1]["end_temperature"].copy()
+    return None
+
+
 def _step_anchor(
     steps: Sequence[MashStepType | BoilStepType], number: int, *, end: bool
 ) -> int | None:
@@ -242,7 +257,7 @@ def boil_times(
     row: PlannedActionTime, boil_time: TimeType | None
 ) -> tuple[int | None, int | None]:
     """Get both reference times, preserving unknown and out-of-range values."""
-    if row.stage != "boil" or row.timing is None:
+    if (row.phase or row.stage) != "boil" or row.timing is None:
         return None, None
     return _boil_times(row.timing, boil_time)
 
@@ -319,6 +334,8 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                             timing,
                             _addition_elapsed(timing, duration, phase, strict=heating),
                             addition,
+                            phase,
+                            _steep_temperature(recipe, addition.timing, phase),
                         )
                     )
                     placed.add((addition.kind, addition.index))
@@ -332,7 +349,7 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                         _elapsed(timing, duration),
                     )
                 )
-        relative_boil = heating and stage["name"] == "boil" and duration is None
+        relative_boil = heating and duration is None
         plan.extend(
             sorted(
                 stage_plan,

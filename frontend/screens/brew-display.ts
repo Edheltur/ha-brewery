@@ -302,7 +302,7 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
           ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount)]
           : [
               row.ingredient?.name,
-              quantity(row.ingredient?.amount, "ingredientDose"),
+              quantity(entry.amount ?? row.ingredient?.amount, "ingredientDose"),
               row.boil_seconds === undefined ? undefined : display.duration(row.boil_seconds),
             ];
       default:
