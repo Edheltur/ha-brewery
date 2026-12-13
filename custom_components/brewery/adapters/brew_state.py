@@ -13,7 +13,11 @@ from ..domain.density import (
     outside_recommended_temperature,
 )
 from ..domain.efsm import AvailableTransition, StageState
-from ..domain.efsm.addition_timing import build_action_time_plan
+from ..domain.efsm.addition_timing import (
+    build_action_time_plan,
+    recipe_dose,
+    recipe_ingredient,
+)
 from ..domain.efsm.brew_report import cooling_history, cooling_rate
 from ..domain.efsm.hints import resolve_hints
 from ..domain.efsm.journal import restore_stage
@@ -26,7 +30,7 @@ from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import current_residual_l, transferred_volume_l
 from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
-from .brew_forms import action_form, add_time, edit_form, recipe_ingredient
+from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, stage_program
 from .instruments import density_projection, reason_key
 
@@ -144,7 +148,12 @@ def project(
         view: dict[str, object] = {
             "entry": entry,
             "form": edit_form(
-                entry, profiles, checkpoints, zone, tuple(brew["instruments"])
+                entry,
+                profiles,
+                checkpoints,
+                zone,
+                tuple(brew["instruments"]),
+                dose=recipe_dose(brew, entry),
             ),
             "can_delete": entry["type"] != "transition",
         }

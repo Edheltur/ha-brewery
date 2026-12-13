@@ -543,6 +543,66 @@ class BeerJsonExportTest(TestCase):
                 self.assertIn("Recorded boil end gravity: 1.054 SG", output["notes"])
                 self.assertIn("Recorded Cascade addition during boil", output["notes"])
 
+    def test_completed_export_applies_corrected_doses_by_index(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        recipe = brew["recipe"]["beerjson"]
+        items = recipe["ingredients"]
+        hop = {
+            "name": "Cascade",
+            "alpha_acid": _quantity(6, "%"),
+            "amount": _quantity(20, "g"),
+            "timing": {"use": "add_to_boil", "time": _quantity(40, "min")},
+        }
+        misc = {
+            "name": "Whirlfloc",
+            "type": "fining",
+            "amount": _quantity(1, "unit"),
+            "timing": {"use": "add_to_boil", "time": _quantity(10, "min")},
+        }
+        items["hop_additions"] = [deepcopy(hop), deepcopy(hop), deepcopy(hop)]
+        items["miscellaneous_additions"] = [misc]
+        grain = {**items["fermentable_additions"][0], "amount": _quantity(500, "g")}
+        items["fermentable_additions"].append(grain)
+        for kind, index, amount in (
+            ("malt", 1, _quantity(750, "g")),
+            ("hop", 1, _quantity(25, "g")),
+            ("miscellaneous", 0, _quantity(2, "unit")),
+        ):
+            brew["journal"].append(
+                _entry(
+                    110,
+                    "boil",
+                    "ingredient_added",
+                    id=kind,
+                    ingredient_kind=kind,
+                    recipe_addition_index=index,
+                    amount=amount,
+                )
+            )
+        original = deepcopy(recipe)
+        [output] = self._batch_recipe(raw).document["beerjson"]["recipes"]
+        actual = output["ingredients"]
+        self.assertEqual(
+            actual["fermentable_additions"][1]["amount"], _quantity(750, "g")
+        )
+        self.assertEqual(
+            actual["miscellaneous_additions"][0]["amount"], _quantity(2, "unit")
+        )
+        self.assertEqual(
+            actual["hop_additions"],
+            [
+                hop,
+                {
+                    **hop,
+                    "amount": _quantity(25, "g"),
+                    "timing": {"use": "add_to_boil", "time": _quantity(22 * 60, "sec")},
+                },
+                hop,
+            ],
+        )
+        self.assertEqual(recipe, original)
+
     def test_export_version_and_ibu_are_present_in_the_serialized_document(
         self,
     ) -> None:

@@ -4,6 +4,7 @@ import unittest
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
+from custom_components.brewery.adapters.brew_preparation import addition_rows
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.efsm.addition_timing import (
     boil_times,
@@ -41,6 +42,39 @@ class AdditionTimingTest(unittest.TestCase):
             }
             for timing in timings
         ]
+
+    def test_step_offsets_are_exposed_only_for_independent_time_conditions(
+        self,
+    ) -> None:
+        offset = {"step": 2, "time": {"unit": "min", "value": 10}}
+        mash = {"use": "add_to_mash", **offset}
+        boil = {"use": "add_to_boil", **offset}
+        self._hops(
+            mash,
+            boil,
+            {**mash, "continuous": True},
+            {**mash, "pH": {"unit": "pH", "value": 5}},
+            {**boil, "specific_gravity": {"unit": "sg", "value": 1.05}},
+            {"use": "add_to_boil", "time": {"unit": "sec", "value": 30}},
+        )
+        self.recipe["boil"]["boil_steps"] = [{"name": "First"}, {"name": "Second"}]
+        plan = build_action_time_plan(self._started())
+        rows = {
+            row["index"]: row
+            for stage in ("mashing", "boil")
+            for row in addition_rows(plan, stage, self.recipe["boil"]["boil_time"])
+        }
+        for index in (0, 1):
+            self.assertEqual(rows[index]["step"], 2)
+            self.assertEqual(rows[index]["step_offset_seconds"], 600)
+            self.assertIsNone(rows[index]["from_start_seconds"])
+            self.assertIsNone(rows[index]["to_end_seconds"])
+        for index in (2, 3, 4):
+            self.assertIsNone(rows[index]["step"])
+            self.assertIsNone(rows[index]["step_offset_seconds"])
+            self.assertIsNone(rows[index]["from_start_seconds"])
+            self.assertIsNone(rows[index]["to_end_seconds"])
+        self.assertEqual(rows[5]["to_end_seconds"], 30)
 
     def test_boil_and_cooling_merge_with_process_timing(self) -> None:
         self._hops(

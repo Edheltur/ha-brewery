@@ -12,6 +12,7 @@ from ..domain.efsm import (
     StageExitConfirmationRequired,
     StageState,
 )
+from ..domain.efsm.addition_timing import recipe_dose
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
 from ..domain.storage.sqlite import RevisionConflictError
@@ -138,12 +139,17 @@ def _mutate(
             if metric in {"sample", "volume", "density"}
             else ()
         )
-        form = edit_form(entry, profiles, checkpoints, zone, tuple(brew["instruments"]))
+        dose = recipe_dose(brew, entry)
+        form = edit_form(
+            entry, profiles, checkpoints, zone, tuple(brew["instruments"]), dose=dose
+        )
         occurred_at = _instant(msg["occurred_at"]) if "occurred_at" in msg else None
         return journal.correct_entry(
             batch_id,
             msg["entry_id"],
-            edit_payload(entry, values, profiles, form, tuple(brew["instruments"])),
+            edit_payload(
+                entry, values, profiles, form, tuple(brew["instruments"]), dose=dose
+            ),
             expected_revision=revision,
             occurred_at=occurred_at,
             observed_at=now,

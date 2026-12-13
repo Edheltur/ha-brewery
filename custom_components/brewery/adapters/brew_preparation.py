@@ -8,6 +8,7 @@ from ..domain.efsm.addition_timing import (  # noqa: TID252
     duration_seconds,
     has_mash_water_heating,
     initial_charge,
+    time_only,
 )
 from ..domain.quantities import Mass, is_mass  # noqa: TID252
 from ..domain.tempered_volumes import (  # noqa: TID252
@@ -123,6 +124,9 @@ def addition_rows(
         if row.stage != stage or addition is None or row.command is None:
             continue
         start, end = boil_times(row, boil_time)
+        relative_step = (
+            addition.timing.get("step") if time_only(addition.timing) else None
+        )
         positions.append(
             {
                 "kind": addition.kind,
@@ -136,9 +140,9 @@ def addition_rows(
                 else row.elapsed_seconds,
                 "phase": row.phase,
                 "temperature": row.temperature,
-                "step": addition.timing.get("step"),
+                "step": relative_step,
                 "step_offset_seconds": duration_seconds(addition.timing["time"])
-                if "step" in addition.timing and "time" in addition.timing
+                if relative_step is not None
                 else None,
                 "to_end_seconds": end,
             }

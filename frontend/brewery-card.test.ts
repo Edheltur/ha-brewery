@@ -5799,3 +5799,118 @@ it("confirms identical boil additions independently from the active brew and rem
     fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
   ).toHaveLength(2);
 });
+
+it.each([
+  ["hop", "g", "g"],
+  ["miscellaneous", "unit", "pcs"],
+  ["miscellaneous", "ml", "mL"],
+] as const)(
+  "shows the localized saved dose unit for %s in %s in the journal",
+  async (kind, unit, label) => {
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: 2 },
+              },
+              can_delete: true,
+              form: {
+                schema: [
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: 2 },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const fixture = brewFixture(snapshot, () => {
+      throw new Error("Unexpected write");
+    });
+    await fixture.open();
+    await fixture.click("Brew log");
+    const row = () => fixture.root.querySelector<HTMLElement>(".entry-content");
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
+    expect(fixture.input("amount")?.parentElement?.querySelector("span")?.textContent).toBe(label);
+  },
+);
+
+it("shows the same recipe conditions in preparation and on the active brew", async () => {
+  const preparation = preparationSnapshot();
+  const program = preparation.stage_program!;
+  const base = program.boil!.additions[0]!;
+  const stageOffset = { from_start_seconds: null, to_end_seconds: null };
+  const boil = [
+    { ...base, ...stageOffset, name: "Boil offset", step: 2, step_offset_seconds: 600 },
+    { ...base, ...stageOffset, index: 2, number: 2, name: "Boil seconds", to_end_seconds: 30 },
+    { ...base, ...stageOffset, index: 3, number: 3, name: "Boil gravity" },
+  ];
+  const mash = [
+    {
+      ...base,
+      ...stageOffset,
+      phase: "mash" as const,
+      name: "Mash offset",
+      step: 2,
+      step_offset_seconds: 600,
+    },
+    { ...base, ...stageOffset, phase: "mash" as const, index: 2, number: 2, name: "Mash pH" },
+  ];
+  program.boil!.additions = boil;
+  program.other_additions = [{ stage: "mashing", additions: mash }];
+  const fixture = brewFixture(preparation, () => {
+    throw new Error("Unexpected write");
+  });
+  await fixture.open();
+  const summary = () => fixture.root.querySelector<HTMLElement>(".operations details summary");
+  await vi.waitFor(() => expect(summary()).toBeTruthy());
+  summary()!.click();
+  const expected = [
+    ["boil", boil, ["10 min before boil step 2 ends", "To end 30 sec", "Timing incomplete"]],
+    ["mashing", mash, ["10 min after mash step 2 starts", "Timing incomplete"]],
+  ] as const;
+  const normalized = (value: string | null | undefined) => value?.replace(/\s+/g, " ");
+  for (const [, , labels] of expected)
+    for (const label of labels)
+      expect(normalized(fixture.root.querySelector(".operations details")?.textContent)).toContain(
+        label,
+      );
+  for (const [index, [stage, additions, labels]] of expected.entries()) {
+    fixture.push(
+      brewSnapshot({
+        stage,
+        revision: preparation.revision + index + 1,
+        additions: [...additions],
+      }),
+    );
+    const rows = () =>
+      [...fixture.root.querySelectorAll<HTMLButtonElement>("button.operation")].filter((button) =>
+        additions.some(({ name }) => button.getAttribute("aria-label")?.includes(name)),
+      );
+    await vi.waitFor(() =>
+      expect(
+        rows().map((button) => normalized(button.querySelector("small")?.textContent)),
+      ).toEqual(labels),
+    );
+  }
+});

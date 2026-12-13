@@ -120,11 +120,13 @@ def boil_addition_durations(
 
 
 def _validate_dose_correction(
-    entry: Mapping[str, object], changes: Mapping[str, object]
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+    planned_dose: Mapping[str, object] | None,
 ) -> None:
     if "amount" not in changes:
         return
-    original, replacement = entry.get("amount"), changes["amount"]
+    original, replacement = entry.get("amount", planned_dose), changes["amount"]
     if (
         not isinstance(original, Mapping)
         or not isinstance(replacement, Mapping)
@@ -138,6 +140,7 @@ def corrected_entry(
     changes: Mapping[str, object],
     *,
     occurred_at: datetime | None,
+    planned_dose: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Apply a patch restricted to editable fields of the stored fact."""
     kind = entry["type"]
@@ -154,7 +157,7 @@ def corrected_entry(
         editable.add("volume")
     elif kind == "ingredient_added":
         editable.add("amount")
-        _validate_dose_correction(entry, changes)
+        _validate_dose_correction(entry, changes, planned_dose)
     elif kind == "boil_conditions":
         editable.update(("power_w", "lid_open"))
     if changes.keys() - editable:

@@ -135,20 +135,12 @@ function time(seconds: number | null) {
       <span>{{ time(program.boil.seconds) }}</span>
     </h4>
     <table v-if="program.boil.additions.length" :aria-label="i18n.t('brew.preparation.boil')">
-      <thead>
-        <tr>
-          <td></td>
-          <th scope="col" class="quantity">{{ i18n.t("brew.preparation.from_start") }}</th>
-          <th scope="col" class="quantity">{{ i18n.t("brew.preparation.to_end") }}</th>
-        </tr>
-      </thead>
       <tbody>
         <tr v-for="addition in program.boil.additions" :key="`${addition.kind}:${addition.index}`">
           <td>
             {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }}
           </td>
-          <td class="quantity">{{ time(addition.from_start_seconds) }}</td>
-          <td class="quantity">{{ time(addition.to_end_seconds) }}</td>
+          <td>{{ display.additionCondition(addition) }}</td>
         </tr>
       </tbody>
     </table>
@@ -156,13 +148,8 @@ function time(seconds: number | null) {
       <h4>{{ display.stage(group.stage) }}</h4>
       <ul>
         <li v-for="addition in group.additions" :key="`${addition.kind}:${addition.index}`">
-          {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }}
-          <template v-if="addition.temperature">
-            · {{ display.quantity(addition.temperature) }}</template
-          >
-          <template v-else-if="addition.phase !== 'cooling'">
-            · {{ time(addition.from_start_seconds) }}</template
-          >
+          {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }} ·
+          {{ display.additionCondition(addition) }}
         </li>
       </ul>
     </template>

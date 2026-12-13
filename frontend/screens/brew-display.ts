@@ -180,6 +180,46 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     return [option?.label, relative].filter(Boolean).join(" · ");
   }
 
+  function duration(elapsed: number) {
+    const hour = Math.floor(elapsed / 3600);
+    const minute = Math.floor(elapsed / 60) % 60;
+    const second = Math.floor(elapsed) % 60;
+    return [
+      hour ? hours.format(hour) : "",
+      minute ? minutes.format(minute) : "",
+      second || (!hour && !minute) ? seconds.format(second) : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
+    const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
+    if (phase === "cooling" && start !== null) {
+      return [localize("process.stages.cooling.title"), quantity(temperature)]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    if (phase === "boil" && (start !== null || end !== null)) {
+      return [
+        start === null ? undefined : `${i18n.t("brew.preparation.from_start")} ${duration(start)}`,
+        end === null ? undefined : `${i18n.t("brew.preparation.to_end")} ${duration(end)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    if (start !== null) return duration(start);
+    if (position.step !== null && position.step_offset_seconds !== null) {
+      return i18n.t(
+        phase === "boil"
+          ? "process.timing.before_boil_step_end"
+          : "process.timing.after_mash_step_start",
+        { step: position.step, duration: duration(position.step_offset_seconds) },
+      );
+    }
+    return i18n.t("process.timing.incomplete");
+  }
+
   return {
     quantity,
     measurement,
@@ -195,18 +235,8 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
         : i18n.t("ui.states.unavailable"),
     timer: (elapsed: number) =>
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
-    duration: (elapsed: number) => {
-      const hour = Math.floor(elapsed / 3600);
-      const minute = Math.floor(elapsed / 60) % 60;
-      const second = Math.floor(elapsed) % 60;
-      return [
-        hour ? hours.format(hour) : "",
-        minute ? minutes.format(minute) : "",
-        second || (!hour && !minute) ? seconds.format(second) : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-    },
+    duration,
+    additionCondition,
   };
 }
 

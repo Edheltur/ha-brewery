@@ -1,9 +1,10 @@
 """Project advisory action times from a started brew's snapshots."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -67,6 +68,42 @@ class PlannedActionTime:
             return entered_at + timedelta(seconds=self.elapsed_seconds)
         except OverflowError:
             return None
+
+
+_ARRAYS = {
+    "malt": "fermentable_additions",
+    "hop": "hop_additions",
+    "miscellaneous": "miscellaneous_additions",
+}
+
+
+def recipe_ingredient(
+    brew: StartedBrew, kind: str, index: int
+) -> Mapping[str, object] | None:
+    """Resolve the stable index against the frozen ingredient array."""
+    ingredients: Mapping[str, object] = brew["recipe"]["beerjson"]["ingredients"]
+    positions = ingredients.get(_ARRAYS[kind])
+    if isinstance(positions, list) and 0 <= index < len(positions):
+        return cast("Mapping[str, object]", positions[index])
+    return None
+
+
+def recipe_dose(
+    brew: StartedBrew, entry: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    """Resolve the unit of a stored or legacy recipe addition."""
+    if entry["type"] != "ingredient_added" or entry["ingredient_kind"] == "acid":
+        return None
+    if isinstance(amount := entry.get("amount"), Mapping):
+        return amount
+    position = recipe_ingredient(
+        brew,
+        cast("str", entry["ingredient_kind"]),
+        cast("int", entry["recipe_addition_index"]),
+    )
+    if position is not None and isinstance(amount := position.get("amount"), Mapping):
+        return amount
+    return None
 
 
 def duration_seconds(time: TimeType) -> int:
@@ -188,13 +225,17 @@ def _step_anchor(
     return elapsed
 
 
+def time_only(timing: TimingType) -> bool:
+    """Whether a time offset describes the condition on its own."""
+    return (
+        "time" in timing
+        and not timing.get("continuous")
+        and not timing.keys() & {"specific_gravity", "pH"}
+    )
+
+
 def _normalize(recipe: RecipeType, timing: TimingType, phase: Phase) -> Timing | None:
-    if (
-        timing.get("continuous")
-        or "specific_gravity" in timing
-        or "pH" in timing
-        or "time" not in timing
-    ):
+    if not time_only(timing):
         return None
     if phase == "cooling":
         return {"relative_to": "stage_start", "offset": {"value": 0, "unit": "sec"}}

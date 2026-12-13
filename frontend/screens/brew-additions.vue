@@ -26,10 +26,6 @@ const icons = { hop: "mdi:hops", malt: "mdi:barley", miscellaneous: "mdi:flask-o
 function label(position: Position) {
   return `${position.number}. ${position.name} · ${props.display.quantity(position.amount)}`;
 }
-
-function duration(seconds: number | null) {
-  return seconds === null ? "—" : props.display.timer(seconds);
-}
 </script>
 
 <template>
@@ -46,29 +42,7 @@ function duration(seconds: number | null) {
     >
       <ha-icon :icon="icons[row.position.kind]" aria-hidden="true" />
       {{ label(row.position) }}
-      <small v-if="row.position.phase === 'boil'">
-        {{ i18n.t("brew.preparation.from_start") }}
-        {{ duration(row.position.from_start_seconds) }} · {{ i18n.t("brew.preparation.to_end") }}
-        {{ duration(row.position.to_end_seconds) }}
-      </small>
-      <small v-else-if="row.position.phase === 'cooling'">
-        {{ display.stage("cooling") }}
-        <template v-if="row.position.temperature">
-          · {{ display.quantity(row.position.temperature) }}</template
-        >
-      </small>
-      <small v-else-if="row.position.from_start_seconds !== null">
-        {{ duration(row.position.from_start_seconds) }}
-      </small>
-      <small v-else-if="row.position.step !== null && row.position.step_offset_seconds !== null">
-        {{
-          i18n.t("process.timing.after_mash_step_start", {
-            step: row.position.step,
-            duration: duration(row.position.step_offset_seconds),
-          })
-        }}
-      </small>
-      <small v-else>{{ i18n.t("process.timing.incomplete") }}</small>
+      <small>{{ display.additionCondition(row.position) }}</small>
     </BrewOperationRow>
   </div>
 </template>

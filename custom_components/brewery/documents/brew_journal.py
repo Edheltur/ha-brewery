@@ -14,6 +14,7 @@ from ..domain.efsm import (
     ProcessExecutor,
     StageState,
 )
+from ..domain.efsm.addition_timing import recipe_dose
 from ..domain.efsm.boil_conditions import BoilConditionsHandler
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
@@ -229,13 +230,18 @@ class BrewJournal:
             batch: Batch, brew: StartedBrew, journal: list[Mapping[str, object]]
         ) -> None:
             index = self._entry_index(journal, entry_id)
-            entry = corrected_entry(journal[index], changes, occurred_at=occurred_at)
+            previous = journal[index]
+            entry = corrected_entry(
+                previous,
+                changes,
+                occurred_at=occurred_at,
+                planned_dose=recipe_dose(brew, previous),
+            )
             if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
-            previous = journal[index]
             journal[index] = entry
             if previous.get("instrument") != entry.get("instrument") or previous.get(
                 "checkpoint"
