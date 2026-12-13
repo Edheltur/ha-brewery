@@ -5,6 +5,7 @@ import { useRecipeScreenUi } from "./recipe-screen-ui";
 defineProps<{
   icon: string;
   label: string;
+  accessibleLabel?: string;
   detail?: string;
   pressed: boolean;
   pending: boolean;
@@ -16,7 +17,7 @@ const { i18n } = useRecipeScreenUi();
 
 <template>
   <BrewOperationRow
-    :label="label"
+    :label="accessibleLabel ?? label"
     :pressed="pressed"
     :pending="pending"
     :disabled="disabled"

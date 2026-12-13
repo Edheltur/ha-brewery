@@ -5155,97 +5155,132 @@ it("system Back restores the brew screen after its interim report becomes final"
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
 });
 
-it("finishing on the brew screen after system Back reuses the forward report entry", async ({
-  onTestFinished,
-}) => {
-  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
-  const original = history.state;
-  onTestFinished(() => history.replaceState(original, ""));
+it.each([true, false])(
+  "finishing on the brew screen after system Back reuses the forward report entry (warn: %s)",
+  async (warn) => {
+    const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
+    const original = history.state;
+    onTestFinished(() => history.replaceState(original, ""));
 
-  const active = brewSnapshot({
-    stage: "transfer",
-    commands: [
-      {
-        kind: "transition",
-        name: "finish_brew",
-        to: "completed",
-        skipped_actions: ["record_transfer"],
-      },
-    ],
-  });
-  const completed = brewSnapshot({ stage: "completed", revision: 2 });
-  let report = brewReport(1, { stage: "transfer" });
-  const fixture = brewFixture(active, ({ type, confirm_skips }) => {
-    if (type === "brewery/brews/report") return report;
-    if (type === "brewery/brews/execute") {
-      if (!confirm_skips)
-        return {
-          outcome: "confirmation_required",
-          state: active,
-          skipped_actions: ["record_transfer"],
-        };
-      report = brewReport(2);
-      fixture.push(completed);
-      return { outcome: "applied", state: completed };
+    const active = brewSnapshot({
+      stage: "transfer",
+      commands: [
+        {
+          kind: "transition",
+          name: "finish_brew",
+          to: "completed",
+          skipped_actions: warn ? ["measure_transfer_readings"] : [],
+        },
+      ],
+    });
+    const revision = (rev: number) => ({ ...active, revision: rev });
+    const completed = brewSnapshot({ stage: "completed", revision: 3 });
+    let attempts = 0;
+    let report = brewReport(1, { stage: "transfer" });
+    const fixture = brewFixture(active, ({ type, confirm_skips, expected_revision }) => {
+      if (type === "brewery/brews/report") return report;
+      if (type === "brewery/brews/execute") {
+        if (warn && !confirm_skips)
+          return {
+            outcome: "confirmation_required",
+            state: revision(Number(expected_revision)),
+            skipped_actions: warn ? ["measure_transfer_readings"] : [],
+          };
+        attempts++;
+        if (attempts === 1) return { outcome: "revision_conflict", state: revision(2) };
+        if (attempts === 2)
+          throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+        report = brewReport(3);
+        fixture.push(completed);
+        return { outcome: "applied", state: completed };
+      }
+      throw new Error(String(type));
+    });
+    fixture.card.setConfig({ navigation_history: true });
+    await fixture.open();
+    const brewPosition = history.state;
+    await fixture.click("Brew report");
+    const reportPosition = history.state;
+    const length = history.length;
+    const expectFinalReport = () =>
+      expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed");
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".report header")?.textContent).toContain("Interim report"),
+    );
+
+    history.back();
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Transfer to fermenters"),
+    );
+    expect(history.state).toEqual(brewPosition);
+    const writes = () =>
+      fixture.callWS.mock.calls
+        .map(([request]) => request)
+        .filter(({ action }) => action === "finish_brew");
+    const finish = async () => {
+      await fixture.click("Finish brew day");
+      if (warn) {
+        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        dialogButton(dialog(), "Finish stage")!.click();
+      }
+    };
+    if (warn) {
+      await fixture.click("Finish brew day");
+      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      dialogButton(dialog(), "Cancel")!.click();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+      expect(writes()).toHaveLength(1);
+      expect(writes()[0]).not.toHaveProperty("confirm_skips");
     }
-    throw new Error(String(type));
-  });
-  fixture.card.setConfig({ navigation_history: true });
-  await fixture.open();
-  const brewPosition = history.state;
-  await fixture.click("Brew report");
-  const reportPosition = history.state;
-  const length = history.length;
-  const expectFinalReport = () =>
-    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed");
-  await vi.waitFor(() =>
-    expect(fixture.root.querySelector(".report header")?.textContent).toContain("Interim report"),
-  );
+    for (const attempt of [1, 2]) {
+      await finish();
+      if (attempt === 2 && warn) {
+        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        expect(fixture.root.querySelector(".report")).toBeNull();
+        dialogButton(dialog(), "Cancel")!.click();
+        await vi.waitFor(() => expect(dialog()).toBeNull());
+      }
+      await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+      expect(attempts).toBe(attempt);
+      expect(fixture.root.querySelector(".report")).toBeNull();
+      expect(history.state).toEqual(brewPosition);
+    }
+    await finish();
+    await vi.waitFor(expectFinalReport);
+    const request = (revision: number) => ({
+      type: "brewery/brews/execute",
+      batch_id: active.batch_id,
+      expected_revision: revision,
+      action: "finish_brew",
+    });
+    const revisions = [1, 2, 2];
+    expect(writes()).toEqual(
+      warn
+        ? [
+            request(1),
+            ...revisions.flatMap((revision) => [
+              request(revision),
+              { ...request(revision), confirm_skips: true },
+            ]),
+          ]
+        : revisions.map(request),
+    );
+    expect(dialog()).toBeNull();
+    expect(history.state).toEqual(reportPosition);
+    expect(history.length).toBe(length);
 
-  history.back();
-  await vi.waitFor(() =>
-    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Transfer to fermenters"),
-  );
-  expect(history.state).toEqual(brewPosition);
-  await fixture.click("Finish brew day");
-  await vi.waitFor(() => expect(dialog()).not.toBeNull());
-  dialogButton(dialog(), "Finish stage")!.click();
-  await vi.waitFor(expectFinalReport);
-  expect(
-    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
-  ).toEqual([
-    [
-      {
-        type: "brewery/brews/execute",
-        batch_id: active.batch_id,
-        expected_revision: 1,
-        action: "finish_brew",
-      },
-    ],
-    [
-      {
-        type: "brewery/brews/execute",
-        batch_id: active.batch_id,
-        expected_revision: 1,
-        action: "finish_brew",
-        confirm_skips: true,
-      },
-    ],
-  ]);
-  expect(history.state).toEqual(reportPosition);
-  expect(history.length).toBe(length);
+    history.back();
+    await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
+    expect(fixture.root.querySelector(".report")).toBeNull();
+    expect(history.state).toEqual(brewPosition);
 
-  history.back();
-  await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
-  expect(fixture.root.querySelector(".report")).toBeNull();
-  expect(history.state).toEqual(brewPosition);
-
-  history.forward();
-  await vi.waitFor(expectFinalReport);
-  expect(history.state).toEqual(reportPosition);
-  history.go(-3);
-  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
-});
+    history.forward();
+    await vi.waitFor(expectFinalReport);
+    expect(history.state).toEqual(reportPosition);
+    history.go(-3);
+    await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+  },
+);
 
 it("isolates an outstanding report read after navigating to another batch", async ({
   onTestFinished,
@@ -5917,6 +5952,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       form: { schema: [], data: {} },
       can_delete: true,
     };
+    const first = { ...row, yeast_name: "US-05", entry: { ...row.entry, yeast_index: 0 } };
     const snapshot = (revision: number, entry?: BrewState["journal"][number]["entries"][number]) =>
       brewSnapshot({
         stage: "transfer",
@@ -5925,6 +5961,16 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
         planned_transfer_l: 20,
         residual_l: null,
         commands: [
+          {
+            kind: "transition",
+            name: "finish_brew",
+            to: "completed",
+            skipped_actions: ["measure_transfer_readings"],
+            blocking_actions:
+              entry?.entry.type === "transfer" && entry.entry.yeast_index === null
+                ? ["record_transfer_yeast"]
+                : [],
+          },
           {
             kind: "action",
             name: "record_transfer",
@@ -5944,8 +5990,20 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
                   required: false,
                   selector: { number: { mode: "box", step: "any" } },
                 },
+                {
+                  name: "yeast_index",
+                  label_key: "brew.journal.fields.yeast_index",
+                  required: false,
+                  selector: {
+                    select: {
+                      options: [
+                        { value: "none", label_key: "brew.journal.fields.yeast_unpitched" },
+                      ],
+                    },
+                  },
+                },
               ],
-              data: { temperature: 18 },
+              data: { temperature: 18, yeast_index: "none" },
               rows: [["volume", "temperature"]],
             },
             hints: [],
@@ -5957,7 +6015,10 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
                   kind: "action" as const,
                   name: "record_transfer_yeast",
                   action_type: "transfer_yeast",
-                  parameters: { yeast_choices: choices, transfer_ids: ["transfer-1"] },
+                  parameters: {
+                    yeast_choices: choices,
+                    transfer_ids: ["transfer-1", "transfer-2"],
+                  },
                   form: {
                     schema: [
                       {
@@ -5988,7 +6049,9 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
             stage: "transfer",
             entered_at: brewStart,
             duration_seconds: 30,
-            entries: entry ? [entry] : [],
+            entries: entry
+              ? [first, { ...entry, entry: { ...entry.entry, id: "transfer-2" } }]
+              : [first],
           },
         ],
       });
@@ -6005,12 +6068,25 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       }),
       snapshot(4, row),
     ];
-    const fixture = brewFixture(snapshot(1), () => ({
-      outcome: "applied",
-      state: results.shift(),
-    }));
-    const yeastButton = (label: string) =>
-      fixture.root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const delayed = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+    let refused = false;
+    const fixture = brewFixture(snapshot(1), ({ action, values }) => {
+      if (action === "record_transfer") return { outcome: "applied", state: results[0] };
+      if ((values as { yeast_index: string }).yeast_index !== "none") return delayed.promise;
+      if (!refused) {
+        refused = true;
+        throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+      }
+      return { outcome: "applied", state: results[2] };
+    });
+    const haptics: string[] = [];
+    fixture.card.addEventListener("haptic", (event) =>
+      haptics.push((event as CustomEvent<string>).detail),
+    );
+    const yeastButton = (label: string, index = 2) =>
+      fixture.root.querySelector<HTMLButtonElement>(
+        `button[aria-label="Transfer ${index} · ${label}"]`,
+      );
     await fixture.open();
     expect(yeastButton("Not pitched")).toBeNull();
     await fixture.click("Record transfer");
@@ -6022,12 +6098,23 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     const writes = () =>
       fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
     await vi.waitFor(() => expect(yeastButton("Not pitched")).toBeTruthy());
-    expect(writes()[0]).toMatchObject({ action: "record_transfer", values: {} });
+    expect(fixture.button("Finish brew day")).toHaveProperty("disabled", true);
+    expect(fixture.root.querySelector(".transition [role=status]")?.textContent).toContain(
+      "Record yeast",
+    );
+    fixture.button("Finish brew day")!.click();
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({
+      action: "record_transfer",
+      expected_revision: 1,
+      values: { yeast_index: "none" },
+    });
     expect((writes()[0]!.values as Record<string, unknown>).temperature ?? "").toBe("");
 
-    await fixture.click("Not pitched");
+    yeastButton("Not pitched")!.click();
     if (choices.length > 1) {
       await vi.waitFor(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
+      expect(fixture.root.querySelector("h4")?.textContent).toContain("Transfer 2");
       const selector = fixture.root.querySelector<HTMLElement & { value?: string }>("ha-selector")!;
       expect(selector.value ?? "").toBe("");
       expect(writes()).toHaveLength(1);
@@ -6036,21 +6123,38 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       );
       fixture.root.querySelector("form")!.requestSubmit();
     }
+    await vi.waitFor(() =>
+      expect(yeastButton("Not pitched")?.getAttribute("aria-busy")).toBe("true"),
+    );
+    expect(yeastButton("US-05", 1)?.getAttribute("aria-busy")).toBe("false");
+    expect(yeastButton("US-05", 1)?.getAttribute("aria-pressed")).toBe("true");
+    yeastButton("US-05", 1)!.click();
+    expect(writes()).toHaveLength(2);
+    delayed.resolve({ outcome: "applied", state: results[1]! });
     await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-pressed")).toBe("true"));
     expect(writes()[1]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 2,
-      values: { entry_id: "transfer-1", yeast_index: String(yeastIndex) },
+      values: { entry_id: "transfer-2", yeast_index: String(yeastIndex) },
     });
+    yeastButton(strain)!.click();
+    await vi.waitFor(() => expect(haptics).toEqual(["failure"]));
+    await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-busy")).toBe("false"));
+    expect(yeastButton(strain)?.getAttribute("aria-pressed")).toBe("true");
+    expect(haptics).not.toContain("selection");
     yeastButton(strain)!.click();
     await vi.waitFor(() =>
       expect(yeastButton("Not pitched")?.getAttribute("aria-pressed")).toBe("false"),
     );
-    expect(writes()[2]).toMatchObject({
+    expect(writes()[3]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 3,
-      values: { entry_id: "transfer-1", yeast_index: "none" },
+      values: { entry_id: "transfer-2", yeast_index: "none" },
     });
+    fixture.push(results[2]!);
+    await nextTick();
+    expect(haptics.filter((event) => event === "selection")).toEqual(["selection"]);
+    expect(yeastButton("US-05", 1)?.getAttribute("aria-pressed")).toBe("true");
   },
 );
 

@@ -191,6 +191,11 @@ class TransferHandler:
         brew = context["brew"]
         if "recipe_id" in brew:
             return False
+        if action["type"] == "transfer":
+            return any(
+                entry["type"] == "transfer" and entry["stage"] == state.stage
+                for entry in brew["journal"]
+            )
         entries = transfers(brew)
         if action["type"] == "transfer_yeast":
             return all(entry.get("yeast_index") is not None for entry in entries)

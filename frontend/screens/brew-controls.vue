@@ -135,7 +135,7 @@ const draft = shallowRef<{
   stage: string;
   revision: number;
   action: BrewAction;
-  transferId?: string;
+  transfer?: { id: string; label: string };
 }>();
 const draftPh = shallowRef<number>();
 watch(
@@ -471,7 +471,26 @@ const yeastCommand = computed(() =>
   ),
 );
 
-function toggleYeast(row: (typeof transfers.value)[number]) {
+function transferLabel(index: number) {
+  return `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`;
+}
+
+function executeYeast(command: BrewAction, revision: number, id: string, values: FormValues) {
+  return commit(
+    {
+      type: "brewery/brews/execute",
+      batch_id: props.state.batch_id,
+      expected_revision: revision,
+      action: command.name,
+      values: { ...values, entry_id: id },
+    },
+    id,
+    command,
+    values.yeast_index === "none" ? "selection" : undefined,
+  );
+}
+
+function toggleYeast(row: (typeof transfers.value)[number], label: string) {
   const command = yeastCommand.value;
   if (!command || disabled.value) return;
   const choices = command.parameters.yeast_choices;
@@ -479,8 +498,7 @@ function toggleYeast(row: (typeof transfers.value)[number]) {
   const id = row.entry.id;
   const index = row.entry.yeast_index;
   if (index !== null || choices.length === 1) {
-    void execute(command, props.state.revision, {
-      entry_id: id,
+    void executeYeast(command, props.state.revision, id, {
       yeast_index: index === null ? "0" : "none",
     });
     return;
@@ -489,8 +507,18 @@ function toggleYeast(row: (typeof transfers.value)[number]) {
     stage: props.state.stage,
     revision: props.state.revision,
     action: command,
-    transferId: id,
+    transfer: { id, label },
   };
+}
+
+function submitDraft(values: FormValues) {
+  const current = draft.value;
+  if (!current || current.revision !== props.state.revision) return;
+  if (current.transfer) {
+    void executeYeast(current.action, current.revision, current.transfer.id, values);
+  } else {
+    void execute(current.action, current.revision, values);
+  }
 }
 
 function toggleOperation(row: (typeof operations.value)[number]) {
@@ -589,7 +617,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <dd>{{ state.residual_l === null ? "—" : display.volumeAtReference(state.residual_l) }}</dd>
       </dl>
       <ol v-if="transfers.length" class="operations">
-        <li v-for="row in transfers" :key="row.entry.id">
+        <li v-for="(row, index) in transfers" :key="row.entry.id">
           <span>
             {{ display.time(row.entry.occurred_at) }} ·
             {{ display.quantity(row.entry.volume?.volume ?? row.entry.measured_volume) || "—" }} ·
@@ -603,9 +631,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
               row.entry.yeast_occurred_at ? display.time(row.entry.yeast_occurred_at) : undefined
             "
             :pressed="row.entry.yeast_index !== null"
-            :pending="Boolean(yeastCommand && inFlight === yeastCommand.name)"
+            :accessible-label="`${transferLabel(index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
+            :pending="inFlight === row.entry.id"
             :disabled="disabled || !yeastCommand"
-            @toggle="toggleYeast(row)"
+            @toggle="toggleYeast(row, transferLabel(index))"
           />
         </li>
       </ol>
@@ -613,7 +642,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     </template>
 
     <template v-if="draft && hass">
-      <h4>{{ display.command(draft.stage, draft.action.name) }}</h4>
+      <h4>
+        {{ display.command(draft.stage, draft.action.name) }}
+        <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
+      </h4>
       <BreweryForm
         :definition="draft.action.form"
         :hass="hass"
@@ -631,16 +663,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           }
         "
         :confirm-disabled="!live || draft.revision !== state.revision"
-        @confirm="
-          (values) =>
-            draft &&
-            draft.revision === state.revision &&
-            execute(
-              draft.action,
-              draft.revision,
-              draft.transferId ? { ...values, entry_id: draft.transferId } : values,
-            )
-        "
+        @confirm="submitDraft"
         @cancel="
           draft = undefined;
           failure = undefined;
