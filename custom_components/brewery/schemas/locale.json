@@ -291,6 +291,7 @@
     "brew": {
       "type": "object",
       "properties": {
+        "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "heating_hint", "incomplete_additions", "milling_selected"], "maxProperties": 20, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
           "properties": {

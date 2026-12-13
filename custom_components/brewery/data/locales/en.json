@@ -88,6 +88,18 @@
           "mill_grain": {
             "title": "Mill grain"
           },
+          "prepare_grain": {"title": "Grain ready"},
+          "prepare_brewery": {"title": "Brewery ready"},
+          "prepare_instruments": {"title": "Instruments ready"},
+          "start_mash_water_heating": {"title": "Start heating mash water"},
+          "start_mashing": {
+            "title": "Start mash"
+          }
+        }
+      },
+      "mash_water_heating": {
+        "title": "Heating mash water",
+        "commands": {
           "start_mashing": {
             "title": "Start mash"
           }
@@ -408,6 +420,28 @@
     }
   },
   "brew": {
+    "preparation": {
+      "ready": "Ready: {ready} of {total}",
+      "weighing": "Weighing",
+      "weighing_milling": "Weighing and milling",
+      "total_grain": "Total grain",
+      "milling_mass": "Grain to mill",
+      "conditioning": "Weigh the grain, add {water} of water to the grain selected for milling, then mill it.",
+      "mash_water": "Mash water",
+      "sparge_water": "Sparge water with reserve",
+      "brewery_hint": "Assemble and check the brewery. Set the mash and boil programs.",
+      "heating_temperature": "Heating temperature",
+      "rests": "Mash rests",
+      "boil": "Boil program",
+      "from_start": "From start",
+      "to_end": "To end",
+      "instrument_hint": "Check that the instruments are clean and working. Calibrate them if needed.",
+      "common_instruments": "Thermometer and scales",
+      "initial_grain": "Initial grain charge",
+      "heating_hint": "Add the initial grain charge once the water is ready. Start the stirrer if you use one.",
+      "incomplete_additions": "Some recipe additions have no supported phase. Check the original recipe.",
+      "milling_selected": "Grain selected for milling"
+    },
     "report": {
       "original_reading": "Original reading",
       "chart_time": "Elapsed time (s)",

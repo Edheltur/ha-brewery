@@ -14,7 +14,7 @@ from ..tempered_volumes import (
     WATER_DENSITY_AT_20_C,
     TemperedVolume,
 )
-from .addition_timing import duration_seconds
+from .addition_timing import build_action_time_plan, duration_seconds, initial_charge
 from .extract_yield import extract_potential_kg
 from .journal import current_end_volume_l
 from .journal_corrections import stage_intervals
@@ -321,11 +321,24 @@ def _recipe_extract(
     brew: StartedBrew, start: BoilCheckpoint, end: BoilCheckpoint
 ) -> RecipeExtract:
     additions = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    ordered = journal_order(brew)
     confirmed = {
         entry["recipe_addition_index"]: (time, index, entry["stage"])
-        for time, index, entry in journal_order(brew)
+        for time, index, entry in ordered
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] == "malt"
     }
+    for time, index, entry in ordered:
+        if (
+            entry["type"] == "transition"
+            and entry["stage"] == "mash_water_heating"
+            and entry["to"] == "mashing"
+        ):
+            confirmed.update(
+                (addition.index, (time, index, entry["to"]))
+                for addition in initial_charge(build_action_time_plan(brew))
+                if addition.kind == "malt"
+            )
+            break
     mash: list[float | None] = []
     kettle: list[float | None] = []
     fermenters: list[float | None] = []

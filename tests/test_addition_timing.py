@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.efsm.addition_timing import (
+    boil_times,
     build_action_time_plan,
 )
 from custom_components.brewery.models.generated.brew import StartedBrew
@@ -62,7 +63,7 @@ class AdditionTimingTest(unittest.TestCase):
                 for row in plan
             ],
             [
-                ("mashing", "add_malt", 0),
+                ("mash_water_heating", None, 0),
                 ("boil", "add_hop", 2),
                 ("boil", "insert_chiller", None),
                 ("boil", "add_hop", 0),
@@ -105,6 +106,28 @@ class AdditionTimingTest(unittest.TestCase):
                     },
                 )
                 self.assertIsNone(row.due_at(entered_at))
+
+    def test_unknown_boil_duration_orders_comparable_recipe_times(self) -> None:
+        del self.recipe["boil"]
+        self._hops(
+            {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            {"use": "add_to_boil"},
+            {"use": "add_to_boil", "time": {"unit": "min", "value": 60}},
+            {"use": "add_to_boil", "time": {"unit": "sec", "value": 3600}},
+        )
+        self.assertEqual(
+            [
+                (row.addition.index, boil_times(row, None), row.elapsed_seconds)
+                for row in build_action_time_plan(self._started())
+                if row.stage == "boil" and row.addition is not None
+            ],
+            [
+                (2, (None, 3600), None),
+                (3, (None, 3600), None),
+                (0, (None, 600), None),
+                (1, (None, None), None),
+            ],
+        )
 
     def test_mash_step_resolves_only_with_a_known_position(self) -> None:
         self.recipe["mash"] = {
@@ -195,4 +218,4 @@ class AdditionTimingTest(unittest.TestCase):
         ]
         assert spice.addition is not None
         self.assertEqual(spice.addition.index, 1)
-        self.assertEqual(spice.elapsed_seconds, 0)
+        self.assertIsNone(spice.elapsed_seconds)

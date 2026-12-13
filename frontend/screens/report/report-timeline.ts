@@ -3,6 +3,7 @@ import type { BrewReport } from "../use-brew-report";
 
 export const reportStageColors: Record<string, string> = {
   preparation: "#8B949E",
+  mash_water_heating: "#38BDF8",
   mashing: "#9474D4",
   lautering: "#359B80",
   pre_boil: "#3784DB",

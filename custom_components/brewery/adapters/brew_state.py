@@ -27,6 +27,7 @@ from ..domain.efsm.transfer import current_residual_l, transferred_volume_l
 from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form, recipe_ingredient
+from .brew_preparation import stage_program
 from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
@@ -35,9 +36,11 @@ if TYPE_CHECKING:
 
     from ..documents.brew_journal import BrewJournal
     from ..domain.efsm import AvailableAction
+    from ..domain.efsm.addition_timing import PlannedActionTime
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch
     from ..models.generated.brew import StartedBrew
+    from ..models.generated.brew_context import BrewContext
     from ..models.generated.forms import FormDefinition
 
 
@@ -109,7 +112,10 @@ def project(
     batch = current.payload
     brew = started(batch)
     stage = restore_stage(brew)
-    commands = _commands(journal, batch, brew, stage, observed_at)
+    plan = build_action_time_plan(brew)
+    context = build_brew_context(batch)
+    commands = _commands(journal, batch, brew, stage, observed_at, plan, context)
+    program = stage_program(batch, brew, stage.stage, plan, context)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
     target = batch.get("clarifications", {}).get("mash_ph_target")
@@ -192,6 +198,7 @@ def project(
         "time_zone": zone.key,
         **({"mash_ph_target": target} if target is not None else {}),
         "commands": commands,
+        **({"stage_program": program} if program is not None else {}),
         "sparge": None
         if progress is None
         else {**asdict(progress), "remaining_l": progress.remaining_l},
@@ -219,8 +226,9 @@ def _commands(
     brew: StartedBrew,
     stage: StageState,
     observed_at: datetime,
+    plan: tuple[PlannedActionTime, ...],
+    context: BrewContext,
 ) -> list[dict[str, object]]:
-    context = build_brew_context(batch)
     pinned_stage = next(
         item for item in brew["process"]["stages"] if item["name"] == stage.stage
     )
@@ -230,7 +238,7 @@ def _commands(
         if "type" in action
     }
     timing: dict[str, list[dict[str, object]]] = {}
-    for row in build_action_time_plan(brew):
+    for row in plan:
         if row.stage != stage.stage or row.command is None:
             continue
         due = row.due_at(stage.entered_at)

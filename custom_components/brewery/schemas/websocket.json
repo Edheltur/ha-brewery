@@ -181,6 +181,166 @@
       "required": ["stage", "entered_at", "duration_seconds", "entries"],
       "additionalProperties": false
     },
+    "BrewStageProgram": {
+      "type": "object",
+      "properties": {
+        "mash_water": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+        },
+        "heating_temperature": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"
+        },
+        "initial_other_additions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["hop", "miscellaneous"] },
+              "index": { "type": "integer" },
+              "name": { "type": "string" },
+              "amount": {
+                "oneOf": [
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType" },
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType" },
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType" }
+                ]
+              }
+            },
+            "required": ["kind", "index", "name", "amount"],
+            "additionalProperties": false
+          }
+        },
+        "initial_grain": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"
+        },
+        "grain": {
+          "$ref": "brew_context.json#/properties/grain"
+        },
+        "salts": {
+          "$ref": "brew_context.json#/properties/water/properties/salt_additions"
+        },
+        "sparge_with_reserve": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mash": {
+          "type": "object",
+          "properties": {
+            "rests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "temperature": {
+                    "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"
+                  },
+                  "seconds": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "temperature",
+                  "seconds"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "seconds": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rests",
+            "seconds"
+          ],
+          "additionalProperties": false
+        },
+        "boil": {
+          "type": "object",
+          "properties": {
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "additions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "malt",
+                      "hop",
+                      "miscellaneous"
+                    ]
+                  },
+                  "index": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "oneOf": [
+                      {
+                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"
+                      },
+                      {
+                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+                      },
+                      {
+                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType"
+                      }
+                    ]
+                  },
+                  "from_start_seconds": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "to_end_seconds": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "index",
+                  "name",
+                  "amount",
+                  "from_start_seconds",
+                  "to_end_seconds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "seconds",
+            "additions"
+          ],
+          "additionalProperties": false
+        },
+        "incomplete_additions": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "BrewState": {
       "type": "object",
       "properties": {
@@ -192,6 +352,7 @@
         "started_at": {"type": "string"},
         "observed_at": {"type": "string"},
         "time_zone": {"type": "string"},
+        "stage_program": {"$ref": "#/$defs/BrewStageProgram"},
         "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
         "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
         "cooling_c_per_minute": {"type": ["number", "null"]},

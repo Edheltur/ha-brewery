@@ -7,7 +7,8 @@ from .schemas import read_json
 
 REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
 # Earlier process snapshots can still be opened after upgrading.
-LEGACY_MEASUREMENT_COMMANDS = {
+LEGACY_COMMANDS = {
+    "preparation": {"weigh_grain", "condition_grain", "mill_grain", "start_mashing"},
     "mashing": {"measure_ph"},
     "cooling": {"measure_temperature", "measure_volume"},
     "boil": {
@@ -60,13 +61,20 @@ def check_process_locale(processes, locale, location):
     yield from check_keys(stages, actual_stages, f"{location}.stages")
     for stage in sorted(stages.keys() & actual_stages.keys()):
         yield from check_keys(
-            stages[stage] | LEGACY_MEASUREMENT_COMMANDS.get(stage, set()),
+            stages[stage] | LEGACY_COMMANDS.get(stage, set()),
             actual_stages[stage].get("commands", {}),
             f"{location}.stages.{stage}.commands",
         )
     yield from check_keys(
         common, locale["common_commands"], f"{location}.common_commands"
     )
+    if "preparation" in stages:
+        hints |= {
+            "ingredient_amount",
+            "total_mass",
+            "conditioning_instruction",
+            "salt_amount",
+        }
     yield from check_keys(hints, locale["hints"], f"{location}.hints")
 
 
