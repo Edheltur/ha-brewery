@@ -268,11 +268,7 @@ def _volumes(
     )
     start_l = _liters(start.volume)
     end_l = current_end_volume_l(brew, "boil", invalidated_by="top_up_water_added")
-    transferred = (
-        transferred_volume_l(brew)
-        if any(entry["type"] == "transfer" for entry in brew["journal"])
-        else None
-    )
+    transferred = transferred_volume_l(brew)
     residual = current_residual_l(brew)
     recipe = brew["recipe"]["beerjson"]
     planned_transfer = _planned_liters(recipe["batch_size"])

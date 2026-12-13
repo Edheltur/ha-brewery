@@ -40,6 +40,12 @@ const latestMeasurements = computed(() => {
       (row.entry.metric === "volume" || row.entry.metric === "temperature")
     )
       continue;
+    if (
+      props.state.stage === "transfer" &&
+      row.entry.metric === "volume" &&
+      row.entry.checkpoint === "end"
+    )
+      continue;
     if (props.state.stage === "boil" && row.entry.metric === "volume" && !row.entry.checkpoint)
       continue;
     const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;

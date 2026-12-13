@@ -405,6 +405,45 @@
           }
         },
         {
+          "title": "ActionWortTransfer",
+          "properties": {
+            "type": {
+              "const": "wort_transfer"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "title": "ActionTransferYeast",
+          "properties": {
+            "type": {
+              "const": "transfer_yeast"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
+          "title": "ActionTransferReadings",
+          "properties": {
+            "type": {
+              "const": "transfer_readings"
+            }
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          }
+        },
+        {
           "title": "ActionNote",
           "properties": {
             "type": {

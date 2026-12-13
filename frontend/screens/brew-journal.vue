@@ -34,7 +34,7 @@ const confirming = ref(false);
 const stale = computed(() => draft.value && draft.value.revision !== props.state.revision);
 const blocked = computed(() => pending.value || confirming.value || Boolean(draft.value));
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
-const timeError = ref(false);
+const timeError = ref<"occurred_at" | "yeast_occurred_at">();
 const expanded = ref<Record<string, boolean>>({});
 const dialog = new AbortController();
 onScopeDispose(() => dialog.abort());
@@ -57,13 +57,13 @@ const fieldFailure = computed(() => {
 });
 
 function change(field: string) {
-  if (field === "occurred_at") timeError.value = false;
+  if (field === timeError.value) timeError.value = undefined;
   if (field === failure.value?.path) failure.value = undefined;
 }
 
 const errors = computed(() =>
   timeError.value
-    ? { occurred_at: i18n.value.t("brew.messages.invalid_local_time") ?? "" }
+    ? { [timeError.value]: i18n.value.t("brew.messages.invalid_local_time") ?? "" }
     : fieldFailure.value,
 );
 
@@ -73,7 +73,7 @@ function opening(stage: JournalStage) {
 
 function show(next: Draft, scroll = true) {
   failure.value = undefined;
-  timeError.value = false;
+  timeError.value = undefined;
   expanded.value[next.stage] = true;
   draft.value = next;
   if (scroll) void nextTick(() => editor.value?.scrollIntoView?.({ block: "nearest" }));
@@ -121,13 +121,17 @@ function startAdding(stage: JournalStage) {
 
 function cancel() {
   draft.value = undefined;
-  timeError.value = false;
+  timeError.value = undefined;
   failure.value = undefined;
 }
 
-function localTime(value: FormValues[string] | undefined, zone: string) {
+function localTime(
+  value: FormValues[string] | undefined,
+  zone: string,
+  field: NonNullable<typeof timeError.value> = "occurred_at",
+) {
   const resolved = typeof value === "string" ? planningTimestamp(value, zone) : undefined;
-  timeError.value = resolved === undefined;
+  timeError.value = resolved === undefined ? field : undefined;
   return resolved;
 }
 
@@ -211,12 +215,20 @@ function sameWallTime(left: FormValues[string] | undefined, right: FormValues[st
 function save(input: FormValues) {
   const current = draft.value;
   if (!current || pending.value || confirming.value || !props.live || stale.value) return;
-  const { occurred_at, ...values } = input;
+  const { occurred_at, yeast_occurred_at, ...values } = input;
   if (current.kind === "edit") {
     const original = current.row.form.data.occurred_at;
     const changed = !sameWallTime(occurred_at, original);
     const instant = changed ? localTime(occurred_at, current.zone) : undefined;
     if (changed && !instant) return;
+    if (
+      values.yeast_index !== "none" &&
+      !sameWallTime(yeast_occurred_at, current.row.form.data.yeast_occurred_at)
+    ) {
+      const pitchedAt = localTime(yeast_occurred_at, current.zone, "yeast_occurred_at");
+      if (!pitchedAt) return;
+      values.yeast_occurred_at = pitchedAt;
+    }
     void commit({
       type: "brewery/brews/correct_entry",
       ...base(current),
@@ -371,7 +383,7 @@ function rows(stage: JournalStage) {
         :confirm-label="i18n.t('brew.journal.actions.choose_action')"
         @confirm="lookup"
         @cancel="cancel"
-        @change="timeError = false"
+        @change="timeError = undefined"
       />
       <template v-else>
         <p><time :datetime="draft.occurredAt">{{ display.time(draft.occurredAt) }}</time></p>

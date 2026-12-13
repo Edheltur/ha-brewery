@@ -31,6 +31,9 @@
     "invalid_brew_input": {
       "message": "Проверьте введённые данные"
     },
+    "missing_yeast": {
+      "message": "Добавьте дрожжи в редакторе рецепта и повторите импорт. Поле {path}"
+    },
     "invalid_document": {
       "message": "Ошибка BeerJSON по пути {path}"
     },

@@ -36,7 +36,7 @@ from ..documents.beerjson_export import (
     export_recipe,
     is_completed_brew,
 )
-from ..documents.beerjson_import import load_recipes
+from ..documents.beerjson_import import MissingYeastError, load_recipes
 from ..documents.brew_journal import BrewNotStartedError
 from ..documents.recipe_catalog import (
     RecipeCatalog,
@@ -252,8 +252,10 @@ def _invalid_document(
     _send_error(
         connection,
         msg_id,
-        "invalid_document",
-        f"Invalid BeerJSON at {error.path}",
+        "missing_yeast" if isinstance(error, MissingYeastError) else "invalid_document",
+        "Add yeast in the recipe editor and reimport"
+        if isinstance(error, MissingYeastError)
+        else f"Invalid BeerJSON at {error.path}",
         {"path": error.path},
     )
 
@@ -591,6 +593,9 @@ async def _async_planning(
             "The recipe quantity cannot be scaled: {ingredient}",
             {"ingredient": error.ingredient},
         )
+        return
+    except MissingYeastError as error:
+        _invalid_document(connection, msg["id"], error)
         return
     except tuple(_PLANNING_ERRORS) as error:
         _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])

@@ -316,7 +316,15 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
             : undefined,
         ];
       case "transfer":
-        return [...volume(entry.volume), entry.fermentation_device_id];
+        return [
+          ...(entry.volume
+            ? volume(entry.volume)
+            : [quantity(entry.measured_volume), quantity(entry.temperature)]),
+          entry.fermentation_device_id,
+          row.yeast_name ??
+            (entry.yeast_index === null ? t("brew.journal.fields.yeast_unpitched") : undefined),
+          entry.yeast_occurred_at ? display.time(entry.yeast_occurred_at) : undefined,
+        ];
       case "sparge_water_added":
       case "top_up_water_added":
         return volume(entry.volume);

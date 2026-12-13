@@ -1939,11 +1939,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "finish_lautering",
             "start_boil",
             "finish_boil",
+            "prepare_fermenter",
             "finish_cooling",
         ):
             await execute(action)
         await execute("measure_og_sample", hydrometer=1.057, hydrometer_temperature=20)
-        await execute("record_transfer", volume=7, temperature=20)
+        await execute("record_transfer", volume=7, temperature=20, yeast_index="0")
         active = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — batch plan", active["notes"])
         self.assertEqual(active["batch_size"], planned_export["batch_size"])
@@ -2821,7 +2822,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "finish_lautering",
             "start_boil",
             "finish_boil",
+            "prepare_fermenter",
             "finish_cooling",
+            "record_transfer",
             "finish_brew",
         ):
             response = await self._command(
@@ -2829,6 +2832,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 namespace="brews",
                 batch_id=second_id,
                 action=action,
+                values={"yeast_index": "0"} if action == "record_transfer" else {},
                 expected_revision=revision,
                 confirm_skips=True,
             )
@@ -3207,6 +3211,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         state = await execute("finish_boil")
         revision = state["revision"]
         state = await execute("observe_wort", temperature=18)
+        revision = state["revision"]
+        state = await execute("prepare_fermenter")
         revision = state["revision"]
         state = await execute("finish_cooling")
         revision = state["revision"]
@@ -3630,7 +3636,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertIsNone(tied["cooling_c_per_minute"])
 
+        await execute("prepare_fermenter")
         await execute("finish_cooling")
+        await execute("record_transfer", yeast_index="0")
         state = await execute("finish_brew")
         [transition] = [row["entry"] for row in state["journal"][-1]["entries"]]
         completed_at = transition["occurred_at"]
@@ -3652,4 +3660,481 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]["state"]
         self.assertEqual(
             state["journal"][-1]["entries"][-1]["entry"]["text"], "Brew complete"
+        )
+
+    async def test_missing_yeast_rejects_import_reimport_and_legacy_start(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        current = (await self._command("get", recipe_id=recipe_id))["result"]
+        planned = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-07T10:00:00Z",
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=0,
+            )
+        )["result"]
+        batch_id = planned["batch"]["id"]
+        storage = self.hass.data[STORAGE]
+
+        for absent in (True, False):
+            with self.subTest(absent=absent):
+                ingredients = dict(self.original["ingredients"])
+                if absent:
+                    del ingredients["culture_additions"]
+                else:
+                    ingredients["culture_additions"] = []
+                recipe = {**self.original, "ingredients": ingredients}
+                request = {"document": self._document(recipe), "position": 0}
+                imported = await self._command("import", **request)
+                reimported = await self._command(
+                    "reimport", recipe_id=recipe_id, expected_revision=1, **request
+                )
+                for refused in (imported, reimported):
+                    self.assertEqual(refused["error"]["code"], "missing_yeast")
+                    self.assertEqual(
+                        refused["error"]["translation_placeholders"]["path"],
+                        "$.beerjson.recipes[0].ingredients.culture_additions",
+                    )
+                self.assertEqual(
+                    (await self._command("get", recipe_id=recipe_id))["result"], current
+                )
+                self.assertEqual(len((await self._command("list"))["result"]), 1)
+
+        unchanged = await storage.async_run(lambda store: store.read("batch", batch_id))
+        assert unchanged is not None
+        self.assertEqual(unchanged.revision, planned["revision"])
+        self.assertEqual(unchanged.payload, planned["batch"])
+
+        def save_legacy(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                record = store.read("recipe", recipe_id)
+                assert record is not None
+                del record.payload["beerjson"]["ingredients"]["culture_additions"]
+                return store.update(
+                    "recipe", recipe_id, record.payload, expected_revision=1
+                )
+
+        legacy = await storage.async_run(save_legacy)
+        refused = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=planned["revision"],
+            expected_recipe_revision=legacy.revision,
+        )
+        self.assertEqual(refused["error"]["code"], "missing_yeast")
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)),
+            unchanged,
+        )
+
+    async def test_transfer_completion_preserves_facts_and_checks_latest_revision(
+        self,
+    ) -> None:
+        for measured in (False, True):
+            with self.subTest(measured=measured):
+                await self._check_transfer_completion(measured=measured)
+
+    async def _check_transfer_completion(self, *, measured: bool) -> None:
+        recipe = {
+            name: value for name, value in self.original.items() if name != "mash"
+        }
+        [first_strain] = recipe["ingredients"]["culture_additions"]
+        recipe["ingredients"] = {
+            **recipe["ingredients"],
+            "culture_additions": [first_strain, {**first_strain, "name": "S-04"}],
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        started = await self._start_brew_for_ws(
+            recipe_id=imported["result"]["recipe"]["id"]
+        )
+        batch_id, revision = started["batch"]["id"], started["revision"]
+
+        async def command(name: str, **fields: object) -> dict:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def request(
+            action: str, *, confirm: bool = False, **values: object
+        ) -> dict:
+            return await command(
+                "execute",
+                action=action,
+                expected_revision=revision,
+                confirm_skips=confirm,
+                values=values,
+            )
+
+        async def execute(
+            action: str, *, confirm: bool = False, **values: object
+        ) -> dict:
+            nonlocal revision
+            response = await request(action, confirm=confirm, **values)
+            self.assertTrue(response["success"], response)
+            self.assertEqual(response["result"]["outcome"], "applied")
+            state = response["result"]["state"]
+            self.assertEqual(state["revision"], revision + 1)
+            revision = state["revision"]
+            return state
+
+        for action in (
+            *_START_MASH,
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+            "finish_boil",
+        ):
+            await execute(action, confirm=True)
+
+        self.assertFalse((await request("finish_cooling", confirm=True))["success"])
+        state = await execute("prepare_fermenter")
+        ready = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", temperature=18)
+        state = await execute("finish_cooling")
+        self.assertIsNone(state["transferred_l"])
+        self.assertFalse((await request("finish_brew", confirm=True))["success"])
+        self.assertFalse(
+            (await command("delete_entry", expected_revision=revision, entry_id=ready))[
+                "success"
+            ]
+        )
+        transfer_form = next(
+            action["form"]
+            for action in state["commands"]
+            if action["name"] == "record_transfer"
+        )
+        self.assertEqual(
+            transfer_form["data"], {"temperature": 18, "yeast_index": "none"}
+        )
+        self.assertEqual(transfer_form["rows"], [["volume", "temperature"]])
+
+        state = await execute(
+            "record_transfer", volume=7, temperature=20, yeast_index="0"
+        )
+        first = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(state["transferred_l"], 7)
+        self.assertEqual(first["yeast_index"], 0)
+        self.assertIn("yeast_occurred_at", first)
+        self.assertNotIn("amount", first)
+        state = await execute("measure_residual", value=0, temperature=18)
+        self.assertEqual(state["residual_l"], 0)
+
+        state = await execute("record_transfer", volume=6)
+        second = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertIsNone(state["transferred_l"])
+        self.assertIsNone(state["residual_l"])
+        self.assertIsNone(second["yeast_index"])
+        self.assertNotIn("temperature", second)
+        self.assertFalse((await request("finish_brew", confirm=True))["success"])
+        stale_revision = revision
+        state = await execute(
+            "record_transfer_yeast", entry_id=second["id"], yeast_index="1"
+        )
+        pitched = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(pitched["occurred_at"], second["occurred_at"])
+        self.assertGreater(pitched["yeast_occurred_at"], pitched["occurred_at"])
+        self.assertEqual(pitched["yeast_index"], 1)
+        state = await execute(
+            "record_transfer_yeast", entry_id=second["id"], yeast_index="none"
+        )
+        self.assertEqual(state["journal"][-1]["entries"][-1]["entry"], second)
+        state = await execute(
+            "record_transfer_yeast", entry_id=second["id"], yeast_index="1"
+        )
+        pitched_again = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertGreater(
+            pitched_again["yeast_occurred_at"], pitched["yeast_occurred_at"]
+        )
+
+        edit = await command(
+            "correct_entry",
+            entry_id=second["id"],
+            expected_revision=revision,
+            values={
+                "volume": 6,
+                "temperature": 20,
+                "yeast_index": "1",
+                "yeast_occurred_at": pitched["yeast_occurred_at"],
+            },
+        )
+        self.assertTrue(edit["success"], edit)
+        state = edit["result"]["state"]
+        revision = state["revision"]
+        self.assertEqual(state["transferred_l"], 13)
+        self.assertEqual(
+            state["journal"][-1]["entries"][-1]["entry"]["occurred_at"],
+            second["occurred_at"],
+        )
+        self.assertEqual(
+            state["journal"][-1]["entries"][-1]["entry"]["yeast_occurred_at"],
+            pitched["yeast_occurred_at"],
+        )
+        if measured:
+            await execute(
+                "measure_og_sample", hydrometer=1.050, hydrometer_temperature=20
+            )
+            await execute("measure_residual", value=0, temperature=20)
+        else:
+            cleared = await command(
+                "correct_entry",
+                entry_id=second["id"],
+                expected_revision=revision,
+                values={"volume": 6, "yeast_index": "1"},
+            )
+            state = cleared["result"]["state"]
+            revision = state["revision"]
+            self.assertIsNone(state["transferred_l"])
+            self.assertNotIn(
+                "temperature", state["journal"][-1]["entries"][-1]["entry"]
+            )
+
+        stale = await command(
+            "execute",
+            action="finish_brew",
+            expected_revision=stale_revision,
+            confirm_skips=True,
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        if not measured:
+            warning = (await request("finish_brew"))["result"]
+            self.assertEqual(warning["outcome"], "confirmation_required")
+            self.assertEqual(
+                warning["skipped_actions"],
+                ["measure_transfer_readings", "measure_og_sample", "measure_residual"],
+            )
+            self.assertEqual(warning["state"]["revision"], revision)
+        state = await execute("finish_brew", confirm=not measured)
+        self.assertEqual(state["stage"], "completed")
+        report = (await command("report"))["result"]
+        self.assertEqual(report["volumes"]["transferred_l"], 13 if measured else None)
+
+        storage = self.hass.data[STORAGE]
+
+        async def read() -> StoredDocument[dict] | None:
+            return await storage.async_run(lambda store: store.read("batch", batch_id))
+
+        before_time_edit = await read()
+        assert before_time_edit is not None
+        corrected = await command(
+            "correct_entry",
+            entry_id=second["id"],
+            expected_revision=revision,
+            values={
+                "volume": 6,
+                **({"temperature": 20} if measured else {}),
+                "yeast_index": "1",
+                "yeast_occurred_at": pitched_again["yeast_occurred_at"],
+            },
+        )
+        self.assertTrue(corrected["success"], corrected)
+        revision += 1
+        completed = await read()
+        assert completed is not None
+        self.assertEqual(completed.revision, revision)
+        self.assertEqual(
+            completed.payload["brew"]["journal"],
+            [
+                {**entry, "yeast_occurred_at": pitched_again["yeast_occurred_at"]}
+                if entry["id"] == second["id"]
+                else entry
+                for entry in before_time_edit.payload["brew"]["journal"]
+            ],
+        )
+        for name, fields in (
+            (
+                "correct_entry",
+                {
+                    "entry_id": second["id"],
+                    "values": {"volume": 6, "yeast_index": "none"},
+                },
+            ),
+            (
+                "add_historical",
+                {
+                    "stage": "transfer",
+                    "action": "record_transfer",
+                    "occurred_at": second["occurred_at"],
+                    "values": {"yeast_index": "none"},
+                },
+            ),
+        ):
+            refused = await command(name, expected_revision=revision, **fields)
+            self.assertFalse(refused["success"], refused)
+            self.assertEqual(await read(), completed)
+
+        removed = await command(
+            "delete_entry", expected_revision=revision, entry_id=first["id"]
+        )
+        self.assertTrue(removed["success"], removed)
+        remaining = await read()
+        assert remaining is not None
+        self.assertEqual(remaining.revision, revision + 1)
+        self.assertEqual(
+            remaining.payload["brew"]["journal"],
+            [
+                entry
+                for entry in completed.payload["brew"]["journal"]
+                if entry["id"] != first["id"]
+            ],
+        )
+        refused = await command(
+            "delete_entry", expected_revision=remaining.revision, entry_id=second["id"]
+        )
+        self.assertFalse(refused["success"])
+        self.assertEqual(await read(), remaining)
+
+    async def test_chiller_exit_warning_depends_on_main_chiller(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        for cooling in (
+            {"use_prechiller": True},
+            {"chiller_type": "plate", "use_prechiller": True},
+            {"chiller_type": "immersion", "use_prechiller": False},
+        ):
+            with self.subTest(cooling=cooling):
+                created = (
+                    await self._batch_command(
+                        "create",
+                        recipe_id=recipe_id,
+                        planned_at="2026-12-07T10:00:00Z",
+                        mash_water_volume=10,
+                        sparge_water_volume=0,
+                        sparge_water_reserve_volume=0,
+                        **cooling,
+                    )
+                )["result"]
+                batch_id = created["batch"]["id"]
+                started = (
+                    await self._batch_command(
+                        "start",
+                        batch_id=batch_id,
+                        expected_revision=created["revision"],
+                        expected_recipe_revision=1,
+                    )
+                )["result"]
+                revision = started["revision"]
+                for action in (
+                    *_START_MASH,
+                    "finish_mashing",
+                    "finish_lautering",
+                    "start_boil",
+                ):
+                    response = await self._command(
+                        "execute",
+                        namespace="brews",
+                        batch_id=batch_id,
+                        action=action,
+                        expected_revision=revision,
+                        confirm_skips=True,
+                    )
+                    self.assertTrue(response["success"], response)
+                    state = response["result"]["state"]
+                    revision = state["revision"]
+                commands = {command["name"]: command for command in state["commands"]}
+                immersion = cooling.get("chiller_type") == "immersion"
+                self.assertEqual("insert_chiller" in commands, immersion)
+                self.assertEqual(
+                    "insert_chiller" in commands["finish_boil"]["skipped_actions"],
+                    immersion,
+                )
+
+    async def test_saved_legacy_transfer_respects_the_actual_stage(self) -> None:
+        for policy in ("warn", "block"):
+            with self.subTest(policy=policy):
+                await self._check_saved_legacy_transfer(policy)
+
+    async def _check_saved_legacy_transfer(self, policy: str) -> None:
+        started = await self._start_brew_for_ws()
+        batch = started["batch"]
+        batch_id = batch["id"]
+        brew = batch["brew"]
+        del brew["recipe"]["beerjson"]["ingredients"]["culture_additions"]
+        stage = "rack_to_fermenter"
+        brew["process"] = {
+            "initial_stage": stage,
+            "stages": [
+                {
+                    "name": stage,
+                    "commands": [
+                        {
+                            "name": "record_transfer",
+                            "type": "transfer",
+                            "on_stage_exit": policy,
+                        },
+                        {"name": "finish_brew", "to": "completed"},
+                    ],
+                },
+                {"name": "completed"},
+            ],
+        }
+        storage = self.hass.data[STORAGE]
+
+        def save(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                return store.update(
+                    "batch", batch_id, batch, expected_revision=started["revision"]
+                )
+
+        async def command(name: str, **fields: object) -> dict:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        saved = await storage.async_run(save)
+        state = (await command("get"))["result"]
+        self.assertEqual(state["revision"], saved.revision)
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)), saved
+        )
+        [exit_command] = [
+            item for item in state["commands"] if item["name"] == "finish_brew"
+        ]
+        field = "skipped_actions" if policy == "warn" else "blocking_actions"
+        self.assertEqual(exit_command[field], ["record_transfer"])
+        response = await command(
+            "execute",
+            action="record_transfer",
+            expected_revision=saved.revision,
+            values={
+                "volume": 7,
+                "temperature": 20,
+                "fermentation_device_id": "existing-pairing",
+            },
+        )
+        self.assertTrue(response["success"], response)
+        state = response["result"]["state"]
+        self.assertEqual(state["revision"], saved.revision + 1)
+        [row] = state["journal"][0]["entries"]
+        transfer = row["entry"]
+        self.assertEqual(transfer["stage"], stage)
+        self.assertEqual(transfer["fermentation_device_id"], "existing-pairing")
+        self.assertNotIn("yeast_index", transfer)
+        persisted = await storage.async_run(lambda store: store.read("batch", batch_id))
+        reopened = (await command("get"))["result"]
+        self.assertEqual(reopened["revision"], state["revision"])
+        self.assertEqual(reopened["commands"], state["commands"])
+        self.assertEqual(reopened["journal"][0]["entries"], [row])
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)),
+            persisted,
+        )
+        [exit_command] = [
+            item for item in state["commands"] if item["name"] == "finish_brew"
+        ]
+        self.assertFalse(exit_command.get(field))
+        response = await command(
+            "execute", action="finish_brew", expected_revision=state["revision"]
+        )
+        self.assertEqual(response["result"]["outcome"], "applied")
+        completed = await storage.async_run(lambda store: store.read("batch", batch_id))
+        assert completed is not None
+        self.assertEqual(completed.revision, saved.revision + 2)
+        self.assertEqual(completed.payload["brew"]["journal"][0], transfer)
+        self.assertEqual(completed.payload["brew"]["process"], brew["process"])
+        self.assertNotIn(
+            "culture_additions",
+            completed.payload["brew"]["recipe"]["beerjson"]["ingredients"],
         )

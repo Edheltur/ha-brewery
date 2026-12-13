@@ -35,6 +35,7 @@ from ..domain.tempered_volumes import (
     TemperedVolume,
     with_temperature,
 )
+from .beerjson_import import require_yeast
 from .instruments import select_instruments
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
@@ -471,6 +472,7 @@ class BatchPlanning:
             if scale != 1:
                 validate_scaled_water_volumes(original, scale, volumes[0], volumes[1])
                 recipe = scale_recipe(original, scale)
+            require_yeast(recipe["beerjson"], "$.beerjson")
             status = self._water_plan_status(recipe, plan, volumes)
             if status is WaterPlanStatus.REQUIRED:
                 raise WaterPlanRequiredError(batch_id)

@@ -4,7 +4,7 @@
 # ruff: noqa: TID252
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from ..domain.calculations.brew_context import build_brew_context
@@ -77,6 +77,9 @@ class BrewJournal:
             "portioned_addition": SpargeWaterHandler(),
             "top_up_water": TopUpWaterHandler(),
             "transfer": TransferHandler(),
+            "wort_transfer": TransferHandler(),
+            "transfer_yeast": TransferHandler(),
+            "transfer_readings": TransferHandler(),
             **handlers,
         }
 
@@ -205,6 +208,21 @@ class BrewJournal:
                 raise ValueError(
                     "A handler cannot produce a transition or confirmation"
                 )
+
+            if fields.get("type") == "transfer_yeast":
+                entry_id = cast("str", fields["entry_id"])
+                journal: list[Mapping[str, object]] = list(brew["journal"])
+                index = self._entry_index(journal, entry_id)
+                journal[index] = corrected_entry(
+                    journal[index],
+                    {
+                        "yeast_index": fields["yeast_index"],
+                        "yeast_occurred_at": fields.get("yeast_occurred_at"),
+                    },
+                    occurred_at=None,
+                )
+                validate_timeline(brew, journal, observed_at=occurred_at)
+                return self._save(batch, brew, journal, expected_revision)
 
             entry = {
                 **fields,

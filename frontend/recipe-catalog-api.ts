@@ -21,6 +21,8 @@ export function recipeCatalog(hass: HomeAssistant) {
     ) => callBreweryWS(hass, { type: "brewery/recipes/diagnose_water_targets", values }),
     preview: (document: string) =>
       callBreweryWS(hass, { type: "brewery/recipes/preview", document }),
+    reimportRecipe: (request: Omit<Commands["brewery/recipes/reimport"]["request"], "type">) =>
+      callBreweryWS(hass, { type: "brewery/recipes/reimport", ...request }),
     importRecipe: (document: string, position: number) =>
       callBreweryWS(hass, { type: "brewery/recipes/import", document, position }),
   };

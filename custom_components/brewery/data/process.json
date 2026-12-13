@@ -285,6 +285,11 @@
           "on_stage_exit": "warn"
         },
         {
+          "name": "prepare_fermenter",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
           "name": "finish_cooling",
           "to": "transfer"
         }
@@ -295,7 +300,17 @@
       "commands": [
         {
           "name": "record_transfer",
-          "type": "transfer",
+          "type": "wort_transfer",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "record_transfer_yeast",
+          "type": "transfer_yeast",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "measure_transfer_readings",
+          "type": "transfer_readings",
           "on_stage_exit": "warn"
         },
         {

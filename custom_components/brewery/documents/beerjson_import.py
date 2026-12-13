@@ -11,6 +11,18 @@ if TYPE_CHECKING:
     from .schema_loader import DocumentLoader
 
 
+class MissingYeastError(DocumentValidationError):
+    """The recipe lacks a culture that can be recorded at transfer."""
+
+
+def require_yeast(recipe: RecipeType, path: str) -> None:
+    """Reject missing and empty lists at recipe acceptance boundaries."""
+    if not recipe["ingredients"].get("culture_additions"):
+        raise MissingYeastError(
+            f"{path}.ingredients.culture_additions", "Add yeast in the recipe editor"
+        )
+
+
 def _validate_text(value: object, path: str) -> None:
     if isinstance(value, str):
         try:
@@ -51,4 +63,6 @@ def import_recipe(
             "$.beerjson.recipes", f"position {position!r} is outside the recipe list"
         )
 
-    return recipes[position]
+    recipe = recipes[position]
+    require_yeast(recipe, f"$.beerjson.recipes[{position}]")
+    return recipe
