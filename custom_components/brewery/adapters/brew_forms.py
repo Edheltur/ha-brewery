@@ -16,8 +16,7 @@ if TYPE_CHECKING:
     from zoneinfo import ZoneInfo
 
     from ..domain.efsm import AvailableAction
-    from ..models.generated.brew import StartedBrew
-    from ..models.generated.forms import FormDefinition, FormField, FormSelector
+    from ..models.generated.forms import FormDefinition, FormField, FormSelector, Number
     from ..models.generated.instruments import InstrumentProfile, PhInstrumentProfile
     from ..models.generated.tempered_volume import TemperedVolumeType
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
@@ -25,11 +24,6 @@ if TYPE_CHECKING:
 _VOLUME_UNITS = get_args(VolumeUnitType.__value__)
 _ACIDS = {"citric_acid": "mg", "lactic_acid_80_percent": "ml"}
 _INDEX = "recipe_addition_index"
-_ARRAYS = {
-    "malt": "fermentable_additions",
-    "hop": "hop_additions",
-    "miscellaneous": "miscellaneous_additions",
-}
 _VOLUME_FACTS = {"sparge_water_added", "top_up_water_added", "transfer"}
 
 
@@ -58,30 +52,12 @@ def _select(name: str, options: Mapping[str, str]) -> FormField:
 
 
 def _number(name: str, unit: str = "", label: str = "") -> FormField:
-    if unit and label:
-        return field(
-            name,
-            {
-                "number": {
-                    "mode": "box",
-                    "step": "any",
-                    "unit_of_measurement": unit,
-                    "unit_label_key": label,
-                }
-            },
-        )
-    return field(name, {"number": {"mode": "box", "step": "any"}})
-
-
-def recipe_ingredient(
-    brew: StartedBrew, kind: str, index: int
-) -> Mapping[str, object] | None:
-    """Resolve the stable index against the frozen ingredient array."""
-    ingredients: Mapping[str, object] = brew["recipe"]["beerjson"]["ingredients"]
-    positions = ingredients.get(_ARRAYS[kind])
-    if isinstance(positions, list) and 0 <= index < len(positions):
-        return cast("Mapping[str, object]", positions[index])
-    return None
+    number: Number = {"mode": "box", "step": "any"}
+    if unit:
+        number["unit_of_measurement"] = unit
+    if label:
+        number["unit_label_key"] = label
+    return field(name, {"number": number})
 
 
 def _quantity(
@@ -268,6 +244,8 @@ def edit_form(
     checkpoints: tuple[str | None, ...],
     zone: ZoneInfo,
     sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
+    *,
+    dose: Mapping[str, object] | None = None,
 ) -> FormDefinition:
     """Describe editable fields using the original reading and units."""
     kind = entry["type"]
@@ -281,6 +259,12 @@ def edit_form(
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
         form["schema"].append(_dose(cast("str", entry["ingredient"])))
         form["data"]["amount"] = cast("Mapping[str, float]", entry["amount"])["value"]
+    elif kind == "ingredient_added" and dose is not None:
+        form["schema"].append(
+            {**_number("amount", str(dose["unit"])), "required": "amount" in entry}
+        )
+        if "amount" in entry:
+            form["data"]["amount"] = cast("float", dose["value"])
     elif kind == "measurement":
         metric = entry["metric"]
         if metric in {"volume", "mash_water_volume"}:
@@ -462,12 +446,23 @@ def action_payload(
             return dict(values)
 
 
+def _actual_recipe_dose(
+    dose: Mapping[str, object], values: Mapping[str, object]
+) -> dict[str, object]:
+    actual = _reading(values, "amount", dose["unit"])
+    if cast("float", actual["value"]) < 0:
+        raise ValueError("A recipe addition dose cannot be negative")
+    return actual
+
+
 def edit_payload(
     entry: Mapping[str, object],
     values: Mapping[str, object],
     profiles: Mapping[str, InstrumentProfile],
     form: FormDefinition,
     sample_profiles: tuple[InstrumentProfile | PhInstrumentProfile, ...] = (),
+    *,
+    dose: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build one patch from all editable values in the form."""
     fields = {control["name"] for control in form["schema"]}
@@ -497,6 +492,8 @@ def edit_payload(
         result["amount"] = _reading(
             values, "amount", _ACIDS[cast("str", entry["ingredient"])]
         )
+    elif kind == "ingredient_added" and dose is not None and "amount" in values:
+        result["amount"] = _actual_recipe_dose(dose, values)
     elif kind == "measurement":
         metric = entry["metric"]
         if metric in {"volume", "mash_water_volume"}:

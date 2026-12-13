@@ -303,6 +303,7 @@
       "after_stage_start": "Через {duration} после начала этапа",
       "before_stage_end": "За {duration} до конца этапа",
       "after_stage_end": "Через {duration} после конца этапа",
+      "before_boil_step_end": "За {duration} до конца шага кипячения {step}",
       "after_mash_step_start": "Через {duration} после начала паузы № {step}",
       "unscheduled": "Без расписания",
       "incomplete": "Время задано не полностью"

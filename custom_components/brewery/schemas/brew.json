@@ -395,6 +395,14 @@
                 "malt",
                 "miscellaneous"
               ]
+            },
+            "amount": {
+              "description": "Фактическая доза. В прежних записях может отсутствовать.",
+              "oneOf": [
+                {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"},
+                {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"},
+                {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType"}
+              ]
             }
           },
           "required": [

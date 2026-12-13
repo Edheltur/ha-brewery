@@ -1,9 +1,10 @@
 """Project advisory action times from a started brew's snapshots."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     )
     from ...models.generated.vendor.beerjson.measureable_units import (  # noqa: TID252
         MassType,
+        TemperatureType,
         TimeType,
         UnitType,
         VolumeType,
@@ -55,6 +57,8 @@ class PlannedActionTime:
     timing: Timing | None
     elapsed_seconds: int | None
     addition: RecipeAddition | None = None
+    phase: Phase | None = None
+    temperature: TemperatureType | None = None
 
     def due_at(self, entered_at: datetime) -> datetime | None:
         """Resolve the time using the actual entry instant of this action's stage."""
@@ -64,6 +68,42 @@ class PlannedActionTime:
             return entered_at + timedelta(seconds=self.elapsed_seconds)
         except OverflowError:
             return None
+
+
+_ARRAYS = {
+    "malt": "fermentable_additions",
+    "hop": "hop_additions",
+    "miscellaneous": "miscellaneous_additions",
+}
+
+
+def recipe_ingredient(
+    brew: StartedBrew, kind: str, index: int
+) -> Mapping[str, object] | None:
+    """Resolve the stable index against the frozen ingredient array."""
+    ingredients: Mapping[str, object] = brew["recipe"]["beerjson"]["ingredients"]
+    positions = ingredients.get(_ARRAYS[kind])
+    if isinstance(positions, list) and 0 <= index < len(positions):
+        return cast("Mapping[str, object]", positions[index])
+    return None
+
+
+def recipe_dose(
+    brew: StartedBrew, entry: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    """Resolve the unit of a stored or legacy recipe addition."""
+    if entry["type"] != "ingredient_added" or entry["ingredient_kind"] == "acid":
+        return None
+    if isinstance(amount := entry.get("amount"), Mapping):
+        return amount
+    position = recipe_ingredient(
+        brew,
+        cast("str", entry["ingredient_kind"]),
+        cast("int", entry["recipe_addition_index"]),
+    )
+    if position is not None and isinstance(amount := position.get("amount"), Mapping):
+        return amount
+    return None
 
 
 def duration_seconds(time: TimeType) -> int:
@@ -153,6 +193,18 @@ def _phase(addition: RecipeAddition) -> Phase | None:
     return None
 
 
+def _steep_temperature(
+    recipe: RecipeType, timing: TimingType, phase: Phase
+) -> TemperatureType | None:
+    if phase != "cooling" or "step" not in timing or "boil" not in recipe:
+        return None
+    steps = recipe["boil"].get("boil_steps", [])
+    step = timing["step"]
+    if 1 <= step <= len(steps) and "end_temperature" in steps[step - 1]:
+        return steps[step - 1]["end_temperature"].copy()
+    return None
+
+
 def _step_anchor(
     steps: Sequence[MashStepType | BoilStepType], number: int, *, end: bool
 ) -> int | None:
@@ -173,13 +225,17 @@ def _step_anchor(
     return elapsed
 
 
+def time_only(timing: TimingType) -> bool:
+    """Whether a time offset describes the condition on its own."""
+    return (
+        "time" in timing
+        and not timing.get("continuous")
+        and not timing.keys() & {"specific_gravity", "pH"}
+    )
+
+
 def _normalize(recipe: RecipeType, timing: TimingType, phase: Phase) -> Timing | None:
-    if (
-        timing.get("continuous")
-        or "specific_gravity" in timing
-        or "pH" in timing
-        or "time" not in timing
-    ):
+    if not time_only(timing):
         return None
     if phase == "cooling":
         return {"relative_to": "stage_start", "offset": {"value": 0, "unit": "sec"}}
@@ -242,7 +298,7 @@ def boil_times(
     row: PlannedActionTime, boil_time: TimeType | None
 ) -> tuple[int | None, int | None]:
     """Get both reference times, preserving unknown and out-of-range values."""
-    if row.stage != "boil" or row.timing is None:
+    if (row.phase or row.stage) != "boil" or row.timing is None:
         return None, None
     return _boil_times(row.timing, boil_time)
 
@@ -319,6 +375,8 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                             timing,
                             _addition_elapsed(timing, duration, phase, strict=heating),
                             addition,
+                            phase,
+                            _steep_temperature(recipe, addition.timing, phase),
                         )
                     )
                     placed.add((addition.kind, addition.index))
@@ -332,7 +390,7 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                         _elapsed(timing, duration),
                     )
                 )
-        relative_boil = heating and stage["name"] == "boil" and duration is None
+        relative_boil = heating and duration is None
         plan.extend(
             sorted(
                 stage_plan,

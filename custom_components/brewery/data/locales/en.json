@@ -303,6 +303,7 @@
       "after_stage_start": "{duration} after stage start",
       "before_stage_end": "{duration} before stage end",
       "after_stage_end": "{duration} after stage end",
+      "before_boil_step_end": "{duration} before boil step {step} ends",
       "after_mash_step_start": "{duration} after mash step {step} starts",
       "unscheduled": "Unscheduled",
       "incomplete": "Timing incomplete"

@@ -3380,7 +3380,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                         "time": {"value": minutes, "unit": "min"},
                     },
                 }
-                for name, minutes in (("Cascade", 60), ("Centennial", 10))
+                for name, minutes in (("Cascade", 60), ("Cascade", 60))
             ],
         }
         imported = await self._command(
@@ -3431,6 +3431,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         state = await execute("prepare_grain")
         preparation_at = state["started_at"]
+        prepared = state["stage_program"]["boil"]["additions"]
         refused = await command(
             "historical_actions", stage="boil", occurred_at=preparation_at
         )
@@ -3450,6 +3451,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         ):
             state = await execute(action)
         boil_at = state["stage_started_at"]
+        self.assertEqual(prepared, state["additions"])
+        self.assertEqual(
+            [
+                (row["index"], row["number"], row["from_start_seconds"])
+                for row in prepared
+            ],
+            [(0, 1, 0), (1, 2, 0)],
+        )
         [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
         self.assertEqual(hop_indices(hop), ["0", "1"])
         self.assertEqual(
@@ -3466,6 +3475,127 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "add_hop"
         ]
         self.assertEqual(hop_indices(offered), ["1"])
+
+        first = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(first["amount"], {"value": 15, "unit": "g"})
+        stale = await command(
+            "execute",
+            action="add_hop",
+            expected_revision=revision - 1,
+            values={"recipe_addition_index": "0"},
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        repeated = await command(
+            "execute",
+            action="add_hop",
+            expected_revision=revision,
+            values={"recipe_addition_index": "0"},
+        )
+        self.assertFalse(repeated["success"])
+        state = await execute("add_hop", recipe_addition_index="1")
+        second = state["journal"][-1]["entries"][-1]["entry"]
+        state = (
+            await command(
+                "delete_entry", expected_revision=revision, entry_id=first["id"]
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        self.assertEqual(state["additions"], prepared)
+        self.assertEqual(state["journal"][-1]["entries"][-1]["entry"], second)
+        state = await execute("add_hop", recipe_addition_index="0")
+        replacement = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertNotEqual(replacement["id"], first["id"])
+        self.assertGreater(replacement["occurred_at"], first["occurred_at"])
+        state = (
+            await command(
+                "correct_entry",
+                expected_revision=revision,
+                entry_id=replacement["id"],
+                occurred_at=boil_at,
+                values={"amount": 12},
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        [edited] = [
+            row["entry"]
+            for row in state["journal"][-1]["entries"]
+            if row["entry"]["id"] == replacement["id"]
+        ]
+        self.assertEqual(edited["amount"], {"value": 12, "unit": "g"})
+        self.assertEqual(edited["occurred_at"], boil_at)
+        self.assertEqual(state["additions"], prepared)
+
+        storage = self.hass.data[STORAGE]
+
+        def persist_legacy_dose(store: Any) -> Any:
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                payload = current.payload
+                entry = next(
+                    item
+                    for item in payload["brew"]["journal"]
+                    if item["id"] == second["id"]
+                )
+                del entry["amount"]
+                return store.update(
+                    "batch", batch_id, payload, expected_revision=current.revision
+                )
+
+        legacy = await storage.async_run(persist_legacy_dose)
+        revision = legacy.revision
+        reopened = (await command("get"))["result"]
+        [legacy_row] = [
+            row
+            for row in reopened["journal"][-1]["entries"]
+            if row["entry"]["id"] == second["id"]
+        ]
+        self.assertEqual(reopened["revision"], revision)
+        self.assertEqual(
+            legacy_row["entry"],
+            {key: value for key, value in second.items() if key != "amount"},
+        )
+        self.assertNotIn("amount", legacy_row["form"]["data"])
+        [dose_field] = [
+            field for field in legacy_row["form"]["schema"] if field["name"] == "amount"
+        ]
+        self.assertEqual(dose_field["selector"]["number"]["unit_of_measurement"], "g")
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)), legacy
+        )
+        result = await command(
+            "correct_entry",
+            expected_revision=revision,
+            entry_id=second["id"],
+            values={"amount": 9},
+        )
+        revision = result["result"]["state"]["revision"]
+        reopened = (await command("get"))["result"]
+        [corrected] = [
+            row
+            for row in reopened["journal"][-1]["entries"]
+            if row["entry"]["id"] == second["id"]
+        ]
+        self.assertEqual(
+            corrected["entry"], {**second, "amount": {"unit": "g", "value": 9}}
+        )
+        self.assertEqual(corrected["form"]["data"]["amount"], 9)
+        self.assertEqual(reopened["revision"], revision)
+        self.assertEqual(reopened["additions"], prepared)
+        persisted = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(
+            persisted.payload["brew"]["recipe"], legacy.payload["brew"]["recipe"]
+        )
+        durations = {
+            row["entry"]["id"]: row.get("boil_seconds")
+            for row in reopened["journal"][-1]["entries"]
+        }
+        self.assertAlmostEqual(
+            durations[replacement["id"]] - durations[second["id"]],
+            (
+                datetime.fromisoformat(second["occurred_at"])
+                - datetime.fromisoformat(boil_at)
+            ).total_seconds(),
+        )
 
         await execute("finish_boil")
         state = await execute("observe_wort", temperature=18)

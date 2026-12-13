@@ -273,6 +273,16 @@ class BrewReportTest(TestCase):
         self.assertAlmostEqual(complete.extract.grain_kg, 5)
         self.assertAlmostEqual(complete.extract.boil_start.potential_kg, 4)
 
+        brew["journal"][3]["amount"] = _quantity(750, "g")
+        corrected = self._report(raw)
+        self.assertAlmostEqual(corrected.extract.grain_kg, 5.25)
+        self.assertAlmostEqual(corrected.extract.boil_start.potential_kg, 4.2)
+        self.assertAlmostEqual(
+            corrected.extract.boil_start.efficiency_pct,
+            complete.extract.boil_start.efficiency_pct * 4 / 4.2,
+        )
+        self.assertEqual(additions[1]["amount"], _quantity(500, "g"))
+
     def test_legacy_mash_transition_still_requires_a_separate_grain_fact(self) -> None:
         raw = _batch()
         brew = raw["brew"]
@@ -517,6 +527,18 @@ class BrewReportTest(TestCase):
         self.assertAlmostEqual(extract.fermenters_estimate.potential_kg, 4.0)
         self.assertAlmostEqual(extract.boil_added_extract_kg, 0.4)
         self.assertAlmostEqual(extract.boil_extract_balance_kg, -0.42904, delta=0.0001)
+
+        brew["journal"][-1]["amount"] = _quantity(750, "g")
+        corrected = self._report(raw).extract
+        self.assertEqual(corrected.boil_start, extract.boil_start)
+        self.assertAlmostEqual(corrected.boil_end.potential_kg, 4.2)
+        self.assertAlmostEqual(corrected.fermenters_estimate.potential_kg, 4.2)
+        self.assertAlmostEqual(corrected.boil_added_extract_kg, 0.6)
+        self.assertAlmostEqual(
+            corrected.boil_end.efficiency_pct,
+            extract.boil_end.efficiency_pct * 4.0 / 4.2,
+        )
+        self.assertEqual(additions[1]["amount"], _quantity(500, "g"))
 
     def test_unconfirmed_late_fermentable_preserves_independent_measurements(
         self,

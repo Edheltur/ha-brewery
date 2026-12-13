@@ -193,10 +193,11 @@
             "before_stage_end",
             "after_stage_end",
             "after_mash_step_start",
+            "before_boil_step_end",
             "unscheduled",
             "incomplete"
           ],
-          "maxProperties": 9,
+          "maxProperties": 10,
           "additionalProperties": { "$ref": "#/$defs/message" }
         },
         "stage_exit": {

@@ -4,6 +4,7 @@ import unittest
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
+from custom_components.brewery.adapters.brew_preparation import addition_rows
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.efsm.addition_timing import (
     boil_times,
@@ -41,6 +42,39 @@ class AdditionTimingTest(unittest.TestCase):
             }
             for timing in timings
         ]
+
+    def test_step_offsets_are_exposed_only_for_independent_time_conditions(
+        self,
+    ) -> None:
+        offset = {"step": 2, "time": {"unit": "min", "value": 10}}
+        mash = {"use": "add_to_mash", **offset}
+        boil = {"use": "add_to_boil", **offset}
+        self._hops(
+            mash,
+            boil,
+            {**mash, "continuous": True},
+            {**mash, "pH": {"unit": "pH", "value": 5}},
+            {**boil, "specific_gravity": {"unit": "sg", "value": 1.05}},
+            {"use": "add_to_boil", "time": {"unit": "sec", "value": 30}},
+        )
+        self.recipe["boil"]["boil_steps"] = [{"name": "First"}, {"name": "Second"}]
+        plan = build_action_time_plan(self._started())
+        rows = {
+            row["index"]: row
+            for stage in ("mashing", "boil")
+            for row in addition_rows(plan, stage, self.recipe["boil"]["boil_time"])
+        }
+        for index in (0, 1):
+            self.assertEqual(rows[index]["step"], 2)
+            self.assertEqual(rows[index]["step_offset_seconds"], 600)
+            self.assertIsNone(rows[index]["from_start_seconds"])
+            self.assertIsNone(rows[index]["to_end_seconds"])
+        for index in (2, 3, 4):
+            self.assertIsNone(rows[index]["step"])
+            self.assertIsNone(rows[index]["step_offset_seconds"])
+            self.assertIsNone(rows[index]["from_start_seconds"])
+            self.assertIsNone(rows[index]["to_end_seconds"])
+        self.assertEqual(rows[5]["to_end_seconds"], 30)
 
     def test_boil_and_cooling_merge_with_process_timing(self) -> None:
         self._hops(
@@ -86,6 +120,44 @@ class AdditionTimingTest(unittest.TestCase):
             steep.addition.timing["duration"], {"unit": "min", "value": 20}
         )
         self.assertEqual(brew, original)
+
+    def test_steep_uses_only_temperature_from_explicit_step_and_pinned_placement(
+        self,
+    ) -> None:
+        self._hops(
+            {
+                "use": "add_to_boil",
+                "time": {"unit": "sec", "value": 0},
+                "duration": {"unit": "min", "value": 20},
+                "step": 1,
+            },
+            {
+                "use": "add_to_boil",
+                "time": {"unit": "sec", "value": 0},
+                "duration": {"unit": "min", "value": 20},
+            },
+        )
+        self.recipe["boil"]["boil_steps"] = [
+            {"name": "Rest", "end_temperature": {"unit": "C", "value": 80}}
+        ]
+        brew = self._started()
+        stages = {stage["name"]: stage for stage in brew["process"]["stages"]}
+        [move] = [
+            command
+            for command in stages["cooling"]["commands"]
+            if command["name"] == "add_hop"
+        ]
+        stages["cooling"]["commands"].remove(move)
+        stages["pre_boil"]["commands"].append(move)
+
+        rows = [row for row in build_action_time_plan(brew) if row.phase == "cooling"]
+        self.assertEqual(
+            [(row.stage, row.command, row.temperature) for row in rows],
+            [
+                ("pre_boil", "add_hop", {"unit": "C", "value": 80}),
+                ("pre_boil", "add_hop", None),
+            ],
+        )
 
     def test_unknown_boil_duration_preserves_relative_offsets(self) -> None:
         del self.recipe["boil"]

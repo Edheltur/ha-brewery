@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
+from ..domain.quantities import is_mass
 from ..serialization.strict_json import dumps
 from .export_water import ingredient_key, is_preparation_salt, project_water
 from .recipe_water import recipe_targets_mg_l
@@ -16,6 +17,7 @@ from .recipe_water import recipe_targets_mg_l
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
     from ..models.generated.batch import Batch, CalculatedProfilesMgL
+    from ..models.generated.brew import IngredientAdded
     from ..models.generated.recipe import (
         BoilStepType,
         MiscellaneousAdditionType,
@@ -303,7 +305,6 @@ def _apply_additions(
 ) -> None:
     ingredients = recipe["ingredients"]
     misc = ingredients.get("miscellaneous_additions", [])
-    hops = ingredients.get("hop_additions", [])
     replaced: set[int] = set()
     actual_acids: list[MiscellaneousAdditionType] = []
     acid_positions = {
@@ -349,21 +350,8 @@ def _apply_additions(
                     f"Recorded {acid['name']}: {dose['value']:g} {dose['unit']} in {fact['stage']}. Exact step timing unavailable."
                 )
             actual_acids.append(acid)
-        elif (
-            fact["ingredient_kind"] in {"hop", "miscellaneous"}
-            and fact["stage"] == "boil"
-        ):
-            candidates = hops if fact["ingredient_kind"] == "hop" else misc
-            position = fact["recipe_addition_index"]
-            if position < len(candidates):
-                addition = candidates[position]
-                _apply_addition_timing(
-                    addition["name"],
-                    addition.get("timing", {}),
-                    timing,
-                    fact["occurred_at"],
-                    notes,
-                )
+        else:
+            _apply_recipe_addition(recipe, fact, timing, notes)
     if ambiguous and acid_positions - replaced:
         notes.append(
             "Unlinked acid doses may overlap planned acids. Potentially duplicate planned doses omitted:"
@@ -379,6 +367,43 @@ def _apply_additions(
         ingredients["miscellaneous_additions"] = [
             item for index, item in enumerate(misc) if index not in replaced
         ] + actual_acids
+
+
+def _apply_recipe_addition(
+    recipe: RecipeType, fact: IngredientAdded, timing: TimingType, notes: list[str]
+) -> None:
+    ingredients = recipe["ingredients"]
+    misc = ingredients.get("miscellaneous_additions", [])
+    hops = ingredients.get("hop_additions", [])
+    if fact["ingredient_kind"] == "acid":
+        return
+    position = fact["recipe_addition_index"]
+    actual = fact.get("amount")
+    if fact["ingredient_kind"] == "malt":
+        grain = ingredients["fermentable_additions"]
+        if position < len(grain) and actual is not None:
+            source = grain[position]["amount"]
+            if actual["unit"] == source["unit"]:
+                source["value"] = actual["value"]
+    elif fact["ingredient_kind"] == "hop":
+        if position < len(hops) and actual is not None and is_mass(actual):
+            hops[position]["amount"] = actual
+    elif position < len(misc) and actual is not None:
+        misc[position]["amount"] = actual
+    candidates = hops if fact["ingredient_kind"] == "hop" else misc
+    if (
+        fact["ingredient_kind"] != "malt"
+        and fact["stage"] == "boil"
+        and position < len(candidates)
+    ):
+        addition = candidates[position]
+        _apply_addition_timing(
+            addition["name"],
+            addition.get("timing", {}),
+            timing,
+            fact["occurred_at"],
+            notes,
+        )
 
 
 def _apply_addition_timing(

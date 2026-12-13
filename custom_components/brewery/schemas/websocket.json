@@ -275,58 +275,7 @@
             },
             "additions": {
               "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "enum": [
-                      "malt",
-                      "hop",
-                      "miscellaneous"
-                    ]
-                  },
-                  "index": {
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "amount": {
-                    "oneOf": [
-                      {
-                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"
-                      },
-                      {
-                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
-                      },
-                      {
-                        "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType"
-                      }
-                    ]
-                  },
-                  "from_start_seconds": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  },
-                  "to_end_seconds": {
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "index",
-                  "name",
-                  "amount",
-                  "from_start_seconds",
-                  "to_end_seconds"
-                ],
-                "additionalProperties": false
-              }
+              "items": {"$ref": "#/$defs/BrewAdditionRow"}
             }
           },
           "required": [
@@ -335,10 +284,89 @@
           ],
           "additionalProperties": false
         },
+        "other_additions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "stage": {"type": "string"},
+              "additions": {"type": "array", "items": {"$ref": "#/$defs/BrewAdditionRow"}}
+            },
+            "required": ["stage", "additions"],
+            "additionalProperties": false
+          }
+        },
         "incomplete_additions": {
           "type": "boolean"
         }
       },
+      "additionalProperties": false
+    },
+    "BrewAdditionRow": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "malt",
+            "hop",
+            "miscellaneous"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "amount": {
+          "oneOf": [
+            {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"
+            },
+            {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+            },
+            {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType"
+            }
+          ]
+        },
+        "number": {"type": "integer", "minimum": 1},
+        "command": {"type": "string"},
+        "phase": {"enum": ["mash", "boil", "cooling"]},
+        "temperature": {"oneOf": [
+          {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"},
+          {"type": "null"}
+        ]},
+        "step": {"type": ["integer", "null"]},
+        "step_offset_seconds": {"type": ["integer", "null"]},
+        "from_start_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "to_end_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "index",
+        "name",
+        "amount",
+        "number",
+        "command",
+        "phase",
+        "temperature",
+        "step",
+        "step_offset_seconds",
+        "from_start_seconds",
+        "to_end_seconds"
+      ],
       "additionalProperties": false
     },
     "BrewState": {
@@ -352,6 +380,7 @@
         "started_at": {"type": "string"},
         "observed_at": {"type": "string"},
         "time_zone": {"type": "string"},
+        "additions": {"type": "array", "items": {"$ref": "#/$defs/BrewAdditionRow"}},
         "stage_program": {"$ref": "#/$defs/BrewStageProgram"},
         "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
         "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
