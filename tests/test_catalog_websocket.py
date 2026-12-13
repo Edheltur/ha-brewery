@@ -1188,12 +1188,23 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             {
                 "sparge_water_reserve_volume": 2,
                 "chiller_type": "unspecified",
+                "mash_ph_lower": 5.2,
+                "mash_ph_upper": 5.6,
+                "mash_ph_lower_default": 5.2,
+                "mash_ph_upper_default": 5.6,
                 "use_prechiller": False,
             },
         )
         self.assertEqual(
             {field["name"] for field in form["schema"]},
-            {*volumes, "planned_at", "chiller_type", "use_prechiller"},
+            {
+                *volumes,
+                "planned_at",
+                "chiller_type",
+                "use_prechiller",
+                "mash_ph_lower",
+                "mash_ph_upper",
+            },
         )
         denied = await self._batch_command("create", **creation)
         self.assertEqual(denied["error"]["code"], "unauthorized")
@@ -1238,6 +1249,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "mash_water_volume": 14.5,
                 "planned_at": "2026-12-08T10:00:00",
                 "chiller_type": "unspecified",
+                "mash_ph_lower": 5.2,
+                "mash_ph_upper": 5.6,
+                "mash_ph_lower_default": 5.2,
+                "mash_ph_upper_default": 5.6,
                 "use_prechiller": False,
             },
         )
@@ -1290,6 +1305,117 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             (await self._batch_command("get", batch_id=batch_id))["result"], success
         )
 
+    async def test_mash_ph_plan_is_revisioned_and_pinned(self) -> None:
+        recipe = {
+            **self.original,
+            "mash": {
+                "name": "Mash",
+                "grain_temperature": {"value": 20, "unit": "C"},
+                "mash_steps": [
+                    {
+                        "name": "Rest",
+                        "type": "temperature",
+                        "step_temperature": {"value": 67, "unit": "C"},
+                        "step_time": {"value": 60, "unit": "min"},
+                        "start_ph": {"value": 5.1, "unit": "pH"},
+                        "end_ph": {"value": 5.8, "unit": "pH"},
+                    }
+                ],
+            },
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        recipe_id = imported["result"]["recipe"]["id"]
+        default = {"lower": 5.2, "upper": 5.6}
+        custom = {"lower": 5.35, "upper": 5.55}
+        form = (await self._batch_command("create_form", recipe_id=recipe_id))["result"]
+        self.assertEqual(form["form"]["data"]["mash_ph_lower"], default["lower"])
+        self.assertEqual(form["form"]["data"]["mash_ph_upper"], default["upper"])
+        self.assertEqual(
+            form["author_mash_ph"],
+            [
+                {"step": "Rest", "at": "start", "value": 5.1},
+                {"step": "Rest", "at": "end", "value": 5.8},
+            ],
+        )
+
+        async def create(**fields: object) -> dict:
+            return await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-07T10:00:00Z",
+                mash_water_volume=20,
+                sparge_water_volume=5,
+                sparge_water_reserve_volume=0,
+                use_prechiller=True,
+                **fields,
+            )
+
+        invalid = await create(mash_ph_target={"lower": 5.8, "upper": 5.1})
+        self.assertEqual(invalid["error"]["code"], "invalid_planning")
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        created = (await create(mash_ph_target=custom))["result"]
+        sibling = (await create())["result"]
+        batch_id = created["batch"]["id"]
+        self.assertEqual(sibling["batch"]["clarifications"]["mash_ph_target"], default)
+        self.assertEqual(created["batch"]["clarifications"]["mash_ph_target"], custom)
+        desired = {"lower": 5.25, "upper": 5.45}
+
+        async def save(target: dict[str, float], revision: int) -> dict:
+            return await self._batch_command(
+                "set_mash_ph_target",
+                batch_id=batch_id,
+                expected_revision=revision,
+                mash_ph_target=target,
+            )
+
+        self.assertEqual(
+            (await save({"lower": 5.4, "upper": 5.4}, 1))["error"]["code"],
+            "invalid_planning",
+        )
+        pending = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(pending["revision"], 1)
+        self.assertEqual(pending["batch"], created["batch"])
+        self.assertEqual(pending["author_mash_ph"], form["author_mash_ph"])
+        self.assertTrue((await save(desired, 1))["success"])
+        self.assertEqual((await save(default, 1))["error"]["code"], "planning_conflict")
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=2,
+            expected_recipe_revision=1,
+            instruments=["ph818"],
+        )
+        self.assertTrue(started["success"], started)
+        brewed = started["result"]["batch"]
+        self.assertEqual(brewed["clarifications"]["mash_ph_target"], desired)
+        self.assertTrue(brewed["clarifications"]["use_prechiller"])
+        self.assertEqual(brewed["water_plan"], created["batch"]["water_plan"])
+        self.assertEqual(brewed["brew"]["recipe"]["beerjson"]["mash"], recipe["mash"])
+        self.assertEqual((await save(default, 3))["error"]["code"], "batch_started")
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        for action, values in [
+            ("start_mashing", {}),
+            ("measure_sample", {"ph": 5.9}),
+            ("finish_mashing", {}),
+        ]:
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=state["revision"],
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+        self.assertEqual(state["stage"], "lautering")
+        self.assertEqual(state["mash_ph_target"], desired)
+
     async def test_batch_cooling_replaces_choices_without_touching_accepted_water(
         self,
     ) -> None:
@@ -1330,7 +1456,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         loaded = await read()
         self.assertEqual(
             loaded["batch"]["clarifications"],
-            {"milling_indices": [], "use_prechiller": True},
+            {
+                "milling_indices": [],
+                "use_prechiller": True,
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
         self.assertTrue(loaded["suggest_ice"])
 
@@ -1349,7 +1479,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         no_chiller = await read()
         self.assertEqual(
             no_chiller["batch"]["clarifications"],
-            {"chiller_type": "none", "milling_indices": []},
+            {
+                "chiller_type": "none",
+                "milling_indices": [],
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
         self.assertFalse(no_chiller["suggest_ice"])
         stale = await save(1, chiller_type="plate", use_prechiller=True)
@@ -1360,7 +1494,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         unspecified = await read()
         self.assertEqual(
             unspecified["batch"]["clarifications"],
-            {"use_prechiller": False, "milling_indices": []},
+            {
+                "use_prechiller": False,
+                "milling_indices": [],
+                "mash_ph_target": {"lower": 5.2, "upper": 5.6},
+            },
         )
         self.assertFalse(unspecified["suggest_ice"])
 

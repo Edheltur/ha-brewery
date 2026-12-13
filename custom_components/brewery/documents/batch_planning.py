@@ -49,6 +49,7 @@ if TYPE_CHECKING:
         Batch,
         CalculatedProfilesMgL,
         Clarifications,
+        MashPhTarget,
         SaltAdditions,
         WaterPlan,
     )
@@ -59,6 +60,16 @@ if TYPE_CHECKING:
 
 _BATCH = "batch"
 _DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+def default_mash_ph_target() -> MashPhTarget:
+    """Return a fresh default for one planned batch."""
+    return {"lower": 5.2, "upper": 5.6}
+
+
+def _validate_mash_ph_target(target: MashPhTarget) -> None:
+    if not 0 <= target["lower"] < target["upper"] <= 14:
+        raise ValueError("Invalid mash pH range")
 
 
 class BatchStartedError(ValueError):
@@ -259,12 +270,16 @@ class BatchPlanning:
                     "planned_at": planned_at,
                     "journal": [],
                 },
-                "clarifications": dict(clarifications or {}),
+                "clarifications": {
+                    "mash_ph_target": default_mash_ph_target(),
+                    **(clarifications or {}),
+                },
                 "water_plan": _water_plan(
                     mash_water_volume, sparge_water_volume, sparge_water_reserve_volume
                 ),
             }
         )
+        _validate_mash_ph_target(batch["clarifications"]["mash_ph_target"])
         _remove_inapplicable_prechiller(batch["clarifications"])
         with self._store.transaction():
             requires_recipe_revision = recipe_scale is not None or (
@@ -343,6 +358,16 @@ class BatchPlanning:
             if "use_prechiller" in cooling:
                 clarifications["use_prechiller"] = cooling["use_prechiller"]
             _remove_inapplicable_prechiller(clarifications)
+            return self._update(batch, expected_revision)
+
+    def update_mash_ph_target(
+        self, batch_id: str, *, expected_revision: int, target: MashPhTarget
+    ) -> StoredDocument[Batch]:
+        """Replace only the target on a planned batch."""
+        with self._store.transaction():
+            batch, _ = self._planned(batch_id, expected_revision)
+            _validate_mash_ph_target(target)
+            batch.setdefault("clarifications", {})["mash_ph_target"] = target
             return self._update(batch, expected_revision)
 
     def read(self, batch_id: str) -> StoredDocument[Batch] | None:
@@ -480,6 +505,10 @@ class BatchPlanning:
                 "journal": [],
                 "instruments": select_instruments(self._loader, instruments),
             }
+            target = batch.setdefault("clarifications", {}).setdefault(
+                "mash_ph_target", default_mash_ph_target()
+            )
+            _validate_mash_ph_target(target)
             batch["brew"] = started
             return self._update(batch, expected_revision)
 

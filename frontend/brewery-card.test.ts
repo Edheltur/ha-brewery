@@ -1379,6 +1379,83 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
+it("validates and restores a mash pH draft and submits it with the plan", async () => {
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [stout];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/list":
+        return [];
+      case "brewery/batches/create_form":
+        return {
+          ...batchCreateForm({
+            schema: [
+              ...planningSchema,
+              ...["lower", "upper"].map((limit) => ({
+                name: `mash_ph_${limit}`,
+                label_key: `ui.planning.mash_ph_${limit}`,
+                required: true,
+                selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
+              })),
+            ],
+            data: {
+              planned_at: "2026-12-10T12:15:00",
+              mash_water_volume: 23,
+              sparge_water_volume: 10,
+              sparge_water_reserve_volume: 2,
+              mash_ph_lower: 5.2,
+              mash_ph_upper: 5.6,
+              mash_ph_lower_default: 5.2,
+              mash_ph_upper_default: 5.6,
+            },
+          }),
+          author_mash_ph: [{ step: "Rest", at: "start", value: 5.1 }],
+        };
+      case "brewery/batches/create":
+        return Promise.withResolvers<unknown>().promise;
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+  };
+  const root = card.shadowRoot!;
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent?.trim() === label,
+    )!;
+  await openPlanFromCatalog(root);
+  const lower = () => root.querySelector<HTMLInputElement>('input[id$="-mash_ph_lower"]')!;
+  const enter = (value: string) => {
+    lower().value = value;
+    lower().dispatchEvent(new Event("input"));
+  };
+  await vi.waitFor(() => expect(lower()?.value).toBe("5.2"));
+  expect(root.textContent).toContain("Start of rest");
+  enter("5.9");
+  await vi.waitFor(() => expect(button("Save").disabled).toBe(true));
+  button("Restore 5.20–5.60").click();
+  await vi.waitFor(() => expect(lower().value).toBe("5.2"));
+  enter("5.35");
+  await vi.waitFor(() => expect(button("Save").disabled).toBe(false));
+  button("Save").click();
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "brewery/batches/create",
+        mash_ph_target: { lower: 5.35, upper: 5.6 },
+      }),
+    ),
+  );
+});
+
 it.each([
   {
     originalSparge: 15,
@@ -2908,6 +2985,52 @@ function brewFixture(
     enter,
   };
 }
+
+it("shows a mash reading outside the pinned target and leaves the transition available", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mashing",
+    sparge: null,
+    mash_ph_target: { lower: 5.2, upper: 5.6 },
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_mashing",
+        to: "lautering",
+        skipped_actions: [],
+        blocking_actions: [],
+      },
+    ],
+    journal: [
+      {
+        stage: "mashing",
+        entered_at: brewStart,
+        duration_seconds: 7200,
+        entries: [
+          {
+            entry: {
+              type: "sample",
+              id: "mash-ph",
+              stage: "mashing",
+              occurred_at: "2026-10-25T01:55:00Z",
+              ph: { instrument: "ph818", value: { value: 5.9, unit: "pH" } },
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => undefined);
+  await fixture.open();
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("Outside target"));
+  expect(fixture.root.textContent).toContain("5 min ago");
+  expect(fixture.root.querySelector(".transitions ha-button")).toMatchObject({ disabled: false });
+  const { mash_ph_target: _, ...historic } = snapshot;
+  fixture.push({ ...historic, revision: 2 });
+  await vi.waitFor(() => expect(fixture.root.textContent).not.toContain("Outside target"));
+  expect(fixture.root.textContent).toContain("Unknown");
+});
 
 it("keeps a historical sample draft after a field error and submits the corrected reading", async () => {
   const snapshot = brewSnapshot({

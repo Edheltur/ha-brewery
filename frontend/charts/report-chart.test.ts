@@ -280,3 +280,22 @@ it("aligns a plot footer with the actual grid after narrow-layout redraws", asyn
   card.unmount();
   expect(card.root.querySelector(".plot-footer")).toBeNull();
 });
+
+it("draws the pH target between the mash boundaries, keeping the recorded points", async () => {
+  const points = [
+    { x: 7, y: 5.85 },
+    { x: 88, y: 5.61 },
+  ];
+  const panel = mount({ points, band: { start: 20, end: 70, low: 5.2, high: 5.6 } });
+  await vi.waitFor(() => expect(panel.chart()).toBeDefined());
+  expect(panel.chart().options.series).toEqual([
+    {
+      type: "rangeArea",
+      data: [
+        { x: 20, y: [5.2, 5.6] },
+        { x: 70, y: [5.2, 5.6] },
+      ],
+    },
+    { name: "Cooling", type: "line", data: points },
+  ]);
+});

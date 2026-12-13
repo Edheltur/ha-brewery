@@ -11,6 +11,7 @@ from ..documents.batch_planning import (
     DirectWaterCalculation,
     InverseWaterCalculation,
     WaterPlanAcceptance,
+    default_mash_ph_target,
     validate_milling_selection,
 )
 from ..documents.beerjson_export import is_completed_brew
@@ -47,10 +48,12 @@ if TYPE_CHECKING:
     from ..documents.schema_loader import DocumentLoader
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.batch import Batch, Clarifications
+    from ..models.generated.batch import Batch, Clarifications, MashPhTarget
     from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
+    from ..models.generated.recipe import Recipe
     from ..models.generated.websocket import (
         ActiveBrewEntry,
+        AuthorMashPhItem,
         BatchCreateForm,
         BatchListEntry,
         BatchPlanningResult,
@@ -73,7 +76,7 @@ def _form(
     *,
     scaling_available: bool,
     scaling_enabled: bool = False,
-    cooling: Clarifications | None = None,
+    clarifications: Clarifications | None = None,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
         {
@@ -114,7 +117,7 @@ def _form(
         )
         if value is not None:
             form["data"][name] = value
-    cooling = cooling or {}
+    clarifications = clarifications or {}
     chiller_options: list[FormOption] = [
         {"value": "unspecified", "label_key": "ui.planning.chiller_unspecified"},
     ]
@@ -136,8 +139,27 @@ def _form(
             },
         ]
     )
-    form["data"]["chiller_type"] = cooling.get("chiller_type", "unspecified")
-    form["data"]["use_prechiller"] = suggests_ice(cooling)
+    form["data"]["chiller_type"] = clarifications.get("chiller_type", "unspecified")
+    form["data"]["use_prechiller"] = suggests_ice(clarifications)
+    defaults = default_mash_ph_target()
+    target = clarifications.get("mash_ph_target", defaults)
+    for name, value, default in (
+        ("lower", target["lower"], defaults["lower"]),
+        ("upper", target["upper"], defaults["upper"]),
+    ):
+        key = f"mash_ph_{name}"
+        fields.append(
+            {
+                "name": key,
+                "label_key": f"ui.planning.{key}",
+                "required": True,
+                "selector": {
+                    "number": {"mode": "box", "min": 0, "max": 14, "step": "any"}
+                },
+            }
+        )
+        form["data"][key] = value
+        form["data"][f"{key}_default"] = default
     return form
 
 
@@ -239,6 +261,7 @@ def _get(
             )
             result["recipe_name"] = recipe.payload["beerjson"]["name"]
             result["recipe_revision"] = recipe.revision
+            result["author_mash_ph"] = _author_mash_ph(recipe.payload)
             result["water_targets"] = recipe_targets_mg_l(recipe.payload)
             try:
                 original_mash, original_sparge, _ = water_volume_defaults(
@@ -292,7 +315,7 @@ def _get(
                 planned_at.isoformat(timespec="seconds")[:19],
                 scaling_available=_scalable(original_mash, original_sparge),
                 scaling_enabled=batch.get("recipe_scale", 1) != 1,
-                cooling=batch.get("clarifications"),
+                clarifications=batch.get("clarifications"),
             )
         return result
 
@@ -415,6 +438,25 @@ def _preview_scaling(
     return result
 
 
+def _author_mash_ph(recipe: Recipe) -> list[AuthorMashPhItem]:
+    mash = recipe["beerjson"].get("mash")
+    points: list[AuthorMashPhItem] = []
+    for step in mash["mash_steps"] if mash is not None else ():
+        if "start_ph" in step:
+            points.append(
+                {
+                    "step": step["name"],
+                    "at": "start",
+                    "value": step["start_ph"]["value"],
+                }
+            )
+        if "end_ph" in step:
+            points.append(
+                {"step": step["name"], "at": "end", "value": step["end_ph"]["value"]}
+            )
+    return points
+
+
 def _create_form(
     store: DocumentStore, loader: DocumentLoader, recipe_id: str
 ) -> BatchCreateForm:
@@ -425,6 +467,7 @@ def _create_form(
     return {
         "form": _form(defaults, scaling_available=_scalable(*defaults[:2])),
         "recipe_name": recipe.payload["beerjson"]["name"],
+        "author_mash_ph": _author_mash_ph(recipe.payload),
         "recipe_revision": recipe.revision,
         "water_targets": recipe_targets_mg_l(recipe.payload),
     }
@@ -437,6 +480,10 @@ def _cooling_clarifications(msg: dict[str, Any]) -> Clarifications:
     if "use_prechiller" in msg:
         result["use_prechiller"] = msg["use_prechiller"]
     return result
+
+
+def _mash_ph_target(value: dict[str, Any]) -> MashPhTarget:
+    return {"lower": _number(value["lower"]), "upper": _number(value["upper"])}
 
 
 def _create(planning: BatchPlanning, msg: dict[str, Any]) -> BatchResult:
@@ -452,6 +499,11 @@ def _create(planning: BatchPlanning, msg: dict[str, Any]) -> BatchResult:
             clarifications={
                 **_grain_clarifications(msg),
                 **_cooling_clarifications(msg),
+                **(
+                    {"mash_ph_target": _mash_ph_target(msg["mash_ph_target"])}
+                    if "mash_ph_target" in msg
+                    else {}
+                ),
             },
             recipe_scale=_number(msg["recipe_scale"])
             if "recipe_scale" in msg
@@ -516,6 +568,14 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
             return _result(
                 planning.reschedule(
                     batch_id, msg["planned_at"], expected_revision=revision
+                )
+            )
+        case "brewery/batches/set_mash_ph_target":
+            return _result(
+                planning.update_mash_ph_target(
+                    batch_id,
+                    expected_revision=revision,
+                    target=_mash_ph_target(msg["mash_ph_target"]),
                 )
             )
         case "brewery/batches/set_cooling":

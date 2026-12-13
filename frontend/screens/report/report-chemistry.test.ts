@@ -6,6 +6,7 @@ import {
   chemistryEvents,
   chemistryLine,
   chemistryObservations,
+  mashPhBand,
   ogTarget,
 } from "./report-chemistry";
 
@@ -220,4 +221,25 @@ describe("final gravity annotation", () => {
     const annotation = chemistryEventLabel(topUp, display);
     expect(annotation).toBe(`${label} · ${volume} · 20 °C`);
   });
+});
+
+it("bounds the mash pH target by the elapsed portion of the actual mash", () => {
+  const origin = "2026-12-13T10:00:00Z";
+  const mash = {
+    stage: "mashing",
+    entered_at: "2026-12-13T10:10:00Z",
+    elapsed_seconds: 900,
+    finished: false,
+    planned_seconds: 3600,
+    delta_seconds: null,
+  };
+  const target = { lower: 5.2, upper: 5.6 };
+  expect(mashPhBand(origin, [mash], target)).toEqual({
+    start: 600,
+    end: 1500,
+    low: 5.2,
+    high: 5.6,
+  });
+  expect(mashPhBand(origin, [{ ...mash, stage: "boil" }], target)).toBeUndefined();
+  expect(mashPhBand(origin, [mash], undefined)).toBeUndefined();
 });

@@ -902,6 +902,12 @@ def _command_schemas() -> dict[str, VolDictType]:
         ): schema_validator(
             clarifications["chiller_type"], "Expected a recognized chiller type"
         ),
+        (
+            "$ref",
+            "batch.json#/properties/clarifications/properties/mash_ph_target",
+        ): schema_validator(
+            clarifications["mash_ph_target"], "Expected two pH limits from 0 to 14"
+        ),
         ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
     }
     schemas: dict[str, VolDictType] = {}
@@ -951,6 +957,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/set_water_volumes": _admin_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,
+        "brewery/batches/set_mash_ph_target": _admin_planning,
         "brewery/batches/set_cooling": _admin_planning,
         "brewery/batches/set_grain": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,
