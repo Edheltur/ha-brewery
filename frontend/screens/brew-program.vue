@@ -103,6 +103,13 @@ function time(seconds: number | null) {
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
       <dd>{{ display.quantity(program.initial_grain) }}</dd>
     </template>
+    <template
+      v-for="addition in program.initial_other_additions"
+      :key="`${addition.kind}:${addition.index}`"
+    >
+      <dt>{{ addition.name }}</dt>
+      <dd>{{ display.quantity(addition.amount) }}</dd>
+    </template>
   </dl>
   <p v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
 

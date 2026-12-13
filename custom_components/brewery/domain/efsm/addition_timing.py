@@ -247,6 +247,27 @@ def boil_times(
     return _boil_times(row.timing, boil_time)
 
 
+def initial_charge(plan: Sequence[PlannedActionTime]) -> Iterator[RecipeAddition]:
+    """Yield the positions confirmed together when heating ends."""
+    for row in plan:
+        if (
+            row.stage == "mash_water_heating"
+            and row.command is None
+            and row.addition is not None
+        ):
+            yield row.addition
+
+
+def _time_order(row: PlannedActionTime, *, relative_boil: bool) -> tuple[int, int]:
+    if row.elapsed_seconds is not None:
+        return 0, row.elapsed_seconds
+    if relative_boil:
+        _, remaining = boil_times(row, None)
+        if remaining is not None:
+            return 1, -remaining
+    return 2, 0
+
+
 def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     """Compute stage-ordered times, followed by additions without a command.
 
@@ -311,10 +332,11 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                         _elapsed(timing, duration),
                     )
                 )
+        relative_boil = heating and stage["name"] == "boil" and duration is None
         plan.extend(
             sorted(
                 stage_plan,
-                key=lambda row: (row.elapsed_seconds is None, row.elapsed_seconds or 0),
+                key=lambda row: _time_order(row, relative_boil=relative_boil),
             )
         )
     plan.extend(

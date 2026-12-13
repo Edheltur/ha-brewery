@@ -7,6 +7,7 @@ from ..domain.efsm.addition_timing import (  # noqa: TID252
     boil_times,
     duration_seconds,
     has_mash_water_heating,
+    initial_charge,
 )
 from ..domain.quantities import Mass, is_mass  # noqa: TID252
 from ..domain.tempered_volumes import (  # noqa: TID252
@@ -61,16 +62,24 @@ def stage_program(
         result["heating_temperature"] = steps[0]["infuse_temperature"]
 
     if stage == "mash_water_heating":
+        charge = tuple(initial_charge(plan))
         masses = [
-            Mass(row.addition.amount).magnitude_in("kg")
-            for row in plan
-            if row.stage == stage
-            and row.addition is not None
-            and row.addition.kind == "malt"
-            and is_mass(row.addition.amount)
+            Mass(addition.amount).magnitude_in("kg")
+            for addition in charge
+            if addition.kind == "malt" and is_mass(addition.amount)
         ]
         if masses:
             result["initial_grain"] = {"unit": "kg", "value": fsum(masses)}
+        result["initial_other_additions"] = [
+            {
+                "kind": addition.kind,
+                "index": addition.index,
+                "name": addition.name,
+                "amount": addition.amount,
+            }
+            for addition in charge
+            if addition.kind != "malt"
+        ]
         return result
 
     result["grain"] = context["grain"]

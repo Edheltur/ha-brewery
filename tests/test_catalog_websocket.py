@@ -2628,6 +2628,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     ("Steep", {**timing(0), "duration": {"unit": "min", "value": 20}}),
                     ("FWH without a phase", {"time": {"unit": "min", "value": 60}}),
                     ("Unknown time", {"use": "add_to_boil"}),
+                    ("Initial hop", {**timing(0), "use": "add_to_mash"}),
+                    ("Delayed hop", {**timing(10), "use": "add_to_mash"}),
                 )
             ],
             "miscellaneous_additions": [
@@ -2744,6 +2746,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             schema={**validator.schema, "$ref": "#/$defs/BrewState"}
         ).validate(state)
         self.assertGreater(state["stage_program"]["initial_grain"]["value"], 0)
+        self.assertEqual(
+            state["stage_program"]["initial_other_additions"],
+            [
+                {
+                    "kind": "hop",
+                    "index": 5,
+                    "name": "Initial hop",
+                    "amount": {"unit": "g", "value": 30},
+                },
+            ],
+        )
         self.assertFalse(
             any(
                 action.get("action_type") == "measurement"
@@ -2754,6 +2767,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         state = (await execute("start_mashing"))["result"]["state"]
         self.assertEqual(state["stage"], "mashing")
         self.assertNotIn("add_malt", {action["name"] for action in state["commands"]})
+        [add_hop] = [
+            action for action in state["commands"] if action["name"] == "add_hop"
+        ]
+        self.assertEqual(add_hop["parameters"]["recipe_addition_indices"], [6])
         self.assertEqual(
             [row["stage"] for row in state["journal"]],
             [

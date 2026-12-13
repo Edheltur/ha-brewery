@@ -190,6 +190,26 @@
         "heating_temperature": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"
         },
+        "initial_other_additions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["hop", "miscellaneous"] },
+              "index": { "type": "integer" },
+              "name": { "type": "string" },
+              "amount": {
+                "oneOf": [
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType" },
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType" },
+                  { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/UnitType" }
+                ]
+              }
+            },
+            "required": ["kind", "index", "name", "amount"],
+            "additionalProperties": false
+          }
+        },
         "initial_grain": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"
         },

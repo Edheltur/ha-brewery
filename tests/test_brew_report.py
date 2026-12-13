@@ -187,6 +187,102 @@ class BrewReportTest(TestCase):
         assert "started_at" in brew
         return calculate_brew_report(batch, brew, _START + timedelta(hours=5))
 
+    def test_initial_grain_uses_the_pinned_heating_transition(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        brew["process"] = json.loads(
+            (SCHEMAS.parent / "data" / "process.json").read_text()
+        )
+        brew["journal"] = [
+            _entry(2, "preparation", "transition", to="mash_water_heating", id="heat"),
+        ]
+        before = self._report(raw)
+        self.assertIsNone(before.extract.grain_kg)
+        self.assertIsNone(before.extract.boil_start.potential_kg)
+
+        brew["journal"].extend(
+            [
+                _entry(12, "mash_water_heating", "transition", to="mashing", id="mash"),
+                _entry(
+                    13,
+                    "mashing",
+                    "measurement",
+                    id="water",
+                    metric="mash_water_volume",
+                    value=_volume(21, 65),
+                ),
+            ]
+        )
+        charged = self._report(raw)
+        self.assertAlmostEqual(charged.extract.grain_kg, 4.5)
+        self.assertAlmostEqual(charged.extract.boil_start.potential_kg, 3.6)
+        self.assertAlmostEqual(charged.volumes.mash_water_l_per_kg, 21 / 4.5)
+
+        volume, density = _readings(74, "start", 25, 1.048)
+        brew["journal"].extend(
+            [
+                _entry(72, "mashing", "transition", to="lautering", id="lauter"),
+                {**volume, "stage": "lautering", "id": "volume"},
+                _entry(
+                    74,
+                    "lautering",
+                    "sample",
+                    id="sample",
+                    checkpoint="start",
+                    hydrometer={
+                        key: density[key]
+                        for key in ("value", "temperature", "instrument")
+                    },
+                ),
+                _entry(75, "lautering", "transition", to="pre_boil", id="heat_wort"),
+            ]
+        )
+        measured = self._report(raw)
+        durations = {row.stage: row.elapsed_seconds for row in measured.stages}
+        self.assertEqual(durations["mash_water_heating"], 600)
+        self.assertEqual(durations["mashing"], 3600)
+        self.assertAlmostEqual(
+            measured.extract.boil_start.efficiency_pct, 86.54, delta=0.01
+        )
+        self.assertEqual(measured.additions, [])
+
+        additions = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        additions.append(
+            {
+                **additions[0],
+                "name": "Delayed malt",
+                "amount": _quantity(500, "g"),
+                "timing": {"use": "add_to_mash", "time": _quantity(20, "min")},
+            }
+        )
+        pending = self._report(raw)
+        self.assertIsNone(pending.extract.grain_kg)
+        self.assertIsNone(pending.extract.boil_start.potential_kg)
+        brew["journal"].insert(
+            3,
+            _entry(
+                32,
+                "mashing",
+                "ingredient_added",
+                id="delayed",
+                ingredient_kind="malt",
+                recipe_addition_index=1,
+            ),
+        )
+        complete = self._report(raw)
+        self.assertAlmostEqual(complete.extract.grain_kg, 5)
+        self.assertAlmostEqual(complete.extract.boil_start.potential_kg, 4)
+
+    def test_legacy_mash_transition_still_requires_a_separate_grain_fact(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        fact = brew["journal"].pop(2)
+        self.assertIsNone(self._report(raw).extract.grain_kg)
+        self.assertIsNone(self._report(raw).extract.boil_start.potential_kg)
+        brew["journal"].insert(2, fact)
+        self.assertAlmostEqual(self._report(raw).extract.grain_kg, 4.5)
+        self.assertAlmostEqual(self._report(raw).extract.boil_start.potential_kg, 3.6)
+
     def test_completed_brew_normalizes_balances_and_uses_actual_times(self) -> None:
         raw = _batch()
         raw["brew"]["recipe"]["beerjson"]["boil"].update(

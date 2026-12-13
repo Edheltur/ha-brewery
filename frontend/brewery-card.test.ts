@@ -5333,6 +5333,9 @@ it("collapses confirmed readiness and sends the initial charge transition once",
     stage: "mash_water_heating",
     stage_program: {
       initial_grain: { value: 4, unit: "kg" },
+      initial_other_additions: [
+        { kind: "hop", index: 2, name: "Mash Cascade", amount: { value: 12.5, unit: "g" } },
+      ],
       mash_water: snapshot.stage_program!.mash_water,
     },
     commands: [{ kind: "transition", name: "start_mashing", to: "mashing", skipped_actions: [] }],
@@ -5362,6 +5365,10 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   expect(fixture.button("Brewery ready")?.getAttribute("aria-pressed")).toBe("true");
   await fixture.click("Start heating mash water");
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
+  const charge = [...fixture.root.querySelectorAll("dt")].find(
+    (item) => item.textContent === "Mash Cascade",
+  );
+  expect(charge?.nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe("12.5 g");
   const start = fixture.button("Start mash")!;
   start.click();
   start.click();

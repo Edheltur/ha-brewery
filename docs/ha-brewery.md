@@ -162,11 +162,6 @@ config:
   flowchart:
     wrappingWidth: 360
 ---
----
-config:
-  flowchart:
-    wrappingWidth: 360
----
 flowchart TD
     s_preparation["Подготовка"]
     s_mash_water_heating["Нагрев заторной воды"]
