@@ -2338,11 +2338,12 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
     1,
     expect.objectContaining({ milling_indices: [1] }),
   );
+  const superseded = callWS.mock.results.at(-1)!.value;
   choices()[1].click();
   await nextTick();
   expect(previewGrain).toHaveBeenNthCalledWith(2, expect.objectContaining({ milling_indices: [] }));
   changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
-  await Promise.resolve();
+  await superseded;
   await nextTick();
   expect(confirm().disabled).toBe(true);
   expect(summary()?.querySelectorAll("p")).toHaveLength(0);
