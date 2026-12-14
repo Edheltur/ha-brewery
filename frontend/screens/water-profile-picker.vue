@@ -295,7 +295,15 @@ function photo(name: string) {
             :name="id"
             :checked="selected === entry.name"
             :disabled="disabled"
-            :aria-describedby="entry.matches_style ? `${id}-recommended` : undefined"
+            :aria-labelledby="`${id}-${entry.name}-title`"
+            :aria-describedby="
+              [
+                entry.description && `${id}-${entry.name}-description`,
+                entry.matches_style && `${id}-recommended`,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            "
             @change="choose(entry)"
           />
           <span class="thumbnail" aria-hidden="true">
@@ -307,7 +315,12 @@ function photo(name: string) {
               @error="failedPhotos.add(entry.name)"
             />
           </span>
-          <strong>{{ entry.title }}</strong>
+          <span class="city-copy">
+            <strong :id="`${id}-${entry.name}-title`">{{ entry.title }}</strong>
+            <span v-if="entry.description" :id="`${id}-${entry.name}-description`">
+              {{ entry.description }}
+            </span>
+          </span>
           <span
             v-if="entry.matches_style"
             class="star"
@@ -372,11 +385,32 @@ function photo(name: string) {
       </div>
 
       <section v-if="tab !== 'custom'" class="profile-summary" aria-live="polite">
-        <strong>{{
-          selectedProfile?.title ??
-          i18n.t(selected === "custom" ? "water.profiles.custom" : "water.messages.no_targets")
-        }}</strong>
-        <p v-if="selectedProfile?.description">{{ selectedProfile.description }}</p>
+        <div class="summary-title">
+          <strong>{{
+            selectedProfile?.title ??
+            i18n.t(selected === "custom" ? "water.profiles.custom" : "water.messages.no_targets")
+          }}</strong>
+          <template v-if="tab === 'functional'">
+            <strong
+              v-for="entry in functional"
+              :key="entry.name"
+              class="summary-sizer"
+              aria-hidden="true"
+            >
+              {{ entry.title }}
+            </strong>
+          </template>
+        </div>
+        <div v-if="tab === 'functional'" class="summary-description">
+          <p
+            v-for="entry in functional"
+            :key="entry.name"
+            :class="{ 'summary-sizer': selected !== entry.name }"
+            :aria-hidden="selected !== entry.name ? true : undefined"
+          >
+            {{ entry.description }}
+          </p>
+        </div>
         <dl>
           <div v-for="ion in ions" :key="ion" class="reading">
             <dt>{{ ionScales[ion].symbol }}</dt>
@@ -533,6 +567,10 @@ button:disabled {
   grid-template-columns: min(25%, 80px) minmax(0, 1fr);
   gap: 8px;
 }
+.city-copy {
+  display: grid;
+  gap: 2px;
+}
 .thumbnail {
   aspect-ratio: 4 / 3;
   overflow: hidden;
@@ -550,8 +588,26 @@ button:disabled {
   border-block-start: 1px solid var(--divider-color);
   padding-block-start: 8px;
 }
-.profile-summary p {
+.summary-title,
+.summary-description {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.summary-title > *,
+.summary-description > * {
+  grid-area: 1 / 1;
+}
+/* The longest localized option sets the height at the current width and font size. */
+.summary-sizer {
+  visibility: hidden;
+}
+.summary-description {
+  min-block-size: 2lh;
   margin-block: 4px;
+}
+.summary-description p {
+  align-self: start;
+  margin: 0;
 }
 dl {
   margin: 4px 0;
