@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import type { HomeAssistant } from "../../websocket/home-assistant";
+import { callBreweryWS, type HomeAssistant } from "../../websocket/home-assistant";
 import { useI18n } from "../../localization";
 import BreweryForm from "../brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "../examples";
@@ -26,6 +26,8 @@ const errors = shallowRef<Record<string, string>>();
 const rejectNext = shallowRef(false);
 const pending = shallowRef(false);
 
+const previewRecipe = shallowRef("");
+const previewStatus = shallowRef("");
 let generation = 0;
 const replies = shallowRef<Array<() => void>>([]);
 const wallTime = shallowRef<string>();
@@ -40,11 +42,45 @@ function change(name: string, values: FormValues) {
   if (selected.value !== "Water volumes" || name !== "mash") return;
   const request = ++generation;
   const form = baseline.value;
-  const reserve = replies.value.length === 0 ? 1.98765 : 2.12547;
+  const recipe = previewRecipe.value;
+  const volume = values.mash;
+  const reserve = values.reserve;
+  if (recipe && typeof volume === "number" && typeof reserve === "number") {
+    const response = callBreweryWS(hass.value, {
+      type: "brewery/batches/preview_scaling",
+      recipe_id: recipe,
+      enabled: true,
+      anchor: "mash",
+      volume,
+      reserve,
+    }).then(
+      (result) => ({ sparge: result.volumes?.sparge ?? undefined }),
+      () => undefined,
+    );
+    replies.value = [
+      ...replies.value,
+      async () => {
+        const patch = await response;
+        previewStatus.value = JSON.stringify({ request, patch, stale: request !== generation });
+        if (
+          patch &&
+          request === generation &&
+          form === baseline.value &&
+          recipe === previewRecipe.value
+        ) {
+          form?.setNumbers(patch);
+        }
+      },
+    ];
+    return;
+  }
+  const simulatedReserve = replies.value.length === 0 ? 1.98765 : 2.12547;
   replies.value = [
     ...replies.value,
     () => {
-      if (request === generation && form === baseline.value) form?.setNumbers({ reserve });
+      if (request === generation && form === baseline.value) {
+        form?.setNumbers({ reserve: simulatedReserve });
+      }
     },
   ];
 }
@@ -100,6 +136,8 @@ function rejectSubmission() {
       <button v-if="pending" @click="rejectSubmission">Return server error</button>
     </div>
     <div v-if="!experiment && selected === 'Water volumes'">
+      <label>Recipe ID for live scaling <input v-model.trim="previewRecipe" /></label>
+      <span class="preview-status">{{ previewStatus }}</span>
       <button v-for="(reply, index) in replies" :key="index" @click="reply">
         Deliver calculation {{ index + 1 }}
       </button>
