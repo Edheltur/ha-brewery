@@ -6,6 +6,7 @@ import BreweryForm from "../brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "../examples";
 import type { FormValues } from "../models.jsonschema";
 
+import { planningTimestamp } from "../../screens/planning-date";
 import NativeInputs from "./native-inputs.vue";
 
 const experiment = shallowRef(true);
@@ -25,8 +26,34 @@ const errors = shallowRef<Record<string, string>>();
 const rejectNext = shallowRef(false);
 const pending = shallowRef(false);
 
+let generation = 0;
+const replies = shallowRef<Array<() => void>>([]);
+const wallTime = shallowRef<string>();
+const instant = computed(
+  () => wallTime.value && planningTimestamp(wallTime.value, hass.value.config?.time_zone),
+);
+
+function change(name: string, values: FormValues) {
+  if (name === "observed_at") {
+    wallTime.value = typeof values.observed_at === "string" ? values.observed_at : undefined;
+  }
+  if (selected.value !== "Water volumes" || name !== "mash") return;
+  const request = ++generation;
+  const form = baseline.value;
+  const reserve = replies.value.length === 0 ? 1.98765 : 2.12547;
+  replies.value = [
+    ...replies.value,
+    () => {
+      if (request === generation && form === baseline.value) form?.setNumbers({ reserve });
+    },
+  ];
+}
+
 function choose(name: keyof typeof examples) {
   selected.value = name;
+  replies.value = [];
+  generation += 1;
+  wallTime.value = undefined;
   result.value = undefined;
   errors.value = undefined;
 }
@@ -72,6 +99,14 @@ function rejectSubmission() {
       </button>
       <button v-if="pending" @click="rejectSubmission">Return server error</button>
     </div>
+    <div v-if="!experiment && selected === 'Water volumes'">
+      <button v-for="(reply, index) in replies" :key="index" @click="reply">
+        Deliver calculation {{ index + 1 }}
+      </button>
+    </div>
+    <div v-if="!experiment && selected === 'Gravity sample'" class="time-result">
+      {{ JSON.stringify({ wallTime, zone: hass.config?.time_zone, instant: instant ?? null }) }}
+    </div>
     <NativeInputs v-if="experiment" :hass="hass" />
     <BreweryForm
       v-else-if="selected"
@@ -82,6 +117,8 @@ function rejectSubmission() {
       :i18n="i18n"
       :errors="errors"
       :pending="pending"
+      show-datetime-time-zone
+      @change="change"
       @confirm="confirm"
       @cancel="selected = undefined"
     />
