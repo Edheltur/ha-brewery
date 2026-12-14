@@ -2190,6 +2190,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             instruments=(
                 "hydrometer_sg_20c",
                 "stevenson_reeves_s1500",
+                "as3_0_25",
                 "refractometer_brix_atc_32",
                 "ph818",
             ),
@@ -2253,6 +2254,31 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             for item in state["commands"]
             if item["name"] == "measure_end_sample"
         ]
+
+        def reading_units(form: dict) -> list[tuple[str, str]]:
+            def scale(field: dict) -> tuple[str, str]:
+                number = field["selector"]["number"]
+                return number["unit_of_measurement"], number["unit_label_key"]
+
+            fields = {field["name"]: field for field in form["schema"]}
+            hydrometers = {
+                item["value"]: scale(item["field"])
+                for item in fields["hydrometer"]["alternatives"]
+            }
+            return [
+                hydrometers["as3_0_25"],
+                hydrometers["hydrometer_sg_20c"],
+                scale(fields["refractometer"]),
+                scale(fields["ph"]),
+            ]
+
+        expected_scales = [
+            ("brix", "units.sugar_mass_fraction"),
+            ("sg", "units.recipe_target.sg"),
+            ("brix", "units.recipe_target.brix"),
+            ("pH", "units.acidity.pH"),
+        ]
+        self.assertEqual(reading_units(offered), expected_scales)
         self.assertEqual(offered["data"], {})
         self.assertEqual(offered["rows"], [["hydrometer", "hydrometer_temperature"]])
         self.assertNotIn(
@@ -2299,7 +2325,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             **edit,
             values={
                 **hydro,
-                "hydrometer_instrument": "as3_0_25",
+                "hydrometer_instrument": "as2_0_10",
                 "hydrometer_temperature": 20,
                 "ph": 5.4,
             },
@@ -2340,7 +2366,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             expected_revision=revision,
             values={
                 **hydro,
-                "hydrometer_instrument": "as3_0_25",
+                "hydrometer_instrument": "as2_0_10",
                 "hydrometer_temperature": 20,
                 "ph": 5.4,
             },
@@ -2552,6 +2578,167 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if row["entry"]["occurred_at"] == historical["occurred_at"]
         ]
         self.assertEqual(added["hydrometer"]["value"], {"unit": "sg", "value": 1.05})
+
+        revision = retried["revision"]
+        mixed = await record(
+            "measure_sample",
+            hydrometer_instrument="as3_0_25",
+            hydrometer=12.345,
+            hydrometer_temperature=20,
+            refractometer=13.987,
+            ph=5.4,
+        )
+        reopened = (await command("get"))["result"]
+        row = sample_entries(reopened)[-1]
+        self.assertEqual(row["entry"], sample_entries(mixed)[-1]["entry"])
+        self.assertEqual(reading_units(row["form"]), expected_scales)
+        self.assertEqual(row["form"]["data"]["hydrometer"], 12.345)
+        self.assertEqual(row["form"]["data"]["refractometer"], 13.987)
+        self.assertEqual(
+            row["entry"]["hydrometer"]["value"], {"value": 12.345, "unit": "brix"}
+        )
+        self.assertEqual(
+            row["entry"]["refractometer"]["value"], {"value": 13.987, "unit": "brix"}
+        )
+        corrected = await command(
+            "correct_entry",
+            entry_id=row["entry"]["id"],
+            expected_revision=reopened["revision"],
+            values={
+                **{
+                    key: value
+                    for key, value in row["form"]["data"].items()
+                    if key != "occurred_at"
+                },
+                "hydrometer": 12.456,
+            },
+        )
+        self.assertTrue(corrected["success"], corrected)
+        self.assertEqual(corrected["result"]["outcome"], "applied")
+        read_again = (await command("get"))["result"]
+        [saved] = [
+            item["entry"]
+            for item in sample_entries(read_again)
+            if item["entry"]["id"] == row["entry"]["id"]
+        ]
+        self.assertEqual(
+            saved,
+            {
+                **row["entry"],
+                "hydrometer": {
+                    **row["entry"]["hydrometer"],
+                    "value": {"value": 12.456, "unit": "brix"},
+                },
+            },
+        )
+
+    async def test_saved_density_forms_resolve_the_pinned_instrument(self) -> None:
+        hydrometer, refractometer = "as2_10_20", "kegland_kl25072"
+        started = await self._start_brew_for_ws(instruments=(hydrometer, refractometer))
+        batch = started["batch"]
+        brew = batch["brew"]
+        stage = brew["process"]["initial_stage"]
+        initial_stage = next(
+            item for item in brew["process"]["stages"] if item["name"] == stage
+        )
+        initial_stage["commands"].append(
+            {
+                "name": "measure_density",
+                "type": "measurement",
+                "parameters": {"metric": "density"},
+                "on_stage_exit": "allow",
+            }
+        )
+        originals = [
+            {
+                "id": instrument,
+                "type": "measurement",
+                "metric": "density",
+                "stage": stage,
+                "occurred_at": brew["started_at"],
+                "instrument": instrument,
+                "value": {"unit": "brix", "value": value},
+                "temperature": {"unit": "C", "value": 20},
+            }
+            for instrument, value in ((hydrometer, 12.345), (refractometer, 13.987))
+        ]
+        brew["journal"].extend(originals)
+
+        def seed_legacy_batch(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                return store.update(
+                    "batch", batch["id"], batch, expected_revision=started["revision"]
+                )
+
+        saved = await self.hass.data[STORAGE].async_run(seed_legacy_batch)
+        reply = await self._command("get", namespace="brews", batch_id=batch["id"])
+        self.assertTrue(reply["success"], reply)
+        state = reply["result"]
+        self.assertEqual(state["revision"], saved.revision)
+        rows = {
+            row["entry"]["id"]: row
+            for stage in state["journal"]
+            for row in stage["entries"]
+        }
+        revision = state["revision"]
+        for original in originals:
+            instrument = original["instrument"]
+            with self.subTest(instrument=instrument):
+                row = rows[instrument]
+                self.assertEqual(row["entry"], original)
+                form = row["form"]
+                self.assertEqual(form["data"]["instrument"], instrument)
+                self.assertEqual(form["data"]["value"], original["value"]["value"])
+                value_control = next(
+                    field for field in form["schema"] if field["name"] == "value"
+                )
+                self.assertEqual(value_control["depends_on"], "instrument")
+                self.assertEqual(
+                    {
+                        item["value"]: (
+                            item["field"]["selector"]["number"]["unit_of_measurement"],
+                            item["field"]["selector"]["number"]["unit_label_key"],
+                        )
+                        for item in value_control["alternatives"]
+                    },
+                    {
+                        hydrometer: ("brix", "units.sugar_mass_fraction"),
+                        refractometer: ("brix", "units.recipe_target.brix"),
+                    },
+                )
+                corrected_value = original["value"]["value"] + 0.125
+                correction = await self._command(
+                    "correct_entry",
+                    namespace="brews",
+                    batch_id=batch["id"],
+                    entry_id=instrument,
+                    expected_revision=revision,
+                    values={
+                        **{
+                            key: value
+                            for key, value in form["data"].items()
+                            if key != "occurred_at"
+                        },
+                        "value": corrected_value,
+                    },
+                )
+                self.assertTrue(correction["success"], correction)
+                result = correction["result"]
+                self.assertEqual(result["outcome"], "applied")
+                revision = result["state"]["revision"]
+                [updated] = [
+                    item["entry"]
+                    for period in result["state"]["journal"]
+                    for item in period["entries"]
+                    if item["entry"]["id"] == instrument
+                ]
+                self.assertEqual(
+                    updated,
+                    {
+                        **original,
+                        "value": {"unit": "brix", "value": corrected_value},
+                    },
+                )
 
     async def test_empty_instrument_set_disables_sample_but_keeps_exit_warning(
         self,

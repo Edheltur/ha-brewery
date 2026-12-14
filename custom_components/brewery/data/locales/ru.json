@@ -35,6 +35,7 @@
   },
   "units": {
     "temperature": { "C": "°C", "F": "°F" },
+    "sugar_mass_fraction": "%",
     "acidity": { "pH": "pH" },
     "power": {
       "W": "Вт"

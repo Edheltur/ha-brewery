@@ -116,6 +116,9 @@ class DensityTest(TestCase):
         selector = value["selector"]
         assert "number" in selector
         self.assertEqual(selector["number"]["unit_of_measurement"], "brix")
+        self.assertEqual(
+            selector["number"]["unit_label_key"], "units.sugar_mass_fraction"
+        )
         self.assertTrue(temperature["required"])
         self.assertEqual(
             density_projection(
