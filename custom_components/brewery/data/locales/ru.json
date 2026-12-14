@@ -784,6 +784,8 @@
       "cooling_rate": "Скорость охлаждения"
     },
     "actions": {
+      "open_report": "Открыть отчёт",
+      "open_journal": "Открыть журнал",
       "start_brew": "Начать варку",
       "open": "Открыть варку",
       "reload": "Обновить",
@@ -853,7 +855,7 @@
     },
     "actions": {
       "import_recipe": "Импортировать рецепт",
-      "reimport_recipe": "Импортировать рецепт повторно",
+      "reimport_recipe": "Обновить из BeerJSON",
       "select_recipe": "Выбрать рецепт",
       "create_from_brew": "Создать рецепт из варки",
       "print_recipe": "Распечатать рецепт"
@@ -1103,7 +1105,7 @@
       "delete-recipe": "Удаление рецепта"
     },
     "export": {
-      "recipe": "Экспорт BeerJSON",
+      "recipe": "Экспортировать BeerJSON",
       "batch_plan": "Экспорт плана партии в BeerJSON",
       "completed_batch": "Экспорт уточнённого BeerJSON",
       "create": "Создать рецепт из партии",

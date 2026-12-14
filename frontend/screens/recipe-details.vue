@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { CardDeletion, ReimportTarget } from "../card-navigation";
+import { restoreDeletionFocus } from "../ha-confirm-deletion";
 import { deleteIcon, useDeletion } from "./use-deletion";
+import MoreActions from "./more-actions.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import RecipeShopping from "./recipe-shopping.vue";
@@ -77,6 +79,27 @@ function askDelete(event: MouseEvent) {
   );
 }
 
+async function selectMoreAction(
+  action: string,
+  trigger: HTMLElement,
+  download: () => Promise<void>,
+) {
+  const current = recipe.value;
+  if (!current || pending.value || confirming.value) return;
+  if (action === "reimport" && hass.value?.user?.is_admin) {
+    emit("reimport", {
+      id: props.id,
+      name: current.recipe.beerjson.name,
+      revision: current.revision,
+    });
+  }
+  if (action === "export") {
+    await download();
+    await nextTick();
+    await restoreDeletionFocus(trigger, () => !pending.value && !confirming.value);
+  }
+}
+
 watch(
   [() => Boolean(hass.value), () => hass.value?.connection, () => props.id],
   ([enabled, connection], _, onCleanup) => {
@@ -134,7 +157,7 @@ function waterSaved(result: RecipeResult) {
 
 <template>
   <RecipeScreen
-    :requires="['lists', 'expansion']"
+    :requires="['lists', 'expansion', 'dropdown']"
     :title="recipe?.recipe.beerjson.name"
     :pending="load.phase === 'loading' || deletePending"
     :block-actions="deletePending"
@@ -161,27 +184,6 @@ function waterSaved(result: RecipeResult) {
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
     />
-    <div v-if="load.phase === 'ready'" class="planning-actions">
-      <ha-button v-if="hass?.user?.is_admin" :disabled="pending" @click="emit('plan')">
-        {{ i18n.t("ui.planning.create") }}
-      </ha-button>
-      <ha-button
-        v-if="hass?.user?.is_admin && recipe"
-        :disabled="pending || confirming"
-        @click="
-          emit('reimport', { id, name: recipe.recipe.beerjson.name, revision: recipe.revision })
-        "
-      >
-        {{ i18n.t("recipe.actions.reimport_recipe") }}
-      </ha-button>
-    </div>
-    <RecipeExportActions
-      v-if="recipe"
-      source="recipe"
-      :id="id"
-      :disabled="sending || savingWater || deletePending || confirming"
-      @pending="exportPending = $event"
-    />
     <RecipeWater
       v-if="load.phase === 'ready' && load.recipe.water"
       :key="id"
@@ -196,6 +198,43 @@ function waterSaved(result: RecipeResult) {
       :recipe="load.recipe.recipe.beerjson"
       @sending="sending = $event"
     />
+    <RecipeExportActions
+      v-if="recipe"
+      source="recipe"
+      :id="id"
+      :disabled="sending || savingWater || deletePending || confirming"
+      @pending="exportPending = $event"
+    >
+      <template #actions="{ download }">
+        <div class="planning-actions">
+          <ha-button
+            v-if="hass?.user?.is_admin"
+            appearance="filled"
+            variant="brand"
+            :disabled="pending"
+            @click="emit('plan')"
+          >
+            {{ i18n.t("ui.planning.create") }}
+          </ha-button>
+          <MoreActions
+            :disabled="pending || confirming"
+            :pending="exportPending"
+            @select="(action, trigger) => selectMoreAction(action, trigger, download)"
+          >
+            <ha-dropdown-item
+              v-if="hass?.user?.is_admin"
+              value="reimport"
+              :disabled="pending || confirming"
+            >
+              {{ i18n.t("recipe.actions.reimport_recipe") }}
+            </ha-dropdown-item>
+            <ha-dropdown-item value="export" :disabled="pending || confirming">
+              {{ i18n.t("ui.export.recipe") }}
+            </ha-dropdown-item>
+          </MoreActions>
+        </div>
+      </template>
+    </RecipeExportActions>
     <template #after-status>
       <ha-alert v-if="uncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.uncertain") }}
@@ -212,9 +251,13 @@ function waterSaved(result: RecipeResult) {
 
 <style scoped>
 .planning-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 8px;
   margin-block: 12px;
+}
+.planning-actions > ha-dropdown {
+  grid-column: 2;
 }
 </style>

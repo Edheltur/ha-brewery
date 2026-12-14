@@ -784,6 +784,8 @@
       "cooling_rate": "Cooling rate"
     },
     "actions": {
+      "open_report": "Open report",
+      "open_journal": "Open log",
       "start_brew": "Start brew",
       "open": "Open brew",
       "reload": "Reload",
@@ -853,7 +855,7 @@
     },
     "actions": {
       "import_recipe": "Import recipe",
-      "reimport_recipe": "Reimport recipe",
+      "reimport_recipe": "Update from BeerJSON",
       "select_recipe": "Select recipe",
       "create_from_brew": "Create recipe from brew",
       "print_recipe": "Print recipe"

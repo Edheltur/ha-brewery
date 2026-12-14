@@ -96,29 +96,31 @@ function cancel() {
 </script>
 
 <template>
-  <div class="actions">
-    <ha-button :disabled="disabled || pending" @click="download">
-      {{
-        i18n.t(
-          source === "recipe"
-            ? "ui.export.recipe"
-            : completed
-              ? "ui.export.completed_batch"
-              : "ui.export.batch_plan",
-        )
-      }}
-    </ha-button>
-    <ha-button
-      v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
-      :disabled="disabled || pending"
-      @click="editing = true"
-    >
-      {{ i18n.t("ui.export.create") }}
-    </ha-button>
-    <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
-      {{ i18n.t("ui.export.open_recipe") }}
-    </ha-button>
-  </div>
+  <slot name="actions" :download="download">
+    <div class="actions">
+      <ha-button :disabled="disabled || pending" @click="download">
+        {{
+          i18n.t(
+            source === "recipe"
+              ? "ui.export.recipe"
+              : completed
+                ? "ui.export.completed_batch"
+                : "ui.export.batch_plan",
+          )
+        }}
+      </ha-button>
+      <ha-button
+        v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
+        :disabled="disabled || pending"
+        @click="editing = true"
+      >
+        {{ i18n.t("ui.export.create") }}
+      </ha-button>
+      <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
+        {{ i18n.t("ui.export.open_recipe") }}
+      </ha-button>
+    </div>
+  </slot>
   <BreweryForm
     v-if="
       formVisible &&

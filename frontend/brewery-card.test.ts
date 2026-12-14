@@ -41,6 +41,7 @@ beforeAll(() => {
   vi.stubGlobal("fetch", fetchStylesheet);
   customElements.define("ha-button", HaButton);
   customElements.define("ha-icon-button", class extends HaButton {});
+  customElements.define("ha-dropdown-item", class extends HaButton {});
   customElements.define("ha-dialog-footer", class extends HTMLElement {});
   customElements.define(
     "ha-dialog",
@@ -69,7 +70,6 @@ beforeAll(() => {
     "ha-alert",
     "ha-spinner",
     "ha-dropdown",
-    "ha-dropdown-item",
     "ha-list-base",
     "ha-list-item-base",
     "ha-list-item-button",
@@ -1547,6 +1547,13 @@ async function mountWaterProfileEditor() {
   const editor = [...root.querySelectorAll("ha-expansion-panel")].find(
     (panel) => panel.header === "Target ion concentrations",
   )!;
+  const actions = root.querySelector(".planning-actions")!;
+  const shopping = [...root.querySelectorAll("ha-expansion-panel")].find(
+    (panel) => panel.header === "Shopping list",
+  )!;
+  expect(editor.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(shopping.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  shopping.expanded = true;
   const expand = async (expanded: boolean) => {
     editor.dispatchEvent(new CustomEvent("expanded-will-change", { detail: { expanded } }));
     await nextTick();
@@ -2816,7 +2823,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() => expect(button("Start brew")).toHaveProperty("disabled", false));
   expect(starts()).toHaveLength(2);
   await confirm();
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew log"));
+  await vi.waitFor(() => expect(root.textContent).toContain("Open log"));
   expect(root.querySelector("h3")?.textContent).toBe("Preparation");
   expect(starts()).toHaveLength(3);
   expect(starts().at(-1)).toEqual({
@@ -3697,6 +3704,14 @@ function brewSnapshot(overrides: Partial<BrewState> = {}): BrewState {
   };
 }
 
+function selectMenuItem(item: HTMLElement) {
+  item
+    .closest("ha-dropdown")!
+    .dispatchEvent(
+      new CustomEvent("wa-select", { detail: { item: { value: item.getAttribute("value") } } }),
+    );
+}
+
 function brewFixture(
   initial: BrewState,
   respond: (request: Record<string, unknown>) => unknown,
@@ -3756,12 +3771,14 @@ function brewFixture(
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
       (item) => item.textContent?.trim() === label,
     );
   async function click(label: string) {
     await vi.waitFor(() => expect(button(label), label).toBeDefined());
-    button(label)!.click();
+    const action = button(label)!;
+    if (action.localName === "ha-dropdown-item") selectMenuItem(action);
+    else action.click();
     await nextTick();
   }
   async function openBatch() {
@@ -3799,6 +3816,91 @@ function brewFixture(
     enter,
   };
 }
+
+it("keeps the active brew menu usable without a cancellation command", async () => {
+  const snapshot = brewSnapshot({
+    commands: [
+      {
+        kind: "action",
+        name: "add_note",
+        action_type: "note",
+        parameters: {},
+        timing: [],
+        hints: [],
+        form: {
+          schema: [
+            {
+              name: "text",
+              label_key: "brew.journal.fields.text",
+              selector: { text: { multiline: true } },
+            },
+          ],
+          data: {},
+        },
+      },
+    ],
+  });
+  const reply = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const fixture = brewFixture(snapshot, (request) => {
+    if (request.type === "brewery/brews/execute") return reply.promise;
+    if (request.type === "brewery/brews/report") return brewReport(1);
+    throw new Error(String(request.type));
+  });
+  await fixture.open();
+  const values = () =>
+    [...fixture.root.querySelectorAll("ha-dropdown-item")].map((item) =>
+      item.getAttribute("value"),
+    );
+  expect(values()).toEqual(["note", "report", "journal"]);
+  await fixture.click("Add note");
+  const input = fixture.root.querySelector("form ha-selector")!;
+  input.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "Sample stirred" } }));
+  const form = fixture.root.querySelector("form")!;
+  for (let tap = 0; tap < 2; tap++) form.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/execute")).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: snapshot.batch_id,
+        expected_revision: 1,
+        action: "add_note",
+        values: { text: "Sample stirred" },
+      },
+    ],
+  ]);
+  reply.resolve({ outcome: "applied", state: { ...snapshot, revision: 2 } });
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await fixture.click("Open log");
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+  await fixture.click("‹ Back");
+  await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
+  for (const [index, stage] of [
+    "preparation",
+    "mashing",
+    "lautering",
+    "pre_boil",
+    "boil",
+    "cooling",
+    "transfer",
+  ].entries()) {
+    fixture.push({ ...snapshot, stage, revision: index + 3 });
+    await nextTick();
+    expect(values()).toEqual(["note", "report", "journal"]);
+  }
+  fixture.card.hass = {
+    ...fixture.card.hass,
+    callWS: fixture.callWS as HomeAssistant["callWS"],
+    connection: fixture.socket as HomeAssistant["connection"],
+    language: "en",
+    user: { is_admin: false },
+  };
+  await vi.waitFor(() => expect(values()).toEqual(["report", "journal"]));
+  fixture.socket.connected = false;
+  fixture.socket.dispatchEvent(new Event("disconnected"));
+  await vi.waitFor(() => expect(values()).toEqual(["journal"]));
+  await fixture.click("Open log");
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+});
 
 it("shows the same saved brew to English and Russian readers", async () => {
   const snapshot = brewSnapshot({
@@ -4110,7 +4212,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
     return { outcome: "applied", state: { ...snapshot, revision: 2 } };
   });
   await fixture.open();
-  await fixture.click("Brew log");
+  await fixture.click("Open log");
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".entry-content ha-icon-button")).toBeTruthy(),
   );
@@ -4405,7 +4507,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   onTestFinished(() => warn.mockRestore());
   await fixture.open();
-  await fixture.click("Brew log");
+  await fixture.click("Open log");
   const row = () =>
     [...fixture.root.querySelectorAll<HTMLElement>(".entry-content")].find(
       (element) =>
@@ -4587,7 +4689,7 @@ it.each(["completed", "cancelled"] as const)(
     onTestFinished(() => warn.mockRestore());
     if (ending === "completed") await fixture.openBatch();
     else await fixture.open();
-    await fixture.click("Brew log");
+    await fixture.click(ending === "completed" ? "Brew log" : "Open log");
     await vi.waitFor(() =>
       expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
     );
@@ -4807,7 +4909,7 @@ it("changes transfer volume and preserves temperature, yeast and both timestamps
   if (entry.type === "transfer" && entry.measured_volume) entry.measured_volume.value = 19.25;
   const fixture = brewFixture(snapshot, () => ({ outcome: "applied", state: corrected }));
   await fixture.open();
-  await fixture.click("Brew log");
+  await fixture.click("Open log");
   const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
   await vi.waitFor(() => expect(pencil()).toBeTruthy());
   expect(pencil()!.parentElement!.textContent).toContain("18 L · 53.6 °F · Lager yeast · 03:56");
@@ -4971,7 +5073,7 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
     outcome: "applied",
     state: brewSnapshot({ revision: 2, commands: spargeCommands }),
   });
-  await vi.waitFor(() => expect(fixture.button("Brew log")).toHaveProperty("disabled", false));
+  await vi.waitFor(() => expect(fixture.button("Open log")).toHaveProperty("disabled", false));
   expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
   expect(writes()).toHaveLength(1);
   fixture.card.remove();
@@ -5454,7 +5556,7 @@ it("advances only the current working stage and keeps the terminal time fixed", 
   const stage = { stage: "cooling", entered_at: brewStart, duration_seconds: 10, entries: [] };
   const fixture = brewFixture(brewSnapshot({ stage: "cooling" }), () => undefined);
   await fixture.open();
-  await fixture.click("Brew log");
+  await fixture.click("Open log");
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
   onTestFinished(() => {
@@ -5506,19 +5608,27 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   });
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const button = () =>
-    [...root.querySelectorAll<HTMLElement>("ha-button")].find(
+    [...root.querySelectorAll<HTMLElement>("ha-dropdown-item")].find(
       (element) => element.textContent?.trim() === "Export BeerJSON",
     )!;
   await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>("ha-list-item-button")!.click();
   await vi.waitFor(() => expect(button()).toBeTruthy());
-  button().click();
-  button().click();
+  expect(root.querySelector(".planning-actions ha-button")).toBeNull();
+  expect([...root.querySelectorAll(".planning-actions ha-dropdown-item")]).toEqual([button()]);
+  const trigger = root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
+  const focus = vi.spyOn(trigger, "focus");
+  selectMenuItem(button());
+  selectMenuItem(button());
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/recipes/export"),
   ).toHaveLength(1);
+  await nextTick();
+  expect(trigger.getAttribute("aria-busy")).toBe("true");
   result.resolve({ name: "Dry/stout", document });
   await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+  expect(trigger.getAttribute("aria-busy")).toBe("false");
   expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout.json" });
   const [blob] = createUrl.mock.calls[0]!;
   expect(blob).toBeInstanceOf(Blob);
@@ -5526,7 +5636,7 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   expect(await (blob as Blob).text()).toBe(document);
 
   callWS.mockRejectedValueOnce({ code: "export_failed" });
-  button().click();
+  selectMenuItem(button());
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
   expect(download).toHaveBeenCalledOnce();
 });
@@ -5941,7 +6051,7 @@ it.each([
       throw new Error(String(type));
     });
     await fixture.open();
-    await fixture.click("Brew report");
+    await fixture.click("Open report");
 
     function section(heading: string) {
       return [...fixture.root.querySelectorAll(".report > section")].find(
@@ -6180,13 +6290,13 @@ it("keeps the original instruments, events and unavailable reasons separate from
   const measurements = fixture.root.querySelector(".measurements");
   expect(measurements?.textContent).toContain("12.345 %");
   expect(measurements?.textContent).toContain("13.987 °Bx");
-  await fixture.click("Brew log");
+  await fixture.click("Open log");
   const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry-content .facts")).find(
     (facts) => facts.textContent?.includes("13.987 °Bx"),
   );
   expect(sampleFacts?.textContent).toContain("12.345 %");
   await fixture.click("‹ Back");
-  await fixture.click("Brew report");
+  await fixture.click("Open report");
 
   const gravity = await vi.waitFor(() => {
     const group = fixture.root.querySelector(".scale")?.closest("section");
@@ -6290,8 +6400,8 @@ function historicalDensityForm(
 }
 
 it.each([
-  ["en", "as2_10_20", "Brew log", "Brew report", "‹ Back", "."],
-  ["ru", "as3_0_25", "Журнал варки", "Отчёт о варке", "‹ Назад", ","],
+  ["en", "as2_10_20", "Open log", "Open report", "‹ Back", "."],
+  ["ru", "as3_0_25", "Открыть журнал", "Открыть отчёт", "‹ Назад", ","],
 ] as const)(
   "shows and edits each selected legacy density scale in %s",
   async (language, hydrometer, log, report, back, decimal) => {
@@ -6493,7 +6603,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     "comma_decimal",
   );
   await fixture.open();
-  await fixture.click("Отчёт о варке");
+  await fixture.click("Открыть отчёт");
   const section = () => fixture.root.querySelector(".metrology");
   const groups = () => Array.from(section()?.querySelectorAll(".instrument-group") ?? []);
   const text = (element: Element) => element.textContent?.trim();
@@ -6602,7 +6712,7 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
     "ru",
   );
   await fixture.open();
-  await fixture.click("Отчёт о варке");
+  await fixture.click("Открыть отчёт");
   await vi.waitFor(() => expect(reports).toHaveLength(1));
   fixture.push(brewSnapshot({ revision: 2 }));
   await vi.waitFor(() => expect(reports).toHaveLength(2));
@@ -6644,7 +6754,7 @@ it("system Back restores the brew screen after its interim report becomes final"
   const heading = () => fixture.root.querySelector(".stage h3")?.textContent;
   await fixture.open();
   const brewPosition = history.state;
-  await fixture.click("Brew report");
+  await fixture.click("Open report");
   const reportPosition = history.state;
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".report")?.textContent).toContain("Interim report"),
@@ -6721,7 +6831,7 @@ it.each([true, false])(
     fixture.card.setConfig({ navigation_history: true });
     await fixture.open();
     const brewPosition = history.state;
-    await fixture.click("Brew report");
+    await fixture.click("Open report");
     const reportPosition = history.state;
     const length = history.length;
     const expectFinalReport = () =>
@@ -7483,7 +7593,7 @@ it.each([
       request.expected_revision === 1 ? conflict.promise : { outcome: "applied", state: applied },
     );
     await fixture.open();
-    await fixture.click("Brew log");
+    await fixture.click("Open log");
     const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
     await vi.waitFor(() => expect(pencil()).toBeTruthy());
     pencil()!.click();
@@ -7851,8 +7961,8 @@ it("reimports from recipe details only after confirmation and preserves the reci
     async () => (_key, values) => `${requestFailed}. ${values?.path}`,
   ).shadowRoot!;
   const reimport = () =>
-    [...root.querySelectorAll("ha-button")].find(
-      (button) => button.textContent?.trim() === "Reimport recipe",
+    [...root.querySelectorAll<HTMLButtonElement>("ha-button, ha-dropdown-item")].find(
+      (button) => button.textContent?.trim() === "Update from BeerJSON",
     );
   const writes = () =>
     callWS.mock.calls
@@ -7861,8 +7971,15 @@ it("reimports from recipe details only after confirmation and preserves the reci
   await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   await vi.waitFor(() => expect(reimport()).toBeTruthy());
-  reimport()!.click();
+  selectMenuItem(reimport()!);
   await vi.waitFor(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
+  [...root.querySelectorAll<HTMLElement>("ha-button")]
+    .find((button) => button.textContent?.trim() === "‹ Back to catalog")!
+    .click();
+  await vi.waitFor(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
+  expect(writes()).toHaveLength(0);
+  selectMenuItem(reimport()!);
+  await vi.waitFor(() => expect(root.querySelector("ha-file-upload")).toBeTruthy());
   const file = root.querySelector<FileUpload>("ha-file-upload")!;
   chooseFile(file, "missing yeast");
   await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
@@ -7935,7 +8052,11 @@ it.each(["catalog", "current"] as const)(
       menu().dispatchEvent(
         new CustomEvent("wa-select", {
           detail: {
-            item: { value: menu().querySelector("ha-dropdown-item")?.getAttribute("value") },
+            item: {
+              value: menu()
+                .querySelector('ha-dropdown-item[value="cancel"]')
+                ?.getAttribute("value"),
+            },
           },
         }),
       );
