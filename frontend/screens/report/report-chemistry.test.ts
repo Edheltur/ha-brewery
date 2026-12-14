@@ -156,13 +156,13 @@ describe("final gravity annotation", () => {
       temperature: { value: 20, unit: "C" },
       instrument: "hydrometer",
       id,
-      stage: "boil",
+      stage: "transfer",
       occurred_at,
     });
   const topUp = row({
     type: "top_up_water_added",
     id: "water",
-    stage: "boil",
+    stage: "transfer",
     occurred_at: "2026-12-09T05:02:00Z",
     volume: { volume: { value: 2, unit: "l" }, temperature: { value: 20, unit: "C" } },
   });
@@ -172,7 +172,7 @@ describe("final gravity annotation", () => {
     (diluted) => {
       const journal: JournalStage[] = [
         {
-          stage: "boil",
+          stage: "transfer",
           entered_at: origin,
           duration_seconds: 240,
           entries: [
@@ -185,8 +185,8 @@ describe("final gravity annotation", () => {
       const observations = chemistryObservations(
         origin,
         [
-          { stage: "boil", occurred_at: firstTime, density: measured },
-          { stage: "boil", occurred_at: lastTime, density: measured },
+          { stage: "transfer", occurred_at: firstTime, density: measured },
+          { stage: "transfer", occurred_at: lastTime, density: measured },
         ],
         journal,
         "density",

@@ -10,6 +10,7 @@ class Chart {
   readonly rendering = Promise.withResolvers<void>();
   readonly output = document.createElement("span");
   readonly gridLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  readonly updateOptions = vi.fn(async (_options: ApexOptions) => this);
   readonly destroy = vi.fn(() => this.output.remove());
 
   constructor(
@@ -320,4 +321,46 @@ it("mounts the mash band without inventing pH samples", async () => {
   await flush();
   expect(panel.visibleChart()).toBe("5.2,5.6");
   expect(panel.measurements()).toEqual([]);
+});
+
+it("updates the existing density plot with the new scale and tooltip data", async () => {
+  const card = await ready({ inPlace: true, pointDetails: ["12.5 °P"] });
+  const chart = card.chart();
+  chart.rendering.resolve();
+  await flush();
+  card.change(1.05);
+  await vi.waitFor(() =>
+    expect(chart.updateOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ series: [{ name: "Cooling", data: [{ x: 1, y: 1.05 }] }] }),
+      false,
+      false,
+      false,
+    ),
+  );
+  expect(card.chart(1)).toBeUndefined();
+  expect(chart.destroy).not.toHaveBeenCalled();
+  expect(card.measurements()).toEqual(["1", "1.05"]);
+});
+
+it("centres instrument disagreement on zero without rounding observations", async () => {
+  const points = [
+    { x: 12.3456789, y: -0.12345678 },
+    { x: 13.1234567, y: 0.04567891 },
+    { x: 14.2345678, y: 0 },
+  ];
+  const card = await ready({
+    mode: "scatter",
+    symmetricY: true,
+    points,
+    yAnnotations: [{ value: 0 }],
+  });
+  const options = card.chart().options;
+  expect(options.series).toEqual([{ name: "Cooling", data: points }]);
+  expect(options.annotations?.yaxis?.[0]?.y).toBe(0);
+  const axis = options.yaxis;
+  if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");
+  expect(axis.min).toBe(-axis.max!);
+  expect(axis.max).toBeGreaterThan(0.12345678);
+  card.chart().rendering.resolve();
+  await flush();
 });

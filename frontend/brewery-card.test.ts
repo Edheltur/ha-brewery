@@ -3915,9 +3915,7 @@ it.each(["completed", "cancelled"] as const)(
       fixture.push(state, false);
       await fixture.click("‹ Back");
       await vi.waitFor(() =>
-        expect(fixture.root.querySelector(".report tbody td:nth-child(3)")?.textContent).toBe(
-          "18 L",
-        ),
+        expect(fixture.root.querySelector(".report .summary-grid dd")?.textContent).toBe("18 L"),
       );
       expect(
         fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report"),
@@ -5163,12 +5161,12 @@ it.each([
       );
     }
     await vi.waitFor(() => expect(section("Volume balance")).toBeDefined());
-    for (const heading of ["Volume balance", "Efficiency and extract", "Boiling"]) {
+    for (const heading of ["Volume balance", "Efficiency"]) {
       const content = section(heading)?.textContent;
       expect(content).toContain(label);
       expect(content).not.toContain(otherLabel);
     }
-    const completeness = section("Analytical completeness")?.textContent;
+    const completeness = section("Analysis limitations")?.textContent;
     expect(completeness).toContain(label);
     expect(completeness).not.toContain(otherLabel);
     expect(completeness).toContain(readings);
@@ -5184,20 +5182,21 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   });
   await fixture.openBatch();
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(12));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
     "Results",
-    "Analytical completeness",
+    "Analysis limitations",
     "Timing",
     "Volume balance",
-    "Efficiency and extract",
-    "Boiling",
-    "Cooling",
+    "Efficiency",
     "pH",
     "Gravity",
+    "Boiling",
+    "Cooling",
     "Metrology",
+    "Chronology",
   ]);
   expect(fixture.root.querySelector(".report header h3")?.textContent).toBe(
     stout.recipe.beerjson.name,
@@ -5205,21 +5204,18 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   const [results, completeness, , volumes, extract] = [
     ...fixture.root.querySelectorAll(".report section"),
   ];
-  const cells = [...results.querySelectorAll("tbody tr:first-child td")].map(
-    (cell) => cell.textContent,
-  );
-  expect(cells).toEqual(["19 L", "0 L", "-19 L"]);
+  const cells = [...results.querySelectorAll("dd")].map((cell) => cell.textContent?.trim());
+  expect(cells.slice(0, 4)).toEqual(["0 L", "Plan · 19 L", "—", "Plan · 12.9 °P"]);
   expect(completeness.querySelectorAll("li")).toHaveLength(1);
   expect(completeness.textContent).toContain("Missing data (mash water)");
-  expect(volumes.textContent).toContain("-1 L");
+  expect(volumes.textContent).not.toContain("-1 L");
   expect(extract.textContent).toContain("120 %");
-  expect(extract.querySelector<HTMLElement>(".marker")?.style.insetInlineStart).toBe(
-    "83.33333333333333%",
-  );
-  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(false);
-  await fixture.click("Expand all stages");
-  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(true);
-  expect(fixture.root.querySelector("ha-expansion-panel")?.textContent).toContain("Boil sample");
+  const stage = fixture.root.querySelector("ha-expansion-panel")!;
+  expect(stage.expanded).toBe(false);
+  stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
+  await vi.waitFor(() => expect(stage.expanded).toBe(true));
+  expect(stage.textContent).toContain("Boil sample");
+  expect(stage.querySelector("ha-icon-button")).toBeNull();
   expect(fixture.root.querySelector("form")).toBeNull();
   await fixture.click("‹ Back");
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
@@ -5268,7 +5264,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-1",
     refractometer_entry_id: "optical-1",
     hydrometer_plato: 12.4,
-    refractometer_brix_before_wcf: 13.5,
+    refractometer_brix_before_wcf: 12.792,
     wcf: 1.0887,
     sg_difference: -0.002,
   };
@@ -5276,7 +5272,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-2",
     refractometer_entry_id: "optical-2",
     hydrometer_plato: 10.2,
-    refractometer_brix_before_wcf: 10.8,
+    refractometer_brix_before_wcf: 10.2 * 1.04,
     wcf: 1.06,
     sg_difference: 0,
   };
@@ -5284,7 +5280,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-3",
     refractometer_entry_id: "optical-3",
     hydrometer_plato: 14.5,
-    refractometer_brix_before_wcf: 14.8,
+    refractometer_brix_before_wcf: 15.038,
     wcf: 1.02,
     sg_difference: 0.001,
   };
@@ -5343,10 +5339,6 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const groups = () => Array.from(section()?.querySelectorAll(".instrument-group") ?? []);
   const text = (element: Element) => element.textContent?.trim();
   const stats = (group: Element) => Array.from(group.querySelectorAll(":scope > dl > dd"), text);
-  const points = (group: Element) =>
-    Array.from(group.querySelectorAll("figure tbody tr"), (row) =>
-      Array.from(row.querySelectorAll("td"), text),
-    );
   const rows = (group: Element) =>
     Array.from(group.querySelectorAll(".pairs tbody tr"), (row) => {
       const cells = Array.from(row.querySelectorAll("td"));
@@ -5364,25 +5356,22 @@ it("renders each paired reading and invalidates only the broken link in a new re
     "#1",
     "12.4 °P",
     "Исходное показание: 12.345 °Bx · 20 °C",
-    "13.5 °Bx",
+    "12.8 °Bx",
     "Исходное показание: 13.987 °Bx · 22 °C",
     "1.0887",
-    "-0.002 SG",
+    "-0.1 °P",
   ];
   await vi.waitFor(() => expect(groups()).toHaveLength(2));
   const [first, other] = groups();
   expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
   expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
-  expect(stats(first!)).toEqual(["1.04", "1.07435", "+0.03435", "1.06", "1.0887", "2"]);
-  expect(stats(other!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(stats(first!)).toEqual(["1.04", "1.07435", "1.06–1.0887", "2"]);
+  expect(stats(other!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(first!)[0]).toEqual(firstRow);
   expect(rows(first!)).toHaveLength(2);
-  expect(rows(other!)[0]?.at(-1)).toBe("+0.001 SG");
-  expect(points(first!)).toEqual([
-    ["1", "1.0887"],
-    ["2", "1.06"],
-  ]);
-  expect(points(other!)).toEqual([["1", "1.02"]]);
+  expect(rows(other!)[0]?.at(-1)).toBe("+0.1 °P");
+  expect(first!.querySelector("details")?.open).toBe(false);
+  expect(first!.querySelector("figure")?.textContent).toContain("Согласованность приборов");
 
   const unlink = (row: (typeof observations)[number]) => {
     if (row.entry.type !== "measurement" || !("paired_with" in row.entry)) return row;
@@ -5395,9 +5384,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return row;
   });
   fixture.push(state(2, revised));
-  await vi.waitFor(() =>
-    expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]),
-  );
+  await vi.waitFor(() => expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "1.06–1.06", "1"]));
   expect(groups()).toHaveLength(2);
   const [updated, unaffected] = groups();
   expect(rows(updated!)).toHaveLength(1);
@@ -5405,16 +5392,14 @@ it("renders each paired reading and invalidates only the broken link in a new re
     "#1",
     "10.2 °P",
     "Исходное показание: 10.123 °Bx · 20 °C",
-    "10.8 °Bx",
+    "10.6 °Bx",
     "Исходное показание: 11.234 °Bx · 22 °C",
     "1.06",
-    "0 SG",
+    "0 °P",
   ]);
-  expect(points(updated!)).toEqual([["1", "1.06"]]);
-  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(unaffected!)).toHaveLength(1);
-  expect(rows(unaffected!)[0]?.at(-1)).toBe("+0.001 SG");
-  expect(points(unaffected!)).toEqual([["1", "1.02"]]);
+  expect(rows(unaffected!)[0]?.at(-1)).toBe("+0.1 °P");
 
   report = brewReport(3);
   fixture.push(state(3, observations.map(unlink)));
@@ -5682,11 +5667,8 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   );
   reportB.resolve(b.report);
   await vi.waitFor(() => expect(root.querySelector(".report ha-expansion-panel")).toBeTruthy());
-  const expand = [...root.querySelectorAll("ha-button")].find(
-    (button) => button.textContent?.trim() === "Expand all stages",
-  );
-  expect(expand).toBeDefined();
-  expand!.click();
+  const stage = root.querySelector(".report ha-expansion-panel")!;
+  stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
   function expectBatchB() {
     const view = root.querySelector(".report");
     expect(view?.querySelector("header h3")?.textContent).toBe("Batch B");

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { brewDisplay } from "./brew-display";
+import { computed, shallowRef, watch } from "vue";
+import { callBreweryWS } from "../websocket/home-assistant";
+import { journalDisplay } from "./brew-display";
+import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import ReportChemistry from "./report/report-chemistry.vue";
@@ -37,9 +39,46 @@ const readError = computed(
 );
 const display = computed(() =>
   snapshot.value && hass.value
-    ? brewDisplay(i18n.value, hass.value, snapshot.value.state.time_zone)
+    ? journalDisplay(i18n.value, hass.value, snapshot.value.state.time_zone)
     : undefined,
 );
+const recipe = shallowRef<{ name: string; style?: string }>();
+watch(
+  () => hass.value?.connection,
+  async (_, __, onCleanup) => {
+    const client = hass.value;
+    if (!client) return;
+    let disposed = false;
+    onCleanup(() => {
+      disposed = true;
+    });
+    try {
+      const result = await callBreweryWS(client, {
+        type: "brewery/batches/get",
+        batch_id: props.batchId,
+      });
+      const brew = result.batch.brew;
+      if (!disposed && "recipe" in brew) {
+        const { name, style } = brew.recipe.beerjson;
+        recipe.value = { name, style: style?.name };
+      }
+    } catch {
+      // The report remains usable when its optional recipe metadata is unavailable.
+    }
+  },
+  { immediate: true },
+);
+const duration = computed(() => {
+  if (!snapshot.value || !display.value) return "—";
+  const { report } = snapshot.value;
+  if (["completed", "cancelled"].includes(report.stage)) {
+    return display.value.duration(report.elapsed_seconds);
+  }
+  const finished = report.stages.filter(({ finished }) => finished);
+  return finished.length
+    ? display.value.duration(finished.reduce((total, stage) => total + stage.elapsed_seconds, 0))
+    : "—";
+});
 </script>
 
 <template>
@@ -54,7 +93,8 @@ const display = computed(() =>
   >
     <article v-if="snapshot && display" class="report">
       <header>
-        <h3>{{ recipeName ?? batchId }}</h3>
+        <h3>{{ recipe?.name ?? recipeName ?? batchId }}</h3>
+        <div v-if="recipe?.style">{{ recipe.style }}</div>
         <div>
           <time :datetime="snapshot.state.started_at">{{
             display.time(snapshot.state.started_at)
@@ -67,15 +107,19 @@ const display = computed(() =>
           </template>
         </div>
       </header>
-      <ReportSummary :report="snapshot.report" />
+      <ReportSummary :report="snapshot.report" :duration="duration" />
       <ReportCompleteness :report="snapshot.report" />
       <ReportTiming :report="snapshot.report" :state="snapshot.state" />
       <ReportVolumes :report="snapshot.report" />
       <ReportExtract :report="snapshot.report" />
-      <ReportBoil :report="snapshot.report" />
-      <ReportCooling :report="snapshot.report" />
       <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
+      <ReportBoil :report="snapshot.report" :state="snapshot.state" />
+      <ReportCooling :report="snapshot.report" :state="snapshot.state" />
       <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
+      <section>
+        <h3>{{ i18n.t("brew.report.chronology") }}</h3>
+        <BrewJournal :state="snapshot.state" read-only />
+      </section>
       <footer>
         <ha-button appearance="plain" @click="emit('openJournal')">{{
           i18n.t("brew.journal.title")
@@ -103,7 +147,7 @@ const display = computed(() =>
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: 1rem;
 }
-.report :deep(dl) {
+.report :deep(dl:not(.summary-grid)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 0.35rem 0.65rem;
@@ -117,6 +161,16 @@ const display = computed(() =>
 .report :deep(.hint) {
   color: var(--secondary-text-color);
   font-size: 0.875em;
+}
+.report :deep(summary) {
+  display: list-item;
+  min-block-size: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+.report :deep(.table-region) {
+  overflow-x: auto;
+  max-inline-size: 100%;
 }
 footer {
   display: flex;

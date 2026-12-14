@@ -4,6 +4,7 @@ import ReportChart from "../../charts/report-chart.vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
+import { stageAppearance } from "../brew-stage-appearance";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import {
   chemistryEventLabel,
@@ -14,7 +15,7 @@ import {
   ogTarget,
 } from "./report-chemistry";
 import { useReportFormat } from "./report-format";
-import { relativeSeconds, reportStageColors } from "./report-timeline";
+import { relativeSeconds } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass } = useRecipeScreenUi();
@@ -40,9 +41,13 @@ const stages = computed(() =>
   props.report.stages.map((stage) => ({
     value: relativeSeconds(props.state.started_at, stage.entered_at),
     label: display.value.stage(stage.stage),
-    color: reportStageColors[stage.stage],
+    color: stageColor(stage.stage),
   })),
 );
+function stageColor(stage: string) {
+  const appearance = stageAppearance(stage);
+  return hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light;
+}
 const phPoints = computed(() =>
   chemistryLine(
     ph.value.map(({ x, observation }) => ({ x, y: observation.ph })),
@@ -62,7 +67,12 @@ function eventMarks(events: typeof acids.value) {
   return events.map(({ x, row }) => ({
     value: x,
     color: "var(--primary-text-color, currentColor)",
-    label: chemistryEventLabel(row, display.value),
+    marker: true,
+    label: [
+      display.value.duration(x),
+      display.value.time(row.entry.occurred_at),
+      chemistryEventLabel(row, display.value),
+    ].join("\n"),
   }));
 }
 const phBand = computed(() =>
@@ -74,6 +84,27 @@ const maxTime = computed(() =>
   props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined,
 );
 const unit = computed(() => text(`units.recipe_target.${scale.value}`));
+function details(
+  points: readonly { x: number; y: number | null }[],
+  observations: typeof ph.value | typeof density.value,
+  unit: string,
+) {
+  const remaining = observations.filter(
+    ({ observation }) => "ph" in observation || observation.density !== null,
+  );
+  let index = 0;
+  return points.map(({ x, y }) => {
+    if (y === null) return undefined;
+    const { row, observation } = remaining[index++];
+    return [
+      display.value.duration(x),
+      display.value.time(observation.occurred_at),
+      display.value.stage(observation.stage),
+      value(y, unit),
+      ...(row ? display.value.facts(row).filter(Boolean) : []),
+    ].join("\n");
+  });
+}
 const target = computed(() =>
   ogTarget(
     density.value,
@@ -96,14 +127,16 @@ const target = computed(() =>
       }}
     </p>
     <ReportChart
-      v-if="ph.length || phBand"
+      v-if="ph.length || phBand || acids.length"
       :points="phPoints"
+      :point-details="details(phPoints, ph, '1')"
       mode="line"
       :locale="hass?.language ?? 'en'"
       :number-format="hass?.locale?.number_format"
       :dark="hass?.themes?.darkMode ?? false"
       :title="text('brew.measurements.ph.title')"
-      :x-label="text('brew.report.chart_time')"
+      time-axis
+      :x-label="text('brew.report.relative_time')"
       y-label="pH"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
@@ -117,22 +150,33 @@ const target = computed(() =>
     <p v-if="!ph.length" class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <details v-if="ph.length || acids.length">
       <summary>{{ text("brew.report.chart_values") }}</summary>
-      <table v-if="ph.length">
-        <thead>
-          <tr>
-            <th scope="col">{{ text("brew.report.chart_time") }}</th>
-            <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
-            <th scope="col">pH</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(point, index) in ph" :key="index">
-            <td>{{ value(point.x, "1") }}</td>
-            <td>{{ display.stage(point.observation.stage) }}</td>
-            <td>{{ value(point.observation.ph, "1") }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div
+        v-if="ph.length"
+        class="table-region"
+        tabindex="0"
+        role="region"
+        :aria-label="text('brew.measurements.ph.title')"
+      >
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{ text("brew.report.measurement_time") }}</th>
+              <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
+              <th scope="col">pH</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(point, index) in ph" :key="index">
+              <td>
+                {{ display.duration(point.x) }}
+                <div class="hint">{{ display.time(point.observation.occurred_at) }}</div>
+              </td>
+              <td>{{ display.stage(point.observation.stage) }}</td>
+              <td>{{ value(point.observation.ph, "1") }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <dl v-for="{ x, row } in acids" :key="row.entry.id">
         <dt>{{ value(x, text("brew.report.seconds")) }}</dt>
         <dd>{{ display.facts(row).filter(Boolean).join(" · ") }}</dd>
@@ -156,14 +200,17 @@ const target = computed(() =>
       >
     </div>
     <ReportChart
-      v-if="density.some(({ observation }) => observation.density !== null)"
+      v-if="density.some(({ observation }) => observation.density !== null) || changes.length"
       :points="densityPoints"
+      :point-details="details(densityPoints, density, scale)"
+      in-place
       mode="line"
       :locale="hass?.language ?? 'en'"
       :number-format="hass?.locale?.number_format"
       :dark="hass?.themes?.darkMode ?? false"
       :title="text('brew.measurements.density.title')"
-      :x-label="text('brew.report.chart_time')"
+      time-axis
+      :x-label="text('brew.report.relative_time')"
       :y-label="unit"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
@@ -177,24 +224,35 @@ const target = computed(() =>
     <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <details v-if="density.length || changes.length">
       <summary>{{ text("brew.report.chart_values") }}</summary>
-      <table v-if="density.length">
-        <thead>
-          <tr>
-            <th scope="col">{{ text("brew.report.chart_time") }}</th>
-            <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
-            <th scope="col">{{ unit }}</th>
-            <th scope="col">{{ i18n.t("brew.report.original_reading") }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(point, index) in density" :key="index">
-            <td>{{ value(point.x, "1") }}</td>
-            <td>{{ display.stage(point.observation.stage) }}</td>
-            <td>{{ value(point.observation.density?.[scale] ?? null, "1") }}</td>
-            <td>{{ point.row ? display.facts(point.row).filter(Boolean).join(" · ") : "—" }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div
+        v-if="density.length"
+        class="table-region"
+        tabindex="0"
+        role="region"
+        :aria-label="text('brew.measurements.density.title')"
+      >
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{ text("brew.report.measurement_time") }}</th>
+              <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
+              <th scope="col">{{ unit }}</th>
+              <th scope="col">{{ i18n.t("brew.report.original_reading") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(point, index) in density" :key="index">
+              <td>
+                {{ display.duration(point.x) }}
+                <div class="hint">{{ display.time(point.observation.occurred_at) }}</div>
+              </td>
+              <td>{{ display.stage(point.observation.stage) }}</td>
+              <td>{{ value(point.observation.density?.[scale] ?? null, scale) }}</td>
+              <td>{{ point.row ? display.facts(point.row).filter(Boolean).join(" · ") : "—" }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <dl v-for="{ x, row } in changes" :key="row.entry.id">
         <dt>{{ value(x, text("brew.report.seconds")) }}</dt>
         <dd>{{ display.label(row) }} · {{ display.facts(row).filter(Boolean).join(" · ") }}</dd>
@@ -214,7 +272,6 @@ const target = computed(() =>
 }
 table {
   inline-size: 100%;
-  table-layout: fixed;
   border-collapse: collapse;
   font-size: 0.875em;
 }
@@ -222,7 +279,7 @@ th,
 td {
   padding: 0.25rem;
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   vertical-align: top;
 }
 </style>
