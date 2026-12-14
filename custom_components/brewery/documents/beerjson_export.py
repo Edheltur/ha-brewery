@@ -170,7 +170,16 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
             "value": extract.boil_start.efficiency_pct,
         }
     if transferred and final.efficiency_pct is not None:
-        recipe["efficiency"]["brewhouse"] = {"unit": "%", "value": final.efficiency_pct}
+        if final.potential_kg == extract.boil_start.potential_kg:
+            recipe["efficiency"]["brewhouse"] = {
+                "unit": "%",
+                "value": final.efficiency_pct,
+            }
+        else:
+            notes.append(
+                "Brewhouse efficiency retained from the recipe; the extract potential "
+                "at transfer is not comparable to the pre-boil potential."
+            )
     boil = next(
         (stage for stage in report.stages if stage.stage == "boil" and stage.finished),
         None,

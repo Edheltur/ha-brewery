@@ -217,10 +217,10 @@ class BeerJsonExportTest(TestCase):
         self.assertEqual(
             output["ingredients"]["fermentable_additions"][0]["amount"]["value"], 4.5
         )
-        self.assertAlmostEqual(output["original_gravity"]["value"], 1.054)
+        self.assertAlmostEqual(output["original_gravity"]["value"], 1.05)
         self.assertAlmostEqual(output["efficiency"]["mash"]["value"], 86.54, delta=0.01)
         self.assertAlmostEqual(
-            output["efficiency"]["brewhouse"]["value"], 77.94, delta=0.01
+            output["efficiency"]["brewhouse"]["value"], 72.13, delta=0.01
         )
         self.assertEqual(output["boil"]["boil_time"], _quantity(3600, "sec"))
         self.assertAlmostEqual(output["boil"]["pre_boil_size"]["value"], 25)
@@ -322,17 +322,6 @@ class BeerJsonExportTest(TestCase):
     ) -> None:
         raw = _batch()
         brew = raw["brew"]
-        transfer = next(
-            stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
-        )
-        transfer["commands"].append(
-            {
-                "name": "measure_og_sample",
-                "type": "measurement",
-                "parameters": {"metric": "sample", "checkpoint": "end"},
-                "on_stage_exit": "warn",
-            }
-        )
         catalog = json.loads((DATA / "instruments.json").read_text())
         brew["instruments"].append(
             next(p for p in catalog["profiles"] if p["name"] == "ph818")
@@ -340,8 +329,10 @@ class BeerJsonExportTest(TestCase):
         recipe = brew["recipe"]["beerjson"]
         target = recipe.pop("original_gravity")
         journal = brew["journal"]
-        _, second_transfer = [entry for entry in journal if entry["type"] == "transfer"]
-        journal.remove(second_transfer)
+        journal[:] = [entry for entry in journal if entry["type"] != "sample"]
+        second_transfer = _entry(
+            157, "transfer", "transfer", id="second_transfer", volume=_volume(8, 24)
+        )
 
         def output() -> dict:
             [exported] = self._batch_recipe(raw).document["beerjson"]["recipes"]

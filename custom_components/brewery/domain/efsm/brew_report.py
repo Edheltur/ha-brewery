@@ -16,7 +16,7 @@ from ..tempered_volumes import (
 )
 from .addition_timing import build_action_time_plan, duration_seconds, initial_charge
 from .extract_yield import extract_potential_kg
-from .journal import current_end_volume_l
+from .journal import current_end_volume
 from .journal_corrections import stage_intervals
 from .report_availability import report_issues
 from .report_measurements import (
@@ -27,7 +27,6 @@ from .report_measurements import (
     observed_density,
     pre_boil_checkpoint_stage,
     transfer_gravity,
-    uses_atomic_samples,
 )
 from .report_models import (
     BrewReport as BrewReport,
@@ -237,12 +236,14 @@ def _volumes(
     brew: StartedBrew,
     start: BoilCheckpoint,
     grain_kg: float | None,
-    boil_seconds: float | None,
     *,
     no_sparge_planned: bool,
 ) -> tuple[VolumeBalance, float | None]:
     mash = _liters(actual_mash_water(brew))
-    sparge_values, top_up_values, top_up_before_start = [], [], []
+    end_reading = current_end_volume(brew, "boil", invalidated_by="top_up_water_added")
+    end_l, end_order = end_reading if end_reading is not None else (None, None)
+    start_order = start.volume_order
+    sparge_values, top_up_values, top_up_before_start, interval_top_ups = [], [], [], []
     for time, index, entry in journal_order(brew):
         if entry["type"] not in {"sparge_water_added", "top_up_water_added"}:
             continue
@@ -251,8 +252,15 @@ def _volumes(
             sparge_values.append(liters)
         elif entry["stage"] == "boil":
             top_up_values.append(liters)
-            if start.order is not None and (time, index) < start.order:
+            order = (time, index)
+            if start_order is not None and order < start_order:
                 top_up_before_start.append(liters)
+            elif (
+                start_order is not None
+                and end_order is not None
+                and start_order < order < end_order
+            ):
+                interval_top_ups.append(liters)
     sparge = _water_sum(sparge_values)
     top_up = _water_sum(top_up_values)
     # A recorded total can use a zero sparge plan when no sparge was applicable.
@@ -267,7 +275,6 @@ def _volumes(
         else None
     )
     start_l = _liters(start.volume)
-    end_l = current_end_volume_l(brew, "boil", invalidated_by="top_up_water_added")
     transferred = transferred_volume_l(brew)
     residual = current_residual_l(brew)
     recipe = brew["recipe"]["beerjson"]
@@ -277,11 +284,20 @@ def _volumes(
         _planned_liters(boil.get("pre_boil_size")) if boil is not None else None
     )
     evaporation = (
-        start_l + fsum(top_up_values[len(top_up_before_start) :]) - end_l
+        start_l + fsum(interval_top_ups) - end_l
         if start_l is not None and end_l is not None
         else None
     )
-    evaporation_rate = _ratio(evaporation, boil_seconds, 3600)
+    interval_seconds = (
+        (end_order[0] - start_order[0]).total_seconds()
+        if start_order is not None and end_order is not None
+        else None
+    )
+    evaporation_rate = (
+        _ratio(evaporation, interval_seconds, 3600)
+        if evaporation is not None and evaporation >= 0
+        else None
+    )
     return VolumeBalance(
         mash_water_l=mash,
         sparge_water_l=sparge,
@@ -345,7 +361,7 @@ def _recipe_extract(
     fermenters: list[float | None] = []
     boil_added: list[float | None] = []
     grain: list[float | None] = []
-    changed_after_boil = unconfirmed_mash = unconfirmed_later = False
+    unconfirmed_mash = unconfirmed_later = False
     grain_applicable = False
     for index, addition in enumerate(additions):
         amount = addition["amount"]
@@ -364,15 +380,17 @@ def _recipe_extract(
                 if addition["type"] == "grain":
                     grain.append(None)
                     grain_applicable = True
+                kettle.append(None)
             else:
                 unconfirmed_later = True
-                boil_added.append(None)
-                if use is None or (
-                    timing.get("time", {}).get("value") == 0
+                planned_after_boil = (
+                    use == "add_to_boil"
+                    and timing.get("time", {}).get("value") == 0
                     and timing.get("duration", {}).get("value", 0) > 0
-                ):
-                    changed_after_boil = True
-            kettle.append(None)
+                )
+                if not planned_after_boil:
+                    boil_added.append(None)
+                    kettle.append(None)
             fermenters.append(None)
             continue
 
@@ -396,8 +414,6 @@ def _recipe_extract(
                 boil_added.append(potential)
             elif potential != 0:
                 mash.append(None)
-        elif stage in {"cooling", "transfer"} and potential != 0:
-            changed_after_boil = True
 
     return RecipeExtract(
         _sum_known(grain) if grain else None,
@@ -407,7 +423,6 @@ def _recipe_extract(
         _sum_known(boil_added)
         if start.order is not None and end.order is not None
         else None,
-        changed_after_boil,
         unconfirmed_mash,
         unconfirmed_later,
         grain_applicable,
@@ -435,11 +450,8 @@ def _extract_balance(
 ) -> ExtractBalance:
     early_density = _density(start.density.sg) if start.density is not None else None
     kettle_density = _density(end.density.sg) if end.density is not None else None
-    if uses_atomic_samples(brew):
-        og = transfer_gravity(brew)
-        final_density = _density(og.sg) if og is not None else None
-    else:
-        final_density = None if recipe_extract.changed_after_boil else kettle_density
+    og = transfer_gravity(brew)
+    final_density = _density(og.sg) if og is not None else None
 
     early_mass = _measurement_mass(
         volumes.boil_start_l, early_density if start.paired else None
@@ -516,14 +528,6 @@ def calculate_brew_report(
         brew,
         start,
         potential.grain_kg,
-        next(
-            (
-                stage.elapsed_seconds
-                for stage in stages
-                if stage.stage == "boil" and stage.finished
-            ),
-            None,
-        ),
         no_sparge_planned=sparge is not None and sparge["volume"]["value"] == 0,
     )
     ph, densities, additions, boiling = _observations(brew)

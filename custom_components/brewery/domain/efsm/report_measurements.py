@@ -87,6 +87,7 @@ class BoilCheckpoint:
     density: NormalizedDensity | None
     paired: bool
     order: tuple[datetime, int] | None
+    volume_order: tuple[datetime, int] | None
 
 
 def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
@@ -124,18 +125,12 @@ def boil_checkpoint(
     for time, index, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage:
             continue
-        if stage != "boil" and entry["type"] == "sparge_water_added":
-            separated |= volume is not None or density_seen
-            continue
-        if stage == "boil" and entry["type"] in {
-            "top_up_water_added",
-            "ingredient_added",
-        }:
+        if checkpoint == "start" and entry["type"] == "sparge_water_added":
+            break
+        if entry["type"] in {"top_up_water_added", "ingredient_added"}:
             if checkpoint == "end":
                 break
-            volume = None
-            density_seen = False
-            volume_order = density_order = None
+            separated |= volume is not None or density_seen
             continue
         if entry.get("checkpoint") != checkpoint:
             continue
@@ -166,6 +161,7 @@ def boil_checkpoint(
                 max(volume_order, density_order)
                 if result is not None
                 else volume_order,
+                volume_order,
             )
     return BoilCheckpoint(
         volume_fact[0] if volume_fact is not None else None,
@@ -174,6 +170,7 @@ def boil_checkpoint(
         volume_fact[1]
         if volume_fact is not None
         else (density_fact[1] if density_fact is not None else None),
+        volume_fact[1] if volume_fact is not None else None,
     )
 
 
@@ -199,33 +196,14 @@ def observed_density(
     return None
 
 
-def uses_atomic_samples(brew: StartedBrew) -> bool:
-    """Determine whether the pinned process offers the separate OG measurement."""
-    return any(
-        stage["name"] == "transfer"
-        and any(
-            "type" in command
-            and command["type"] == "measurement"
-            and command["parameters"]["metric"] == "sample"
-            and command["parameters"].get("checkpoint") == "end"
-            for command in stage.get("commands", ())
-        )
-        for stage in brew["process"]["stages"]
-    )
-
-
 def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
     """Read the last transfer density attempt for a single or established homogeneous transfer."""
     profiles = density_profiles(brew["instruments"])
     if sum(entry["type"] == "transfer" for entry in brew["journal"]) > 1:
         return None
     for _, _, entry in reversed(journal_order(brew)):
-        if (
-            entry["type"] == "sample"
-            and entry["stage"] == "transfer"
-            and entry.get("checkpoint") == "end"
-        ):
-            result = reference_density(entry, profiles)
+        if entry["stage"] == "transfer" and entry.get("checkpoint") == "end":
+            result = observed_density(entry, profiles)
             if result is not None:
                 return result if isinstance(result, NormalizedDensity) else None
     return None

@@ -211,7 +211,6 @@ class RecipeExtract:
     kettle_potential_kg: float | None
     transferred_potential_kg: float | None
     boil_added_kg: float | None
-    changed_after_boil: bool
     unconfirmed_mash: bool
     unconfirmed_later: bool
     grain_applicable: bool
