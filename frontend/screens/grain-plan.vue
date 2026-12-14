@@ -66,7 +66,8 @@ watch(
     () => props.recipeId,
     () => props.recipeRevision,
     () => props.scale,
-    selection,
+    // A direct shallowRef source would also trigger on same-availability HA updates.
+    () => selection.value,
     conditioning,
     retry,
     () => Boolean(hass.value),
