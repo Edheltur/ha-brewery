@@ -737,7 +737,7 @@
       },
       "title": "Brew log",
       "empty": "No entries yet.",
-      "delete_question": "Delete this journal entry?",
+      "delete_question": "Delete this journal entry? Brew results will be recalculated.",
       "no_actions": "No actions are available at this time."
     },
     "fields": {

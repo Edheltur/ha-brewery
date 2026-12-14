@@ -284,6 +284,49 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
 
 export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone: string) {
   const display = brewDisplay(i18n, hass, zone);
+  const clock = new Intl.DateTimeFormat(hass.language, {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const clockTime = (instant: string) => clock.format(new Date(instant));
+
+  function icon({ entry }: JournalEntry) {
+    switch (entry.type) {
+      case "transition":
+        return "mdi:arrow-right";
+      case "operation_completed":
+        return "mdi:check";
+      case "note":
+        return "mdi:note-text";
+      case "sample":
+        return "mdi:flask-outline";
+      case "measurement":
+        return ["volume", "mash_water_volume", "temperature"].includes(entry.metric)
+          ? "mdi:thermometer-water"
+          : "mdi:flask-outline";
+      case "ingredient_added":
+        switch (entry.ingredient_kind) {
+          case "acid":
+            return "mdi:eyedropper";
+          case "hop":
+            return "mdi:hops";
+          case "malt":
+            return "mdi:barley";
+          default:
+            return "mdi:plus";
+        }
+      case "sparge_water_added":
+      case "top_up_water_added":
+        return "mdi:water-plus";
+      case "boil_conditions":
+        return "mdi:fire";
+      case "transfer":
+        return "mdi:transfer";
+    }
+  }
+
   function label(row: JournalEntry) {
     const { entry } = row;
     const t = i18n.translateDynamic;
@@ -308,7 +351,10 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
-  function facts(row: JournalEntry, { includeDensity = true, includePh = true } = {}) {
+  function facts(
+    row: JournalEntry,
+    { includeDensity = true, includePh = true, compact = false } = {},
+  ) {
     const { entry } = row;
     const { quantity } = display;
     const t = i18n.translateDynamic;
@@ -362,10 +408,12 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
           ...(entry.volume
             ? volume(entry.volume)
             : [quantity(entry.measured_volume), quantity(entry.temperature)]),
-          entry.fermentation_device_id,
+          compact ? undefined : entry.fermentation_device_id,
           row.yeast_name ??
             (entry.yeast_index === null ? t("brew.journal.fields.yeast_unpitched") : undefined),
-          entry.yeast_occurred_at ? display.time(entry.yeast_occurred_at) : undefined,
+          entry.yeast_occurred_at
+            ? (compact ? clockTime : display.time)(entry.yeast_occurred_at)
+            : undefined,
         ];
       case "sparge_water_added":
       case "top_up_water_added":
@@ -382,12 +430,25 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
           ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount)]
           : [
               row.ingredient?.name,
-              quantity(entry.amount ?? row.ingredient?.amount, "ingredientDose"),
+              quantity(
+                entry.amount ?? (compact ? undefined : row.ingredient?.amount),
+                "ingredientDose",
+              ),
               row.boil_seconds === undefined ? undefined : display.duration(row.boil_seconds),
             ];
       default:
         return [];
     }
   }
-  return { ...display, label, facts };
+  function summary(row: JournalEntry) {
+    return facts(row, { compact: true }).filter(Boolean).join(" · ");
+  }
+
+  function description(row: JournalEntry) {
+    return [clockTime(row.entry.occurred_at), label(row), summary(row), row.entry.text]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  return { ...display, label, facts, icon, clockTime, summary, description };
 }

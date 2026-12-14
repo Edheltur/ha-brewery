@@ -1,35 +1,44 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef } from "vue";
-import BrewJournalFact from "./brew-journal-fact.vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { confirmDeletion, restoreDeletionFocus } from "../ha-confirm-deletion";
-import { breweryWsError, callBreweryWS } from "../websocket/home-assistant";
-import type { BrewState, Commands } from "../websocket/models.jsonschema";
+import { breweryWsError } from "../websocket/home-assistant";
+import type { BrewState } from "../websocket/models.jsonschema";
 import { journalDisplay, type JournalEntry, type JournalStage } from "./brew-display";
+import { stageAppearance } from "./brew-stage-appearance";
 import { planningTimestamp } from "./planning-date";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
 const props = defineProps<{
   state: BrewState;
-  live: boolean;
+  live?: boolean;
   elapsed?: number;
-  mutate: (request: BrewRequest) => Promise<BrewMutation>;
+  mutate?: (request: BrewRequest) => Promise<BrewMutation>;
+  readOnly?: boolean;
+  readSnapshot?: () => Promise<BrewState>;
 }>();
 const { hass, i18n } = useRecipeScreenUi();
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
-type HistoricalAction = Commands["brewery/brews/historical_actions"]["result"]["actions"][number];
+const editorHass = computed<typeof hass.value>((previous) => hass.value ?? previous);
+const display = computed(
+  () => editorHass.value && journalDisplay(i18n.value, editorHass.value, props.state.time_zone),
+);
+const canEdit = computed(
+  () => !props.readOnly && Boolean(hass.value?.user?.is_admin && props.mutate),
+);
+const pencilPath =
+  "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25M20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
 type Anchor = { stage: string; revision: number; zone: string };
 type Draft = Anchor &
   (
     | { kind: "edit"; row: JournalEntry; index: number }
-    | { kind: "time"; form: FormDefinition; initial: string }
-    | { kind: "choose"; occurredAt: string; actions: HistoricalAction[] }
-    | { kind: "add"; occurredAt: string; action: HistoricalAction; form: FormDefinition }
+    | { kind: "note"; occurredAt: string; form: FormDefinition }
   );
 const draft = shallowRef<Draft>();
 const pending = ref(false);
+const noteStage = ref<string>();
+let opener: HTMLElement | undefined;
 const confirming = ref(false);
 const stale = computed(() => draft.value && draft.value.revision !== props.state.revision);
 const blocked = computed(() => pending.value || confirming.value || Boolean(draft.value));
@@ -43,12 +52,7 @@ defineExpose({ blocked });
 const fieldFailure = computed(() => {
   const current = draft.value;
   const error = failure.value;
-  const form =
-    current?.kind === "edit"
-      ? current.row.form
-      : current?.kind === "add"
-        ? current.form
-        : undefined;
+  const form = current?.kind === "edit" ? current.row.form : current?.form;
   return error?.path &&
     error.fieldMessageKey &&
     form?.schema.some(({ name }) => name === error.path)
@@ -71,58 +75,91 @@ function opening(stage: JournalStage) {
   return { stage: stage.stage, revision: props.state.revision, zone: props.state.time_zone };
 }
 
-function show(next: Draft, scroll = true) {
+function show(next: Draft, trigger: EventTarget | null) {
+  opener = trigger instanceof HTMLElement ? trigger : undefined;
+  noteStage.value = undefined;
   failure.value = undefined;
   timeError.value = undefined;
   expanded.value[next.stage] = true;
   draft.value = next;
-  if (scroll) void nextTick(() => editor.value?.scrollIntoView?.({ block: "nearest" }));
+  void nextTick(() => {
+    editor.value?.focus({ preventScroll: true });
+    editor.value?.scrollIntoView?.({ block: "nearest" });
+  });
 }
 const editor = ref<HTMLElement>();
 function setEditor(element: unknown) {
   if (element instanceof HTMLElement) editor.value = element;
 }
 
-function edit(stage: JournalStage, row: JournalEntry, index: number) {
-  if (blocked.value || !props.live) return;
-  show({ ...opening(stage), kind: "edit", row, index });
+function edit(stage: JournalStage, row: JournalEntry, index: number, event: MouseEvent) {
+  if (blocked.value || !props.live || !canEdit.value) return;
+  show({ ...opening(stage), kind: "edit", row, index }, event.currentTarget);
 }
 
-function startAdding(stage: JournalStage) {
-  if (blocked.value || !props.live) return;
+function startNote(stage: JournalStage, event: MouseEvent) {
+  const readSnapshot = props.readSnapshot;
+  if (
+    !readSnapshot ||
+    blocked.value ||
+    !props.live ||
+    !canEdit.value ||
+    stage.duration_seconds !== null
+  )
+    return;
   const anchor = opening(stage);
-  const local = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: anchor.zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  const initial = stage.stage === props.state.stage ? props.state.observed_at : stage.entered_at;
-  show({
-    ...anchor,
-    kind: "time",
-    initial,
-    form: {
-      schema: [
-        {
-          name: "occurred_at",
-          label_key: "brew.journal.fields.occurred_at",
-          required: true,
-          selector: { datetime: {} },
+  const trigger = event.currentTarget;
+  noteStage.value = anchor.stage;
+  void run(async () => {
+    const snapshot = await readSnapshot();
+    if (dialog.signal.aborted || !props.live || !canEdit.value) return;
+    if (
+      snapshot.batch_id !== props.state.batch_id ||
+      snapshot.stage !== anchor.stage ||
+      snapshot.revision !== anchor.revision ||
+      props.state.revision !== anchor.revision
+    ) {
+      failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+      return;
+    }
+    show(
+      {
+        ...anchor,
+        kind: "note",
+        occurredAt: snapshot.observed_at,
+        form: {
+          schema: [
+            {
+              name: "text",
+              label_key: "brew.journal.fields.text",
+              required: true,
+              selector: { text: { multiline: true } },
+            },
+          ],
+          data: {},
         },
-      ],
-      data: { occurred_at: local.format(new Date(initial)).replace(" ", "T") },
-    },
+      },
+      trigger,
+    );
   });
+}
+
+function toggle(stage: string, value: boolean) {
+  if (draft.value?.stage !== stage) expanded.value[stage] = value;
+}
+
+function color(stage: string) {
+  const appearance = stageAppearance(stage);
+  return hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light;
 }
 
 function cancel() {
   draft.value = undefined;
   timeError.value = undefined;
   failure.value = undefined;
+  const trigger = opener;
+  opener = undefined;
+  if (trigger) void nextTick(() => restoreDeletionFocus(trigger, () => !blocked.value));
 }
 
 function localTime(
@@ -133,52 +170,6 @@ function localTime(
   const resolved = typeof value === "string" ? planningTimestamp(value, zone) : undefined;
   timeError.value = resolved === undefined ? field : undefined;
   return resolved;
-}
-
-async function lookup(values: FormValues) {
-  const current = draft.value;
-  const client = hass.value;
-  if (current?.kind !== "time" || !client || pending.value || !props.live || stale.value) return;
-  const resolved = localTime(values.occurred_at, current.zone);
-  if (!resolved) return;
-  const occurredAt = sameWallTime(values.occurred_at, current.form.data.occurred_at)
-    ? current.initial
-    : resolved;
-  await run(async () => {
-    const result = await callBreweryWS(client, {
-      type: "brewery/brews/historical_actions",
-      batch_id: props.state.batch_id,
-      stage: current.stage,
-      occurred_at: occurredAt,
-    });
-    if (result.revision !== current.revision || stale.value) {
-      failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
-      return;
-    }
-    show({ ...current, kind: "choose", occurredAt, actions: result.actions });
-  });
-}
-
-function choose(action: HistoricalAction) {
-  const current = draft.value;
-  if (
-    current?.kind !== "choose" ||
-    !props.live ||
-    stale.value ||
-    action.parameters.unavailable_reason
-  )
-    return;
-  const { occurred_at: _, ...data } = action.form.data;
-  show({
-    ...current,
-    kind: "add",
-    action,
-    form: {
-      ...action.form,
-      data,
-      schema: action.form.schema.filter((field) => field.name !== "occurred_at"),
-    },
-  });
 }
 
 async function run(operation: () => Promise<void>) {
@@ -193,12 +184,16 @@ async function run(operation: () => Promise<void>) {
   }
 }
 
-function commit(request: BrewRequest) {
-  return run(async () => {
-    const result = await props.mutate(request);
-    if (result.outcome === "applied") cancel();
-    else failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+async function commit(request: BrewRequest) {
+  const mutate = props.mutate;
+  if (!mutate) return;
+  let applied = false;
+  await run(async () => {
+    const result = await mutate(request);
+    applied = result.outcome === "applied";
+    if (!applied) failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
   });
+  if (applied) cancel();
 }
 
 function base(current: Anchor) {
@@ -214,7 +209,8 @@ function sameWallTime(left: FormValues[string] | undefined, right: FormValues[st
 
 function save(input: FormValues) {
   const current = draft.value;
-  if (!current || pending.value || confirming.value || !props.live || stale.value) return;
+  if (!current || pending.value || confirming.value || !props.live || !canEdit.value || stale.value)
+    return;
   const { occurred_at, yeast_occurred_at, ...values } = input;
   if (current.kind === "edit") {
     const original = current.row.form.data.occurred_at;
@@ -236,12 +232,12 @@ function save(input: FormValues) {
       ...(instant ? { occurred_at: instant } : {}),
       values,
     });
-  } else if (current.kind === "add") {
+  } else {
     void commit({
       type: "brewery/brews/add_historical",
       ...base(current),
       stage: current.stage,
-      action: current.action.name,
+      action: "add_note",
       occurred_at: current.occurredAt,
       values,
     });
@@ -253,32 +249,37 @@ function remove(event: MouseEvent) {
   if (
     current?.kind !== "edit" ||
     !current.row.can_delete ||
+    current.row.entry.type === "transition" ||
     stale.value ||
     !props.live ||
+    !canEdit.value ||
     pending.value ||
     confirming.value ||
     !(event.currentTarget instanceof HTMLElement)
   )
     return;
   const trigger = event.currentTarget;
+  const focusTrigger = () =>
+    nextTick(() => restoreDeletionFocus(trigger, () => draft.value === current));
   confirming.value = true;
   confirmDeletion(trigger, {
     title: i18n.value.t("brew.journal.actions.delete_entry") ?? "",
     text: i18n.value.t("brew.journal.delete_question") ?? "",
+    items: display.value ? [display.value.description(current.row)] : undefined,
     cancel: i18n.value.t("ui.actions.cancel") ?? "",
     confirm: i18n.value.t("brew.journal.actions.delete_entry") ?? "",
     signal: dialog.signal,
     accept: () => {
-      if (!props.live || stale.value) return;
+      if (!props.live || !canEdit.value || stale.value) return;
       void commit({
         type: "brewery/brews/delete_entry",
         ...base(current),
         entry_id: current.row.entry.id,
-      });
+      }).then(focusTrigger);
     },
-    closed: () => {
+    closed: (accepted) => {
       confirming.value = false;
-      void restoreDeletionFocus(trigger, () => draft.value === current);
+      if (!accepted) void focusTrigger();
     },
   });
 }
@@ -298,152 +299,128 @@ function rows(stage: JournalStage) {
 </script>
 
 <template>
-  <ha-expansion-panel
-    v-for="(stage, index) in state.journal"
-    :key="stage.stage"
-    :header="display.stage(stage.stage)"
-    :secondary="
-      stage.duration_seconds === null
-        ? display.time(stage.entered_at)
-        : display.duration(
-            stage.stage === state.stage
-              ? (elapsed ?? stage.duration_seconds)
-              : stage.duration_seconds,
-          )
-    "
-    :expanded="
-      draft?.stage === stage.stage || (expanded[stage.stage] ?? stage.stage === state.stage)
-    "
-    :noCollapse.prop="draft?.stage === stage.stage"
-    @expanded-changed="expanded[stage.stage] = $event.detail.expanded"
-  >
-    <ol class="timeline">
-      <li v-if="index === 0" class="entry">
-        <time :datetime="state.started_at">{{ display.time(state.started_at) }}</time>
-        <span>{{ i18n.t("brew.fields.started_at") }}</span>
-      </li>
-      <li v-for="(row, position) in rows(stage)" :key="row.entry.id" class="entry">
-        <div
-          v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id && hass"
-          :ref="setEditor"
-        >
-          <h4>{{ display.label(draft.row) }}</h4>
-          <p v-if="display.facts(draft.row).some(Boolean)">
-            {{ display.facts(draft.row).filter(Boolean).join(" · ") }}
-          </p>
-          <BreweryForm
-            :definition="draft.row.form"
-            :hass="hass"
-            :show-datetime-time-zone="draft.zone"
-            :i18n="i18n"
-            :pending="pending || confirming"
-            :confirm-disabled="!live || stale"
-            :errors="errors"
-            :confirm-label="i18n.t('brew.journal.actions.save_entry')"
-            @confirm="save"
-            @cancel="cancel"
-            @change="change"
-          />
-          <ha-button
-            v-if="draft.row.can_delete"
-            appearance="plain"
-            :disabled="pending || confirming || !live || stale"
-            @click="remove"
-          >
-            {{ i18n.t("brew.journal.actions.delete_entry") }}
-          </ha-button>
-        </div>
-        <component
-          :is="hass?.user?.is_admin ? 'button' : 'div'"
-          v-else
-          class="entry-content"
-          :type="hass?.user?.is_admin ? 'button' : undefined"
-          :disabled="hass?.user?.is_admin ? blocked || !live : undefined"
-          @click="hass?.user?.is_admin && edit(stage, row, position)"
-        >
-          <BrewJournalFact :row="row" :display="display" />
-        </component>
-      </li>
-    </ol>
-
-    <div
-      v-if="draft && draft.stage === stage.stage && draft.kind !== 'edit' && hass"
-      :ref="setEditor"
+  <template v-if="display">
+    <ha-expansion-panel
+      v-for="(stage, index) in state.journal"
+      :key="stage.stage"
+      :header="display.stage(stage.stage)"
+      :secondary="
+        stage.duration_seconds === null
+          ? display.clockTime(stage.entered_at)
+          : display.duration(
+              stage.stage === state.stage
+                ? (elapsed ?? stage.duration_seconds)
+                : stage.duration_seconds,
+            )
+      "
+      :expanded="
+        draft?.stage === stage.stage ||
+        (expanded[stage.stage] ?? (!readOnly && stage.stage === state.stage))
+      "
+      :noCollapse.prop="draft?.stage === stage.stage"
+      :style="{ '--journal-stage-color': color(stage.stage) }"
+      @expanded-changed="toggle(stage.stage, $event.detail.expanded)"
     >
-      <h4>{{ i18n.t("brew.journal.actions.add_entry") }}</h4>
-      <BreweryForm
-        v-if="draft.kind === 'time'"
-        :definition="draft.form"
-        :hass="hass"
-        :show-datetime-time-zone="draft.zone"
-        :i18n="i18n"
-        :pending="pending"
-        :confirm-disabled="!live || stale"
-        :errors="errors"
-        :confirm-label="i18n.t('brew.journal.actions.choose_action')"
-        @confirm="lookup"
-        @cancel="cancel"
-        @change="timeError = undefined"
-      />
-      <template v-else>
-        <p><time :datetime="draft.occurredAt">{{ display.time(draft.occurredAt) }}</time></p>
-        <template v-if="draft.kind === 'choose'">
-          <p v-if="!draft.actions.length">{{ i18n.t("brew.journal.no_actions") }}</p>
-          <div v-for="action in draft.actions" :key="action.name">
-            <ha-button
-              :disabled="!live || stale || Boolean(action.parameters.unavailable_reason)"
-              @click="choose(action)"
-            >
-              {{ display.command(stage.stage, action.name) }}
-            </ha-button>
-            <p v-if="action.parameters.unavailable_reason === 'no_density_instruments'">
-              {{ i18n.t("ui.density.no_density_instruments") }}
-            </p>
-            <p v-else-if="action.parameters.unavailable_reason === 'no_sample_instruments'">
-              {{ i18n.t("brew.sample.no_instruments") }}
-            </p>
+      <ol class="timeline">
+        <li v-if="index === 0" class="entry entry-content">
+          <time :datetime="state.started_at">{{ display.clockTime(state.started_at) }}</time>
+          <ha-icon :icon="stageAppearance(stage.stage)?.icon ?? 'mdi:play'" aria-hidden="true" />
+          <strong>{{ i18n.t("brew.fields.started_at") }}</strong>
+        </li>
+        <li v-for="(row, position) in rows(stage)" :key="row.entry.id" class="entry">
+          <div class="entry-content">
+            <time :datetime="row.entry.occurred_at">{{
+              display.clockTime(row.entry.occurred_at)
+            }}</time>
+            <ha-icon :icon="display.icon(row) ?? 'mdi:circle-small'" aria-hidden="true" />
+            <div class="facts">
+              <strong>{{ display.label(row) }}</strong>
+              <span v-if="row.entry.type !== 'note' && display.summary(row)">
+                {{ display.summary(row) }}
+              </span>
+              <span v-if="row.entry.text" class="note">{{ row.entry.text }}</span>
+            </div>
+            <ha-icon-button
+              v-if="canEdit && row.form.schema.length"
+              :path="pencilPath"
+              :label="`${i18n.t('brew.journal.actions.edit_entry')} · ${display.clockTime(row.entry.occurred_at)} · ${display.label(row)}`"
+              :disabled="blocked || !live"
+              @click="edit(stage, row, position, $event)"
+            />
           </div>
-          <ha-button appearance="plain" @click="cancel">{{
-            i18n.t("ui.actions.cancel")
-          }}</ha-button>
-        </template>
-        <template v-else>
-          <h4>{{ display.command(stage.stage, draft.action.name) }}</h4>
-          <BreweryForm
-            :definition="draft.form"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="!live || stale"
-            :errors="errors"
-            :confirm-label="i18n.t('brew.journal.actions.save_entry')"
-            @confirm="save"
-            @cancel="cancel"
-            @change="change"
-          />
-        </template>
-      </template>
-    </div>
-    <ha-button
-      v-else-if="hass?.user?.is_admin"
-      appearance="plain"
-      :disabled="blocked || !live"
-      @click="startAdding(stage)"
-    >
-      {{ i18n.t("brew.journal.actions.add_entry") }}
-    </ha-button>
-    <ha-alert
-      v-if="draft?.stage === stage.stage && ((failure && !fieldFailure) || stale)"
-      alert-type="error"
-      role="alert"
-    >
-      {{
-        stale
-          ? i18n.t("brew.messages.revision_conflict")
-          : (failure?.message ?? i18n.t("ui.catalog.request_failed"))
-      }}
-    </ha-alert>
-  </ha-expansion-panel>
+          <div
+            v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id && editorHass"
+            :ref="setEditor"
+            class="editor"
+            tabindex="-1"
+          >
+            <p>{{ display.time(draft.row.entry.occurred_at) }} · {{ display.label(draft.row) }}</p>
+            <BreweryForm
+              :definition="draft.row.form"
+              :hass="editorHass"
+              :show-datetime-time-zone="draft.zone"
+              :i18n="i18n"
+              :pending="pending || confirming"
+              :confirm-disabled="!canEdit || !live || stale"
+              :errors="errors"
+              :confirm-label="i18n.t('brew.journal.actions.save_entry')"
+              @confirm="save"
+              @cancel="cancel"
+              @change="change"
+            />
+            <ha-button
+              v-if="draft.row.can_delete && draft.row.entry.type !== 'transition'"
+              appearance="plain"
+              :disabled="pending || confirming || !canEdit || !live || stale"
+              @click="remove"
+            >
+              {{ i18n.t("brew.journal.actions.delete_entry") }}
+            </ha-button>
+          </div>
+        </li>
+      </ol>
+      <div
+        v-if="draft?.kind === 'note' && draft.stage === stage.stage && editorHass"
+        :ref="setEditor"
+        class="editor"
+        tabindex="-1"
+      >
+        <BreweryForm
+          :definition="draft.form"
+          :hass="editorHass"
+          :i18n="i18n"
+          :pending="pending"
+          :confirm-disabled="!canEdit || !live || stale"
+          :errors="errors"
+          :confirm-label="i18n.t('brew.journal.actions.save_entry')"
+          @confirm="save"
+          @cancel="cancel"
+          @change="change"
+        />
+      </div>
+      <ha-button
+        v-if="canEdit && readSnapshot && stage.duration_seconds === null"
+        v-show="draft?.kind !== 'note' || draft.stage !== stage.stage"
+        appearance="plain"
+        :disabled="blocked || !live"
+        @click="startNote(stage, $event)"
+      >
+        <ha-icon slot="start" icon="mdi:note-text" aria-hidden="true" />
+        {{ display.command(stage.stage, "add_note") }}
+      </ha-button>
+      <ha-alert
+        v-if="(draft?.stage ?? noteStage) === stage.stage && ((failure && !fieldFailure) || stale)"
+        alert-type="error"
+        role="alert"
+      >
+        {{
+          stale
+            ? i18n.t("brew.messages.revision_conflict")
+            : (failure?.message ?? i18n.t("ui.catalog.request_failed"))
+        }}
+      </ha-alert>
+    </ha-expansion-panel>
+  </template>
 </template>
 
 <style scoped>
@@ -457,28 +434,37 @@ ha-expansion-panel {
 }
 .entry {
   min-width: 0;
-  padding-block: 0.5rem;
   border-block-end: 1px solid var(--divider-color);
 }
 .entry-content {
   display: grid;
-  width: 100%;
-  gap: 0.25rem;
+  grid-template-columns: 5ch 24px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
   overflow-wrap: anywhere;
 }
-button.entry-content {
-  color: inherit;
-  background: transparent;
-  padding: 0.5rem;
-  border: 0;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
+time {
+  color: var(--secondary-text-color);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-button.entry-content:disabled {
-  cursor: default;
+.entry-content > ha-icon {
+  color: var(--journal-stage-color, var(--secondary-text-color));
 }
-h4 {
-  margin: 0.5rem 0;
+.entry-content ha-icon-button {
+  --ha-icon-button-size: 44px;
+}
+.facts {
+  display: grid;
+  gap: 0.25rem;
+}
+.note {
+  white-space: pre-wrap;
+}
+.editor {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-block: 0.5rem;
 }
 </style>
