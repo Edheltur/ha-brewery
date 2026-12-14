@@ -78,7 +78,7 @@ async function run() {
   const batchB = "batch-2";
   const baseState = fullReportState();
   const baseReport = fullReport();
-  // Three density observations exercise both PCHIP interpolation and actual markers.
+  // Three density observations exercise SG across separate stages.
   baseReport.density.unshift(
     {
       stage: "mashing",
@@ -115,6 +115,7 @@ async function run() {
             },
       );
       return async () => {
+        ws++;
         subscribers.delete(receive);
       };
     },
