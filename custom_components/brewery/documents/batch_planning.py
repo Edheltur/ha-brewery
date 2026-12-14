@@ -548,13 +548,16 @@ class BatchPlanning:
             original = self.original_recipe(batch)
         return self._water_plan_status(original, plan, volumes)
 
-    def calculated_water_profiles(self, batch: Batch) -> CalculatedProfilesMgL | None:
+    def calculated_water_profiles(
+        self, batch: Batch, *, original: Recipe | None = None
+    ) -> CalculatedProfilesMgL | None:
         """Read the current or pinned profiles for recipe export."""
         plan = batch.get("water_plan", {})
         profiles = plan.get("calculated_profiles_mg_l")
         if (
             profiles is None
-            or self.water_plan_status(batch) != WaterPlanStatus.ACCEPTED
+            or self.water_plan_status(batch, original=original)
+            != WaterPlanStatus.ACCEPTED
         ):
             return None
         return profiles

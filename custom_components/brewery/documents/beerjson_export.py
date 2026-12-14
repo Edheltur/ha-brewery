@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
-from ..serialization.strict_json import dumps
 from .export_water import ingredient_key, is_preparation_salt, project_water
 from .recipe_water import recipe_targets_mg_l
 
@@ -64,8 +63,8 @@ def export_batch(
 ) -> RecipeExport:
     """Export resolved planning inputs or the started brew's pinned recipe.
 
-    Before start, pass BatchPlanning.recipe() and calculated_water_profiles()
-    from the same view of the batch and catalog. Started brews use their snapshots.
+    Before start, pass the effective recipe and profiles derived from the same
+    batch and catalog snapshot. Started brews use their pinned recipe and plan.
     """
     brew = batch["brew"]
     report = None
@@ -134,8 +133,8 @@ def _export(
     original = recipe.get("notes")
     block = "\n".join(notes)
     recipe["notes"] = f"{original}\n\n{block}" if original else block
-    validated = loader.beerjson(
-        dumps({"beerjson": {"version": 3.0, "recipes": [recipe]}})
+    validated = loader.beerjson_payload(
+        {"beerjson": {"version": 3.0, "recipes": [recipe]}}
     )
     return RecipeExport(
         validated,
