@@ -353,11 +353,20 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
 
   function facts(
     row: JournalEntry,
-    { includeDensity = true, includePh = true, compact = false } = {},
+    { includeDensity = true, includePh = true, includeNormalized = true, compact = false } = {},
   ) {
     const { entry } = row;
     const { quantity } = display;
     const t = i18n.translateDynamic;
+    const densityFacts = () => [
+      includeNormalized && row.density && "sg" in row.density
+        ? quantity({ value: row.density.sg, unit: "sg" })
+        : undefined,
+      row.density?.warning_key ? t(row.density.warning_key) : undefined,
+      row.density && "reason_key" in row.density && row.density.reason_key
+        ? t(row.density.reason_key)
+        : undefined,
+    ];
     const volume = (v: { volume: unknown; temperature: unknown }) => [
       quantity(v.volume),
       quantity(v.temperature),
@@ -377,17 +386,7 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
                 ]
               : [],
           ),
-          ...(includeDensity
-            ? [
-                row.density && "sg" in row.density
-                  ? quantity({ value: row.density.sg, unit: "sg" })
-                  : undefined,
-                row.density?.warning_key ? t(row.density.warning_key) : undefined,
-                row.density && "reason_key" in row.density && row.density.reason_key
-                  ? t(row.density.reason_key)
-                  : undefined,
-              ]
-            : []),
+          ...(includeDensity ? densityFacts() : []),
         ];
       case "measurement":
         if ("volume" in entry.value) return volume(entry.value);
@@ -395,13 +394,7 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
           quantity(entry.value),
           "temperature" in entry ? quantity(entry.temperature) : undefined,
           "instrument" in entry ? t(`instruments.${entry.instrument}.title`) : undefined,
-          row.density && "sg" in row.density
-            ? quantity({ value: row.density.sg, unit: "sg" })
-            : undefined,
-          row.density?.warning_key ? t(row.density.warning_key) : undefined,
-          row.density && "reason_key" in row.density && row.density.reason_key
-            ? t(row.density.reason_key)
-            : undefined,
+          ...(includeDensity ? densityFacts() : []),
         ];
       case "transfer":
         return [

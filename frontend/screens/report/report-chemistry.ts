@@ -1,6 +1,6 @@
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { ChartPoint } from "../../charts/pchip";
-import type { JournalEntry, JournalStage, journalDisplay } from "../brew-display";
+import type { JournalEntry, JournalStage } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
 import { relativeSeconds } from "./report-timeline";
 
@@ -47,6 +47,7 @@ export function chemistryEvents(origin: string, journal: readonly JournalStage[]
         metric === "ph"
           ? entry.type === "ingredient_added" && entry.ingredient_kind === "acid"
           : entry.type === "top_up_water_added" ||
+            entry.type === "sparge_water_added" ||
             (entry.type === "ingredient_added" && entry.ingredient_kind === "malt");
       return changes ? [{ x: relativeSeconds(origin, entry.occurred_at), row }] : [];
     }),
@@ -84,22 +85,12 @@ export function ogTarget(
   // invalidated by a later addition. Never identify it by numerical equality.
   const point = observations.findLast(
     ({ observation, row }) =>
-      ((observation.stage === "transfer" && row?.entry.type === "sample") ||
-        (observation.stage === "boil" && row?.entry.type === "measurement")) &&
+      observation.stage === "transfer" &&
+      row &&
       "checkpoint" in row.entry &&
       row.entry.checkpoint === "end",
   );
   return point?.observation.density ? [{ x: point.x, y: expected[scale], label: "OG" }] : [];
-}
-
-export function chemistryEventLabel(
-  row: JournalEntry,
-  display: Pick<ReturnType<typeof journalDisplay>, "label" | "facts">,
-) {
-  const facts = display.facts(row).filter(Boolean);
-  return row.entry.type === "top_up_water_added"
-    ? [display.label(row), ...facts].filter(Boolean).join(" · ")
-    : facts.join(" · ") || display.label(row);
 }
 
 export function mashPhBand(

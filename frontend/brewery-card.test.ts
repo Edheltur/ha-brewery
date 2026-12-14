@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { createApp, h, nextTick } from "vue";
+import { createApp, h, nextTick, shallowRef } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import "./brewery-card";
@@ -3915,9 +3915,7 @@ it.each(["completed", "cancelled"] as const)(
       fixture.push(state, false);
       await fixture.click("‹ Back");
       await vi.waitFor(() =>
-        expect(fixture.root.querySelector(".report tbody td:nth-child(3)")?.textContent).toBe(
-          "18 L",
-        ),
+        expect(fixture.root.querySelector(".report .summary-grid dd")?.textContent).toBe("18 L"),
       );
       expect(
         fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report"),
@@ -5163,12 +5161,12 @@ it.each([
       );
     }
     await vi.waitFor(() => expect(section("Volume balance")).toBeDefined());
-    for (const heading of ["Volume balance", "Efficiency and extract", "Boiling"]) {
+    for (const heading of ["Volume balance", "Efficiency"]) {
       const content = section(heading)?.textContent;
       expect(content).toContain(label);
       expect(content).not.toContain(otherLabel);
     }
-    const completeness = section("Analytical completeness")?.textContent;
+    const completeness = section("Analysis limitations")?.textContent;
     expect(completeness).toContain(label);
     expect(completeness).not.toContain(otherLabel);
     expect(completeness).toContain(readings);
@@ -5184,20 +5182,21 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   });
   await fixture.openBatch();
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(12));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
     "Results",
-    "Analytical completeness",
+    "Analysis limitations",
     "Timing",
     "Volume balance",
-    "Efficiency and extract",
-    "Boiling",
-    "Cooling",
+    "Efficiency",
     "pH",
     "Gravity",
+    "Boiling",
+    "Cooling",
     "Metrology",
+    "Chronology",
   ]);
   expect(fixture.root.querySelector(".report header h3")?.textContent).toBe(
     stout.recipe.beerjson.name,
@@ -5205,24 +5204,131 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   const [results, completeness, , volumes, extract] = [
     ...fixture.root.querySelectorAll(".report section"),
   ];
-  const cells = [...results.querySelectorAll("tbody tr:first-child td")].map(
-    (cell) => cell.textContent,
-  );
-  expect(cells).toEqual(["19 L", "0 L", "-19 L"]);
+  const cells = [...results.querySelectorAll("dd")].map((cell) => cell.textContent?.trim());
+  expect(cells.slice(0, 4)).toEqual(["0 L", "Plan · 19 L", "—", "Plan · 12.9 °P"]);
   expect(completeness.querySelectorAll("li")).toHaveLength(1);
   expect(completeness.textContent).toContain("Missing data (mash water)");
-  expect(volumes.textContent).toContain("-1 L");
+  expect(volumes.textContent).not.toContain("-1 L");
   expect(extract.textContent).toContain("120 %");
-  expect(extract.querySelector<HTMLElement>(".marker")?.style.insetInlineStart).toBe(
-    "83.33333333333333%",
-  );
-  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(false);
-  await fixture.click("Expand all stages");
-  expect(fixture.root.querySelector("ha-expansion-panel")?.expanded).toBe(true);
-  expect(fixture.root.querySelector("ha-expansion-panel")?.textContent).toContain("Boil sample");
+  const stage = fixture.root.querySelector("ha-expansion-panel")!;
+  expect(stage.expanded).toBe(false);
+  stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
+  await vi.waitFor(() => expect(stage.expanded).toBe(true));
+  expect(stage.textContent).toContain("Boil sample");
+  expect(stage.querySelector("ha-icon-button")).toBeNull();
   expect(fixture.root.querySelector("form")).toBeNull();
   await fixture.click("‹ Back");
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+});
+
+it("keeps the original instruments, events and unavailable reasons separate from the report scale", async () => {
+  const entry = {
+    id: "sample",
+    type: "sample",
+    stage: "transfer",
+    occurred_at: brewStart,
+    checkpoint: "end",
+    hydrometer: {
+      instrument: "as3_0_25",
+      value: { value: 12.345, unit: "plato" },
+      temperature: { value: 20, unit: "C" },
+    },
+    refractometer: { instrument: "kegland_kl25072", value: { value: 13.987, unit: "brix" } },
+    ph: { instrument: "ph818", value: { value: 5.432, unit: "pH" } },
+  } as const;
+  const snapshot = brewSnapshot({
+    stage: "transfer",
+    journal: [
+      {
+        stage: "transfer",
+        entered_at: brewStart,
+        duration_seconds: null,
+        entries: [
+          { entry, density: { sg: 1.048 }, form: { schema: [], data: {} }, can_delete: true },
+          {
+            entry: {
+              id: "addition",
+              type: "top_up_water_added",
+              stage: "transfer",
+              occurred_at: brewStart,
+              volume: {
+                volume: { value: 0.1234, unit: "l" },
+                temperature: { value: 20, unit: "C" },
+              },
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+          {
+            entry: {
+              id: "legacy",
+              type: "measurement",
+              metric: "density",
+              stage: "transfer",
+              occurred_at: brewObserved,
+              value: { value: 1.0578, unit: "sg" },
+              instrument: "hydrometer_sg_20c",
+              temperature: { value: 29, unit: "C" },
+            },
+            density: { reason_key: "ui.density.temperature_outside_correction" },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+  const measured = { plato: 11.7, sg: 1.048 };
+  const report = brewReport(1, {
+    stage: "transfer",
+    density: [
+      { occurred_at: brewStart, stage: "transfer", density: measured },
+      { occurred_at: brewObserved, stage: "transfer", density: null },
+    ],
+    ph: [{ occurred_at: brewStart, stage: "transfer", ph: 5.432 }],
+  });
+  report.extract.fermenters_estimate.density = measured;
+  report.extract.target_density = { plato: 12.3, sg: 1.05 };
+  const fixture = brewFixture(snapshot, ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    throw new Error(String(type));
+  });
+  await fixture.open();
+  await fixture.click("Brew report");
+
+  const gravity = await vi.waitFor(() => {
+    const group = fixture.root.querySelector(".scale")?.closest("section");
+    expect(group?.querySelector("tbody")).toBeTruthy();
+    return group!;
+  });
+  const details = gravity.querySelector("details")!;
+  details.open = true;
+  const [sample, event, invalid] = gravity.querySelectorAll("tbody tr");
+  expect(sample.querySelector("td:nth-child(3)")?.textContent).toBe("11.7 °P");
+  expect(sample.lastElementChild?.textContent).toContain("12.345 °P · 20 °C");
+  expect(sample.lastElementChild?.textContent).toContain("13.987 °Bx");
+  expect(sample.lastElementChild?.textContent).not.toMatch(/5\.432|SG/);
+  expect(event.textContent).toContain("Water top-up");
+  expect(event.textContent).toContain("0.1234 L");
+  expect(event.querySelector("time")?.dateTime).toBe(brewStart);
+  expect(invalid.querySelector("td:nth-child(3)")?.textContent).toBe("—");
+  expect(invalid.lastElementChild?.textContent).toContain("1.0578 SG · 29 °C");
+  expect(invalid.lastElementChild?.textContent).toContain("outside the correction range");
+
+  const ph = fixture.root.querySelector('[aria-label="pH"] tbody')!;
+  expect(ph.textContent).toContain("5.43");
+  expect(ph.textContent).toContain("PH818");
+  expect(ph.textContent).not.toMatch(/12\.345|13\.987/);
+  for (const [unit, reading, target] of [
+    ["SG", "1.048 SG", "1.050 SG"],
+    ["°P", "11.7 °P", "12.3 °P"],
+  ]) {
+    await fixture.click(unit);
+    expect(sample.querySelector("td:nth-child(3)")?.textContent).toBe(reading);
+    expect(details.querySelector("p")?.textContent).toContain(target);
+    expect(gravity.querySelector("details")).toBe(details);
+    expect(details.open).toBe(true);
+  }
 });
 
 it("renders each paired reading and invalidates only the broken link in a new revision", async () => {
@@ -5268,7 +5374,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-1",
     refractometer_entry_id: "optical-1",
     hydrometer_plato: 12.4,
-    refractometer_brix_before_wcf: 13.5,
+    refractometer_brix_before_wcf: 12.37 * 1.04,
     wcf: 1.0887,
     sg_difference: -0.002,
   };
@@ -5276,7 +5382,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-2",
     refractometer_entry_id: "optical-2",
     hydrometer_plato: 10.2,
-    refractometer_brix_before_wcf: 10.8,
+    refractometer_brix_before_wcf: 10.2 * 1.04,
     wcf: 1.06,
     sg_difference: 0,
   };
@@ -5284,7 +5390,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     hydrometer_entry_id: "hydro-3",
     refractometer_entry_id: "optical-3",
     hydrometer_plato: 14.5,
-    refractometer_brix_before_wcf: 14.8,
+    refractometer_brix_before_wcf: 14.53 * 1.03,
     wcf: 1.02,
     sg_difference: 0.001,
   };
@@ -5343,10 +5449,6 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const groups = () => Array.from(section()?.querySelectorAll(".instrument-group") ?? []);
   const text = (element: Element) => element.textContent?.trim();
   const stats = (group: Element) => Array.from(group.querySelectorAll(":scope > dl > dd"), text);
-  const points = (group: Element) =>
-    Array.from(group.querySelectorAll("figure tbody tr"), (row) =>
-      Array.from(row.querySelectorAll("td"), text),
-    );
   const rows = (group: Element) =>
     Array.from(group.querySelectorAll(".pairs tbody tr"), (row) => {
       const cells = Array.from(row.querySelectorAll("td"));
@@ -5364,25 +5466,22 @@ it("renders each paired reading and invalidates only the broken link in a new re
     "#1",
     "12.4 °P",
     "Исходное показание: 12.345 °Bx · 20 °C",
-    "13.5 °Bx",
+    "12.9 °Bx",
     "Исходное показание: 13.987 °Bx · 22 °C",
-    "1.0887",
-    "-0.002 SG",
+    "1.09",
+    "> -0.1 °P",
   ];
   await vi.waitFor(() => expect(groups()).toHaveLength(2));
   const [first, other] = groups();
   expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
   expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
-  expect(stats(first!)).toEqual(["1.04", "1.07435", "+0.03435", "1.06", "1.0887", "2"]);
-  expect(stats(other!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(stats(first!)).toEqual(["1.04", "1.07", "1.06–1.09", "2"]);
+  expect(stats(other!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(first!)[0]).toEqual(firstRow);
   expect(rows(first!)).toHaveLength(2);
-  expect(rows(other!)[0]?.at(-1)).toBe("+0.001 SG");
-  expect(points(first!)).toEqual([
-    ["1", "1.0887"],
-    ["2", "1.06"],
-  ]);
-  expect(points(other!)).toEqual([["1", "1.02"]]);
+  expect(rows(other!)[0]?.at(-1)).toBe("< +0.1 °P");
+  expect(first!.querySelector("details")?.open).toBe(false);
+  expect(first!.querySelector("figure")?.textContent).toContain("Согласованность приборов");
 
   const unlink = (row: (typeof observations)[number]) => {
     if (row.entry.type !== "measurement" || !("paired_with" in row.entry)) return row;
@@ -5395,9 +5494,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return row;
   });
   fixture.push(state(2, revised));
-  await vi.waitFor(() =>
-    expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "+0.02", "1.06", "1.06", "1"]),
-  );
+  await vi.waitFor(() => expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "1.06–1.06", "1"]));
   expect(groups()).toHaveLength(2);
   const [updated, unaffected] = groups();
   expect(rows(updated!)).toHaveLength(1);
@@ -5405,16 +5502,14 @@ it("renders each paired reading and invalidates only the broken link in a new re
     "#1",
     "10.2 °P",
     "Исходное показание: 10.123 °Bx · 20 °C",
-    "10.8 °Bx",
+    "10.6 °Bx",
     "Исходное показание: 11.234 °Bx · 22 °C",
     "1.06",
-    "0 SG",
+    "0 °P",
   ]);
-  expect(points(updated!)).toEqual([["1", "1.06"]]);
-  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "-0.01", "1.02", "1.02", "1"]);
+  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(unaffected!)).toHaveLength(1);
-  expect(rows(unaffected!)[0]?.at(-1)).toBe("+0.001 SG");
-  expect(points(unaffected!)).toEqual([["1", "1.02"]]);
+  expect(rows(unaffected!)[0]?.at(-1)).toBe("< +0.1 °P");
 
   report = brewReport(3);
   fixture.push(state(3, observations.map(unlink)));
@@ -5682,11 +5777,8 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   );
   reportB.resolve(b.report);
   await vi.waitFor(() => expect(root.querySelector(".report ha-expansion-panel")).toBeTruthy());
-  const expand = [...root.querySelectorAll("ha-button")].find(
-    (button) => button.textContent?.trim() === "Expand all stages",
-  );
-  expect(expand).toBeDefined();
-  expand!.click();
+  const stage = root.querySelector(".report ha-expansion-panel")!;
+  stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
   function expectBatchB() {
     const view = root.querySelector(".report");
     expect(view?.querySelector("header h3")?.textContent).toBe("Batch B");
@@ -5703,6 +5795,79 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   reportA.resolve(a.report);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expectBatchB();
+});
+
+it("retries the pinned recipe independently and discards late recipes across navigation and HA loss", async () => {
+  const snapshot = (id: string) => completedBrewWithNote(id, id);
+  const pending: {
+    id: string;
+    resolve: (value: unknown) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
+    if (type === "brewery/brews/get") return snapshot(batch_id);
+    if (type === "brewery/brews/report") return brewReport(1, { batch_id });
+    if (type !== "brewery/batches/get") throw new Error(type);
+    const reply = Promise.withResolvers<unknown>();
+    pending.push({ id: batch_id, resolve: reply.resolve, reject: reply.reject });
+    return reply.promise;
+  });
+  const reply = (id: string, name: string, style: string) => ({
+    batch: { id, brew: { recipe: { beerjson: { name, style: { name: style } } } } },
+  });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async (
+      callback: (state: BrewState) => void,
+      request: { batch_id: string },
+    ) => {
+      callback(snapshot(request.batch_id));
+      return async () => {};
+    },
+  });
+  const client = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as unknown as HomeAssistant["connection"],
+  };
+  const hass = shallowRef<HomeAssistant | undefined>(client);
+  const navigation = createCardNavigation();
+  navigation.push({ name: "report", batchId: "a" });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(() => h(Card, { hass: hass.value, navigation, back: navigation.back }));
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a"]));
+  navigation.push({ name: "report", batchId: "b" });
+  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b"]));
+  pending[1].reject(new Error("Refused recipe"));
+  const alert = () => root.querySelector(".report header ha-alert");
+  await vi.waitFor(() => expect(alert()?.textContent).toContain("Could not load the recipe"));
+  expect(root.querySelector(".summary-grid")?.textContent).toContain("19 L");
+  alert()!.querySelector<HTMLElement>("ha-button")!.click();
+  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b"]));
+  pending[2].resolve(reply("b", "Pinned B", "Porter"));
+  const header = () => root.querySelector(".report header")?.textContent;
+  await vi.waitFor(() => expect(header()).toContain("Porter"));
+  expect(header()).toContain("Pinned B");
+  expect(alert()).toBeNull();
+  pending[0].resolve(reply("a", "Pinned A", "Pilsner"));
+  await nextTick();
+  expect(header()).not.toContain("Pilsner");
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report")).toHaveLength(2);
+
+  hass.value = undefined;
+  await vi.waitFor(() => expect(root.querySelector(".report")).toBeNull());
+  hass.value = client;
+  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b", "b"]));
+  pending[3].resolve(reply("b", "Pinned B", "Porter"));
+  await vi.waitFor(() => expect(header()).toContain("Pinned B"));
+  expect(header()).toContain("Porter");
 });
 
 function currentBatch(batchId: string): ActiveBrewEntry {

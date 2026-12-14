@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useSlots, useTemplateRef, watchEffect } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watch, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
-import { createRegionalNumberFormatter } from "../quantity-format";
+import { createRegionalNumberFormatter, reportNumberOptions } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
-type Annotation = Readonly<{ value: number; label?: string; color?: string }>;
+type Annotation = Readonly<{ value: number; label?: string; color?: string; marker?: boolean }>;
 type PointAnnotation = Readonly<{ x: number; y: number; label?: string }>;
 
 const props = withDefaults(
@@ -17,10 +17,16 @@ const props = withDefaults(
     title: string;
     xLabel: string;
     yLabel: string;
+    yUnit?: string;
     valuesLabel: string;
     unavailableLabel: string;
     color?: string;
     xMin?: number;
+    timeAxis?: boolean;
+    symmetricY?: boolean;
+    inPlace?: boolean;
+    pointDetails?: readonly (string | undefined)[];
+
     xMax?: number;
     showValues?: boolean;
     xAnnotations?: readonly Annotation[];
@@ -47,125 +53,208 @@ const annotationGroups = computed(() => [
   { axis: props.yLabel, marks: props.yAnnotations ?? [] },
 ]);
 
+const chartOptions = computed(() => {
+  const band = props.band;
+  if (!samples.value.length && !band && !props.xAnnotations?.some(({ marker }) => marker))
+    return undefined;
+
+  const mode = props.mode;
+  const name = props.title;
+  const points = props.points.map(({ x, y }) => ({ x, y }));
+  const color = props.color ?? "var(--primary-color, #147d81)";
+  const foreground = "var(--primary-text-color, currentColor)";
+  const axisLabel = axisNumbers.value.format;
+  const timeAxis = props.timeAxis;
+  const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
+  const yLabels = yPrecision
+    ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision).format
+    : axisLabel;
+  const yStep = yPrecision ? 10 ** -yPrecision.maximumFractionDigits : undefined;
+  const annotationLabel = ({ label }: { label?: string }) =>
+    label === undefined
+      ? undefined
+      : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
+  const actualValues = points.flatMap(({ y }) => (y === null ? [] : [y]));
+  const targets = [
+    ...(props.yAnnotations ?? []).map(({ value }) => value),
+    ...(props.pointAnnotations ?? []).map(({ y }) => y),
+    ...(band ? [band.low, band.high] : []),
+  ];
+  const actualMin = Math.min(...actualValues);
+  const actualMax = Math.max(...actualValues);
+  const min = Math.min(actualMin, ...targets);
+  const max = Math.max(actualMax, ...targets);
+  const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
+  const scatterRange =
+    mode === "scatter" && referenceValues.length
+      ? [...samples.value.map((point) => point.y!), ...referenceValues]
+      : [];
+  const scatterMin = Math.min(...scatterRange);
+  const scatterMax = Math.max(...scatterRange);
+  const padding = Math.max((scatterMax - scatterMin) * 0.05, Math.abs(scatterMin) * 0.001, 0.001);
+  const symmetricLimit = Math.max(yStep ?? 0.01, Math.abs(actualMin), Math.abs(actualMax)) * 1.05;
+  const details = props.pointDetails;
+  const markers = props.xAnnotations?.filter((mark) => mark.marker) ?? [];
+  const detailOffset = mode === "pchip" || band ? 1 : 0;
+  const options: ApexOptions & { series: Exclude<ApexOptions["series"], number[] | undefined> } = {
+    chart: {
+      type: mode === "scatter" ? "scatter" : "line",
+      height: 224,
+      background: "transparent",
+      foreColor: foreground,
+      animations: { enabled: false },
+      accessibility: { enabled: false },
+      toolbar: { show: false },
+      zoom: { enabled: false, allowMouseWheelZoom: false },
+      selection: { enabled: false },
+    },
+    series:
+      mode === "pchip"
+        ? [
+            { name, type: "line", data: samplePchip(points) },
+            { name, type: "scatter", data: points.filter(({ y }) => y !== null) },
+          ]
+        : band
+          ? [
+              {
+                type: "rangeArea",
+                data: [
+                  { x: band.start, y: [band.low, band.high] },
+                  { x: band.end, y: [band.low, band.high] },
+                ],
+              },
+              { name, type: "line", data: points },
+            ]
+          : [{ name, data: points }],
+    ...(band ? { fill: { opacity: [0.2, 1] } } : {}),
+    colors: [color, color],
+    stroke: {
+      curve: mode === "stepline" ? "stepline" : "straight",
+      width: band ? [0, 2] : mode === "scatter" ? 0 : 2,
+    },
+    markers: { size: band || mode === "pchip" ? [0, 4] : 4 },
+    dataLabels: { enabled: false },
+    tooltip: {
+      enabled: Boolean(details?.length || markers.length),
+      shared: false,
+      intersect: true,
+      custom: ({ seriesIndex, dataPointIndex }) => {
+        const content =
+          seriesIndex === detailOffset
+            ? details?.[dataPointIndex]
+            : seriesIndex === detailOffset + 1
+              ? markers[dataPointIndex]?.label
+              : undefined;
+        if (!content) return null;
+        const element = document.createElement("div");
+        element.className = "point-details";
+        element.textContent = content;
+        return element;
+      },
+    },
+    legend: { show: false },
+    grid: { borderColor: "var(--divider-color, #888)" },
+    theme: { mode: props.dark ? "dark" : "light" },
+    xaxis: {
+      type: "numeric",
+      min: props.xMin,
+      max: props.xMax,
+      title: { text: props.xLabel },
+      labels: {
+        formatter: (value) => {
+          const seconds = Number(value);
+          if (!timeAxis || !Number.isFinite(seconds)) return axisLabel(seconds);
+          const whole = Math.round(Math.abs(seconds));
+          const minutes = Math.floor(whole / 60);
+          const remainder = String(whole % 60).padStart(2, "0");
+          return (seconds < 0 ? "−" : "") + minutes + ":" + remainder;
+        },
+      },
+    },
+    yaxis: {
+      min: min < actualMin ? min : undefined,
+      max: max > actualMax ? max : undefined,
+      title: { text: props.yLabel },
+      labels: { formatter: (tick) => yLabels(tick === 0 ? 0 : tick) },
+      ...(props.symmetricY
+        ? { min: -symmetricLimit, max: symmetricLimit, forceNiceScale: false }
+        : scatterRange.length
+          ? { min: scatterMin - padding, max: scatterMax + padding }
+          : {}),
+    },
+    annotations: {
+      xaxis: props.xAnnotations
+        ?.filter((mark) => !mark.marker)
+        .map((mark) => ({
+          x: mark.value,
+          borderColor: mark.color ?? foreground,
+        })),
+      yaxis: props.yAnnotations?.map((mark) => ({
+        y: mark.value,
+        strokeDashArray: 4,
+        borderColor: mark.color ?? foreground,
+        label: annotationLabel(mark),
+      })),
+      points: props.pointAnnotations?.map((mark) => ({
+        x: mark.x,
+        y: mark.y,
+        label: annotationLabel(mark),
+        marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
+      })),
+    },
+  };
+
+  if (markers.length) {
+    // Event markers share the observation axis. Position them inside its lower edge.
+    const floor = Number.isFinite(min) ? min : 0;
+    const span = Number.isFinite(max) ? Math.max(0, max - floor) : 0;
+    const inset = Math.max(span * 0.06, Math.abs(floor) * 0.001, 0.001);
+    options.yaxis = { ...options.yaxis, min: floor - inset * 2, max: Math.max(floor + inset, max) };
+    options.series.push({
+      name: "",
+      type: "scatter",
+      data: markers.map(({ value }) => ({ x: value, y: floor - inset })),
+    });
+    options.colors = band ? [color, color, foreground] : [color, foreground];
+    options.markers = {
+      size: band ? [0, 4, 5] : [4, 5],
+      shape: band ? ["circle", "circle", "diamond"] : ["circle", "diamond"],
+    };
+    options.stroke = { ...options.stroke, width: band ? [0, 2, 0] : [2, 0] };
+  }
+  if (yStep !== undefined && Number.isFinite(min) && Number.isFinite(max)) {
+    const axis = options.yaxis;
+    if (axis && !Array.isArray(axis)) {
+      const lower = typeof axis.min === "number" ? axis.min : min;
+      const upper = typeof axis.max === "number" ? axis.max : max;
+      const desired = Math.max(yStep, (upper - lower) / 5);
+      const magnitude = 10 ** Math.floor(Math.log10(desired));
+      const interval =
+        magnitude * ([1, 2, 5].find((factor) => factor * magnitude >= desired) ?? 10);
+      // Align bounds to the label step without changing the observation coordinates.
+      axis.stepSize = interval;
+      axis.min = Math.floor(lower / interval) * interval;
+      axis.max = Math.max(axis.min + interval, Math.ceil(upper / interval) * interval);
+    }
+  }
+  return options;
+});
+
 watchEffect(
   (onCleanup) => {
     failed.value = false;
     plotBounds.value = undefined;
     const container = host.value;
-    const band = props.band;
-    if (!container || (!samples.value.length && !band)) return;
-
-    const mode = props.mode;
-    const name = props.title;
-    const points = props.points.map(({ x, y }) => ({ x, y }));
-    const color = props.color ?? "var(--primary-color, #147d81)";
-    const foreground = "var(--primary-text-color, currentColor)";
-    const axisLabel = axisNumbers.value.format;
-    const annotationLabel = ({ label }: { label?: string }) =>
-      label === undefined
-        ? undefined
-        : { text: label, style: { color: foreground, background: "var(--card-background-color)" } };
-    const actualValues = points.flatMap(({ y }) => (y === null ? [] : [y]));
-    const targets = [
-      ...(props.yAnnotations ?? []).map(({ value }) => value),
-      ...(props.pointAnnotations ?? []).map(({ y }) => y),
-      ...(band ? [band.low, band.high] : []),
-    ];
-    const actualMin = Math.min(...actualValues);
-    const actualMax = Math.max(...actualValues);
-    const min = Math.min(actualMin, ...targets);
-    const max = Math.max(actualMax, ...targets);
-    const referenceValues = props.yAnnotations?.map((mark) => mark.value) ?? [];
-    const scatterRange =
-      mode === "scatter" && referenceValues.length
-        ? [...samples.value.map((point) => point.y!), ...referenceValues]
-        : [];
-    const scatterMin = Math.min(...scatterRange);
-    const scatterMax = Math.max(...scatterRange);
-    const padding = Math.max((scatterMax - scatterMin) * 0.05, Math.abs(scatterMin) * 0.001, 0.001);
-    const options: ApexOptions = {
-      chart: {
-        type: mode === "scatter" ? "scatter" : "line",
-        height: 224,
-        background: "transparent",
-        foreColor: foreground,
-        animations: { enabled: false },
-        accessibility: { enabled: false },
-        toolbar: { show: false },
-        zoom: { enabled: false, allowMouseWheelZoom: false },
-        selection: { enabled: false },
-      },
-      series:
-        mode === "pchip"
-          ? [
-              { name, type: "line", data: samplePchip(points) },
-              { name, type: "scatter", data: points.filter(({ y }) => y !== null) },
-            ]
-          : band
-            ? [
-                {
-                  type: "rangeArea",
-                  data: [
-                    { x: band.start, y: [band.low, band.high] },
-                    { x: band.end, y: [band.low, band.high] },
-                  ],
-                },
-                { name, type: "line", data: points },
-              ]
-            : [{ name, data: points }],
-      ...(band ? { fill: { opacity: [0.2, 1] } } : {}),
-      colors: [color, color],
-      stroke: {
-        curve: mode === "stepline" ? "stepline" : "straight",
-        width: band ? [0, 2] : mode === "scatter" ? 0 : 2,
-      },
-      markers: { size: band || mode === "pchip" ? [0, 4] : 4 },
-      dataLabels: { enabled: false },
-      tooltip: { enabled: false },
-      legend: { show: false },
-      grid: { borderColor: "var(--divider-color, #888)" },
-      theme: { mode: props.dark ? "dark" : "light" },
-      xaxis: {
-        type: "numeric",
-        min: props.xMin,
-        max: props.xMax,
-        title: { text: props.xLabel },
-        labels: { formatter: (value) => axisLabel(Number(value)) },
-      },
-      yaxis: {
-        min: min < actualMin ? min : undefined,
-        max: max > actualMax ? max : undefined,
-        title: { text: props.yLabel },
-        labels: { formatter: axisLabel },
-        ...(scatterRange.length ? { min: scatterMin - padding, max: scatterMax + padding } : {}),
-      },
-      annotations: {
-        xaxis: props.xAnnotations?.map((mark) => ({
-          x: mark.value,
-          borderColor: mark.color ?? foreground,
-          label: annotationLabel(mark),
-        })),
-        yaxis: props.yAnnotations?.map((mark) => ({
-          y: mark.value,
-          strokeDashArray: 4,
-          borderColor: mark.color ?? foreground,
-          label: annotationLabel(mark),
-        })),
-        points: props.pointAnnotations?.map((mark) => ({
-          x: mark.x,
-          y: mark.y,
-          label: annotationLabel(mark),
-          marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
-        })),
-      },
-    };
-
+    // In-place charts subscribe to their options after mounting.
+    const options = props.inPlace ? undefined : chartOptions.value;
+    if (!container || (!options && !props.inPlace)) return;
     const mount = container.ownerDocument.createElement("div");
     container.append(mount);
     let disposed = false;
     let destroy: (() => void) | undefined;
     let mutations: MutationObserver | undefined;
     let resize: ResizeObserver | undefined;
+    let stopUpdates: (() => void) | undefined;
     function alignFooter() {
       if (disposed) return;
       // The horizontal grid line spans the real numeric plot, not the card.
@@ -180,6 +269,7 @@ watchEffect(
       disposed = true;
       mutations?.disconnect();
       resize?.disconnect();
+      stopUpdates?.();
       destroy?.();
       mount.remove();
     });
@@ -187,7 +277,9 @@ watchEffect(
     void import("./apex")
       .then(async ({ default: ApexCharts }) => {
         if (disposed) return;
-        const chart = new ApexCharts(mount, options);
+        const initial = options ?? chartOptions.value;
+        if (!initial) return;
+        const chart = new ApexCharts(mount, initial);
         try {
           await chart.render();
         } catch (error) {
@@ -197,6 +289,31 @@ watchEffect(
         if (disposed) chart.destroy();
         else {
           destroy = () => chart.destroy();
+          if (props.inPlace) {
+            let drawn = initial;
+            let updating = false;
+            async function update() {
+              if (updating || disposed) return;
+              updating = true;
+              try {
+                for (
+                  let next = chartOptions.value;
+                  next && next !== drawn && !disposed;
+                  next = chartOptions.value
+                ) {
+                  await chart.updateOptions(next, false, false, false);
+                  drawn = next;
+                }
+                if (!disposed) failed.value = false;
+              } catch {
+                if (!disposed) failed.value = true;
+              } finally {
+                updating = false;
+              }
+            }
+            stopUpdates = watch(chartOptions, update);
+            void update();
+          }
           if (hasPlotFooter) {
             alignFooter();
             // Apex redraws asynchronously on resize; observe its new SVG geometry.
@@ -218,7 +335,12 @@ watchEffect(
 <template>
   <figure class="report-chart">
     <figcaption>{{ title }} · {{ yLabel }}</figcaption>
-    <div v-if="samples.length || band" ref="host" class="plot" aria-hidden="true"></div>
+    <div
+      v-if="samples.length || band || xAnnotations?.some(({ marker }) => marker)"
+      ref="host"
+      class="plot"
+      aria-hidden="true"
+    ></div>
     <div
       v-if="plotBounds && hasPlotFooter"
       class="plot-footer"
@@ -277,5 +399,10 @@ td {
   padding: 0.25rem;
   text-align: start;
   overflow-wrap: anywhere;
+}
+.plot :deep(.point-details) {
+  padding: 0.4rem 0.55rem;
+  white-space: pre-line;
+  max-inline-size: 15rem;
 }
 </style>

@@ -23,36 +23,32 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <section>
+  <section v-if="groups.length">
     <h3>{{ i18n.t("brew.report.completeness") }}</h3>
-    <p v-if="!groups.length">
-      {{
-        i18n.t(
-          report.stage === "completed" || report.stage === "cancelled"
-            ? "brew.report.sufficient"
-            : "brew.report.sufficient_partial",
-        )
-      }}
-    </p>
-    <ul v-else>
+    <ul>
       <li v-for="[key, { reason, subject, issues }] in groups" :key="key">
-        <strong>{{
-          issues
-            .map(
-              ({ conclusion, point }) =>
-                i18n.t(`brew.report.conclusions.${conclusion}`) +
-                (["extract_mass", "efficiency", "specific_extract_yield"].includes(conclusion)
-                  ? " · " + checkpointText(report, `points.${point}`)
-                  : ""),
-            )
-            .join(", ")
-        }}</strong>
+        <ha-icon icon="mdi:information-outline" aria-hidden="true" />
         <div>
-          {{
+          <strong>{{
             i18n.t(`brew.report.reasons.${reason}`, {
-              subject: checkpointText(report, `subjects.${subject}`) ?? "",
+              subject: checkpointText(report, `subjects.${subject}`),
             })
-          }}
+          }}</strong>
+          <div>
+            {{
+              i18n.t("brew.report.consequence", {
+                metrics: issues
+                  .map(
+                    ({ conclusion, point }) =>
+                      i18n.t(`brew.report.conclusions.${conclusion}`) +
+                      (["extract_mass", "efficiency", "specific_extract_yield"].includes(conclusion)
+                        ? " · " + checkpointText(report, `points.${point}`)
+                        : ""),
+                  )
+                  .join(", "),
+              })
+            }}
+          </div>
         </div>
       </li>
     </ul>
@@ -61,12 +57,17 @@ const groups = computed(() => {
 
 <style scoped>
 ul {
-  padding-inline-start: 1.2rem;
+  list-style: none;
+  padding: 0;
+}
+li {
+  display: flex;
+  gap: 0.5rem;
 }
 li + li {
   margin-block-start: 0.65rem;
 }
-li div {
+li div div {
   color: var(--secondary-text-color);
 }
 </style>

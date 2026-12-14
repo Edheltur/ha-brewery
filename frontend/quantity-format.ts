@@ -33,6 +33,13 @@ const fractionDigits = {
     "l/kg": 2,
     "l/l": 2,
     "kg/kg": 3,
+    C: 1,
+    c_per_min: 1,
+    l_per_hour: 1,
+    pct_per_hour: 1,
+    ph: 2,
+    wcf: 2,
+    count: 0,
   },
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
@@ -46,16 +53,37 @@ const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
 type QuantityContext = keyof typeof fractionDigits;
 type Quantity = Readonly<{ value: number; unit: string }>;
 
+const fixedReportDigits = new Set(["sg", "ph", "wcf"]);
+
+export function reportNumberOptions(unit: string) {
+  const digits = (fractionDigits.brewReport as Readonly<Record<string, number>>)[unit];
+  return digits === undefined
+    ? undefined
+    : {
+        minimumFractionDigits: fixedReportDigits.has(unit) ? digits : 0,
+        maximumFractionDigits: digits,
+      };
+}
+
 export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labelKey?: string) {
   if (labelKey) return i18n.translateDynamic(labelKey);
   switch (unit) {
     case undefined:
     case "1":
     case "dimensionless":
+    case "ph":
+    case "wcf":
+    case "count":
       return "";
     case "unit":
     case "each":
       return i18n.t("ui.catalog.pieces");
+    case "C":
+      return i18n.t("units.temperature.C");
+    case "c_per_min":
+    case "l_per_hour":
+    case "pct_per_hour":
+      return i18n.t(`brew.report.${unit}`);
     case "pp":
       return i18n.t("brew.report.pp");
     case "l/kg":
@@ -126,6 +154,7 @@ export function createQuantityFormatter(
   const sourcePrecision = createRegionalNumberFormatter(language, regionalFormat, {
     maximumSignificantDigits: 21,
   });
+  const reportFormatters = new Map<string, Intl.NumberFormat>();
   const roundedFormatters = new Map<number, Intl.NumberFormat>();
 
   function number(value: number, unit: string, context: QuantityContext): string {
@@ -177,6 +206,24 @@ export function createQuantityFormatter(
     },
     quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
+      if (context === "brewReport") {
+        const { value, unit } = amount;
+        const options = reportNumberOptions(unit);
+        if (options) {
+          let decimals = reportFormatters.get(unit);
+          if (!decimals) {
+            decimals = createRegionalNumberFormatter(language, regionalFormat, options);
+            reportFormatters.set(unit, decimals);
+          }
+          const step = 10 ** -options.maximumFractionDigits;
+          const sign = signed && value > 0 ? "+" : "";
+          if (value !== 0 && Math.abs(value) < step / 2) {
+            const relation = value < 0 ? ">" : "<";
+            return withUnit(`${relation} ${sign}${decimals.format(Math.sign(value) * step)}`, unit);
+          }
+          return withUnit(sign + decimals.format(value === 0 ? 0 : value), unit);
+        }
+      }
       const text = number(amount.value, amount.unit, context);
       return withUnit(signed && amount.value > 0 ? "+" + text : text, amount.unit);
     },

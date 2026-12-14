@@ -2,7 +2,6 @@
 defineProps<{
   segments: { value: number; color?: string }[];
   maximum: number;
-  marker?: number;
 }>();
 </script>
 <template>
@@ -16,11 +15,6 @@ defineProps<{
         background: segment.color,
       }"
     />
-    <span
-      v-if="marker !== undefined"
-      class="marker"
-      :style="{ insetInlineStart: `${(100 * marker) / maximum}%` }"
-    />
   </div>
 </template>
 <style scoped>
@@ -33,11 +27,5 @@ defineProps<{
 }
 .fill {
   background: var(--primary-color);
-}
-.marker {
-  position: absolute;
-  height: 100%;
-  border-inline-end: 2px solid var(--primary-text-color);
-  margin-inline-start: -2px;
 }
 </style>

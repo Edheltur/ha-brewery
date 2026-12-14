@@ -10,6 +10,7 @@ class Chart {
   readonly rendering = Promise.withResolvers<void>();
   readonly output = document.createElement("span");
   readonly gridLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  readonly updateOptions = vi.fn(async (_options: ApexOptions) => this);
   readonly destroy = vi.fn(() => this.output.remove());
 
   constructor(
@@ -65,8 +66,8 @@ function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}
     root,
     unmount,
     chart: (index = 0) => charts[offset + index],
-    change: (value: number) => {
-      props.value = { ...props.value, points: [{ x: 1, y: value }] };
+    change: (value: number, patch: Partial<typeof props.value> = {}) => {
+      props.value = { ...props.value, points: [{ x: 1, y: value }], ...patch };
     },
     visibleChart: () => root.querySelector("[data-test-chart]:not([hidden])")?.textContent,
     measurements: () => Array.from(root.querySelectorAll("tbody td"), (cell) => cell.textContent),
@@ -320,4 +321,62 @@ it("mounts the mash band without inventing pH samples", async () => {
   await flush();
   expect(panel.visibleChart()).toBe("5.2,5.6");
   expect(panel.measurements()).toEqual([]);
+});
+
+it("updates the existing density plot with the new scale and tooltip data", async () => {
+  const card = await ready({ inPlace: true, pointDetails: ["12.5 °P"] });
+  const chart = card.chart();
+  chart.rendering.resolve();
+  await flush();
+  for (const [unit, y, label, og] of [
+    ["sg", 1.05, "1.050 SG", 1.06],
+    ["plato", 12.5, "12.5 °P", 13.1],
+  ] as const) {
+    const target = { x: 1, y: og, label: "OG" };
+    card.change(y, {
+      yUnit: unit,
+      yLabel: unit,
+      pointDetails: [label],
+      pointAnnotations: [target],
+    });
+    await vi.waitFor(() => {
+      const updated = chart.updateOptions.mock.lastCall?.[0];
+      expect(updated?.series).toEqual([{ name: "Cooling", data: [{ x: 1, y }] }]);
+      expect(updated?.annotations?.points?.[0]).toMatchObject({ x: target.x, y: og });
+      const tooltip = updated?.tooltip?.custom;
+      if (typeof tooltip !== "function") throw new Error("Missing custom tooltip");
+      expect(
+        tooltip({ seriesIndex: 0, dataPointIndex: 0 } as Parameters<typeof tooltip>[0]),
+      ).toHaveProperty("textContent", label);
+      const axis = updated?.yaxis;
+      if (!axis || Array.isArray(axis)) throw new Error("Missing numeric axis");
+      expect(axis.labels?.formatter?.(y)).toBe(label.split(" ")[0]);
+    });
+  }
+  expect(card.chart(1)).toBeUndefined();
+  expect(chart.destroy).not.toHaveBeenCalled();
+  expect(card.measurements()).toEqual(["1", "12.5"]);
+});
+
+it("centres instrument disagreement on zero without rounding observations", async () => {
+  const points = [
+    { x: 12.3456789, y: -0.12345678 },
+    { x: 13.1234567, y: 0.04567891 },
+    { x: 14.2345678, y: 0 },
+  ];
+  const card = await ready({
+    mode: "scatter",
+    symmetricY: true,
+    points,
+    yAnnotations: [{ value: 0 }],
+  });
+  const options = card.chart().options;
+  expect(options.series).toEqual([{ name: "Cooling", data: points }]);
+  expect(options.annotations?.yaxis?.[0]?.y).toBe(0);
+  const axis = options.yaxis;
+  if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");
+  expect(axis.min).toBe(-axis.max!);
+  expect(axis.max).toBeGreaterThan(0.12345678);
+  card.chart().rendering.resolve();
+  await flush();
 });

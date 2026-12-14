@@ -1,118 +1,67 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { BrewReport } from "../use-brew-report";
 import { journalDisplay } from "../brew-display";
-import BrewJournalFact from "../brew-journal-fact.vue";
+import { stageAppearance } from "../brew-stage-appearance";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import ReportBar from "./report-bar.vue";
-import { reportStageColors } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass, i18n } = useRecipeScreenUi();
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
-const finished = computed(() => props.report.stages.filter((stage) => stage.finished));
 const segments = computed(() =>
-  finished.value.map(({ stage, elapsed_seconds }) => ({
-    value: elapsed_seconds,
-    color: reportStageColors[stage],
-  })),
+  props.report.stages.map((stage) => {
+    const appearance = stageAppearance(stage.stage);
+    return {
+      ...stage,
+      value: stage.finished ? stage.elapsed_seconds : 0,
+      color: hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light,
+    };
+  }),
 );
-const maximum = computed(() => Math.max(0, ...segments.value.map(({ value }) => value)));
 const total = computed(() => segments.value.reduce((sum, segment) => sum + segment.value, 0));
-const journal = computed(() => new Map(props.state.journal.map((stage) => [stage.stage, stage])));
-const ended = computed(() => ["completed", "cancelled"].includes(props.report.stage));
-const expanded = ref<Record<string, boolean>>({});
-const allExpanded = computed(() => props.report.stages.every(({ stage }) => expanded.value[stage]));
-function toggleAll() {
-  const next = !allExpanded.value;
-  expanded.value = Object.fromEntries(props.report.stages.map(({ stage }) => [stage, next]));
-}
-function duration(seconds: number | null, signed = false) {
-  if (seconds === null) return "—";
-  const minutes = Math.round(Math.abs(seconds) / 60);
-  const sign = minutes && signed ? (seconds < 0 ? "−" : "+") : "";
-  return sign + display.value.duration(minutes * 60);
-}
 </script>
+
 <template>
   <section>
     <h3>{{ i18n.t("brew.report.timing") }}</h3>
     <dl>
-      <dt>{{ i18n.t(ended ? "brew.report.total_duration" : "brew.report.finished_duration") }}</dt>
-      <dd>
-        {{ ended ? duration(report.elapsed_seconds) : finished.length ? duration(total) : "—" }}
-      </dd>
       <dt>{{ i18n.t("brew.fields.started_at") }}</dt>
       <dd><time :datetime="state.started_at">{{ display.time(state.started_at) }}</time></dd>
-      <template v-if="ended">
+      <template v-if="['completed', 'cancelled'].includes(report.stage)">
         <dt>{{ i18n.t("brew.report.ended_at") }}</dt>
         <dd>
           <time :datetime="state.stage_started_at">{{ display.time(state.stage_started_at) }}</time>
         </dd>
       </template>
     </dl>
-    <ReportBar v-if="finished.length" :segments="segments" :maximum="total" />
-    <ha-button v-if="report.stages.length" appearance="plain" @click="toggleAll">
-      {{ i18n.t(allExpanded ? "brew.report.collapse_all" : "brew.report.expand_all") }}
-    </ha-button>
-    <div v-for="(stage, index) in report.stages" :key="stage.stage" class="stage">
-      <ha-expansion-panel
-        :header="display.stage(stage.stage)"
-        :secondary="
-          stage.finished ? duration(stage.elapsed_seconds) : i18n.t('brew.report.in_progress')
-        "
-        :expanded="expanded[stage.stage] ?? false"
-        @expanded-changed="expanded[stage.stage] = $event.detail.expanded"
-      >
-        <ol>
-          <li v-if="index === 0">
-            <time :datetime="state.started_at">{{ display.time(state.started_at) }}</time>
-            <strong>{{ i18n.t("brew.fields.started_at") }}</strong>
-          </li>
-          <li v-for="row in journal.get(stage.stage)?.entries" :key="row.entry.id">
-            <BrewJournalFact :row="row" :display="display" />
-          </li>
-          <li
-            v-for="row in ended && index === report.stages.length - 1
-              ? journal.get(report.stage)?.entries
-              : []"
-            :key="row.entry.id"
-          >
-            <BrewJournalFact :row="row" :display="display" />
-          </li>
-        </ol>
-      </ha-expansion-panel>
-      <p v-if="stage.planned_seconds !== null" class="plan">
-        {{ i18n.t("brew.report.plan") }} {{ duration(stage.planned_seconds) }} ·
-        {{ i18n.t("brew.report.delta") }} {{ duration(stage.delta_seconds, true) }}
-      </p>
-      <ReportBar
-        v-if="stage.finished"
-        :maximum="maximum"
-        :segments="[{ value: stage.elapsed_seconds, color: reportStageColors[stage.stage] }]"
-      />
-    </div>
+    <ReportBar v-if="total > 0" :segments="segments" :maximum="total" />
+    <dl>
+      <template v-for="stage in segments" :key="stage.stage">
+        <dt>
+          <span class="swatch" :style="{ background: stage.color }" aria-hidden="true" />{{
+            display.stage(stage.stage)
+          }}
+        </dt>
+        <dd>
+          {{
+            stage.finished
+              ? display.duration(stage.elapsed_seconds)
+              : i18n.t("brew.report.in_progress")
+          }}
+        </dd>
+      </template>
+    </dl>
   </section>
 </template>
+
 <style scoped>
-.stage {
-  margin-block: 0.5rem;
-}
-.plan {
-  color: var(--secondary-text-color);
-  font-size: 0.875em;
-  margin-block: 0.3rem;
-}
-ol {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-li {
-  display: grid;
-  gap: 0.25rem;
-  padding-block: 0.4rem;
-  border-block-end: 1px solid var(--divider-color);
+.swatch {
+  display: inline-block;
+  inline-size: 0.65em;
+  block-size: 0.65em;
+  margin-inline-end: 0.45em;
+  border-radius: 50%;
 }
 </style>

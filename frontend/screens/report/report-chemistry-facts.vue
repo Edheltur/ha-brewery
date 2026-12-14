@@ -1,0 +1,69 @@
+<script setup lang="ts">
+import { useRecipeScreenUi } from "../recipe-screen-ui";
+
+defineProps<{
+  title: string;
+  unit: string;
+  facts: readonly {
+    elapsed: string;
+    occurredAt: string;
+    localTime: string;
+    stage: string;
+    label?: string;
+    reading?: string;
+    source: string;
+  }[];
+}>();
+const { i18n } = useRecipeScreenUi();
+</script>
+
+<template>
+  <details v-if="facts.length">
+    <summary>{{ i18n.t("brew.report.chart_values") }}</summary>
+    <div class="table-region" tabindex="0" role="region" :aria-label="title">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{{ i18n.t("brew.report.measurement_time") }}</th>
+            <th scope="col">{{ i18n.t("brew.fields.stage") }}</th>
+            <th scope="col">{{ unit }}</th>
+            <th scope="col">{{ i18n.t("brew.report.original_reading") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(fact, index) in facts" :key="index">
+            <td>
+              {{ fact.elapsed }}
+              <div class="hint"><time :datetime="fact.occurredAt">{{ fact.localTime }}</time></div>
+            </td>
+            <td>{{ fact.stage }}</td>
+            <td class="reading">{{ fact.reading }}</td>
+            <td>
+              <strong v-if="fact.label">{{ fact.label }}</strong>
+              <div>{{ fact.source || "—" }}</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <slot />
+  </details>
+</template>
+
+<style scoped>
+table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.875em;
+}
+th,
+td {
+  padding: 0.25rem;
+  text-align: start;
+  overflow-wrap: normal;
+  vertical-align: top;
+}
+.reading {
+  white-space: nowrap;
+}
+</style>
