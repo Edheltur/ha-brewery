@@ -78,7 +78,11 @@ watch(
     error.value = false;
     stale.value = false;
     if (props.editing) emit("change", payload(), false, []);
-    if (!client || !validPercentage.value) return;
+    if (!client) {
+      preview.value = undefined;
+      return;
+    }
+    if (!validPercentage.value) return;
     let active = true;
     onCleanup(() => {
       active = false;

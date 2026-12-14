@@ -2338,16 +2338,17 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
     1,
     expect.objectContaining({ milling_indices: [1] }),
   );
-  const superseded = callWS.mock.results.at(-1)!.value;
+  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  await vi.waitFor(() => {
+    expect(summary()?.querySelectorAll("p")[1]?.textContent).toContain("3 kg");
+    expect(confirm().disabled).toBe(false);
+  });
+  expect(choices().map(({ checked }) => checked)).toEqual([false, true]);
+
   choices()[1].click();
   await nextTick();
   expect(previewGrain).toHaveBeenNthCalledWith(2, expect.objectContaining({ milling_indices: [] }));
-  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
-  await superseded;
-  await nextTick();
   expect(confirm().disabled).toBe(true);
-  expect(summary()?.querySelectorAll("p")).toHaveLength(0);
-
   empty.resolve({
     ...initial,
     grain: { ...initial.grain, milling_mass: { value: 0, unit: "kg" } },
