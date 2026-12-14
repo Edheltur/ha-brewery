@@ -5901,6 +5901,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
     ],
   });
   const measured = { plato: 11.7, sg: 1.048 };
+  const observedWcf = entry.refractometer.value.value / measured.plato;
   const report = brewReport(1, {
     stage: "transfer",
     density: [
@@ -5908,6 +5909,28 @@ it("keeps the original instruments, events and unavailable reasons separate from
       { occurred_at: brewObserved, stage: "transfer", density: null },
     ],
     ph: [{ occurred_at: brewStart, stage: "transfer", ph: 5.432 }],
+    wcf: [
+      {
+        hydrometer: entry.hydrometer.instrument,
+        refractometer: entry.refractometer.instrument,
+        applied_wcf: 1.04,
+        average: observedWcf,
+        minimum: observedWcf,
+        maximum: observedWcf,
+        delta: observedWcf - 1.04,
+        count: 1,
+        samples: [
+          {
+            hydrometer_entry_id: entry.id,
+            refractometer_entry_id: entry.id,
+            hydrometer_plato: measured.plato,
+            refractometer_brix_before_wcf: entry.refractometer.value.value,
+            wcf: observedWcf,
+            sg_difference: 0.007,
+          },
+        ],
+      },
+    ],
   });
   report.extract.fermenters_estimate.density = measured;
   report.extract.target_density = { plato: 12.3, sg: 1.05 };
@@ -5945,6 +5968,17 @@ it("keeps the original instruments, events and unavailable reasons separate from
   expect(invalid.querySelector("td:nth-child(3)")?.textContent).toBe("—");
   expect(invalid.lastElementChild?.textContent).toContain("1.0578 SG · 29 °C");
   expect(invalid.lastElementChild?.textContent).toContain("outside the correction range");
+
+  const pair = fixture.root.querySelector(".metrology .pairs > li")!;
+  expect(pair.querySelector(".pair-heading span")?.textContent).toContain("Transfer");
+  expect(pair.querySelector(".pair-context")).toBeNull();
+  const sources = [...pair.querySelectorAll(".pair-source")].map((source) =>
+    [...source.children].map((item) => item.textContent?.trim()),
+  );
+  expect(sources).toEqual([
+    ["Original reading: 12.345 %", "20 °C"],
+    ["Original reading: 13.987 °Bx"],
+  ]);
 
   const ph = fixture.root.querySelector('[aria-label="pH"] tbody')!;
   expect(ph.textContent).toContain("5.43");
@@ -6111,7 +6145,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const observations: BrewState["journal"][number]["entries"] = [];
   for (const [id, opticalInstrument, hydro, optical] of [
     ["1", "optical_a", 12.345, 13.987],
-    ["2", "optical_a", 10.123, 11.234],
+    ["2", "optical_a", 10.123, 10.6],
     ["3", "optical_b", 14.456, 15.678],
   ] as const) {
     observations.push(
@@ -6135,7 +6169,8 @@ it("renders each paired reading and invalidates only the broken link in a new re
           type: "measurement",
           stage: "boil",
           metric: "density",
-          occurred_at: brewStart,
+          occurred_at: id === "1" ? brewObserved : brewStart,
+          checkpoint: id === "1" ? "end" : undefined,
           instrument: opticalInstrument,
           value: { value: optical, unit: "brix" },
           temperature: { value: 22, unit: "C" },
@@ -6157,8 +6192,8 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const secondPair = {
     hydrometer_entry_id: "hydro-2",
     refractometer_entry_id: "optical-2",
-    hydrometer_plato: 10.2,
-    refractometer_brix_before_wcf: 10.2 * 1.04,
+    hydrometer_plato: 10.6 / 1.04,
+    refractometer_brix_before_wcf: 10.6,
     wcf: 1.06,
     sg_difference: 0,
   };
@@ -6226,37 +6261,39 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const text = (element: Element) => element.textContent?.trim();
   const stats = (group: Element) => Array.from(group.querySelectorAll(":scope > dl > dd"), text);
   const rows = (group: Element) =>
-    Array.from(group.querySelectorAll(".pairs tbody tr"), (row) => {
-      const cells = Array.from(row.querySelectorAll("td"));
-      return [
-        text(row.querySelector("th")!),
-        cells[0]?.firstChild?.textContent?.trim(),
-        text(cells[0]!.querySelector(".hint")!),
-        cells[1]?.firstChild?.textContent?.trim(),
-        text(cells[1]!.querySelector(".hint")!),
-        text(cells[2]!),
-        text(cells[3]!),
-      ];
-    });
-  const firstRow = [
-    "#1",
-    "12.4 °P",
-    "Исходное показание: 12.345 % · 20 °C",
-    "12.9 °Bx",
-    "Исходное показание: 13.987 °Bx · 22 °C",
-    "1.09",
-    "> -0.1 °P",
-  ];
+    Array.from(group.querySelectorAll(".pairs > li"), (row) => ({
+      heading: text(row.querySelector(".pair-heading strong")!),
+      values: Array.from(row.querySelectorAll(".pair-value"), text),
+      sources: Array.from(row.querySelectorAll(".pair-source"), (source) =>
+        Array.from(source.children, text),
+      ),
+      context: Array.from(row.querySelectorAll(".pair-heading span, .pair-context"), text),
+    }));
   await vi.waitFor(() => expect(groups()).toHaveLength(2));
   const [first, other] = groups();
   expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
   expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
   expect(stats(first!)).toEqual(["1.04", "1.07", "1.06–1.09", "2"]);
   expect(stats(other!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
-  expect(rows(first!)[0]).toEqual(firstRow);
+  expect(rows(first!)[0]).toMatchObject({
+    heading: "Пара #1",
+    values: ["12.4 °P", "12.9 °Bx", "1.09", "> -0.1 °P"],
+    sources: [
+      ["Исходное показание: 12.345 %", "20 °C"],
+      ["Исходное показание: 13.987 °Bx", "22 °C"],
+    ],
+  });
+  const distinctContexts = rows(first!)[0]!.context;
+  expect(distinctContexts).toHaveLength(2);
+  expect(distinctContexts[0]).not.toBe(distinctContexts[1]);
+  expect(rows(first!)[1]!.context).toHaveLength(1);
   expect(rows(first!)).toHaveLength(2);
-  expect(rows(other!)[0]?.at(-1)).toBe("< +0.1 °P");
-  expect(first!.querySelector("details")?.open).toBe(false);
+  expect(rows(other!)[0]?.values.at(-1)).toBe("< +0.1 °P");
+  const details = first!.querySelector("details")!;
+  const summary = details.querySelector("summary")!;
+  expect(details.open).toBe(false);
+  details.open = true;
+  summary.focus();
   expect(first!.querySelector("figure")?.textContent).toContain("Согласованность приборов");
 
   const unlink = (row: (typeof observations)[number]) => {
@@ -6274,21 +6311,41 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(groups()).toHaveLength(2);
   const [updated, unaffected] = groups();
   expect(rows(updated!)).toHaveLength(1);
-  expect(rows(updated!)[0]).toEqual([
-    "#1",
-    "10.2 °P",
-    "Исходное показание: 10.123 % · 20 °C",
-    "10.6 °Bx",
-    "Исходное показание: 11.234 °Bx · 22 °C",
-    "1.06",
-    "0 °P",
-  ]);
+  expect(rows(updated!)[0]).toMatchObject({
+    heading: "Пара #1",
+    values: ["10.2 °P", "10.6 °Bx", "1.06", "0 °P"],
+    sources: [["Исходное показание: 10.123 %", "20 °C"], ["22 °C"]],
+  });
+  expect(updated!.querySelector("details")).toBe(details);
+  expect(details.open).toBe(true);
+  expect(fixture.root.activeElement).toBe(summary);
   expect(stats(unaffected!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(unaffected!)).toHaveLength(1);
-  expect(rows(unaffected!)[0]?.at(-1)).toBe("< +0.1 °P");
+  expect(rows(unaffected!)[0]?.values.at(-1)).toBe("< +0.1 °P");
 
-  report = brewReport(3);
+  report = brewReport(3, {
+    wcf: [
+      {
+        ...otherGroup,
+        samples: [
+          {
+            ...thirdPair,
+            refractometer_entry_id: "missing-optical-source",
+            refractometer_brix_before_wcf: 14.7 * 1.03,
+          },
+        ],
+      },
+    ],
+  });
   fixture.push(state(3, observations.map(unlink)));
+  await vi.waitFor(() => expect(groups()).toHaveLength(1));
+  expect(rows(groups()[0]!)[0]).toMatchObject({
+    values: ["14.5 °P", "15.1 °Bx", "1.02", "+0.2 °P"],
+    sources: [["Исходное показание: 14.456 %", "20 °C"], ["Исходное показание: —"]],
+  });
+
+  report = brewReport(4);
+  fixture.push(state(4, observations.map(unlink)));
   await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений."));
   expect(section()?.querySelector("figure")).toBeNull();
   expect(section()?.querySelector(".pairs")).toBeNull();

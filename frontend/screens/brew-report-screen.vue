@@ -195,7 +195,7 @@ const duration = computed(() => {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: 1rem;
 }
-.report :deep(dl:not(.summary-grid)) {
+.report :deep(dl:not(.summary-grid, .pair-values)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 0.35rem 0.65rem;
