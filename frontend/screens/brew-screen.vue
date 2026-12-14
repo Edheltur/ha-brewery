@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
-import type { RecipeCreation } from "../card-navigation";
 import { callBreweryWS } from "../websocket/home-assistant";
 import BrewControls from "./brew-controls.vue";
 import BrewJournal from "./brew-journal.vue";
-import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { useBrewState, type BrewRequest } from "./use-brew-state";
@@ -14,7 +12,6 @@ const props = defineProps<{
   journal: boolean;
   recipeName?: string;
   canBack: boolean;
-  recipeCreation: RecipeCreation;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -24,8 +21,7 @@ const emit = defineEmits<{
 const { hass, i18n } = useRecipeScreenUi();
 const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
-const exportPending = ref(false);
-const pending = computed(() => Boolean(editor.value?.blocked || exportPending.value));
+const pending = computed(() => Boolean(editor.value?.blocked));
 defineExpose({ pending });
 let observedActiveBrew = false;
 watch(
@@ -82,7 +78,7 @@ async function mutate(request: BrewRequest) {
     "
     :pending="loading"
     :failure="failure"
-    :requires="journal ? ['expansion', 'dialog'] : ['dialog']"
+    :requires="journal ? ['expansion', 'dialog'] : ['dialog', 'dropdown']"
     @back="emit('back')"
   >
     <template v-if="state">
@@ -101,17 +97,8 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :elapsed="elapsed"
         :mutate="mutate"
-        :external-pending="exportPending"
         :refresh="refresh"
       >
-        <RecipeExportActions
-          source="batch"
-          :id="batchId"
-          :creation="recipeCreation"
-          :completed="state.stage === 'completed'"
-          :disabled="!live || editor?.blocked"
-          @pending="exportPending = $event"
-        />
         <ha-button
           v-if="live"
           appearance="plain"

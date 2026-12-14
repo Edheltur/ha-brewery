@@ -138,10 +138,10 @@
         "title": "Lautering and sparging",
         "commands": {
           "measure_pre_boil_sample": {
-            "title": "Measure pre-boil gravity"
+            "title": "Measure gravity"
           },
           "measure_start_volume": {
-            "title": "Measure pre-boil volume"
+            "title": "Measure volume"
           },
           "add_manual_sparge_water": {
             "title": "Add a different water portion"

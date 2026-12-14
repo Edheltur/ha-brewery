@@ -13,6 +13,8 @@ export type BrewCommand = BrewState["commands"][number];
 export type BrewAction = Extract<BrewCommand, { kind: "action" }>;
 
 type Quantity = { value: number; unit: string };
+const secondsPerUnit = { sec: 1, min: 60, hr: 3600, day: 86400, week: 604800 };
+
 type TemperedVolume = { volume: Quantity; temperature: Quantity };
 
 function isQuantity(value: unknown): value is Quantity {
@@ -50,6 +52,20 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
         : hass.locale?.time_format === "24"
           ? false
           : undefined,
+  });
+  const timeFormat = hass.locale?.time_format;
+  const plannedTime = new Intl.DateTimeFormat(hass.language, {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle:
+      timeFormat === "24"
+        ? "h23"
+        : timeFormat === "12"
+          ? "h12"
+          : timeFormat === "system"
+            ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle
+            : undefined,
   });
   const [hours, minutes, seconds] = (["hour", "minute", "second"] as const).map(
     (unit) => new Intl.NumberFormat(hass.language, { style: "unit", unit, unitDisplay: "short" }),
@@ -161,6 +177,13 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     return localize(`process.hints.${key}`, values) ?? localize(key, values);
   }
 
+  const fractionalSeconds = new Intl.NumberFormat(hass.language, {
+    style: "unit",
+    unit: "second",
+    unitDisplay: "short",
+    maximumSignificantDigits: 17,
+  });
+
   function timing(action: BrewAction, row: BrewAction["timing"][number]) {
     const field = action.form.schema.find((field) => field.name === "recipe_addition_index");
     const option =
@@ -174,23 +197,40 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
       const { offset, relative_to } = row.timing;
       const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
       relative = localize(`process.timing.${direction}_${relative_to}`, {
-        duration: quantity({ ...offset, value: Math.abs(offset.value) }) ?? "",
+        duration: offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]),
       });
     }
     return [option?.label, relative].filter(Boolean).join(" · ");
   }
 
-  function duration(elapsed: number) {
+  function offsetDuration(value: number, unitSeconds: number) {
+    // Decompose the decimal offset before converting to seconds, so subtraction
+    // of whole minutes cannot magnify binary rounding in the remainder.
+    const [mantissa, exponent = "0"] = value.toString().split("e");
+    const [whole, fraction = ""] = mantissa.split(".");
+    const decimalPlaces = fraction.length - Number(exponent);
+    const scale = 10n ** BigInt(Math.max(0, decimalPlaces));
+    const ticks =
+      BigInt(whole + fraction) * BigInt(unitSeconds) * 10n ** BigInt(Math.max(0, -decimalPlaces));
+    const secondTicks = ticks % (60n * scale);
+    const second = Number(`${secondTicks}e-${Math.max(0, decimalPlaces)}`);
+    return durationParts(Number(ticks / scale), second, fractionalSeconds);
+  }
+
+  function durationParts(elapsed: number, second: number, secondFormatter: Intl.NumberFormat) {
     const hour = Math.floor(elapsed / 3600);
     const minute = Math.floor(elapsed / 60) % 60;
-    const second = Math.floor(elapsed) % 60;
     return [
       hour ? hours.format(hour) : "",
       minute ? minutes.format(minute) : "",
-      second || (!hour && !minute) ? seconds.format(second) : "",
+      second || (!hour && !minute) ? secondFormatter.format(second) : "",
     ]
       .filter(Boolean)
       .join(" ");
+  }
+
+  function duration(elapsed: number) {
+    return durationParts(elapsed, Math.floor(elapsed) % 60, seconds);
   }
 
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
@@ -233,6 +273,8 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
       Number.isFinite(Date.parse(value))
         ? dateTime.format(new Date(value))
         : i18n.t("ui.states.unavailable"),
+    plannedTime: (value: string) =>
+      Number.isFinite(Date.parse(value)) ? plannedTime.format(new Date(value)) : undefined,
     timer: (elapsed: number) =>
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration,

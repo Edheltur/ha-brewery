@@ -138,10 +138,10 @@
         "title": "Фильтрация и промывка",
         "commands": {
           "measure_pre_boil_sample": {
-            "title": "Измерить предкипельную плотность"
+            "title": "Измерить плотность"
           },
           "measure_start_volume": {
-            "title": "Измерить предкипельный объём"
+            "title": "Измерить объём"
           },
           "add_manual_sparge_water": {
             "title": "Внести другую порцию воды"
