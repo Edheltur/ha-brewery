@@ -9,8 +9,8 @@ const props = defineProps<{
   section?: "grain" | "water" | "brewery" | "instruments" | "heating";
   timeZone: string;
 }>();
-const { hass, i18n } = useRecipeScreenUi();
-const display = computed(() => brewDisplay(i18n.value, hass.value!, props.timeZone));
+const { i18n, formatting } = useRecipeScreenUi();
+const display = computed(() => brewDisplay(i18n.value, formatting.value, props.timeZone));
 
 function time(seconds: number | null) {
   return seconds === null ? "—" : display.value.duration(seconds);

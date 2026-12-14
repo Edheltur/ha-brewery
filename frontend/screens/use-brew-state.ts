@@ -1,4 +1,5 @@
 import { ref, shallowRef, watch, type Ref } from "vue";
+import { relativeSeconds } from "../date-time-format";
 import type { BrewState, Commands } from "../websocket/models.jsonschema";
 import { breweryWsError, callBreweryWS, type HomeAssistant } from "../websocket/home-assistant";
 
@@ -20,13 +21,16 @@ export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: stri
 
   function accept(snapshot: BrewState) {
     if (snapshot.batch_id !== batchId) return;
-    if (
-      state.value &&
-      (snapshot.revision < state.value.revision ||
-        (snapshot.revision === state.value.revision &&
-          Date.parse(snapshot.observed_at) < Date.parse(state.value.observed_at)))
-    )
-      return;
+    const previous = state.value;
+    if (previous && snapshot.revision < previous.revision) return;
+    if (previous && snapshot.revision === previous.revision) {
+      if (relativeSeconds(previous.observed_at, snapshot.observed_at) < 0) return;
+      if (
+        snapshot.observed_at === previous.observed_at &&
+        JSON.stringify(snapshot) === JSON.stringify(previous)
+      )
+        return;
+    }
     state.value = snapshot;
   }
 

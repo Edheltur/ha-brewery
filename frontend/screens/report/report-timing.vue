@@ -8,15 +8,15 @@ import { useRecipeScreenUi } from "../recipe-screen-ui";
 import ReportBar from "./report-bar.vue";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
-const { hass, i18n } = useRecipeScreenUi();
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const { i18n, formatting, dark } = useRecipeScreenUi();
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const segments = computed(() =>
   props.report.stages.map((stage) => {
     const appearance = stageAppearance(stage.stage);
     return {
       ...stage,
       value: stage.finished ? stage.elapsed_seconds : 0,
-      color: hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light,
+      color: dark.value ? appearance?.dark : appearance?.light,
     };
   }),
 );

@@ -37,16 +37,7 @@ it("distinguishes absence, zero, and small nonzero doses", async () => {
 });
 
 it("distinguishes missing, unusable, and zero readings in the active brew", async () => {
-  const { measurement } = brewDisplay(
-    await localization("en"),
-    {
-      language: "en",
-      callWS: async () => {
-        throw new Error("No WebSocket calls expected");
-      },
-    },
-    "UTC",
-  );
+  const { measurement } = brewDisplay(await localization("en"), { language: "en" }, "UTC");
   expect(measurement(null)).toBe("—");
   expect(measurement({ value: Number.NaN, unit: "l" })).toBe("Unavailable");
   expect(measurement({ value: 0, unit: "l" })).toBe("0\u00a0L");

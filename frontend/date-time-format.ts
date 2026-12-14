@@ -40,3 +40,13 @@ export function formatDateTime(
     hourCycle: hour12 === undefined ? undefined : hour12 ? "h12" : "h23",
   }).format(instant);
 }
+
+function submillisecond(value: string) {
+  const fraction = /\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/i.exec(value)?.[1];
+  return Number((fraction ?? "").padEnd(6, "0").slice(3, 6)) || 0;
+}
+
+export function relativeSeconds(origin: string, occurredAt: string) {
+  const milliseconds = Date.parse(occurredAt) - Date.parse(origin);
+  return (milliseconds * 1000 + submillisecond(occurredAt) - submillisecond(origin)) / 1e6;
+}

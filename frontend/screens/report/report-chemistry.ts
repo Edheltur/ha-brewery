@@ -2,7 +2,7 @@ import type { BrewState } from "../../websocket/models.jsonschema";
 import type { ChartPoint } from "../../charts/pchip";
 import type { JournalEntry, JournalStage } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
-import { relativeSeconds } from "./report-timeline";
+import { relativeSeconds } from "../../date-time-format";
 
 type Metric = "ph" | "density";
 type Observation = BrewReport["ph"][number] | BrewReport["density"][number];

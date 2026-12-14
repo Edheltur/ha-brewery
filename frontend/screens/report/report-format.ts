@@ -11,9 +11,9 @@ const beforeHeatingLabels: Record<string, string | undefined> = {
 };
 
 export function useReportFormat() {
-  const { i18n, hass } = useRecipeScreenUi();
+  const { i18n, language, numberFormat } = useRecipeScreenUi();
   const format = computed(() =>
-    createQuantityFormatter(i18n.value, hass.value!.language, hass.value!.locale?.number_format),
+    createQuantityFormatter(i18n.value, language.value, numberFormat.value),
   );
   return {
     i18n,

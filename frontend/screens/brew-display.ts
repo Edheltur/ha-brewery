@@ -40,22 +40,28 @@ export function isTemperedVolume(value: unknown): value is TemperedVolume {
   );
 }
 
-export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone: string) {
-  const format = createQuantityFormatter(i18n, hass.language, hass.locale?.number_format);
+type DisplayPreferences = {
+  language: string;
+  numberFormat?: string;
+  timeFormat?: NonNullable<HomeAssistant["locale"]>["time_format"];
+};
+
+export function brewDisplay(
+  i18n: BreweryLocalization,
+  preferences: DisplayPreferences,
+  zone: string,
+) {
+  const format = createQuantityFormatter(i18n, preferences.language, preferences.numberFormat);
   const localize = i18n.translateOptional;
-  const dateTime = new Intl.DateTimeFormat(hass.language, {
+  const dateTime = new Intl.DateTimeFormat(preferences.language, {
     timeZone: zone,
     dateStyle: "short",
     timeStyle: "medium",
     hour12:
-      hass.locale?.time_format === "12"
-        ? true
-        : hass.locale?.time_format === "24"
-          ? false
-          : undefined,
+      preferences.timeFormat === "12" ? true : preferences.timeFormat === "24" ? false : undefined,
   });
-  const timeFormat = hass.locale?.time_format;
-  const plannedTime = new Intl.DateTimeFormat(hass.language, {
+  const timeFormat = preferences.timeFormat;
+  const plannedTime = new Intl.DateTimeFormat(preferences.language, {
     timeZone: zone,
     hour: "2-digit",
     minute: "2-digit",
@@ -69,11 +75,12 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
             : undefined,
   });
   const [hours, minutes, seconds] = (["hour", "minute", "second"] as const).map(
-    (unit) => new Intl.NumberFormat(hass.language, { style: "unit", unit, unitDisplay: "short" }),
+    (unit) =>
+      new Intl.NumberFormat(preferences.language, { style: "unit", unit, unitDisplay: "short" }),
   ) as [Intl.NumberFormat, Intl.NumberFormat, Intl.NumberFormat];
 
-  const clockMinutes = new Intl.NumberFormat(hass.language, { minimumIntegerDigits: 2 });
-  const clockHours = new Intl.NumberFormat(hass.language);
+  const clockMinutes = new Intl.NumberFormat(preferences.language, { minimumIntegerDigits: 2 });
+  const clockHours = new Intl.NumberFormat(preferences.language);
 
   function quantity(
     value: unknown,
@@ -107,7 +114,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
       ] as const
     ).map(([unit, minimum, maximum]) => [
       unit,
-      createRegionalNumberFormatter(hass.language, hass.locale?.number_format, {
+      createRegionalNumberFormatter(preferences.language, preferences.numberFormat, {
         minimumFractionDigits: minimum,
         maximumFractionDigits: maximum,
       }),
@@ -184,7 +191,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     return localize(`process.hints.${key}`, values) ?? i18n.translateDynamic(key, values);
   }
 
-  const fractionalSeconds = new Intl.NumberFormat(hass.language, {
+  const fractionalSeconds = new Intl.NumberFormat(preferences.language, {
     style: "unit",
     unit: "second",
     unitDisplay: "short",
@@ -291,9 +298,13 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
   };
 }
 
-export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone: string) {
-  const display = brewDisplay(i18n, hass, zone);
-  const clock = new Intl.DateTimeFormat(hass.language, {
+export function journalDisplay(
+  i18n: BreweryLocalization,
+  preferences: DisplayPreferences,
+  zone: string,
+) {
+  const display = brewDisplay(i18n, preferences, zone);
+  const clock = new Intl.DateTimeFormat(preferences.language, {
     timeZone: zone,
     hour: "2-digit",
     minute: "2-digit",

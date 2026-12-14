@@ -4,6 +4,8 @@ import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-delet
 import { forwardHaptic } from "../ha-haptic";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
+import BrewClock from "./brew-clock.vue";
+import BrewFormContext from "./brew-form-context.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
@@ -21,12 +23,11 @@ import type { BrewMutation, BrewRequest } from "./use-brew-state";
 const props = defineProps<{
   state: BrewState;
   live: boolean;
-  elapsed?: number;
   refresh: () => void;
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
-const { hass, i18n } = useRecipeScreenUi();
-const display = computed(() => brewDisplay(i18n.value, hass.value!, props.state.time_zone));
+const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
+const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
 const moreActions = useTemplateRef<HTMLElement>("moreActions");
 const moreIcon =
   "M16 12a2 2 0 1 1 4 0 2 2 0 0 1-4 0m-6 0a2 2 0 1 1 4 0 2 2 0 0 1-4 0m-6 0a2 2 0 1 1 4 0 2 2 0 0 1-4 0";
@@ -35,9 +36,7 @@ const surface = useTemplateRef<HTMLElement>("surface");
 const inFlight = shallowRef<string>();
 const pending = computed(() => inFlight.value !== undefined);
 const appearance = computed(() => stageAppearance(props.state.stage));
-const stageColor = computed(() =>
-  hass.value?.themes?.darkMode ? appearance.value?.dark : appearance.value?.light,
-);
+const stageColor = computed(() => (dark.value ? appearance.value?.dark : appearance.value?.light));
 type Transition = Extract<BrewCommand, { kind: "transition" }>;
 const primaryTransitions = computed(() =>
   props.state.commands.filter(
@@ -160,15 +159,13 @@ const latestMashPh = computed(() => {
   }
   return undefined;
 });
-const mashPhAge = computed(() => {
-  const reading = latestMashPh.value;
-  if (!reading) return undefined;
+function mashPhAge(readingTime: string, elapsed: number | undefined) {
   const now =
-    props.elapsed === undefined
+    elapsed === undefined
       ? Date.parse(props.state.observed_at)
-      : Date.parse(props.state.stage_started_at) + props.elapsed * 1000;
-  return display.value.duration(Math.max(0, (now - Date.parse(reading.time)) / 1000));
-});
+      : Date.parse(props.state.stage_started_at) + elapsed * 1000;
+  return display.value.duration(Math.max(0, (now - Date.parse(readingTime)) / 1000));
+}
 function phNumber(value: number) {
   return display.value.measurement({ value, unit: "pH" });
 }
@@ -192,7 +189,7 @@ const confirmation = shallowRef<{
 }>();
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
-const disabled = computed(() => blocked.value || !props.live || !hass.value?.user?.is_admin);
+const disabled = computed(() => blocked.value || !props.live || !admin.value);
 let openDialog: AbortController | undefined;
 let warned: typeof confirmation.value;
 onScopeDispose(() => openDialog?.abort());
@@ -298,7 +295,7 @@ async function commit(
   feedback?: "selection",
   trigger?: HTMLElement,
 ) {
-  if (pending.value || !props.live || !hass.value?.user?.is_admin) return;
+  if (pending.value || !props.live || !admin.value) return;
   inFlight.value = name;
   failure.value = undefined;
   const haptic = feedback ?? commandFeedback(command);
@@ -399,7 +396,7 @@ function selectMoreAction(event: CustomEvent<{ item: { value: string } }>) {
 function confirmTransition() {
   const current = confirmation.value;
   if (!current) return;
-  if (!props.live || !hass.value?.user?.is_admin || props.state.revision !== current.revision) {
+  if (!props.live || !admin.value || props.state.revision !== current.revision) {
     confirmation.value = undefined;
     return;
   }
@@ -558,9 +555,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     <header class="stage" :style="{ color: stageColor }">
       <ha-icon v-if="appearance" :icon="appearance.icon" aria-hidden="true" />
       <h3>{{ display.stage(state.stage) }}</h3>
-      <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
-        {{ display.timer(elapsed) }}
-      </time>
+      <BrewClock v-slot="{ elapsed }">
+        <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
+          {{ display.timer(elapsed) }}
+        </time>
+      </BrewClock>
     </header>
     <div v-if="state.stage === 'mashing'">
       <p>
@@ -574,9 +573,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <p>
         {{ i18n.t("ui.planning.latest_mash_ph") }} ·
         {{ latestMashPh ? phNumber(latestMashPh.value) : i18n.t("ui.states.no_data") }}
-        <template v-if="latestMashPh && mashPhAge">
-          · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge }) }}
-          <template v-if="state.mash_ph_target">· {{ phStatus(latestMashPh.value) }}</template>
+        <BrewClock v-if="latestMashPh" v-slot="{ elapsed }">
+          · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge(latestMashPh.time, elapsed) }) }}
+        </BrewClock>
+        <template v-if="latestMashPh && state.mash_ph_target">
+          · {{ phStatus(latestMashPh.value) }}
         </template>
       </p>
     </div>
@@ -596,7 +597,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :value="state.sparge.added_l"
       />
     </div>
-    <BrewCooling v-if="state.stage === 'cooling'" :state="state" :elapsed="elapsed" />
+    <BrewCooling v-if="state.stage === 'cooling'" :state="state" />
     <dl v-if="kettle" class="kettle">
       <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
       <dd>
@@ -652,47 +653,49 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <p v-else>{{ i18n.t("brew.journal.empty") }}</p>
     </template>
 
-    <template v-if="draft && hass">
+    <template v-if="draft">
       <h4>
         {{ display.command(draft.stage, draft.action.name) }}
         <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
       </h4>
-      <BreweryForm
-        :definition="draft.action.form"
-        :hass="hass"
-        :i18n="i18n"
-        :pending="pending"
-        :errors="
-          failure?.path && failure.fieldMessageKey
-            ? { [failure.path]: failure.fieldMessageKey }
-            : undefined
-        "
-        @change="
-          (_, values) => {
+      <BrewFormContext v-slot="{ hass }">
+        <BreweryForm
+          :definition="draft.action.form"
+          :hass="hass"
+          :i18n="i18n"
+          :pending="pending"
+          :errors="
+            failure?.path && failure.fieldMessageKey
+              ? { [failure.path]: failure.fieldMessageKey }
+              : undefined
+          "
+          @change="
+            (_, values) => {
+              failure = undefined;
+              draftPh = typeof values.ph === 'number' ? values.ph : undefined;
+            }
+          "
+          :confirm-disabled="!admin || !live || draft.revision !== state.revision"
+          @confirm="submitDraft"
+          @cancel="
+            draft = undefined;
             failure = undefined;
-            draftPh = typeof values.ph === 'number' ? values.ph : undefined;
-          }
-        "
-        :confirm-disabled="!live || draft.revision !== state.revision"
-        @confirm="submitDraft"
-        @cancel="
-          draft = undefined;
-          failure = undefined;
-        "
-      >
-        <template #before-field="{ fieldName }">
-          <small
-            v-if="
-              fieldName === 'ph' &&
-              draft.stage === 'mashing' &&
-              draftPh !== undefined &&
-              state.mash_ph_target
-            "
-          >
-            {{ phStatus(draftPh) }}
-          </small>
-        </template>
-      </BreweryForm>
+          "
+        >
+          <template #before-field="{ fieldName }">
+            <small
+              v-if="
+                fieldName === 'ph' &&
+                draft.stage === 'mashing' &&
+                draftPh !== undefined &&
+                state.mash_ph_target
+              "
+            >
+              {{ phStatus(draftPh) }}
+            </small>
+          </template>
+        </BreweryForm>
+      </BrewFormContext>
       <p v-if="draft.revision !== state.revision" role="status">
         {{ i18n.t("brew.messages.revision_conflict") }}
       </p>
@@ -783,7 +786,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     <div v-if="!draft && secondaryCommands.length" class="commands">
       <div v-for="command in secondaryCommands" :key="command.name" class="command">
         <ha-button
-          v-if="hass?.user?.is_admin"
+          v-if="admin"
           appearance="outlined"
           :disabled="disabled || Boolean(command.parameters.unavailable_reason)"
           :aria-busy="inFlight === command.name"
@@ -876,7 +879,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     <div v-if="!draft" class="auxiliary">
       <ha-button
         v-for="command in auxiliaryCommands"
-        v-show="hass?.user?.is_admin"
+        v-show="admin"
         :key="command.name"
         appearance="plain"
         :disabled="disabled"
@@ -888,7 +891,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <slot />
     </div>
     <div
-      v-if="!draft && (primaryTransitions.length || cancelTransition) && hass?.user?.is_admin"
+      v-if="!draft && (primaryTransitions.length || cancelTransition) && admin"
       class="transition-actions"
     >
       <div class="transitions">

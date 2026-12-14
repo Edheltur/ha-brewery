@@ -5,8 +5,8 @@ import { journalDisplay } from "./brew-display";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{ state: BrewState }>();
-const { hass, i18n } = useRecipeScreenUi();
-const journal = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const { i18n, formatting } = useRecipeScreenUi();
+const journal = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const currentEntries = computed(
   () => props.state.journal.findLast(({ stage }) => stage === props.state.stage)?.entries ?? [],
 );

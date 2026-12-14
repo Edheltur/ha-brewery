@@ -1,0 +1,477 @@
+// @vitest-environment happy-dom
+import type { ApexOptions } from "apexcharts";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { createApp, h, nextTick, shallowRef } from "vue";
+import Card from "./brewery-card.vue";
+import { createCardNavigation } from "./card-navigation";
+import { createQuantityFormatter } from "./quantity-format";
+import { coolingPoints } from "./screens/report/report-timeline";
+import type { BrewReport } from "./screens/use-brew-report";
+import type { HomeAssistant } from "./websocket/home-assistant";
+import type { BrewState } from "./websocket/models.jsonschema";
+
+vi.mock("./quantity-format", { spy: true });
+vi.mock("./screens/report/report-timeline", { spy: true });
+
+const chart = vi.hoisted(() => ({
+  options: vi.fn<(options: ApexOptions) => void>(),
+  render: vi.fn(),
+  update: vi.fn(),
+  destroy: vi.fn(),
+}));
+vi.mock("./charts/apex", () => ({
+  default: class {
+    constructor(_host: HTMLElement, options: ApexOptions) {
+      chart.options(options);
+    }
+    render = chart.render;
+    updateOptions = chart.update;
+    destroy = chart.destroy;
+  },
+}));
+
+const selectorUpdates = vi.fn();
+beforeAll(() => {
+  customElements.define(
+    "ha-expansion-panel",
+    class extends HTMLElement {
+      secondary = "";
+    },
+  );
+  customElements.define(
+    "ha-selector",
+    class extends HTMLElement {
+      set hass(value: HomeAssistant) {
+        selectorUpdates(value);
+      }
+    },
+  );
+  for (const tag of [
+    "ha-dialog",
+    "ha-dialog-footer",
+    "ha-dropdown",
+    "ha-dropdown-item",
+    "ha-selector-select",
+    "ha-icon-button",
+    "ha-button",
+  ]) {
+    customElements.define(tag, class extends HTMLElement {});
+  }
+});
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+const start = "2026-12-14T10:00:00Z";
+const observed = "2026-12-14T10:01:30Z";
+const cooling = [
+  { occurred_at: start, temperature_c: 95 },
+  { occurred_at: "2026-12-14T10:01:00Z", temperature_c: 42.5 },
+];
+const densityForm = {
+  schema: [
+    {
+      name: "occurred_at",
+      label_key: "brew.journal.fields.occurred_at",
+      required: true,
+      selector: { datetime: {} },
+    },
+    {
+      name: "instrument",
+      label_key: "brew.journal.fields.instrument",
+      required: true,
+      selector: {
+        select: {
+          options: [
+            { value: "optical", label_key: "instruments.optical.title", label: "Refractometer" },
+          ],
+        },
+      },
+    },
+    {
+      name: "value",
+      label_key: "brew.journal.fields.value",
+      required: true,
+      selector: { number: { mode: "box", step: "any", unit_of_measurement: "brix" } },
+    },
+  ],
+  data: { occurred_at: "2026-12-14T10:01:00", instrument: "optical", value: 12.5 },
+} satisfies BrewState["journal"][number]["entries"][number]["form"];
+
+function coolingState(): BrewState {
+  return {
+    batch_id: "batch-1",
+    revision: 1,
+    stage: "cooling",
+    stage_started_at: start,
+    started_at: start,
+    observed_at: observed,
+    time_zone: "UTC",
+    sparge: null,
+    transferred_l: null,
+    residual_l: null,
+    commands: [],
+    cooling,
+    journal: [
+      {
+        stage: "cooling",
+        entered_at: start,
+        duration_seconds: 90,
+        entries: [
+          {
+            entry: {
+              id: "density-1",
+              type: "measurement",
+              metric: "density",
+              stage: "cooling",
+              occurred_at: cooling[1]!.occurred_at,
+              instrument: "optical",
+              temperature: { value: 20, unit: "C" },
+              value: { value: 12.5, unit: "brix" },
+            },
+            form: densityForm,
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function coolingReport(): BrewReport {
+  const unknown = {
+    density: null,
+    mass_kg: null,
+    potential_kg: null,
+    efficiency_pct: null,
+    extract_kg_per_kg: null,
+  };
+  return {
+    batch_id: "batch-1",
+    revision: 1,
+    observed_at: observed,
+    stage: "cooling",
+    start_before_heating: false,
+    elapsed_seconds: 90,
+    stages: [
+      {
+        stage: "cooling",
+        entered_at: start,
+        elapsed_seconds: 90,
+        finished: false,
+        planned_seconds: null,
+        delta_seconds: null,
+      },
+    ],
+    chiller_type: null,
+    cooling_target_c: null,
+    use_prechiller: null,
+    cooling_c_per_minute: null,
+    cooling,
+    ph: [],
+    density: [],
+    additions: [],
+    boil_conditions: [],
+    wcf: [],
+    conclusion_issues: [],
+    volumes: {
+      mash_water_l: null,
+      sparge_water_l: null,
+      boil_top_up_l: null,
+      total_water_l: null,
+      boil_start_l: 20,
+      planned_boil_start_l: 20,
+      boil_start_delta_l: 0,
+      boil_end_l: 21,
+      transferred_l: 0,
+      residual_l: null,
+      planned_transfer_l: 19,
+      transfer_delta_l: -19,
+      water_yield_pct: null,
+      mash_water_l_per_kg: null,
+      water_l_per_transferred_l: null,
+      pre_boil_volume_difference_l: null,
+      post_boil_volume_difference_l: 21,
+      transferred_wort_pct: 0,
+      evaporation_balance_l: -1,
+      evaporation_l_per_hour: -1,
+      evaporation_pct_per_hour: -5,
+    },
+    extract: {
+      planned_brewhouse_efficiency_pct: 75,
+      brewhouse_efficiency_delta_pp: null,
+      boil_start: { ...unknown, mass_kg: 2.4 },
+      boil_end: { ...unknown, mass_kg: 3, potential_kg: 2.5, efficiency_pct: 120 },
+      fermenters_estimate: unknown,
+      grain_kg: 5,
+      estimated_pre_boil_water_loss_kg: null,
+      estimated_pre_boil_water_loss_kg_per_kg: null,
+      unrecovered_mash_extract_kg: null,
+      pre_boil_extract_kg_per_kg: 0.48,
+      boil_added_extract_kg: 1.6,
+      boil_extract_balance_kg: -1,
+      extract_left_out_of_fermenters_kg: null,
+      target_density: { sg: 1.052, plato: 12.9 },
+      final_density_delta: null,
+    },
+  };
+}
+
+function mountBrew() {
+  let snapshot = coolingState();
+  const subscribers: ((value: BrewState) => void)[] = [];
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: vi.fn(async (receive: (value: BrewState) => void) => {
+      subscribers.push(receive);
+      receive(snapshot);
+      return async () => {};
+    }),
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/brews/report") return coolingReport();
+    if (type === "brewery/batches/get") {
+      return {
+        batch: { id: snapshot.batch_id, brew: { recipe: { beerjson: { name: "Stout" } } } },
+      };
+    }
+    throw new Error(`Unexpected request ${type}`);
+  });
+  const latest = shallowRef<HomeAssistant>({
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as HomeAssistant["connection"],
+    language: "en",
+    user: { is_admin: true },
+    locale: { number_format: "language", time_format: "24" },
+    themes: { darkMode: false },
+  });
+  const navigation = createCardNavigation();
+  navigation.push({ name: "brew", batchId: snapshot.batch_id });
+  const root = document.body.appendChild(document.createElement("div"));
+  const app = createApp(() => h(Card, { hass: latest.value, navigation, back: navigation.back }));
+  const updates: Record<string, number> = {};
+  app.mixin({
+    updated() {
+      const component = this.$.type;
+      const name = "__name" in component && component.__name;
+      if (typeof name === "string") updates[name] = (updates[name] ?? 0) + 1;
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => app.unmount());
+  return {
+    root,
+    latest,
+    connection,
+    subscribers,
+    callWS,
+    updates,
+    publish(next: BrewState) {
+      snapshot = next;
+      subscribers.at(-1)!(next);
+    },
+    async click(label: string) {
+      const element = [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+        (button) => button.textContent?.trim() === label,
+      );
+      expect(element, label).toBeDefined();
+      element!.click();
+      await settle();
+    },
+  };
+}
+
+async function settle() {
+  await nextTick();
+  await vi.dynamicImportSettled();
+  await nextTick();
+}
+
+const baseline = process.env.BREW_REACTIVITY_BASELINE === "1";
+
+it("keeps background HA updates and clock ticks local through the brew, journal and report", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  const view = mountBrew();
+  await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+  await settle();
+  expect(chart.render).toHaveBeenCalled();
+
+  const totals = () => ({
+    requests: view.callWS.mock.calls.length,
+    subscriptions: view.connection.subscribeMessage.mock.calls.length,
+    formatters: vi.mocked(createQuantityFormatter).mock.calls.length,
+    coolingProjections: vi.mocked(coolingPoints).mock.calls.length,
+    chartRenders: chart.render.mock.calls.length,
+    chartUpdates: chart.update.mock.calls.length,
+    chartDestroys: chart.destroy.mock.calls.length,
+    selectors: selectorUpdates.mock.calls.length,
+    controls: view.updates["brew-controls"] ?? 0,
+    cooling: view.updates["brew-cooling"] ?? 0,
+    journal: view.updates["brew-journal"] ?? 0,
+    report: view.updates["brew-report-screen"] ?? 0,
+    forms: view.updates["brewery-form"] ?? 0,
+  });
+  async function measure(label: string, operation: () => Promise<void>, selectors = 0) {
+    const before = totals();
+    await operation();
+    const after = totals();
+    const delta = Object.fromEntries(
+      Object.entries(before).map(([name, count]) => [
+        name,
+        after[name as keyof typeof after] - count,
+      ]),
+    );
+    console.info(label, JSON.stringify(delta));
+    if (!baseline) {
+      for (const [name, count] of Object.entries(delta)) {
+        const expected = name === "selectors" || name === "forms" ? selectors : 0;
+        expect(count, `${label}: ${name}`).toBe(expected);
+      }
+    }
+  }
+  async function hassBurst() {
+    for (let index = 0; index < 100; index++) {
+      const hass = view.latest.value;
+      view.latest.value = {
+        ...hass,
+        locale: { ...hass.locale! },
+        user: { ...hass.user! },
+        themes: { ...hass.themes! },
+        states: { "sensor.unrelated": { state: String(index) } },
+      };
+      await settle();
+    }
+  }
+  async function ticks() {
+    for (let index = 0; index < 60; index++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await settle();
+    }
+  }
+
+  const timer = () => view.root.querySelector(".stage time")?.textContent?.trim();
+  expect(timer()).toBe("0:01");
+  await measure("brew: 100 hass", hassBurst);
+  await measure("brew: 60 ticks", ticks);
+  expect(timer()).toBe("0:02");
+  expect(view.root.textContent).toContain("Last reading: 90");
+
+  await view.click("Brew log");
+  const panel = view.root.querySelector("ha-expansion-panel")!;
+  expect(panel.secondary).toBe("1 min 30 sec");
+  view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+  await settle();
+  const input = view.root.querySelector<HTMLInputElement>('input[id$="-value"]')!;
+  input.focus();
+  input.value = "13.25";
+  input.dispatchEvent(new Event("input"));
+  const editor = view.root.querySelector<HTMLElement>(".editor")!;
+  editor.scrollTop = 42;
+  await settle();
+  await measure("journal: 100 hass", hassBurst, 100);
+  expect(selectorUpdates).toHaveBeenLastCalledWith(view.latest.value);
+  await measure("journal: 60 ticks", ticks);
+  expect(panel.secondary).toBe("2 min 30 sec");
+  expect(view.root.querySelector('input[id$="-value"]')).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("13.25");
+  expect(editor.scrollTop).toBe(42);
+
+  await view.click("Cancel");
+  await view.click("‹ Back");
+  await view.click("Brew report");
+  await vi.waitFor(() => expect(view.root.querySelector(".report figure")).toBeTruthy());
+  await settle();
+  await measure("report: 100 hass", hassBurst);
+
+  const requestCount = view.callWS.mock.calls.length;
+  view.latest.value = { ...view.latest.value, themes: { darkMode: true } };
+  await settle();
+  expect(chart.options.mock.lastCall?.[0].theme?.mode).toBe("dark");
+  view.latest.value = {
+    ...view.latest.value,
+    locale: { number_format: "decimal_comma", time_format: "12" },
+  };
+  await settle();
+  expect(view.root.querySelector(".report")?.textContent).toContain("42,5");
+  expect(view.root.querySelector(".report header time")?.textContent).toContain("AM");
+  view.latest.value = { ...view.latest.value, language: "ru" };
+  await settle();
+  await vi.waitFor(() => expect(view.root.querySelector("h2")?.textContent).toBe("Отчёт о варке"));
+  expect(view.callWS.mock.calls).toHaveLength(requestCount);
+});
+
+it.skipIf(baseline)(
+  "keeps a journal draft through fresh observations, rights changes and reconnect",
+  async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const view = mountBrew();
+    await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+    await view.click("Brew log");
+    const panel = view.root.querySelector("ha-expansion-panel")!;
+    view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+    await settle();
+    const field = view.root.querySelector<HTMLInputElement>('input[id$="-value"]')!;
+    field.value = "13.25";
+    field.dispatchEvent(new Event("input"));
+    const save = () =>
+      [...view.root.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent?.trim() === "Save entry",
+      )!;
+    await nextTick();
+    expect(save().disabled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(panel.secondary).toBe("1 min 35 sec");
+    view.publish(coolingState());
+    await nextTick();
+    expect(panel.secondary).toBe("1 min 35 sec");
+
+    function observation(at: string, duration: number, revision = 1) {
+      const next = coolingState();
+      next.revision = revision;
+      next.observed_at = at;
+      next.journal[0]!.duration_seconds = duration;
+      return next;
+    }
+    const fresh = observation("2026-12-14T10:01:40.000500Z", 100);
+    view.publish(fresh);
+    await nextTick();
+    expect(panel.secondary).toBe("1 min 40 sec");
+    expect(save().disabled).toBe(false);
+    view.publish(observation("2026-12-14T10:01:40.000400Z", 99));
+    await nextTick();
+    expect(panel.secondary).toBe("1 min 40 sec");
+
+    view.latest.value = { ...view.latest.value, user: { is_admin: false } };
+    await nextTick();
+    expect(save().disabled).toBe(true);
+    view.latest.value = { ...view.latest.value, user: { is_admin: true } };
+    await nextTick();
+    expect(save().disabled).toBe(false);
+
+    const oldSubscription = view.subscribers.at(-1)!;
+    view.connection.dispatchEvent(new Event("disconnected"));
+    await nextTick();
+    expect(save().disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(panel.secondary).toBe("1 min 40 sec");
+
+    view.publish(observation("2026-12-14T10:01:50Z", 110));
+    view.connection.dispatchEvent(new Event("ready"));
+    await nextTick();
+    expect(panel.secondary).toBe("1 min 50 sec");
+    expect(save().disabled).toBe(false);
+    oldSubscription(observation("2026-12-14T10:03:00Z", 180, 3));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(panel.secondary).toBe("1 min 51 sec");
+    expect(save().disabled).toBe(false);
+
+    view.publish(observation("2026-12-14T10:01:52Z", 112, 2));
+    await nextTick();
+    expect(save().disabled).toBe(true);
+    expect(field.value).toBe("13.25");
+    expect(view.root.querySelector('input[id$="-value"]')).toBe(field);
+  },
+);

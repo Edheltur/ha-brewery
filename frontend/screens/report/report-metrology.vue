@@ -9,9 +9,9 @@ import { pairedCoordinates } from "./report-metrology";
 import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
-const { hass } = useRecipeScreenUi();
+const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, value } = useReportFormat();
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const entries = computed(
   () =>
     new Map(
@@ -68,6 +68,8 @@ function factor(amount: number) {
   return value(amount, "wcf");
 }
 
+const zeroLine = [{ value: 0 }];
+
 function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
   const { number, hydrometer, sample, coordinates } = row;
   return [
@@ -77,6 +79,13 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
     value(coordinates.y, "plato", true),
   ].join("\n");
 }
+const chartGroups = computed(() =>
+  groups.value.map((group) => ({
+    ...group,
+    points: group.rows.map(({ coordinates: { x, y } }) => ({ x, y })),
+    pointDetails: group.rows.map(pointDetails),
+  })),
+);
 </script>
 
 <template>
@@ -84,7 +93,11 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
     <h3>{{ i18n.t("brew.report.metrology.title") }}</h3>
     <p class="hint">{{ i18n.t("brew.report.metrology.note") }}</p>
     <p v-if="!groups.length">{{ i18n.t("brew.report.metrology.empty") }}</p>
-    <div v-for="{ group, key, rows } in groups" :key="key" class="instrument-group">
+    <div
+      v-for="{ group, key, rows, points, pointDetails } in chartGroups"
+      :key="key"
+      class="instrument-group"
+    >
       <h4>{{ instrument(group.hydrometer) }} / {{ instrument(group.refractometer) }}</h4>
       <dl>
         <dt>{{ i18n.t("brew.report.metrology.applied") }}</dt>
@@ -98,21 +111,21 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
       </dl>
       <ReportChart
         v-if="rows.length"
-        :points="rows.map(({ coordinates: { x, y } }) => ({ x, y }))"
-        :point-details="rows.map(pointDetails)"
+        :points="points"
+        :point-details="pointDetails"
         :show-values="false"
         symmetric-y
         y-unit="plato"
         mode="scatter"
-        :locale="hass!.language"
-        :number-format="hass?.locale?.number_format"
-        :dark="hass?.themes?.darkMode ?? false"
+        :locale="language"
+        :number-format="numberFormat"
+        :dark="dark"
         :title="i18n.t('brew.report.metrology.chart') ?? ''"
         :x-label="i18n.t('brew.report.metrology.mean_density') ?? ''"
         :y-label="i18n.t('brew.report.metrology.difference') ?? ''"
         :values-label="i18n.t('brew.report.metrology.values') ?? ''"
         :unavailable-label="i18n.t('brew.report.metrology.chart_unavailable') ?? ''"
-        :y-annotations="[{ value: 0 }]"
+        :y-annotations="zeroLine"
       />
       <p class="hint">{{ i18n.t("brew.report.metrology.sign") }}</p>
       <details>

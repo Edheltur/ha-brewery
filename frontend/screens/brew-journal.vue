@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref, shallowRef } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  watchEffect,
+  type ObjectDirective,
+  type WatchStopHandle,
+} from "vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { confirmDeletion, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
 import { journalDisplay, type JournalEntry, type JournalStage } from "./brew-display";
+import { useBrewClock } from "./brew-clock";
+import BrewFormContext from "./brew-form-context.vue";
 import { stageAppearance } from "./brew-stage-appearance";
 import { planningTimestamp } from "./planning-date";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
@@ -14,19 +25,47 @@ import type { BrewMutation, BrewRequest } from "./use-brew-state";
 const props = defineProps<{
   state: BrewState;
   live?: boolean;
-  elapsed?: number;
   mutate?: (request: BrewRequest) => Promise<BrewMutation>;
   readOnly?: boolean;
   readSnapshot?: () => Promise<BrewState>;
 }>();
-const { hass, i18n } = useRecipeScreenUi();
-const editorHass = computed<typeof hass.value>((previous) => hass.value ?? previous);
-const display = computed(
-  () => editorHass.value && journalDisplay(i18n.value, editorHass.value, props.state.time_zone),
-);
-const canEdit = computed(
-  () => !props.readOnly && Boolean(hass.value?.user?.is_admin && props.mutate),
-);
+const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
+const elapsed = useBrewClock();
+const currentDuration = computed(() => {
+  const seconds = elapsed?.value;
+  return seconds === undefined ? undefined : display.value.duration(seconds);
+});
+
+// HA renders the subtitle from a property. Update it without rerendering journal rows.
+type StagePanel = HTMLElementTagNameMap["ha-expansion-panel"];
+const subtitleEffects = new WeakMap<StagePanel, WatchStopHandle>();
+function bindLiveDuration(panel: StagePanel) {
+  subtitleEffects.set(
+    panel,
+    watchEffect(() => {
+      const duration = currentDuration.value;
+      if (duration !== undefined) panel.secondary = duration;
+    }),
+  );
+}
+const vLiveDuration: ObjectDirective<StagePanel, boolean> = {
+  mounted(panel, { value }) {
+    if (value) bindLiveDuration(panel);
+  },
+  updated(panel, { value, oldValue }) {
+    if (value === oldValue) return;
+    if (value) bindLiveDuration(panel);
+    else {
+      subtitleEffects.get(panel)?.();
+      subtitleEffects.delete(panel);
+    }
+  },
+  beforeUnmount(panel) {
+    subtitleEffects.get(panel)?.();
+  },
+};
+const canEdit = computed(() => !props.readOnly && Boolean(admin.value && props.mutate));
 const pencilPath =
   "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25M20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
 type Anchor = { stage: string; revision: number; zone: string };
@@ -150,7 +189,7 @@ function toggle(stage: string, value: boolean) {
 
 function color(stage: string) {
   const appearance = stageAppearance(stage);
-  return hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light;
+  return dark.value ? appearance?.dark : appearance?.light;
 }
 
 function cancel() {
@@ -304,14 +343,11 @@ function rows(stage: JournalStage) {
       v-for="(stage, index) in state.journal"
       :key="stage.stage"
       :header="display.stage(stage.stage)"
-      :secondary="
+      v-live-duration="!readOnly && stage.stage === state.stage && stage.duration_seconds !== null"
+      :secondary.prop="
         stage.duration_seconds === null
           ? display.clockTime(stage.entered_at)
-          : display.duration(
-              stage.stage === state.stage
-                ? (elapsed ?? stage.duration_seconds)
-                : stage.duration_seconds,
-            )
+          : display.duration(stage.duration_seconds)
       "
       :expanded="
         draft?.stage === stage.stage ||
@@ -349,25 +385,27 @@ function rows(stage: JournalStage) {
             />
           </div>
           <div
-            v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id && editorHass"
+            v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id"
             :ref="setEditor"
             class="editor"
             tabindex="-1"
           >
             <p>{{ display.time(draft.row.entry.occurred_at) }} · {{ display.label(draft.row) }}</p>
-            <BreweryForm
-              :definition="draft.row.form"
-              :hass="editorHass"
-              :show-datetime-time-zone="draft.zone"
-              :i18n="i18n"
-              :pending="pending || confirming"
-              :confirm-disabled="!canEdit || !live || stale"
-              :errors="errors"
-              :confirm-label="i18n.t('brew.journal.actions.save_entry')"
-              @confirm="save"
-              @cancel="cancel"
-              @change="change"
-            />
+            <BrewFormContext retain-on-disconnect v-slot="{ hass: editorHass }">
+              <BreweryForm
+                :definition="draft.row.form"
+                :hass="editorHass"
+                :show-datetime-time-zone="draft.zone"
+                :i18n="i18n"
+                :pending="pending || confirming"
+                :confirm-disabled="!canEdit || !live || stale"
+                :errors="errors"
+                :confirm-label="i18n.t('brew.journal.actions.save_entry')"
+                @confirm="save"
+                @cancel="cancel"
+                @change="change"
+              />
+            </BrewFormContext>
             <ha-button
               v-if="draft.row.can_delete && draft.row.entry.type !== 'transition'"
               appearance="plain"
@@ -380,23 +418,25 @@ function rows(stage: JournalStage) {
         </li>
       </ol>
       <div
-        v-if="draft?.kind === 'note' && draft.stage === stage.stage && editorHass"
+        v-if="draft?.kind === 'note' && draft.stage === stage.stage"
         :ref="setEditor"
         class="editor"
         tabindex="-1"
       >
-        <BreweryForm
-          :definition="draft.form"
-          :hass="editorHass"
-          :i18n="i18n"
-          :pending="pending"
-          :confirm-disabled="!canEdit || !live || stale"
-          :errors="errors"
-          :confirm-label="i18n.t('brew.journal.actions.save_entry')"
-          @confirm="save"
-          @cancel="cancel"
-          @change="change"
-        />
+        <BrewFormContext retain-on-disconnect v-slot="{ hass: editorHass }">
+          <BreweryForm
+            :definition="draft.form"
+            :hass="editorHass"
+            :i18n="i18n"
+            :pending="pending"
+            :confirm-disabled="!canEdit || !live || stale"
+            :errors="errors"
+            :confirm-label="i18n.t('brew.journal.actions.save_entry')"
+            @confirm="save"
+            @cancel="cancel"
+            @change="change"
+          />
+        </BrewFormContext>
       </div>
       <ha-button
         v-if="canEdit && readSnapshot && stage.duration_seconds === null"
