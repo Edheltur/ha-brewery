@@ -125,12 +125,18 @@ def boil_checkpoint(
     for time, index, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage:
             continue
-        if checkpoint == "start" and entry["type"] == "sparge_water_added":
-            break
-        if entry["type"] in {"top_up_water_added", "ingredient_added"}:
+        if stage != "boil" and entry["type"] == "sparge_water_added":
+            separated |= volume is not None or density_seen
+            continue
+        if stage == "boil" and entry["type"] in {
+            "top_up_water_added",
+            "ingredient_added",
+        }:
             if checkpoint == "end":
                 break
-            separated |= volume is not None or density_seen
+            volume = None
+            density_seen = False
+            volume_order = density_order = None
             continue
         if entry.get("checkpoint") != checkpoint:
             continue
