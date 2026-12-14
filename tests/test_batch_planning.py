@@ -585,7 +585,11 @@ class BatchPlanningTest(unittest.TestCase):
         del batch.payload["water_plan"]["sparge_water_reserve_volume"]
         with self.store.transaction():
             incomplete = self.store.update(
-                "batch", batch_id, batch.payload, expected_revision=batch.revision
+                "batch",
+                batch_id,
+                batch.payload,
+                summary={},
+                expected_revision=batch.revision,
             )
         with self.assertRaises(WaterVolumesRequiredError):
             self.planning.start(
@@ -871,15 +875,24 @@ class BatchPlanningTest(unittest.TestCase):
             expected_recipe_revision=record.revision,
         )
         source = json.loads(self._beerjson())
-        source["beerjson"]["recipes"][0]["ingredients"]["fermentable_additions"][0][
-            "amount"
-        ]["value"] += 1
+        recipe = source["beerjson"]["recipes"][0]
+        recipe["name"] = "Reimported malt bill"
+        recipe["ingredients"]["fermentable_additions"][0]["amount"]["value"] += 1
         raw = json.dumps(source)
-        snapshots = (first, second, other, started)
 
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             store = DocumentStore(connection)
             catalog = RecipeCatalog(store, self.loader)
+
+            def snapshot():
+                return {
+                    document_id: (payload, summary, revision)
+                    for document_id, payload, summary, revision in connection.execute(
+                        "SELECT document_id, payload, summary, revision FROM documents"
+                    )
+                }
+
+            before = snapshot()
             connection.execute(
                 """
                 CREATE TEMP TRIGGER fail_recipe_update BEFORE UPDATE ON documents
@@ -889,9 +902,7 @@ class BatchPlanningTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(sqlite3.IntegrityError, "reimport interrupted"):
                 catalog.reimport(recipe_id, raw, 0, expected_revision=record.revision)
-            self.assertEqual(self.catalog.read(recipe_id), record)
-            for original in snapshots:
-                self.assertEqual(self.planning.read(original.payload["id"]), original)
+            self.assertEqual(snapshot(), before)
 
             connection.execute("DROP TRIGGER fail_recipe_update")
             statements: list[str] = []
@@ -899,6 +910,8 @@ class BatchPlanningTest(unittest.TestCase):
             result = catalog.reimport(
                 recipe_id, raw, 0, expected_revision=record.revision
             )
+            connection.set_trace_callback(None)
+            after = snapshot()
 
         batch_reads = [
             sql
@@ -908,20 +921,34 @@ class BatchPlanningTest(unittest.TestCase):
         ]
         [archive_read] = batch_reads
         self.assertIn("ORDER BY document_id", archive_read)
-        self.assertEqual(result.revision, record.revision + 1)
+
+        payload, summary, revision = after[recipe_id]
+        self.assertEqual(revision, before[recipe_id][2] + 1)
+        self.assertEqual(result.revision, revision)
+        self.assertEqual(json.loads(payload), {**record.payload, "beerjson": recipe})
+        self.assertEqual(
+            json.loads(summary),
+            {**json.loads(before[recipe_id][1]), "name": recipe["name"]},
+        )
         for original in (first, second):
-            updated = self.planning.read(original.payload["id"])
-            assert updated is not None
-            self.assertEqual(updated.revision, original.revision + 1)
-            self.assertNotIn("milling_indices", updated.payload["clarifications"])
-            self.assertTrue(
-                updated.payload["clarifications"]["milling_selection_outdated"]
-            )
-            self.assertEqual(
-                updated.payload["water_plan"], original.payload["water_plan"]
-            )
-        for untouched in (other, started):
-            self.assertEqual(self.planning.read(untouched.payload["id"]), untouched)
+            batch_id = original.payload["id"]
+            payload, summary, revision = after[batch_id]
+            self.assertEqual(revision, before[batch_id][2] + 1)
+            self.assertEqual(summary, before[batch_id][1])
+            expected = json.loads(before[batch_id][0])
+            del expected["clarifications"]["milling_indices"]
+            expected["clarifications"]["milling_selection_outdated"] = True
+            self.assertEqual(json.loads(payload), expected)
+        for untouched_id in (
+            other.payload["id"],
+            started.payload["id"],
+            other_recipe.payload["id"],
+        ):
+            self.assertEqual(after[untouched_id], before[untouched_id])
+        self.assertEqual(
+            json.loads(after[started.payload["id"]][1])["recipe_name"],
+            record.payload["beerjson"]["name"],
+        )
 
     def test_milling_save_checks_each_revision_and_preserves_accepted_water(
         self,
@@ -1125,7 +1152,9 @@ class BatchPlanningTest(unittest.TestCase):
             "values": {"sulfate": 50000, "chloride": 50000},
         }
         with self.store.transaction():
-            stored = self.store.update("recipe", recipe_id, recipe, expected_revision=1)
+            stored = self.store.update(
+                "recipe", recipe_id, recipe, summary={}, expected_revision=1
+            )
         batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
         batch_id = batch.payload["id"]
         self.assertEqual(
@@ -1162,7 +1191,11 @@ class BatchPlanningTest(unittest.TestCase):
         }
         with self.store.transaction():
             equivalent = self.store.update(
-                "recipe", recipe_id, recipe, expected_revision=stored.revision
+                "recipe",
+                recipe_id,
+                recipe,
+                summary={},
+                expected_revision=stored.revision,
             )
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.ACCEPTED
@@ -1171,7 +1204,11 @@ class BatchPlanningTest(unittest.TestCase):
         recipe["target_ions"]["values"]["sulfate"] = 0
         with self.store.transaction():
             changed = self.store.update(
-                "recipe", recipe_id, recipe, expected_revision=equivalent.revision
+                "recipe",
+                recipe_id,
+                recipe,
+                summary={},
+                expected_revision=equivalent.revision,
             )
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.OUTDATED
@@ -1252,7 +1289,9 @@ class BatchPlanningTest(unittest.TestCase):
         batch["water_plan"]["salt_additions"] = {}
         batch["water_plan"]["calculated_profiles_mg_l"] = None
         with self.store.transaction():
-            prepared = self.store.update("batch", batch_id, batch, expected_revision=1)
+            prepared = self.store.update(
+                "batch", batch_id, batch, summary={}, expected_revision=1
+            )
         with self.assertRaises(RecipeInUseError):
             self.catalog.delete(first, expected_revision=1)
         relinked = self.planning.change_recipe(
@@ -1288,7 +1327,7 @@ class BatchPlanningTest(unittest.TestCase):
         brew = json.loads((SCHEMAS / "brew.json").read_text())["examples"][-1]
         brew["recipe"] = recipe
         batch = self.loader.batch_payload({"id": "started", "brew": brew})
-        self.store.insert("batch", batch["id"], batch)
+        self.store.insert("batch", batch["id"], batch, summary={})
 
         self.catalog.delete(recipe["id"], expected_revision=1)
         self.assertEqual(self.planning.recipe(batch), recipe)

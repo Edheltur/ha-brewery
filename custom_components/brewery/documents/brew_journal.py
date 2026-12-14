@@ -34,6 +34,7 @@ from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import TransferHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
+from .catalog_projection import batch_summary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -475,7 +476,11 @@ class BrewJournal:
         if preserve_transitions:
             self._validate_accepted_exits(updated, self._started_brew(updated))
         revision = self._store.replace(
-            _BATCH, batch["id"], updated, expected_revision=expected_revision
+            _BATCH,
+            batch["id"],
+            updated,
+            summary=batch_summary(updated),
+            expected_revision=expected_revision,
         )
         document = StoredDocument(updated, revision)
         if self._prepare_result is not None:

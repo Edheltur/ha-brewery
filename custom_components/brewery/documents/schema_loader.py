@@ -4,6 +4,7 @@
 # ruff: noqa: TID252
 from collections.abc import Iterator
 from copy import deepcopy
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -44,6 +45,17 @@ type _Path = tuple[str | int, ...]
 _SCHEMAS = Path(__file__).resolve().parents[1] / "schemas"
 _FORMATS = FormatChecker(formats=("date-time", "uri"))
 _REF = Draft202012Validator.VALIDATORS["$ref"]
+
+
+@cache
+def _name_validator() -> Draft202012Validator:
+    schema = strict_json.loads((_SCHEMAS / "name.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+def is_document_name(value: str) -> bool:
+    """Check a technical name against the packaged name schema."""
+    return bool(_name_validator().is_valid(value))
 
 
 class DocumentValidationError(ValueError):

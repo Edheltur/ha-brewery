@@ -3,7 +3,7 @@ import { onActivated, onDeactivated, ref, shallowRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError, callBreweryWS, type HomeAssistant } from "../websocket/home-assistant";
-import type { Commands, RecipeResult } from "../websocket/models.jsonschema";
+import type { Commands } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
@@ -18,7 +18,7 @@ const { hass, i18n } = useRecipeScreenUi();
 type Load = { phase: "idle" | "loading" } | { phase: "failed"; failure: CatalogFailure };
 
 const active = ref(false);
-const recipes = shallowRef<RecipeResult[]>([]);
+const recipes = shallowRef<Commands["brewery/recipes/list"]["result"]>([]);
 const load = shallowRef<Load>({ phase: "idle" });
 const batches = shallowRef<Commands["brewery/batches/list"]["result"]>([]);
 const batchLoad = shallowRef<Load>({ phase: "idle" });
@@ -100,15 +100,9 @@ async function loadCatalog<T>(
       {{ i18n.t("ui.actions.refresh") }}
     </ha-button>
     <ha-list-base v-if="recipes.length" class="recipes" :aria-label="i18n.t('ui.catalog.recipes')">
-      <ha-list-item-button
-        v-for="{ recipe: entry } in recipes"
-        :key="entry.id"
-        @click="emit('open', entry.id)"
-      >
-        <span slot="headline">{{ entry.beerjson.name }}</span>
-        <span v-if="entry.beerjson.style" slot="supporting-text">{{
-          entry.beerjson.style.name
-        }}</span>
+      <ha-list-item-button v-for="entry in recipes" :key="entry.id" @click="emit('open', entry.id)">
+        <span slot="headline">{{ entry.name }}</span>
+        <span v-if="entry.style" slot="supporting-text">{{ entry.style }}</span>
         <span slot="end" aria-hidden="true">›</span>
       </ha-list-item-button>
     </ha-list-base>
@@ -130,7 +124,12 @@ async function loadCatalog<T>(
             <time v-if="hass" :datetime="batch.planned_at">{{
               formatDateTime(batch.planned_at, hass)
             }}</time>
-            · {{ i18n.t(batch.started ? "ui.planning.started" : "ui.catalog.batch_planned") }}
+            ·
+            {{
+              i18n.t(
+                batch.status !== "planned" ? "ui.planning.started" : "ui.catalog.batch_planned",
+              )
+            }}
           </span>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>

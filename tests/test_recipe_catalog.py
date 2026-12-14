@@ -5,7 +5,6 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
 from custom_components.brewery.documents.recipe_water import water_addition_mg_l
 from custom_components.brewery.documents.schema_loader import (
@@ -74,7 +73,7 @@ class RecipeCatalogTest(unittest.TestCase):
             self.assertEqual(catalog.list(), [])
             created = catalog.import_new(_beerjson(first, selected), 1)
             other = catalog.import_new(_beerjson(first), 0)
-            store.insert("batch", "other", {})
+            store.insert("batch", "other", {}, summary={})
 
         with open_document_store(self.path) as store:
             catalog = RecipeCatalog(store, self.loader)
@@ -94,7 +93,7 @@ class RecipeCatalogTest(unittest.TestCase):
         updated = {**original, "name": "Revised"}
         recipe_id = self.example["id"]
         with open_document_store(self.path) as store:
-            store.insert("recipe", recipe_id, self.example)
+            store.insert("recipe", recipe_id, self.example, summary={})
             catalog = RecipeCatalog(store, self.loader)
             result = catalog.reimport(
                 recipe_id, _beerjson(updated), 0, expected_revision=1
@@ -137,7 +136,9 @@ class RecipeCatalogTest(unittest.TestCase):
         raw = _beerjson(self.example["beerjson"])
         recipe_id = self.example["id"]
         with open_document_store(self.path) as store:
-            store.insert("recipe", recipe_id, {**self.example, "target_ions": {}})
+            store.insert(
+                "recipe", recipe_id, {**self.example, "target_ions": {}}, summary={}
+            )
             original = store.read("recipe", recipe_id)
             catalog = RecipeCatalog(store, self.loader)
             with self.assertRaises(StorageFormatError):
@@ -151,7 +152,7 @@ class RecipeCatalogTest(unittest.TestCase):
     def test_archive_reads_report_corrupt_linked_and_unrelated_batches(self) -> None:
         recipe_id = self.example["id"]
         with open_document_store(self.path) as store:
-            store.insert("recipe", recipe_id, self.example)
+            store.insert("recipe", recipe_id, self.example, summary={})
             catalog = RecipeCatalog(store, self.loader)
             for linked_id in (recipe_id, "unrelated"):
                 for syntax_error in (False, True):
@@ -163,7 +164,7 @@ class RecipeCatalogTest(unittest.TestCase):
                             sqlite3.connect(self.path, autocommit=True)
                         ) as raw:
                             raw.execute(
-                                "INSERT INTO documents VALUES ('batch', 'bad', ?, 1)",
+                                "INSERT INTO documents VALUES ('batch', 'bad', ?, '{}', 1)",
                                 (payload,),
                             )
                             error = (
@@ -171,8 +172,6 @@ class RecipeCatalogTest(unittest.TestCase):
                                 if syntax_error
                                 else DocumentValidationError
                             )
-                            with self.assertRaises(error):
-                                active_brews(store, self.loader)
                             with self.assertRaises(error):
                                 catalog.delete(recipe_id, expected_revision=1)
                             self.assertIsNotNone(catalog.read(recipe_id))
@@ -194,8 +193,8 @@ class RecipeCatalogTest(unittest.TestCase):
             pass
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute(
-                "INSERT INTO documents (document_type, document_id, payload, revision) "
-                "VALUES (?, ?, ?, 1)",
+                "INSERT INTO documents (document_type, document_id, payload, summary, revision) "
+                "VALUES (?, ?, ?, '{}', 1)",
                 ("recipe", recipe_id, payload),
             )
         return recipe_id

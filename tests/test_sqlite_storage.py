@@ -28,8 +28,8 @@ class TestDocumentStore(TestCase):
         recipe = {"name": "Пильзнер", "numbers": [9007199254740993, 1.25, "42"]}
         batch = {"brew": None}
         with open_document_store(self.path) as store:
-            store.insert("recipe", "shared-id", recipe)
-            store.insert("batch", "shared-id", batch)
+            store.insert("recipe", "shared-id", recipe, summary={})
+            store.insert("batch", "shared-id", batch, summary={})
 
         with open_document_store(self.path) as store:
             self.assertEqual(
@@ -39,11 +39,11 @@ class TestDocumentStore(TestCase):
             self.assertIsNone(store.read("batch", "missing"))
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (7,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (8,))
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", {"name": "Original"})
+            store.insert("recipe", "id", {"name": "Original"}, summary={})
 
         start = Barrier(2, timeout=5)
 
@@ -53,7 +53,11 @@ class TestDocumentStore(TestCase):
                 try:
                     with store.transaction():
                         updated = store.update(
-                            "recipe", "id", {"name": name}, expected_revision=1
+                            "recipe",
+                            "id",
+                            {"name": name},
+                            summary={},
+                            expected_revision=1,
                         )
                 except RevisionConflictError as err:
                     return False, err.current
@@ -73,10 +77,14 @@ class TestDocumentStore(TestCase):
     def test_update_returns_snapshot_of_persisted_payload(self) -> None:
         ingredients = ["Malt"]
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", {})
+            store.insert("recipe", "id", {}, summary={})
             with store.transaction():
                 updated = store.update(
-                    "recipe", "id", {"ingredients": ingredients}, expected_revision=1
+                    "recipe",
+                    "id",
+                    {"ingredients": ingredients},
+                    summary={},
+                    expected_revision=1,
                 )
             ingredients.append("Hops")
 
@@ -86,25 +94,27 @@ class TestDocumentStore(TestCase):
     def test_command_error_rolls_back_payload_and_revision(self) -> None:
         original = StoredDocument({"name": "Original"}, 1)
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", original.payload)
+            store.insert("recipe", "id", original.payload, summary={})
             with (
                 self.assertRaisesRegex(ValueError, "command failed"),
                 store.transaction(),
             ):
-                store.update("recipe", "id", {"name": "Changed"}, expected_revision=1)
+                store.update(
+                    "recipe", "id", {"name": "Changed"}, summary={}, expected_revision=1
+                )
                 raise ValueError("command failed")
 
             self.assertEqual(store.read("recipe", "id"), original)
             with store.transaction():
                 saved = store.update(
-                    "recipe", "id", {"name": "Retried"}, expected_revision=1
+                    "recipe", "id", {"name": "Retried"}, summary={}, expected_revision=1
                 )
             self.assertEqual(saved, StoredDocument({"name": "Retried"}, 2))
 
     def test_commit_error_rolls_back_and_releases_writer(self) -> None:
         original = StoredDocument({"name": "Original"}, 1)
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", original.payload)
+            store.insert("recipe", "id", original.payload, summary={"name": "Original"})
 
         with (
             closing(sqlite3.connect(self.path, autocommit=True, timeout=0)) as writer,
@@ -119,42 +129,66 @@ class TestDocumentStore(TestCase):
                 store.transaction(),
             ):
                 staged = store.update(
-                    "recipe", "id", {"name": "Changed"}, expected_revision=1
+                    "recipe",
+                    "id",
+                    {"name": "Changed"},
+                    summary={"name": "Changed"},
+                    expected_revision=1,
                 )
                 self.assertEqual(store.read("recipe", "id"), staged)
+                self.assertEqual(
+                    list(store.list_summaries("recipe")),
+                    [("id", 2, {"name": "Changed"})],
+                )
             self.assertEqual(staged, StoredDocument({"name": "Changed"}, 2))
             self.assertFalse(writer.in_transaction)
             reader.execute("ROLLBACK")
 
             self.assertEqual(store.read("recipe", "id"), original)
+            self.assertEqual(
+                list(store.list_summaries("recipe")), [("id", 1, {"name": "Original"})]
+            )
             with store.transaction():
                 saved = store.update(
-                    "recipe", "id", {"name": "Retried"}, expected_revision=1
+                    "recipe",
+                    "id",
+                    {"name": "Retried"},
+                    summary={"name": "Retried"},
+                    expected_revision=1,
                 )
             self.assertEqual(saved, StoredDocument({"name": "Retried"}, 2))
+            self.assertEqual(
+                list(store.list_summaries("recipe")), [("id", 2, {"name": "Retried"})]
+            )
 
     def test_update_requires_command_transaction(self) -> None:
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", {})
+            store.insert("recipe", "id", {}, summary={})
             with self.assertRaisesRegex(RuntimeError, "requires a write transaction"):
-                store.update("recipe", "id", {"name": "Changed"}, expected_revision=1)
+                store.update(
+                    "recipe", "id", {"name": "Changed"}, summary={}, expected_revision=1
+                )
             self.assertEqual(store.read("recipe", "id"), StoredDocument({}, 1))
 
     def test_update_reports_missing_document_as_conflict(self) -> None:
         with open_document_store(self.path) as store:
             with self.assertRaises(RevisionConflictError) as error, store.transaction():
-                store.update("recipe", "missing", {}, expected_revision=1)
+                store.update("recipe", "missing", {}, summary={}, expected_revision=1)
             self.assertIsNone(error.exception.current)
             self.assertIsNone(store.read("recipe", "missing"))
 
     def test_replace_checks_stored_revision_before_encoding(self) -> None:
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", {"name": "Original"})
+            store.insert("recipe", "id", {"name": "Original"}, summary={})
             with store.transaction():
                 store.read("recipe", "id")
                 self.assertEqual(
                     store.replace(
-                        "recipe", "id", {"name": "Changed"}, expected_revision=1
+                        "recipe",
+                        "id",
+                        {"name": "Changed"},
+                        summary={},
+                        expected_revision=1,
                     ),
                     2,
                 )
@@ -168,6 +202,7 @@ class TestDocumentStore(TestCase):
                                 "recipe",
                                 document_id,
                                 {"invalid": float("nan")},
+                                summary={},
                                 expected_revision=1,
                             )
                         self.assertEqual(error.exception.current, current)
@@ -178,16 +213,22 @@ class TestDocumentStore(TestCase):
         invalid = {"items": ({"fields": {scalar: 1, pair: 2}},)}
         original = StoredDocument({"name": "Original"}, 1)
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", original.payload)
+            store.insert("recipe", "id", original.payload, summary={})
             # Catch the rejection inside the transaction so it will commit.
             with store.transaction():
                 with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
-                    store.replace("recipe", "id", invalid, expected_revision=1)
+                    store.replace(
+                        "recipe", "id", invalid, summary={}, expected_revision=1
+                    )
                 for document_id, current in (("id", original), ("missing", None)):
                     with self.subTest(document_id=document_id):
                         with self.assertRaises(RevisionConflictError) as error:
                             store.replace(
-                                "recipe", document_id, invalid, expected_revision=2
+                                "recipe",
+                                document_id,
+                                invalid,
+                                summary={},
+                                expected_revision=2,
                             )
                         self.assertEqual(error.exception.current, current)
 
@@ -200,6 +241,7 @@ class TestDocumentStore(TestCase):
                         "recipe",
                         "id",
                         {"fields": {pair: 2, "β": 3}},
+                        summary={},
                         expected_revision=1,
                     ),
                     2,
@@ -215,20 +257,27 @@ class TestDocumentStore(TestCase):
             open_document_store(self.path) as reader,
             open_document_store(self.path) as writer,
         ):
-            reader.insert("batch", "id", {"recipe_id": "recipe"})
-            reader.insert("recipe", "recipe", {"name": "Old"})
+            reader.insert(
+                "batch", "id", {"recipe_id": "recipe"}, summary={"recipe_id": "recipe"}
+            )
+            reader.insert("recipe", "recipe", {"name": "Old"}, summary={"name": "Old"})
             with ExitStack() as pending_write, reader.read_transaction():
-                batch = reader.read("batch", "id")
-                assert batch is not None
-                recipe_id = batch.payload["recipe_id"]
-                assert isinstance(recipe_id, str)
+                self.assertEqual(
+                    list(reader.list_summaries("batch")),
+                    [("id", 1, {"recipe_id": "recipe"})],
+                )
+                recipe_id = "recipe"
                 pending_write.enter_context(writer.transaction())
                 writer.replace(
-                    "recipe", recipe_id, {"name": "New"}, expected_revision=1
+                    "recipe",
+                    recipe_id,
+                    {"name": "New"},
+                    summary={"name": "New"},
+                    expected_revision=1,
                 )
                 self.assertEqual(
-                    reader.read("recipe", recipe_id),
-                    StoredDocument({"name": "Old"}, 1),
+                    list(reader.list_summaries("recipe")),
+                    [(recipe_id, 1, {"name": "Old"})],
                 )
             self.assertEqual(
                 reader.read("recipe", "recipe"), StoredDocument({"name": "New"}, 2)
@@ -236,9 +285,9 @@ class TestDocumentStore(TestCase):
 
     def test_insert_cannot_replace_existing_document(self) -> None:
         with open_document_store(self.path) as store:
-            store.insert("recipe", "id", {"name": "Original"})
+            store.insert("recipe", "id", {"name": "Original"}, summary={})
             with self.assertRaises(sqlite3.IntegrityError):
-                store.insert("recipe", "id", {"name": "Replacement"})
+                store.insert("recipe", "id", {"name": "Replacement"}, summary={})
             self.assertEqual(
                 store.read("recipe", "id"), StoredDocument({"name": "Original"}, 1)
             )
@@ -246,13 +295,13 @@ class TestDocumentStore(TestCase):
     def test_insert_rejects_nonfinite_numbers(self) -> None:
         with open_document_store(self.path) as store:
             with self.assertRaises(ValueError):
-                store.insert("recipe", "id", {"value": float("inf")})
+                store.insert("recipe", "id", {"value": float("inf")}, summary={})
             self.assertIsNone(store.read("recipe", "id"))
 
     def test_insert_rejects_nonstring_nested_keys(self) -> None:
         with open_document_store(self.path) as store:
             with self.assertRaisesRegex(TypeError, "keys must be strings"):
-                store.insert("recipe", "id", {"fields": {1: "A", "1": "B"}})
+                store.insert("recipe", "id", {"fields": {1: "A", "1": "B"}}, summary={})
             self.assertIsNone(store.read("recipe", "id"))
 
     def test_read_rejects_invalid_stored_json(self) -> None:
@@ -261,7 +310,7 @@ class TestDocumentStore(TestCase):
 
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             connection.executemany(
-                "INSERT INTO documents VALUES ('recipe', ?, ?, 1)",
+                "INSERT INTO documents VALUES ('recipe', ?, ?, '{}', 1)",
                 [
                     ("overflow", '{"volume":1e400}'),
                     ("duplicate", '{"volume":1,"volume":2}'),
@@ -281,36 +330,45 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 8")
+            connection.execute("PRAGMA user_version = 9")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 8"),
+            self.assertRaisesRegex(StorageFormatError, "version 9"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (8,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (9,))
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
             )
 
     def test_rejects_previous_format_without_modifying_it(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("CREATE TABLE documents (payload TEXT)")
-            connection.execute("INSERT INTO documents VALUES ('original')")
-            connection.execute("PRAGMA user_version = 2")
+            connection.execute(
+                """
+                CREATE TABLE documents (
+                    document_type TEXT NOT NULL,
+                    document_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK (revision >= 1),
+                    PRIMARY KEY (document_type, document_id)
+                )
+                """
+            )
+            connection.execute(
+                """INSERT INTO documents VALUES ('recipe', 'id', '{"name":"Old"}', 7)"""
+            )
+            connection.execute("PRAGMA user_version = 7")
+        before = self.path.read_bytes()
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 2"),
+            self.assertRaisesRegex(StorageFormatError, "version 7.*empty database"),
             open_document_store(self.path),
         ):
             self.fail("Opened the previous storage format")
-        with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (2,))
-            self.assertEqual(
-                connection.execute("SELECT payload FROM documents").fetchone(),
-                ("original",),
-            )
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(self.path.with_suffix(".sqlite3.v7.bak").exists())
 
     def test_rejects_unversioned_database_with_existing_table(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:

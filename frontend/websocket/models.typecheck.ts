@@ -1,6 +1,6 @@
 import { recipe } from "../domain/models/models.typecheck";
 import { callBreweryWS, type HomeAssistant } from "./home-assistant";
-import type { RecipePreview, RecipeResult } from "./models.jsonschema";
+import type { Commands, RecipePreview, RecipeResult } from "./models.jsonschema";
 
 export function checkRecipeResult() {
   const valid: RecipeResult = { recipe, revision: 1 };
@@ -22,7 +22,9 @@ export async function checkBreweryCommands(hass: HomeAssistant) {
     expected_revision: 1,
   });
   const revision: number = result.revision;
-  const list: RecipeResult[] = await callBreweryWS(hass, { type: "brewery/recipes/list" });
+  const list: Commands["brewery/recipes/list"]["result"] = await callBreweryWS(hass, {
+    type: "brewery/recipes/list",
+  });
 
   // @ts-expect-error Unknown command.
   await callBreweryWS(hass, { type: "brewery/recipes/remove", recipe_id: "stout" });
@@ -38,7 +40,7 @@ export async function checkBreweryCommands(hass: HomeAssistant) {
   // @ts-expect-error The position must be numeric.
   await callBreweryWS(hass, { type: "brewery/recipes/import", document: "{}", position: "0" });
   // @ts-expect-error The result of reimport is a single recipe result.
-  result.map((item: RecipeResult) => item.recipe);
+  result.map((item) => item.name);
 
   return { previews, revision, list };
 }
