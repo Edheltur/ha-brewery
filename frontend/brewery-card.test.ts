@@ -3438,6 +3438,7 @@ it("shows a mash reading outside the pinned target and leaves the transition ava
 });
 
 it("keeps a sample correction draft after a field error and submits the corrected reading", async () => {
+  const temperature = densityReadingField("hydrometer_temperature", "C", "units.temperature.C");
   const snapshot = brewSnapshot({
     stage: "boil",
     journal: [
@@ -3452,17 +3453,74 @@ it("keeps a sample correction draft after a field error and submits the correcte
               type: "sample",
               stage: "boil",
               occurred_at: brewObserved,
-              ph: { instrument: "ph818", value: { value: 5.3, unit: "pH" } },
+              hydrometer: {
+                instrument: "as3_0_25",
+                value: { value: 12.123, unit: "brix" },
+                temperature: { value: 20, unit: "C" },
+              },
+              ph: { instrument: "ph818", value: { value: 5.432, unit: "pH" } },
+              refractometer: {
+                instrument: "kegland_kl25072",
+                value: { value: 13.987, unit: "brix" },
+              },
             },
             can_delete: true,
             form: {
-              schema: ["hydrometer", "hydrometer_temperature"].map((name) => ({
-                name,
-                label_key: name === "hydrometer" ? "brew.sample.hydrometer" : "units.temperature",
-                selector: { number: { mode: "box", step: "any" } },
-              })),
+              schema: [
+                {
+                  name: "hydrometer_instrument",
+                  label_key: "brew.sample.hydrometer",
+                  selector: {
+                    select: {
+                      options: [
+                        { value: "as3_0_25", label_key: "instruments.as3_0_25.title" },
+                        {
+                          value: "hydrometer_sg_20c",
+                          label_key: "instruments.hydrometer_sg_20c.title",
+                        },
+                      ],
+                    },
+                  },
+                },
+                {
+                  name: "hydrometer",
+                  depends_on: "hydrometer_instrument",
+                  alternatives: [
+                    {
+                      value: "as3_0_25",
+                      field: densityReadingField("hydrometer", "brix", "units.sugar_mass_fraction"),
+                    },
+                    {
+                      value: "hydrometer_sg_20c",
+                      field: densityReadingField("hydrometer", "sg", "units.recipe_target.sg"),
+                    },
+                  ],
+                },
+                {
+                  name: "hydrometer_temperature",
+                  depends_on: "hydrometer_instrument",
+                  alternatives: [
+                    { value: "as3_0_25", field: temperature },
+                    { value: "hydrometer_sg_20c", field: temperature },
+                  ],
+                },
+                densityReadingField("refractometer", "brix", "units.recipe_target.brix"),
+                densityReadingField("ph", "pH", "units.acidity.pH"),
+              ],
               rows: [["hydrometer", "hydrometer_temperature"]],
-              data: {},
+              resets: [
+                {
+                  field: "hydrometer_instrument",
+                  targets: ["hydrometer", "hydrometer_temperature"],
+                },
+              ],
+              data: {
+                hydrometer_instrument: "as3_0_25",
+                hydrometer: 12.123,
+                hydrometer_temperature: 20,
+                refractometer: 13.987,
+                ph: 5.432,
+              },
             },
           },
         ],
@@ -3488,14 +3546,40 @@ it("keeps a sample correction draft after a field error and submits the correcte
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".entry-content ha-icon-button")).toBeTruthy(),
   );
-  fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
-  await nextTick();
-  fixture.enter("hydrometer", "1.057");
+  const openEdit = async () => {
+    fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+    await nextTick();
+  };
+  await openEdit();
+  expect(fixture.input("hydrometer").value).toBe("12.123");
+  await fixture.click("Cancel");
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await openEdit();
+  const selectHydrometer = async (value: string) => {
+    const picker = Array.from(fixture.root.querySelectorAll("form ha-selector")).find(
+      (element) => (element as HTMLElement & { name: string }).name === "hydrometer_instrument",
+    );
+    picker!.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
+    await nextTick();
+  };
+  const unit = (name: string) => fixture.input(name).parentElement?.textContent;
+  expect(unit("hydrometer")).toBe("%");
+  await selectHydrometer("hydrometer_sg_20c");
+  expect(unit("hydrometer")).toBe("SG");
+  expect(fixture.input("hydrometer").value).toBe("");
+  expect(fixture.input("hydrometer_temperature").value).toBe("");
+  await selectHydrometer("as3_0_25");
+  expect(unit("hydrometer")).toBe("%");
+  expect(unit("refractometer")).toBe("°Bx");
+  expect(unit("ph")).toBe("pH");
+  expect(fixture.input("refractometer").value).toBe("13.987");
+  expect(fixture.input("ph").value).toBe("5.432");
+  fixture.enter("hydrometer", "12.345");
   await fixture.click("Save entry");
   const hint = "Enter the hydrometer sample temperature.";
   await vi.waitFor(() => expect(fixture.root.textContent).toContain(hint));
   expect(fixture.root.textContent).not.toContain("Could not complete the request");
-  expect(fixture.input("hydrometer").value).toBe("1.057");
+  expect(fixture.input("hydrometer").value).toBe("12.345");
 
   fixture.enter("hydrometer_temperature", "20");
   await nextTick();
@@ -3506,7 +3590,13 @@ it("keeps a sample correction draft after a field error and submits the correcte
     batch_id: "batch-1",
     entry_id: "sample",
     expected_revision: 1,
-    values: { hydrometer: 1.057, hydrometer_temperature: 20 },
+    values: {
+      hydrometer_instrument: "as3_0_25",
+      hydrometer: 12.345,
+      hydrometer_temperature: 20,
+      refractometer: 13.987,
+      ph: 5.432,
+    },
   });
   await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
 });
@@ -5432,7 +5522,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
     checkpoint: "end",
     hydrometer: {
       instrument: "as3_0_25",
-      value: { value: 12.345, unit: "plato" },
+      value: { value: 12.345, unit: "brix" },
       temperature: { value: 20, unit: "C" },
     },
     refractometer: { instrument: "kegland_kl25072", value: { value: 13.987, unit: "brix" } },
@@ -5496,6 +5586,15 @@ it("keeps the original instruments, events and unavailable reasons separate from
     throw new Error(String(type));
   });
   await fixture.open();
+  const measurements = fixture.root.querySelector(".measurements");
+  expect(measurements?.textContent).toContain("12.345 %");
+  expect(measurements?.textContent).toContain("13.987 °Bx");
+  await fixture.click("Brew log");
+  const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry-content .facts")).find(
+    (facts) => facts.textContent?.includes("13.987 °Bx"),
+  );
+  expect(sampleFacts?.textContent).toContain("12.345 %");
+  await fixture.click("‹ Back");
   await fixture.click("Brew report");
 
   const gravity = await vi.waitFor(() => {
@@ -5507,7 +5606,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
   details.open = true;
   const [sample, event, invalid] = gravity.querySelectorAll("tbody tr");
   expect(sample.querySelector("td:nth-child(3)")?.textContent).toBe("11.7 °P");
-  expect(sample.lastElementChild?.textContent).toContain("12.345 °P · 20 °C");
+  expect(sample.lastElementChild?.textContent).toContain("12.345 % · 20 °C");
   expect(sample.lastElementChild?.textContent).toContain("13.987 °Bx");
   expect(sample.lastElementChild?.textContent).not.toMatch(/5\.432|SG/);
   expect(event.textContent).toContain("Water top-up");
@@ -5533,6 +5632,151 @@ it("keeps the original instruments, events and unavailable reasons separate from
   }
 });
 
+function densityReadingField(name: string, unit: string, labelKey: string) {
+  return {
+    name,
+    label_key: "brew.journal.fields.value",
+    selector: {
+      number: {
+        mode: "box" as const,
+        step: "any" as const,
+        unit_of_measurement: unit,
+        unit_label_key: labelKey,
+      },
+    },
+  };
+}
+
+function historicalDensityForm(
+  instrument: string,
+  hydrometer: string,
+  refractometer: string,
+  value: number,
+  temperature: number,
+): BrewState["journal"][number]["entries"][number]["form"] {
+  const title = (id: string) => `instruments.${id}.title`;
+  return {
+    schema: [
+      {
+        name: "instrument",
+        label_key: "brew.journal.fields.instrument",
+        selector: {
+          select: {
+            options: [hydrometer, refractometer].map((id) => ({ value: id, label_key: title(id) })),
+          },
+        },
+      },
+      {
+        name: "value",
+        depends_on: "instrument",
+        alternatives: [
+          {
+            value: hydrometer,
+            field: densityReadingField("value", "brix", "units.sugar_mass_fraction"),
+          },
+          {
+            value: refractometer,
+            field: densityReadingField("value", "brix", "units.recipe_target.brix"),
+          },
+        ],
+      },
+      densityReadingField("temperature", "C", "units.temperature.C"),
+    ],
+    data: { instrument, value, temperature },
+    resets: [{ field: "instrument", targets: ["value", "temperature"] }],
+  };
+}
+
+it.each([
+  ["en", "as2_10_20", "Brew log", "Brew report", "‹ Back", "."],
+  ["ru", "as3_0_25", "Журнал варки", "Отчёт о варке", "‹ Назад", ","],
+] as const)(
+  "shows and edits each selected legacy density scale in %s",
+  async (language, hydrometer, log, report, back, decimal) => {
+    const optical = "kegland_kl25072";
+    const readings = [
+      {
+        id: "hydro",
+        instrument: hydrometer,
+        value: 12.345,
+        checkpoint: "start",
+        occurred_at: brewStart,
+        unit: "%",
+      },
+      {
+        id: "optical",
+        instrument: optical,
+        value: 13.987,
+        checkpoint: "end",
+        occurred_at: brewObserved,
+        unit: "°Bx",
+      },
+    ] as const;
+    const entries = readings.map(({ id, instrument, value, checkpoint, occurred_at }) => ({
+      entry: {
+        id,
+        instrument,
+        type: "measurement" as const,
+        metric: "density" as const,
+        stage: "boil",
+        checkpoint,
+        occurred_at,
+        value: { value, unit: "brix" as const },
+        temperature: { value: 20, unit: "C" as const },
+      },
+      form: historicalDensityForm(instrument, hydrometer, optical, value, 20),
+      can_delete: true,
+    }));
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: null, entries }],
+    });
+    const fixture = brewFixture(
+      snapshot,
+      ({ type }) => {
+        if (type !== "brewery/brews/report") return undefined;
+        return brewReport(1, {
+          density: readings.map(({ occurred_at }) => ({
+            occurred_at,
+            stage: "boil",
+            density: { plato: 12.4, sg: 1.05 },
+          })),
+        });
+      },
+      language,
+    );
+    const primary = ({ value, unit }: (typeof readings)[number]) =>
+      `${String(value).replace(".", decimal)} ${unit}`;
+    await fixture.open();
+    for (const reading of readings) {
+      expect(fixture.root.querySelector(".measurements")?.textContent).toContain(primary(reading));
+    }
+    await fixture.click(log);
+    for (const reading of readings) {
+      const row = Array.from(fixture.root.querySelectorAll(".entry-content")).find((element) =>
+        element.textContent?.includes(primary(reading)),
+      );
+      expect(row).toBeDefined();
+      row!.querySelector<HTMLElement>("ha-icon-button")!.click();
+      await nextTick();
+      expect(fixture.input("value").value).toBe(String(reading.value));
+      expect(fixture.input("value").parentElement?.textContent).toBe(reading.unit);
+      await fixture.click(language === "ru" ? "Отмена" : "Cancel");
+      await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+    }
+    await fixture.click(back);
+    await fixture.click(report);
+    await vi.waitFor(() => {
+      const table = fixture.root
+        .querySelector(".scale")
+        ?.closest("section")
+        ?.querySelector("tbody");
+      for (const reading of readings) expect(table?.textContent).toContain(primary(reading));
+      expect(table?.textContent).toContain(`12${decimal}4 °P`);
+    });
+  },
+);
+
 it("renders each paired reading and invalidates only the broken link in a new revision", async () => {
   const observations: BrewState["journal"][number]["entries"] = [];
   for (const [id, opticalInstrument, hydro, optical] of [
@@ -5552,7 +5796,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
           value: { value: hydro, unit: "brix" },
           temperature: { value: 20, unit: "C" },
         },
-        form: { schema: [], data: {} },
+        form: historicalDensityForm("hydro_a", "hydro_a", opticalInstrument, hydro, 20),
         can_delete: true,
       },
       {
@@ -5567,7 +5811,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
           temperature: { value: 22, unit: "C" },
           paired_with: `hydro-${id}`,
         },
-        form: { schema: [], data: {} },
+        form: historicalDensityForm(opticalInstrument, "hydro_a", opticalInstrument, optical, 22),
         can_delete: true,
       },
     );
@@ -5667,7 +5911,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const firstRow = [
     "#1",
     "12.4 °P",
-    "Исходное показание: 12.345 °Bx · 20 °C",
+    "Исходное показание: 12.345 % · 20 °C",
     "12.9 °Bx",
     "Исходное показание: 13.987 °Bx · 22 °C",
     "1.09",
@@ -5703,7 +5947,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(rows(updated!)[0]).toEqual([
     "#1",
     "10.2 °P",
-    "Исходное показание: 10.123 °Bx · 20 °C",
+    "Исходное показание: 10.123 % · 20 °C",
     "10.6 °Bx",
     "Исходное показание: 11.234 °Bx · 22 °C",
     "1.06",

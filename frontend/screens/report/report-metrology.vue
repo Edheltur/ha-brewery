@@ -46,9 +46,9 @@ function source(row: JournalEntry | undefined, kind: "hydrometer" | "refractomet
       : entry?.type === "measurement" && entry.metric === "density"
         ? entry
         : undefined;
-  if (!reading) return "—";
+  if (!row || !reading) return "—";
   return [
-    display.value.quantity(reading.value),
+    display.value.sourceReading(row, reading.value, entry?.type === "sample" ? kind : undefined),
     "temperature" in reading ? display.value.quantity(reading.temperature) : undefined,
   ]
     .filter(Boolean)

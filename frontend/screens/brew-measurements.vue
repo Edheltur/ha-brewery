@@ -75,7 +75,9 @@ const latestMeasurements = computed(() => {
     const amount =
       "volume" in entry.value
         ? journal.value.measurement(entry.value.volume)
-        : journal.value.measurement(entry.value);
+        : entry.metric === "density" && entry.value.unit === "brix"
+          ? journal.value.sourceReading(row, entry.value)
+          : journal.value.measurement(entry.value);
     return [
       {
         key: entry.id,
