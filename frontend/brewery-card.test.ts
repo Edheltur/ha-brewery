@@ -2244,6 +2244,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       },
     },
   };
+  const freshQuote = {
+    confirmation: "reserve-3.5-refreshed",
+    mash,
+    sparge: {
+      masses_g: { [salt]: 0.26 },
+      concentrations_mg_l: { calcium: 20.2503, chloride: 35.828, sulfate: 0 },
+      deviations_mg_l: { sulfate: -50, chloride: 1.828 },
+    },
+  };
+  const rereadAfterWaterRejection = Promise.withResolvers<void>();
+  let waterRejectionNeedsRead = false;
   let accepted: (typeof quotes)[keyof typeof quotes] | undefined;
   let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
@@ -2301,6 +2312,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision: ++revision };
         case "brewery/batches/get":
+          if (waterRejectionNeedsRead) {
+            waterRejectionNeedsRead = false;
+            await rereadAfterWaterRejection.promise;
+          }
           if (rejectNextRead) {
             rejectNextRead = false;
             throw new Error("Connection lost");
@@ -2377,10 +2392,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/batches/set_water_volumes":
           if (request.mineralization && rejectWaterSave) {
             rejectWaterSave = false;
+            waterRejectionNeedsRead = true;
             throw { code: "water_plan_outdated" };
           }
           if (request.mineralization) {
-            accepted = Object.values(quotes).find(
+            accepted = [...Object.values(quotes), freshQuote].find(
               (quote) => quote.confirmation === request.mineralization?.confirmation,
             );
             if (!accepted) throw new Error("Missing confirmed quote");
@@ -2398,7 +2414,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/batches/preview_draft_water_plan": {
           const reserve = request.sparge_water_reserve_volume;
           if (reserve !== 2.5 && reserve !== 3.5) throw new Error("Unexpected reserve");
-          return quotes[reserve];
+          return reserve === 3.5 && !rejectWaterSave ? freshQuote : quotes[reserve];
         }
         case "brewery/batches/start":
           if (recipeRevision === 1) {
@@ -2459,7 +2475,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
-  const checkMineralization = (reserve = 3.5) => {
+  const checkMineralization = (variant: "2.5" | "3.5" | "refreshed") => {
     const tables = root.querySelectorAll("table");
     expect(tables).toHaveLength(1);
     expect(
@@ -2469,17 +2485,27 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       Array.from(tables[0]!.querySelectorAll("tbody tr"), (row) =>
         Array.from(row.children, (cell) => cell.textContent?.trim()),
       ),
-    ).toEqual([["Calcium chloride dihydrate", "1.3", reserve === 2.5 ? "0.18" : "0.25"]]);
+    ).toEqual([
+      [
+        "Calcium chloride dihydrate",
+        "1.3",
+        { "2.5": "0.18", "3.5": "0.25", refreshed: "0.26" }[variant],
+      ],
+    ]);
     const profiles = Array.from(root.querySelectorAll(".ions"));
     const mash = ["19", "—", "—", "34", "0", "—"];
     expect(profiles.map((profile) => profile.previousElementSibling?.textContent?.trim())).toEqual(
-      reserve === 2.5 ? ["Mash water", "Sparge water"] : ["Mash and sparge"],
+      variant === "3.5" ? ["Mash and sparge"] : ["Mash water", "Sparge water"],
     );
     expect(
       profiles.map((profile) =>
         Array.from(profile.querySelectorAll("dd"), (cell) => cell.textContent?.trim()),
       ),
-    ).toEqual(reserve === 2.5 ? [mash, ["20", "—", "—", "35", "0", "—"]] : [mash]);
+    ).toEqual(
+      variant === "3.5"
+        ? [mash]
+        : [mash, ["20", "—", "—", variant === "2.5" ? "35" : "36", "0", "—"]],
+    );
     expect(
       Array.from(root.querySelectorAll(".water-warning"), (warning) =>
         warning.textContent?.trim().replace(/\s+/g, " "),
@@ -2497,27 +2523,57 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     await nextTick();
     enter("calcium_chloride_dihydrate", "0,07");
     await click("Preview mineralization");
-    await vi.waitFor(() => checkMineralization(rejected ? 2.5 : 3.5));
+    await vi.waitFor(() => checkMineralization(rejected ? "2.5" : "refreshed"));
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
       expect(root.querySelector(".water-warning")).toBeNull();
       expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
       await click("Preview mineralization");
-      await vi.waitFor(() => checkMineralization());
+      await vi.waitFor(() => checkMineralization("3.5"));
     }
+    const requests = (type: string) =>
+      callWS.mock.calls.filter(([request]) => request.type === type);
+    const readsBeforeSave = requests("brewery/batches/get").length;
+    const writesBeforeSave = requests("brewery/batches/set_water_volumes").length;
+    const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
     await click("Save");
     if (rejected) {
-      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(true));
+      await vi.waitFor(() => {
+        expect(root.textContent).toContain("The water plan is out of date.");
+        expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+      });
+      expect(button("Preview mineralization")).toHaveProperty("disabled", true);
+      rereadAfterWaterRejection.resolve();
+      // Preview becomes available only once the error handler finishes rereading the batch.
+      await vi.waitFor(() =>
+        expect(button("Preview mineralization")).toHaveProperty("disabled", false),
+      );
+      expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+      expect(root.querySelector("details table")).toBeNull();
+      expect(root.querySelector(".ions")).toBeNull();
+      expect(root.querySelector(".water-warning")).toBeNull();
+      expect(input("mash_water_volume").value).toBe("18.5");
+      expect(input("sparge_water_volume").value).toBe("0");
       expect(input("sparge_water_reserve_volume").value).toBe("3,5");
-      expect(input("calcium_chloride_dihydrate").value).toBe("0,07");
-      checkMineralization();
+      expect(input(salt).value).toBe("0,07");
+      expect(button("Save")).toHaveProperty("disabled", true);
+      expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
       await click("Preview mineralization");
-      await vi.waitFor(() => checkMineralization());
+      await vi.waitFor(() => checkMineralization("refreshed"));
+      expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", true);
+      expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(
+        previewsBeforeSave + 1,
+      );
       await click("Save");
+      const writes = requests("brewery/batches/set_water_volumes");
+      expect(
+        writes.slice(writesBeforeSave).map(([request]) => request.mineralization?.confirmation),
+      ).toEqual([quotes[3.5].confirmation, freshQuote.confirmation]);
     }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
-    checkMineralization();
+    checkMineralization("refreshed");
+    expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", false);
     expect(root.querySelector(".water-volumes")?.textContent).toContain(
       "Sparge water reserve: 3.5 L",
     );
@@ -2622,7 +2678,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 3.5,
     mineralization: {
-      confirmation: "reserve-3.5",
+      confirmation: freshQuote.confirmation,
       calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.07 } },
     },
   });
@@ -2707,7 +2763,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   );
   expect(root.textContent).toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
-  checkMineralization();
+  checkMineralization("refreshed");
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
