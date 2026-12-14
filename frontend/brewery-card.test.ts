@@ -3242,6 +3242,63 @@ it("shows the same saved brew to English and Russian readers", async () => {
   }
 });
 
+it("keeps historical stage, operation and timing labels visible after locale fallback", async () => {
+  const enPath = "../custom_components/brewery/data/locales/en.json";
+  const ruPath = "../custom_components/brewery/data/locales/ru.json";
+  async function omitTimings(
+    importOriginal: () => Promise<{ default: { process: { timing: Record<string, string> } } }>,
+    keys: string[],
+  ) {
+    const catalog = structuredClone(await importOriginal());
+    for (const key of keys) delete catalog.default.process.timing[key];
+    return catalog;
+  }
+  vi.doMock(enPath, (original) => omitTimings(original, ["after_stage_end"]));
+  vi.doMock(ruPath, (original) => omitTimings(original, ["before_stage_end", "after_stage_end"]));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => {
+    vi.doUnmock(enPath);
+    vi.doUnmock(ruPath);
+    warn.mockRestore();
+  });
+  const historical = brewFixture(
+    brewSnapshot({
+      stage: "historical_stage",
+      commands: [
+        {
+          kind: "action",
+          name: "historical_operation",
+          action_type: "confirm_operation",
+          parameters: {},
+          form: { schema: [], data: {} },
+          hints: [],
+          timing: [-10, 5].map((value) => ({
+            recipe_addition_index: null,
+            due_at: null,
+            timing: { relative_to: "stage_end", offset: { value, unit: "min" } },
+          })),
+        },
+      ],
+    }),
+    () => undefined,
+    "ru",
+  );
+  await historical.open();
+
+  await vi.waitFor(() => {
+    expect(historical.root.textContent).toContain("historical_stage");
+    expect(historical.root.textContent).toContain("historical_operation");
+    expect(historical.root.textContent).toContain("10 мин before stage end");
+    expect(historical.root.textContent).toContain("after_stage_end · 5 мин");
+  });
+  const missing = warn.mock.calls.filter(([message]) => message === "Missing translation");
+  expect(missing).toEqual([
+    ["Missing translation", "process.stages.historical_stage.title"],
+    ["Missing translation", "process.common_commands.historical_operation.title"],
+    ["Missing translation", "process.timing.after_stage_end"],
+  ]);
+});
+
 it("compares the entered mash sample locally until the brewer saves it", async () => {
   const snapshot = brewSnapshot({
     stage: "mashing",
@@ -5214,6 +5271,77 @@ it.each([
     expect(completeness).toContain(volume);
   },
 );
+
+it.each([
+  [
+    "en",
+    "American Light Lager",
+    { edition: 2021, code: "1A", name: "American Light Lager" },
+    "American Light Lager · BJCP 1A",
+  ],
+  [
+    "ru",
+    "American Light Lager",
+    { edition: 2021, code: "1A", name: "American Light Lager" },
+    "Американский лёгкий лагер (American Light Lager) · BJCP 1A",
+  ],
+  ["ru", "Author's light lager", undefined, "Author's light lager"],
+] as const)("shows pinned report style in %s (%s)", async (language, name, bjcp, expected) => {
+  const batchId = "batch-1";
+  const snapshot = completedBrewWithNote(batchId, "Boil sample");
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: batchId,
+            recipe_id: "stout",
+            recipe_name: "Current recipe",
+            planned_at: brewStart,
+            started: true,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: {
+            id: batchId,
+            brew: {
+              recipe: {
+                beerjson: {
+                  name: "Pinned recipe",
+                  style: { name, category_number: 1, style_letter: "A", style_guide: "BJCP 2021" },
+                },
+              },
+            },
+          },
+          revision: 1,
+          completed_brew: true,
+          ...(bjcp && { bjcp_style: bjcp }),
+        };
+      case "brewery/brews/get":
+        return snapshot;
+      case "brewery/brews/report":
+        return brewReport(1);
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = { language, callWS: callWS as HomeAssistant["callWS"] };
+  const root = card.shadowRoot!;
+  const batch = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await vi.waitFor(() => expect(batch()).toBeTruthy());
+  batch()!.click();
+  await vi.waitFor(() => {
+    expect(root.querySelector(".report header h3")?.textContent).toBe("Pinned recipe");
+    expect(
+      root.querySelector(".report header h3 + div")?.textContent?.trim().replace(/\s+/g, " "),
+    ).toBe(expected);
+  });
+  expect(callWS).not.toHaveBeenCalledWith(expect.objectContaining({ type: "brewery/recipes/get" }));
+});
 
 it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
   const snapshot = completedBrewWithNote("batch-1", "Boil sample");

@@ -130,14 +130,18 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     return label ? `${text} ${label}` : text;
   }
 
+  function requiredLabel(key: string, fallback: string, values?: Record<string, string>) {
+    const label = i18n.translateDynamic(key, values);
+    return label === key ? fallback : (label ?? fallback);
+  }
+
   function command(stage: string, name: string, amount?: string) {
     const values = { amount: amount ?? "" };
     if (name === "add_sparge_water" && !amount)
       return i18n.t("brew.actions.add_sparge_water") ?? name;
     return (
       localize(`process.stages.${stage}.commands.${name}.title`, values) ??
-      localize(`process.common_commands.${name}.title`, values) ??
-      name
+      requiredLabel(`process.common_commands.${name}.title`, name, values)
     );
   }
 
@@ -196,8 +200,10 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     if (row.timing) {
       const { offset, relative_to } = row.timing;
       const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
-      relative = localize(`process.timing.${direction}_${relative_to}`, {
-        duration: offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]),
+      const condition = `${direction}_${relative_to}`;
+      const duration = offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]);
+      relative = requiredLabel(`process.timing.${condition}`, `${condition} · ${duration}`, {
+        duration,
       });
     }
     return [option?.label, relative].filter(Boolean).join(" · ");
@@ -268,7 +274,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     temperedVolume,
     hint,
     timing,
-    stage: (name: string) => localize(`process.stages.${name}.title`) ?? name,
+    stage: (name: string) => requiredLabel(`process.stages.${name}.title`, name),
     time: (value: string) =>
       Number.isFinite(Date.parse(value))
         ? dateTime.format(new Date(value))

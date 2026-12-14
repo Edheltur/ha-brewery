@@ -25,6 +25,7 @@ from ..domain.calculations.brew_context import (
 )
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
+from ..domain.calculations.recipe_style import find_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     liters,
@@ -39,6 +40,8 @@ from ..domain.tempered_volumes import (
 from .instruments import instrument_field
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..documents.batch_planning import (
         WaterCalculation,
     )
@@ -49,6 +52,7 @@ if TYPE_CHECKING:
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, Clarifications, MashPhTarget
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
     from ..models.generated.recipe import Recipe
     from ..models.generated.websocket import (
@@ -246,6 +250,7 @@ def _get(
     planning: BatchPlanning,
     batch_id: str,
     time_zone: str,
+    bjcp_catalog: Callable[[], BjcpCatalog],
 ) -> BatchPlanningResult:
     with store.read_transaction():
         if (document := planning.read(batch_id)) is None:
@@ -259,6 +264,23 @@ def _get(
                 raise RecipeNotFoundError(brew["recipe_id"])
 
     result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
+    if (
+        "recipe" in brew
+        and (style := brew["recipe"]["beerjson"].get("style")) is not None
+    ):
+        catalog = bjcp_catalog()
+        match = find_bjcp_style(catalog, style)
+        # The recipe resolver can confirm a unique code alone. A historical
+        # report also requires the pinned name to identify the style.
+        if (
+            match is not None
+            and match["name"].casefold() == style["name"].strip().casefold()
+        ):
+            result["bjcp_style"] = {
+                "edition": catalog["edition"],
+                "code": match["code"],
+                "name": match["name"],
+            }
     if is_completed_brew(batch):
         result["completed_brew"] = True
     if recipe is not None:
@@ -525,6 +547,7 @@ def run_planning_command(
     loader: DocumentLoader,
     msg: dict[str, Any],
     time_zone: str,
+    bjcp_catalog: Callable[[], BjcpCatalog],
 ) -> object:
     """Execute a validated planning request on the storage worker."""
     planning = BatchPlanning(store, loader)
@@ -534,7 +557,9 @@ def run_planning_command(
         case "brewery/batches/list":
             return _list(store, planning)
         case "brewery/batches/get":
-            return _get(store, loader, planning, msg["batch_id"], time_zone)
+            return _get(
+                store, loader, planning, msg["batch_id"], time_zone, bjcp_catalog
+            )
         case "brewery/batches/preview_grain":
             return _preview_grain(planning, msg)
         case "brewery/batches/preview_scaling":

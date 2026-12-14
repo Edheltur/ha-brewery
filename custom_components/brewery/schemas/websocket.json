@@ -1663,6 +1663,7 @@
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
         "completed_brew": { "type": "boolean" },
+        "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
         "scaling_outdated": { "type": "boolean" },
