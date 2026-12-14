@@ -11,6 +11,7 @@ const props = defineProps<{
   backDisabled?: boolean;
   backLabel?: string;
   blockActions?: boolean;
+  retainContent?: boolean;
   requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
@@ -28,7 +29,7 @@ const loading = computed(
 
 <template>
   <section
-    v-if="available && i18n.status !== 'initial'"
+    v-if="(available || retainContent) && i18n.status !== 'initial'"
     ref="host"
     class="card"
     :aria-busy="loading || i18n.status === 'switching'"

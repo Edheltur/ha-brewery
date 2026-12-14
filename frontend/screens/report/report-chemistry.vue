@@ -227,7 +227,6 @@ const target = computed(() =>
       v-if="density.some(({ observation }) => observation.density !== null) || changes.length"
       :points="densityPoints"
       :point-details="details(densityPoints, densityFacts)"
-      in-place
       mode="line"
       :locale="language"
       :number-format="numberFormat"
