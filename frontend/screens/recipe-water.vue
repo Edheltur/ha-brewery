@@ -15,13 +15,21 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: [recipe: RecipeResult]; sending: [pending: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const expanded = ref(false);
+const editorMounted = ref(false);
 const sending = ref(false);
 const failure = shallowRef<CatalogFailure>();
 let editorSession = 0;
 
+function mountBeforeMeasurement(open: boolean) {
+  // HA measures the slot before expanded-changed. Keep its expanded property
+  // under HA's control until then so it can animate from the collapsed height.
+  if (open) editorMounted.value = true;
+}
+
 function setExpanded(open: boolean) {
   if (expanded.value !== open) editorSession++;
   expanded.value = open;
+  editorMounted.value = open;
   if (!open) failure.value = undefined;
 }
 
@@ -64,10 +72,11 @@ async function save(targets?: Targets) {
     v-if="hass?.user?.is_admin"
     :header="i18n.t('recipe.fields.target_ions') ?? ''"
     :expanded.prop="expanded"
+    @expanded-will-change="mountBeforeMeasurement($event.detail.expanded)"
     @expanded-changed="setExpanded($event.detail.expanded)"
   >
     <WaterProfilePicker
-      v-if="expanded"
+      v-if="editorMounted"
       :water="water"
       :disabled="sending"
       @save="save"

@@ -59,6 +59,7 @@ declare module "vue" {
       expanded?: boolean;
       noCollapse?: boolean;
       onExpandedChanged?: (event: CustomEvent<{ expanded: boolean }>) => void;
+      onExpandedWillChange?: (event: CustomEvent<{ expanded: boolean }>) => void;
     }>;
     "ha-alert": Element<{ alertType: "error" }>;
     "ha-spinner": Element<unknown>;

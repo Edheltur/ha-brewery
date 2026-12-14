@@ -19,6 +19,8 @@ const fractionDigits = {
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
+  waterPlanConcentration: { "mg/l": 0 },
+  waterPlanDeviation: { "mg/l": 1 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
   brewReport: {
     l: 1,
@@ -126,10 +128,17 @@ export function createQuantityFormatter(
   });
   const roundedFormatters = new Map<number, Intl.NumberFormat>();
 
-  function number(value: number, unit: string, context: QuantityContext) {
+  function number(value: number, unit: string, context: QuantityContext): string {
     const digits = (fractionDigits[context] as Readonly<Record<string, number>>)[unit];
     // Source precision also covers units without an applicable display step.
     if (digits === undefined) return sourcePrecision.format(value);
+    if (
+      (context === "waterPlanConcentration" || context === "waterPlanDeviation") &&
+      value !== 0 &&
+      Math.abs(value) < 0.5 / 10 ** digits
+    ) {
+      return "<" + number(10 ** -digits, unit, context);
+    }
     // Keep a dose visible when its normal display step would round it to zero.
     if (
       context !== "recipeTarget" &&
@@ -161,6 +170,11 @@ export function createQuantityFormatter(
   }
 
   return {
+    waterPlanIon(value: number, kind: "concentration" | "deviation") {
+      const context = kind === "deviation" ? "waterPlanDeviation" : "waterPlanConcentration";
+      const sign = value < 0 ? "−" : value > 0 && kind === "deviation" ? "+" : "";
+      return sign + number(Math.abs(value), "mg/l", context);
+    },
     quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
       const text = number(amount.value, amount.unit, context);
