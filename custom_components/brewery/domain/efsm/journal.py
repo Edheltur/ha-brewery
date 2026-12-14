@@ -36,9 +36,17 @@ def current_end_volume_l(
     brew: StartedBrew, stage: str, *, invalidated_by: str
 ) -> float | None:
     """Return the latest end volume at 20 °C if it follows the last change."""
-    latest_time: datetime | None = None
-    volume: float | None = None
-    for entry in brew["journal"]:
+    reading = current_end_volume(brew, stage, invalidated_by=invalidated_by)
+    return reading[0] if reading is not None else None
+
+
+def current_end_volume(
+    brew: StartedBrew, stage: str, *, invalidated_by: str
+) -> tuple[float, tuple[datetime, int]] | None:
+    """Return the standalone end volume and its position among the facts."""
+    latest_order: tuple[datetime, int] | None = None
+    reading = None
+    for index, entry in enumerate(brew["journal"]):
         if entry["stage"] != stage:
             continue
         if entry["type"] == invalidated_by:
@@ -51,7 +59,8 @@ def current_end_volume_l(
             value = TemperedVolume(entry["value"]).liters_at(REFERENCE_TEMPERATURE_C)
         else:
             continue
-        occurred_at = datetime.fromisoformat(entry["occurred_at"].upper())
-        if latest_time is None or occurred_at >= latest_time:
-            latest_time, volume = occurred_at, value
-    return volume
+        order = (datetime.fromisoformat(entry["occurred_at"].upper()), index)
+        if latest_order is None or order > latest_order:
+            latest_order = order
+            reading = (value, order) if value is not None else None
+    return reading

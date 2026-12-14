@@ -144,8 +144,18 @@ def _batch() -> dict:
             value=_quantity(80, "C"),
         ),
         _entry(155, "cooling", "transition", to="transfer"),
-        _entry(156, "transfer", "transfer", volume=_volume(12, 25)),
-        _entry(157, "transfer", "transfer", volume=_volume(8, 24)),
+        _entry(156, "transfer", "transfer", volume=_volume(20, 25)),
+        _entry(
+            158,
+            "transfer",
+            "sample",
+            checkpoint="end",
+            hydrometer={
+                "instrument": "hydrometer_sg_20c",
+                "value": _quantity(1.05, "sg"),
+                "temperature": _quantity(20, "C"),
+            },
+        ),
         _entry(
             160,
             "transfer",
@@ -177,6 +187,19 @@ def _batch() -> dict:
             if i["name"] in {"hydrometer_sg_20c", "refractometer_brix_atc_32"}
         ],
     }
+    transfer = next(
+        stage
+        for stage in batch["brew"]["process"]["stages"]
+        if stage["name"] == "transfer"
+    )
+    transfer["commands"].append(
+        {
+            "name": "measure_og_sample",
+            "type": "measurement",
+            "parameters": {"metric": "sample", "checkpoint": "end"},
+            "on_stage_exit": "warn",
+        }
+    )
     return batch
 
 
@@ -335,21 +358,21 @@ class BrewReportTest(TestCase):
         self.assertAlmostEqual(extract.boil_start.efficiency_pct, 86.54, delta=0.01)
         self.assertAlmostEqual(extract.boil_end.efficiency_pct, 85.73, delta=0.01)
         self.assertAlmostEqual(
-            extract.fermenters_estimate.efficiency_pct, 77.94, delta=0.01
+            extract.fermenters_estimate.efficiency_pct, 72.13, delta=0.01
         )
         self.assertEqual(extract.planned_brewhouse_efficiency_pct, 72)
-        self.assertAlmostEqual(extract.brewhouse_efficiency_delta_pp, 5.94, delta=0.01)
+        self.assertAlmostEqual(extract.brewhouse_efficiency_delta_pp, 0.13, delta=0.01)
         self.assertAlmostEqual(
             extract.boil_start.extract_kg_per_kg, 0.6923, delta=0.0001
         )
         self.assertAlmostEqual(extract.boil_end.extract_kg_per_kg, 0.6858, delta=0.0001)
         self.assertAlmostEqual(
-            extract.fermenters_estimate.extract_kg_per_kg, 0.6235, delta=0.0001
+            extract.fermenters_estimate.extract_kg_per_kg, 0.5771, delta=0.0001
         )
         self.assertEqual(report.conclusion_issues, [])
         self.assertAlmostEqual(report.cooling_target_c, 18)
         self.assertEqual(report.chiller_type, raw["clarifications"]["chiller_type"])
-        self.assertAlmostEqual(extract.final_density_delta.sg, -0.006, delta=0.001)
+        self.assertAlmostEqual(extract.final_density_delta.sg, -0.01, delta=0.001)
         self.assertLess(extract.boil_extract_balance_kg, 0)
 
         self.assertEqual(report.elapsed_seconds, 161 * 60)
@@ -450,7 +473,7 @@ class BrewReportTest(TestCase):
         recipe["efficiency"]["brewhouse"]["value"] = 0
         extract = self._report(raw).extract
         self.assertEqual(extract.planned_brewhouse_efficiency_pct, 0)
-        self.assertAlmostEqual(extract.brewhouse_efficiency_delta_pp, 77.94, delta=0.01)
+        self.assertAlmostEqual(extract.brewhouse_efficiency_delta_pp, 72.13, delta=0.01)
         recipe["efficiency"]["brewhouse"]["value"] = -1
         report = self._report(raw)
         self.assertIsNone(report.extract.planned_brewhouse_efficiency_pct)
@@ -644,7 +667,7 @@ class BrewReportTest(TestCase):
                 entry["occurred_at"] = (_START + timedelta(minutes=99)).isoformat()
         report = self._report(raw)
         self.assertIsNone(report.volumes.evaporation_balance_l)
-        self.assertIsNone(report.extract.fermenters_estimate.density)
+        self.assertEqual(report.extract.fermenters_estimate.density.sg, 1.05)
         self.assertIsNone(report.extract.boil_end.mass_kg)
         issues = {
             (issue.conclusion, issue.point): (issue.reason, issue.subject)
@@ -658,33 +681,19 @@ class BrewReportTest(TestCase):
             issues["evaporation_rate", "boil_end"], ("missing_fact", "boil_end_volume")
         )
         self.assertEqual(
-            issues["final_density", "fermenters"], ("missing_fact", "boil_end_density")
-        )
-        self.assertEqual(
             issues["extract_mass", "boil_end"], ("unusable_pair", "boil_end_readings")
         )
 
-    def test_fermenter_density_requires_unchanged_wort_after_boil(self) -> None:
+    def test_legacy_kettle_density_does_not_replace_a_missing_og(self) -> None:
         raw = _batch()
         brew = raw["brew"]
-        additions = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
-        additions.append(
-            {
-                **additions[0],
-                "name": "Late addition",
-                "amount": _quantity(500, "g"),
-            }
+        transfer = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
         )
-        brew["journal"].append(
-            _entry(
-                140,
-                "cooling",
-                "ingredient_added",
-                id="late_addition",
-                ingredient_kind="malt",
-                recipe_addition_index=1,
-            )
-        )
+        transfer["commands"].pop()
+        brew["journal"] = [
+            entry for entry in brew["journal"] if entry["type"] != "sample"
+        ]
         report = self._report(raw)
         self.assertIsNotNone(report.extract.boil_end.density)
         self.assertIsNotNone(report.extract.boil_end.mass_kg)
@@ -695,7 +704,7 @@ class BrewReportTest(TestCase):
                 for issue in report.conclusion_issues
                 if issue.conclusion in {"final_density", "density_deviation"}
             },
-            {("wort_changed_after_boil", "fermenter_density")},
+            {("missing_fact", "fermenter_density")},
         )
 
     def test_end_readings_across_dilution_are_not_an_extract_pair(self) -> None:
@@ -713,6 +722,215 @@ class BrewReportTest(TestCase):
         self.assertIsNotNone(report.extract.fermenters_estimate.density)
         self.assertIsNone(report.extract.boil_end.mass_kg)
         self.assertIsNone(report.extract.boil_end.efficiency_pct)
+
+    def test_latest_pre_boil_volume_does_not_replace_the_extract_pair(self) -> None:
+        raw = _batch()
+        baseline = self._report(raw)
+        journal = raw["brew"]["journal"]
+        top_up = next(
+            entry for entry in journal if entry["type"] == "top_up_water_added"
+        )
+        top_up["occurred_at"] = _entry(77, "boil", "top_up_water_added")["occurred_at"]
+        journal.append(
+            _entry(
+                82,
+                "boil",
+                "measurement",
+                id="repeated_volume",
+                metric="volume",
+                checkpoint="start",
+                value=_volume(28, 20),
+            )
+        )
+        for entry in journal:
+            if entry["stage"] == "boil" and (
+                entry.get("checkpoint") == "end" or entry.get("to") == "cooling"
+            ):
+                entry["occurred_at"] = _entry(142, "boil", "measurement")["occurred_at"]
+            elif entry["stage"] == "cooling" and entry.get("metric") == "temperature":
+                if entry["value"]["unit"] == "C":
+                    entry["occurred_at"] = _entry(144, "cooling", "measurement")[
+                        "occurred_at"
+                    ]
+        report = self._report(raw)
+        self.assertAlmostEqual(report.volumes.boil_start_l, 28)
+        self.assertAlmostEqual(report.extract.boil_start.density.sg, 1.048)
+        self.assertAlmostEqual(
+            report.extract.boil_start.mass_kg, baseline.extract.boil_start.mass_kg
+        )
+        self.assertAlmostEqual(
+            report.extract.estimated_pre_boil_water_loss_kg,
+            baseline.extract.estimated_pre_boil_water_loss_kg,
+        )
+        self.assertAlmostEqual(report.volumes.evaporation_balance_l, 6)
+        self.assertAlmostEqual(report.volumes.evaporation_l_per_hour, 6)
+
+    def test_og_requires_a_fermenter_transfer_but_its_volume_may_be_unknown(
+        self,
+    ) -> None:
+        raw = _batch()
+        journal = raw["brew"]["journal"]
+        transfer = next(entry for entry in journal if entry["type"] == "transfer")
+        journal.remove(transfer)
+        for withdrawal in (False, True):
+            with self.subTest(withdrawal=withdrawal):
+                if withdrawal:
+                    journal.append(
+                        _entry(
+                            120,
+                            "boil",
+                            "transfer",
+                            id="withdrawal",
+                            volume=_volume(3, 20),
+                        )
+                    )
+                report = self._report(raw)
+                self.assertIsNone(report.volumes.transferred_l)
+                self.assertIsNone(report.extract.fermenters_estimate.density)
+
+        stage = next(
+            stage
+            for stage in raw["brew"]["process"]["stages"]
+            if stage["name"] == "transfer"
+        )
+        command = next(
+            command
+            for command in stage["commands"]
+            if command["name"] == "record_transfer"
+        )
+        command["type"] = "wort_transfer"
+        transfer.pop("volume")
+        transfer["yeast_index"] = None
+        journal.append(transfer)
+        report = self._report(raw)
+        self.assertIsNone(report.volumes.transferred_l)
+        self.assertEqual(report.extract.fermenters_estimate.density.sg, 1.05)
+        self.assertIsNone(report.extract.fermenters_estimate.mass_kg)
+
+    def test_evaporation_uses_volume_times_and_includes_only_intervening_top_up(
+        self,
+    ) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        journal = brew["journal"]
+        journal.remove(
+            next(entry for entry in journal if entry["type"] == "top_up_water_added")
+        )
+        volume, density = [
+            entry for entry in journal if entry.get("checkpoint") == "start"
+        ]
+        volume["occurred_at"] = _entry(70, "pre_boil", "measurement")["occurred_at"]
+        volume["stage"] = density["stage"] = "pre_boil"
+        stage = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "pre_boil"
+        )
+        stage.setdefault("commands", []).append(
+            {
+                "name": "measure_pre_boil_volume",
+                "type": "measurement",
+                "parameters": {"metric": "volume", "checkpoint": "start"},
+                "on_stage_exit": "warn",
+            }
+        )
+        index = journal.index(volume)
+        journal.insert(
+            index,
+            _entry(
+                70,
+                "boil",
+                "top_up_water_added",
+                id="before_volume",
+                volume=_volume(1, 20),
+            ),
+        )
+        journal.insert(
+            index + 2,
+            _entry(
+                70,
+                "boil",
+                "top_up_water_added",
+                id="after_volume",
+                volume=_volume(2, 20),
+            ),
+        )
+        report = self._report(raw)
+        self.assertAlmostEqual(report.volumes.evaporation_balance_l, 5)
+        self.assertAlmostEqual(report.volumes.evaporation_l_per_hour, 5 * 60 / 62)
+        self.assertAlmostEqual(report.volumes.evaporation_pct_per_hour, 20 * 60 / 62)
+
+    def test_boil_withdrawal_keeps_the_discrepancy_and_suppresses_speed(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        journal = brew["journal"]
+        for entry in journal:
+            if entry["stage"] == "boil" and entry.get("metric") == "volume":
+                entry["value"] = _volume(
+                    30 if entry["checkpoint"] == "start" else 27, 20
+                )
+        brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": _quantity(5, "%"),
+                "amount": _quantity(15, "g"),
+                "timing": {"use": "add_to_boil", "time": _quantity(5, "min")},
+            }
+        ]
+        journal.append(
+            _entry(
+                127,
+                "boil",
+                "ingredient_added",
+                id="hops",
+                ingredient_kind="hop",
+                recipe_addition_index=0,
+            )
+        )
+        journal.append(
+            _entry(
+                128,
+                "boil",
+                "sample",
+                id="small_sample",
+                hydrometer={
+                    "instrument": "hydrometer_sg_20c",
+                    "value": _quantity(1.052, "sg"),
+                    "temperature": _quantity(20, "C"),
+                },
+            )
+        )
+        normal = self._report(raw)
+        self.assertAlmostEqual(normal.volumes.evaporation_balance_l, 5)
+        self.assertAlmostEqual(normal.volumes.evaporation_l_per_hour, 5)
+
+        journal.append(
+            _entry(129, "boil", "transfer", id="withdrawal", volume=_volume(3, 20))
+        )
+        withdrawal = self._report(raw)
+        self.assertAlmostEqual(withdrawal.volumes.evaporation_balance_l, 5)
+        self.assertIsNone(withdrawal.volumes.evaporation_l_per_hour)
+        self.assertIsNone(withdrawal.volumes.evaporation_pct_per_hour)
+        self.assertEqual(withdrawal.extract.boil_end, normal.extract.boil_end)
+
+    def test_equal_volume_times_keep_the_balance_without_physical_rate(self) -> None:
+        raw = _batch()
+        journal = raw["brew"]["journal"]
+        top_up = next(
+            entry for entry in journal if entry["type"] == "top_up_water_added"
+        )
+        end = next(
+            entry
+            for entry in journal
+            if entry["stage"] == "boil"
+            and entry.get("checkpoint") == "end"
+            and entry.get("metric") == "volume"
+        )
+        top_up["occurred_at"] = end["occurred_at"] = _entry(72, "boil", "measurement")[
+            "occurred_at"
+        ]
+        report = self._report(raw)
+        self.assertAlmostEqual(report.volumes.evaporation_balance_l, 5)
+        self.assertIsNone(report.volumes.evaporation_l_per_hour)
+        self.assertIsNone(report.volumes.evaporation_pct_per_hour)
 
     def test_volume_balance_survives_without_boundary_density(self) -> None:
         for liters, evaporation, extract in (
@@ -747,12 +965,9 @@ class BrewReportTest(TestCase):
                     report.volumes.evaporation_balance_l, evaporation
                 )
                 self.assertIsNone(report.extract.boil_end.density)
-                self.assertIn(
-                    ("final_density", "missing_fact", "boil_end_density"),
-                    {
-                        (issue.conclusion, issue.reason, issue.subject)
-                        for issue in report.conclusion_issues
-                    },
-                )
+                self.assertEqual(report.extract.fermenters_estimate.density.sg, 1.05)
+                if liters == 30:
+                    self.assertIsNone(report.volumes.evaporation_l_per_hour)
+                    self.assertIsNone(report.volumes.evaporation_pct_per_hour)
                 self.assertEqual(report.extract.boil_end.mass_kg, extract)
                 self.assertEqual(report.extract.boil_end.extract_kg_per_kg, extract)

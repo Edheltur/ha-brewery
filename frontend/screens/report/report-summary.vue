@@ -65,6 +65,9 @@ const rows = computed(() => {
     </table>
     <p class="hint">
       {{ i18n.t("brew.report.reference") }} {{ i18n.t("brew.report.efficiency_note") }}
+      <template v-if="report.extract.fermenters_estimate.density">
+        {{ i18n.t("brew.report.og_estimate_note") }}
+      </template>
     </p>
   </section>
 </template>

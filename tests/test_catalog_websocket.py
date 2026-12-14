@@ -1936,16 +1936,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "measure_pre_boil_sample", hydrometer=1.052, hydrometer_temperature=20
         )
         await execute("measure_start_volume", value=25, temperature=20)
-        for action in (
-            "finish_lautering",
-            "start_boil",
-            "finish_boil",
-            "prepare_fermenter",
-            "finish_cooling",
-        ):
+        await execute("finish_lautering")
+        await execute("start_boil")
+        await execute("measure_end_volume", value=22, temperature=20)
+        await execute("measure_end_sample", hydrometer=1.054, hydrometer_temperature=20)
+        for action in ("finish_boil", "prepare_fermenter", "finish_cooling"):
             await execute(action)
+        await execute("record_transfer", volume=3, temperature=20, yeast_index="0")
         await execute("measure_og_sample", hydrometer=1.057, hydrometer_temperature=20)
-        await execute("record_transfer", volume=7, temperature=20, yeast_index="0")
+        await execute("record_transfer", volume=4, temperature=20, yeast_index="0")
         active = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — batch plan", active["notes"])
         self.assertEqual(active["batch_size"], planned_export["batch_size"])
@@ -1955,6 +1954,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("finish_brew")
         snapshot = (await batch_command("get"))["result"]
         self.assertTrue(snapshot["completed_brew"])
+        report = (await self._command("report", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        kettle = report["extract"]["boil_end"]
+        fermenters = report["extract"]["fermenters_estimate"]
+        self.assertEqual(kettle["density"]["sg"], 1.054)
+        self.assertEqual(fermenters["density"]["sg"], 1.057)
+        self.assertGreater(kettle["mass_kg"], fermenters["mass_kg"])
         completed = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — completed brew", completed["notes"])
         self.assertIn(
@@ -1962,7 +1969,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(completed["boil"]["pre_boil_size"], {"value": 25, "unit": "l"})
         self.assertEqual(completed["batch_size"], {"value": 7, "unit": "l"})
-        self.assertEqual(completed["original_gravity"], {"value": 1.057, "unit": "sg"})
+        self.assertEqual(
+            completed["original_gravity"],
+            {"value": fermenters["density"]["sg"], "unit": "sg"},
+        )
         invalid = await batch_command("create_recipe", name="   ")
         self.assertEqual(invalid["error"]["code"], "invalid_recipe_name")
         self.assertEqual((await self._command("list"))["result"], [original])
