@@ -143,7 +143,7 @@ const chartGroups = computed(() =>
       class="instrument-group"
     >
       <h4>{{ instrument(group.hydrometer) }} / {{ instrument(group.refractometer) }}</h4>
-      <dl>
+      <dl class="instrument-summary">
         <dt>{{ i18n.t("brew.report.metrology.applied") }}</dt>
         <dd>{{ factor(group.applied_wcf) }}</dd>
         <dt>{{ i18n.t("brew.report.metrology.average") }}</dt>
@@ -231,6 +231,9 @@ const chartGroups = computed(() =>
 .instrument-group {
   min-inline-size: 0;
 }
+.instrument-group {
+  container-type: inline-size;
+}
 .instrument-group + .instrument-group {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: 1rem;
@@ -277,6 +280,18 @@ const chartGroups = computed(() =>
 }
 .pairs {
   overflow-wrap: break-word;
+}
+@container (inline-size < 13em) {
+  .metrology .instrument-group > .instrument-summary {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .instrument-summary dd {
+    text-align: start;
+  }
+  .instrument-summary dd + dt {
+    margin-block-start: 0.45em;
+  }
 }
 @container (inline-size < 17em) {
   .pair-values {

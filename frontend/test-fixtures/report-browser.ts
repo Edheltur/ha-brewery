@@ -158,6 +158,282 @@ function point(x: number, y: number): ChartPoint {
   return { x, y };
 }
 
+const metrologyGroups = [
+  {
+    instrument: "hydrometer_sg_20c",
+    title: "Vinoferm 013.007.0",
+    pairs: [
+      { x: 12.421, y: 0.2, sg: 1.05, rawBrix: 13.02184, contexts: [2, 2] },
+      { x: 12.449, y: -0.2, sg: 1.051, rawBrix: 12.84296, contexts: [0, 1] },
+    ],
+  },
+  {
+    instrument: "stevenson_reeves_s1500",
+    title: "Stevenson Reeves S1500",
+    pairs: [
+      { x: 5.199, y: 0, sg: 1.02, rawBrix: 5.40696, contexts: [0, 0] },
+      { x: 19.043, y: 0.4, sg: 1.077, rawBrix: 20.01272, contexts: [1, 2] },
+    ],
+  },
+] as const;
+
+const metrologyContexts = [
+  {
+    stage: "mashing",
+    checkpoint: "start",
+    at: "08:31:12",
+    en: "Mashing · Start",
+    ru: "Затирание · Начало",
+  },
+  {
+    stage: "boil",
+    checkpoint: "end",
+    at: "09:59:42",
+    en: "Boiling · End",
+    ru: "Кипячение · Конец",
+  },
+  {
+    stage: "cooling",
+    checkpoint: "end",
+    at: "10:01:00",
+    en: "Cooling · End",
+    ru: "Охлаждение · Конец",
+  },
+] as const;
+
+function addMetrologyPairs(state: BrewState, report: BrewReport) {
+  const appliedWcf = 1.04;
+  const optical = "kegland_kl25072";
+  report.wcf = metrologyGroups.map(({ instrument, pairs }, groupIndex) => {
+    const samples = pairs.map(
+      ({ x, y, sg, rawBrix: brix, contexts: [hydroContext, opticalContext] }, pairIndex) => {
+        const prefix = `metrology-${groupIndex}-${pairIndex}`;
+        const hydrometerId = prefix + "-h";
+        const opticalId = prefix + "-r";
+        const hydrometerPlato = x - y / 2;
+        for (const [id, source, value, unit, index, pairedWith] of [
+          [hydrometerId, instrument, sg, "sg", hydroContext, undefined],
+          [opticalId, optical, brix, "brix", opticalContext, hydrometerId],
+        ] as const) {
+          const { stage, checkpoint, at } = metrologyContexts[index];
+          const journal = state.journal.find((entry) => entry.stage === stage)!;
+          journal.entries.push(
+            fact({
+              id,
+              type: "measurement",
+              metric: "density",
+              stage,
+              checkpoint,
+              occurred_at: `2026-12-14T${at}Z`,
+              instrument: source,
+              value: { value, unit },
+              temperature: { value: 20, unit: "C" },
+              ...(pairedWith && { paired_with: pairedWith }),
+            }),
+          );
+        }
+        return {
+          hydrometer_entry_id: hydrometerId,
+          refractometer_entry_id: opticalId,
+          hydrometer_plato: hydrometerPlato,
+          refractometer_brix_before_wcf: brix,
+          wcf: brix / hydrometerPlato,
+          sg_difference: 0,
+        };
+      },
+    );
+    const factors = samples.map(({ wcf }) => wcf);
+    const average = factors.reduce((sum, factor) => sum + factor, 0) / factors.length;
+    return {
+      hydrometer: instrument,
+      refractometer: optical,
+      applied_wcf: appliedWcf,
+      average,
+      delta: average - appliedWcf,
+      minimum: Math.min(...factors),
+      maximum: Math.max(...factors),
+      count: samples.length,
+      samples,
+    };
+  });
+}
+
+function expectWholeWords(element: Element) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const word of node.textContent!.matchAll(/[\p{L}\p{N}]+/gu)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      check(
+        range.getClientRects().length === 1,
+        `Split or hidden word "${word[0]}" in "${element.textContent}"`,
+      );
+    }
+  }
+}
+
+function expectMetrology(report: HTMLElement, groups: HTMLElement[]) {
+  const bounds = card.getBoundingClientRect();
+  const locale = language === "ru" ? "ru" : "en";
+  const dateTime = new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    dateStyle: "short",
+    timeStyle: "medium",
+  });
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const factors = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const contextText = (index: number) => {
+    const { at, [locale]: title } = metrologyContexts[index]!;
+    return `${title} · ${dateTime.format(new Date(`2026-12-14T${at}Z`))}`;
+  };
+  const expectedTerms =
+    locale === "ru"
+      ? ["Ареометр", "Рефрактометр", "WCF", "Рефрактометр"]
+      : ["Hydrometer", "Refractometer", "WCF", "Refractometer"];
+  const fits = (element: Element) => {
+    const { left, right } = element.getBoundingClientRect();
+    return (
+      left >= bounds.left - 1 &&
+      right <= bounds.right + 1 &&
+      element.scrollWidth <= element.clientWidth + 1
+    );
+  };
+  check(fits(report) && fits(report.querySelector(".metrology")!), "Report exceeds card width");
+  check(groups.length === metrologyGroups.length, "Missing metrology groups");
+  return groups.map((group, groupIndex) => {
+    const expected = metrologyGroups[groupIndex]!;
+    const title = group.querySelector("h4")!;
+    const summary = group.querySelector("summary")!;
+    const rows = [...group.querySelectorAll(".pairs > li")];
+    const figure = group.querySelector("figure")!;
+    const labels = [...figure.querySelectorAll<SVGTextElement>(".apexcharts-xaxis-label")]
+      .filter(
+        (label) =>
+          label.checkVisibility({ visibilityProperty: true }) &&
+          label.getBoundingClientRect().width > 0,
+      )
+      .map((label) => label.textContent?.trim() ?? "")
+      .filter(Boolean);
+    const ticks = labels.map((label) => Number(label.replace(",", ".")));
+    const points = rendered.get(figure)?.series[0]?.data;
+    check(
+      ticks.length >= 2 &&
+        labels.every((label) => /^-?\d+(?:[.,]\d)?$/.test(label)) &&
+        ticks.every((tick, index) => !index || tick > ticks[index - 1]!) &&
+        ticks[0]! <= expected.pairs[0].x &&
+        ticks.at(-1)! >= expected.pairs.at(-1)!.x,
+      "Invalid SVG X ticks: " + JSON.stringify(labels),
+    );
+    expectPoints(
+      points,
+      expected.pairs.map(({ x, y }) => point(x, y)),
+      expected.title,
+    );
+    check(
+      figure.querySelectorAll(".apexcharts-series-markers .apexcharts-marker").length ===
+        expected.pairs.length,
+      "Missing rendered scatter markers",
+    );
+    check(
+      title.textContent?.trim() === expected.title + " / KegLand Saber KL25072",
+      "Wrong instrument heading",
+    );
+    check(
+      summary.textContent?.trim() === (locale === "ru" ? "Парные замеры" : "Paired readings"),
+      "Wrong disclosure heading",
+    );
+    check(rows.length === expected.pairs.length, "Wrong pair count for " + expected.title);
+    check(
+      [
+        group,
+        title,
+        summary,
+        figure,
+        ...group.querySelectorAll(".pairs, li, .pair-heading, dl, dt, dd"),
+      ].every(fits),
+      "Metrology content exceeds card width",
+    );
+    for (const element of [title, summary, ...group.querySelectorAll(".pair-heading, dt, dd")]) {
+      expectWholeWords(element);
+    }
+    const columns = rows.map((row, pairIndex) => {
+      const {
+        x,
+        y,
+        sg,
+        rawBrix,
+        contexts: [hydro, optical],
+      } = expected.pairs[pairIndex]!;
+      const number = row.querySelector(".pair-heading strong")?.textContent?.trim();
+      const shared = [...row.querySelectorAll(".pair-heading span")].map((node) =>
+        node.textContent?.trim(),
+      );
+      const distinct = [...row.querySelectorAll(".pair-context")].map((node) =>
+        node.textContent?.trim(),
+      );
+      check(
+        number === `${locale === "ru" ? "Пара" : "Pair"} #${pairIndex + 1}`,
+        "Wrong pair heading",
+      );
+      check(
+        hydro === optical
+          ? shared.length === 1 && shared[0] === contextText(hydro) && distinct.length === 0
+          : shared.length === 0 &&
+              distinct.length === 2 &&
+              distinct[0] === contextText(hydro) &&
+              distinct[1] === contextText(optical),
+        "Wrong pair contexts: " + JSON.stringify({ shared, distinct }),
+      );
+      const terms = [...row.querySelectorAll("dt")];
+      check(
+        terms.length === expectedTerms.length &&
+          terms.every((term, index) => term.textContent?.includes(expectedTerms[index]!)),
+        "Wrong reading headings",
+      );
+      const brix = (x + y / 2) * 1.04;
+      const hydroPlato = x - y / 2;
+      const values = [...row.querySelectorAll(".pair-value")].map((node) =>
+        node.textContent?.trim(),
+      );
+      const readings = [
+        `${decimal.format(hydroPlato)} °P`,
+        `${decimal.format(brix)} °Bx`,
+        factors.format(brix / hydroPlato),
+        `${y > 0 ? "+" : ""}${decimal.format(y)} °P`,
+      ];
+      check(
+        values.length === readings.length &&
+          values.every((value, index) => value === readings[index]),
+        "Wrong pair readings: " + JSON.stringify(values),
+      );
+      const sources = [...row.querySelectorAll(".pair-source")];
+      const original = new Intl.NumberFormat(locale, { maximumSignificantDigits: 21 });
+      check(
+        sources.length === 2 &&
+          sources[0]?.textContent?.includes(original.format(sg) + " SG") &&
+          sources[1]?.textContent?.includes(original.format(rawBrix) + " °Bx") &&
+          sources.every((source) => source.textContent?.includes("20 °C")),
+        "Missing original readings or temperature",
+      );
+      const count = getComputedStyle(row.querySelector(".pair-values")!).gridTemplateColumns.split(
+        " ",
+      ).length;
+      check(
+        (count === 1 || count === 2) &&
+          (width < 700 || count === 2) &&
+          (width !== 320 || !settings.has("large") || count === 1),
+        "Unexpected pair layout",
+      );
+      return count;
+    });
+    return { title: expected.title, labels, points, columns };
+  });
+}
+
 function expectPoints(actual: ChartPoint[] | undefined, expected: ChartPoint[], label: string) {
   check(
     actual?.length === expected.length &&
@@ -221,6 +497,8 @@ async function run() {
   const batchB = "batch-2";
   const { state: baseState, report: baseReport } = reportPair();
   const { state: revisedState, report: newer } = reportPair(true);
+  const metrology = settings.has("metrology");
+  if (metrology) addMetrologyPairs(baseState, baseReport);
   let state = baseState;
   let ws = 0;
   const subscribers = new Set<(state: BrewState) => void>();
@@ -306,71 +584,78 @@ async function run() {
   recipes[0]!.resolve(pinned(batchA, "Pinned A"));
   reports[0]!.resolve(baseReport);
   await until(
-    () => chartCount() === 5 && heading() === "Pinned A",
-    "Expected all five real charts",
+    () => chartCount() === (metrology ? 4 + metrologyGroups.length : 5) && heading() === "Pinned A",
+    "Expected all real charts",
   );
   await until(() => get(".plot-footer").style.width, "Lid footer did not align");
   const report = get(".report");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
-  if (!settings.has("metrology")) sg.click();
   const figures = [...report.querySelectorAll("figure.report-chart")];
-  const facts = figures.map((figure) => figure.closest("section")!.querySelector("details")!);
-  check(facts.every(Boolean), "Missing observation details");
-  check(!facts[4]!.open, "Pairs should start collapsed");
-  for (const table of facts) table.querySelector("summary")!.click();
-  const details = facts[0]!;
-  const pairs = facts[4]!;
-  const pairSummary = pairs.querySelector("summary")!;
-  const pair = pairs.querySelector(".pairs > li")!;
-  const xLabels = [...figures[4]!.querySelectorAll(".apexcharts-xaxis-label")]
-    .map((label) => label.textContent?.trim() ?? "")
-    .filter(Boolean);
-  check(
-    xLabels.length >= 2 &&
-      new Set(xLabels).size === xLabels.length &&
-      xLabels.every((label) => /^-?\d+(?:[.,]\d)?$/.test(label)),
-    "Metrology X labels are missing, repeated or too precise: " + JSON.stringify(xLabels),
-  );
-  check(
-    pair.querySelectorAll(".pair-heading span").length === 1 &&
-      !pair.querySelector(".pair-context"),
-    "Shared context is not shown exactly once",
-  );
-  const pairValues = pair.querySelector(".pair-values")!;
-  const columns = getComputedStyle(pairValues).gridTemplateColumns.split(" ").length;
-  check(columns <= 2 && (width < 700 || columns === 2), "Unexpected pair layout");
-  check(
-    [...pair.querySelectorAll("dt, dd, dd span")].every(
-      (element) => element.scrollWidth <= element.clientWidth + 1,
-    ),
-    "A paired reading or label overflows horizontally",
-  );
-  if (settings.has("metrology")) {
+  if (metrology) {
+    const groups = [...report.querySelectorAll<HTMLElement>(".metrology .instrument-group")];
+    const disclosures = groups.map((group) => group.querySelector("details")!);
+    const summaries = disclosures.map((details) => details.querySelector("summary")!);
+    check(
+      disclosures.length === metrologyGroups.length &&
+        disclosures.every((details) => !details.open),
+      "Pairs should start collapsed",
+    );
+    for (const summary of summaries) summary.click();
     await until(
       () => figures.every((figure) => rendered.has(figure)),
       "Plots did not finish rendering",
     );
-    pairSummary.focus();
+    summaries[0]!.focus();
     await frame();
+    const beforeLayout = expectMetrology(report, groups);
+    const beforeRows = groups.flatMap((group) => [...group.querySelectorAll(".pairs > li")]);
     const before = { ...operations };
     const wsBefore = ws;
     for (let index = 0; index < 100; index++) {
       hass.value = { ...client, states: { "sensor.unrelated": { state: String(index) } } };
       await frame();
+      check(
+        root.activeElement === summaries[0] && disclosures.every((details) => details.open),
+        "Pair disclosure or focus was lost",
+      );
     }
+    const afterRows = [...report.querySelectorAll(".metrology .pairs > li")];
     check(
-      pairs.open &&
-        root.activeElement === pairSummary &&
-        pairs.querySelector(".pairs > li") === pair,
-      "Pair disclosure or focus was lost",
+      get(".report") === report &&
+        beforeRows.length === afterRows.length &&
+        beforeRows.every((row, index) => row === afterRows[index]),
+      "Background hass replaced the report or rows",
     );
     check(
       JSON.stringify(operations) === JSON.stringify(before) && ws === wsBefore,
       "Background hass triggered chart or WebSocket operations",
     );
-    metrics.push({ language, width, dark, columns, xLabels, ha: Boolean(haModule) });
+    check(
+      JSON.stringify(expectMetrology(report, groups)) === JSON.stringify(beforeLayout),
+      "Background hass changed metrology",
+    );
+    metrics.push({
+      language,
+      width,
+      dark,
+      fontSize: getComputedStyle(report).fontSize,
+      hassUpdates: 100,
+      groups: beforeLayout,
+      ha: Boolean(haModule),
+    });
     return;
   }
+  sg.click();
+  const facts = figures.map((figure) => figure.closest("section")!.querySelector("details")!);
+  check(facts.every(Boolean), "Missing observation details");
+  check(!facts[4]!.open, "Pairs should start collapsed");
+  for (const table of facts) table.querySelector("summary")!.click();
+  const details = facts[0]!;
+  const pairValues = facts[4]!.querySelector(".pair-values")!;
+  const columns = getComputedStyle(pairValues).gridTemplateColumns.split(" ").length;
+  const xLabels = [...figures[4]!.querySelectorAll(".apexcharts-xaxis-label")]
+    .map((label) => label.textContent?.trim() ?? "")
+    .filter(Boolean);
   check(
     facts.every((table) => table.open),
     "Observation tables did not open",
