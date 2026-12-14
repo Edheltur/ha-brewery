@@ -1276,6 +1276,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     json.dumps({**active, "status": "cancelled", "stage": "completed"}),
                 ),
                 (started_id, json.dumps(no_name)),
+                (started_id, json.dumps({**active, "stage": "not a stage"})),
             ):
                 with self.subTest(malformed=malformed):
                     overwrite(document_id, "summary", malformed)
@@ -1288,6 +1289,27 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                         "summary",
                         planned_json if document_id == planned_id else started_json,
                     )
+
+            historical_stage = "legacy_stage_42"
+            self.assertNotIn(
+                historical_stage,
+                {
+                    stage["name"]
+                    for stage in started["batch"]["brew"]["process"]["stages"]
+                },
+            )
+            overwrite(
+                started_id, "summary", json.dumps({**active, "stage": historical_stage})
+            )
+            with patch.object(sqlite3, "connect", without_payload):
+                rows = (await self._batch_command("list"))["result"]
+                row = next(row for row in rows if row["batch_id"] == started_id)
+                self.assertEqual(
+                    (row["stage"], row["status"]), (historical_stage, "active")
+                )
+                [member] = await self.hass.data[STORAGE].async_run(active_brews)
+                self.assertEqual(member["batch_id"], started_id)
+            overwrite(started_id, "summary", started_json)
 
             overwrite(recipe_id, "summary", '{"name":false}')
             with patch.object(sqlite3, "connect", without_payload):
@@ -2962,6 +2984,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertAlmostEqual(before["volumes"]["boil_end_l"], expected_end)
         self.assertGreater(before["extract"]["boil_end"]["mass_kg"], 0)
 
+        membership_before = await self.hass.data[STORAGE].async_run(active_brews)
+        self.assertIn(batch_id, [entry["batch_id"] for entry in membership_before])
         correction = (
             await command(
                 "correct_entry",
@@ -2979,6 +3003,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             (journal_state["batch_id"], journal_state["revision"]),
             (after["batch_id"], after["revision"]),
+        )
+        rows = (await self._batch_command("list"))["result"]
+        row = next(entry for entry in rows if entry["batch_id"] == batch_id)
+        self.assertEqual(row["revision"], journal_state["revision"])
+        self.assertEqual(row["stage"], journal_state["stage"])
+        self.assertEqual(row["stage"], correction["state"]["stage"])
+        self.assertEqual(row["status"], "active")
+        self.assertEqual(
+            await self.hass.data[STORAGE].async_run(active_brews), membership_before
         )
         self.assertIsNone(after["volumes"]["boil_end_l"])
         self.assertIsNone(after["extract"]["boil_end"]["mass_kg"])

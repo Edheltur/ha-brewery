@@ -7,6 +7,7 @@ from typing_extensions import TypedDict
 
 from ..domain.efsm.journal import restore_stage  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
+from .schema_loader import is_document_name
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
@@ -143,7 +144,7 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
             **extra,
         } if (
             recipe_id
-            and stage
+            and is_document_name(stage)
             and not extra
             and status == _started_status(stage)
             and _DATES.conforms(planned, "date-time")
