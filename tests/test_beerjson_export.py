@@ -217,10 +217,10 @@ class BeerJsonExportTest(TestCase):
         self.assertEqual(
             output["ingredients"]["fermentable_additions"][0]["amount"]["value"], 4.5
         )
-        self.assertAlmostEqual(output["original_gravity"]["value"], 1.054)
+        self.assertAlmostEqual(output["original_gravity"]["value"], 1.05)
         self.assertAlmostEqual(output["efficiency"]["mash"]["value"], 86.54, delta=0.01)
         self.assertAlmostEqual(
-            output["efficiency"]["brewhouse"]["value"], 77.94, delta=0.01
+            output["efficiency"]["brewhouse"]["value"], 72.13, delta=0.01
         )
         self.assertEqual(output["boil"]["boil_time"], _quantity(3600, "sec"))
         self.assertAlmostEqual(output["boil"]["pre_boil_size"]["value"], 25)
@@ -322,17 +322,6 @@ class BeerJsonExportTest(TestCase):
     ) -> None:
         raw = _batch()
         brew = raw["brew"]
-        transfer = next(
-            stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
-        )
-        transfer["commands"].append(
-            {
-                "name": "measure_og_sample",
-                "type": "measurement",
-                "parameters": {"metric": "sample", "checkpoint": "end"},
-                "on_stage_exit": "warn",
-            }
-        )
         catalog = json.loads((DATA / "instruments.json").read_text())
         brew["instruments"].append(
             next(p for p in catalog["profiles"] if p["name"] == "ph818")
@@ -340,8 +329,10 @@ class BeerJsonExportTest(TestCase):
         recipe = brew["recipe"]["beerjson"]
         target = recipe.pop("original_gravity")
         journal = brew["journal"]
-        _, second_transfer = [entry for entry in journal if entry["type"] == "transfer"]
-        journal.remove(second_transfer)
+        journal[:] = [entry for entry in journal if entry["type"] != "sample"]
+        second_transfer = _entry(
+            157, "transfer", "transfer", id="second_transfer", volume=_volume(8, 24)
+        )
 
         def output() -> dict:
             [exported] = self._batch_recipe(raw).document["beerjson"]["recipes"]
@@ -379,9 +370,41 @@ class BeerJsonExportTest(TestCase):
         self.assertIn("Comparable fermenter gravity unavailable", exported["notes"])
 
         journal.pop(-2)
+        second_transfer["occurred_at"] = sample(158)["occurred_at"]
         journal.insert(-1, second_transfer)
-        recipe.pop("original_gravity")
-        self.assertNotIn("original_gravity", output())
+        exported = output()
+        self.assertEqual(exported["original_gravity"], _quantity(1.057, "sg"))
+        self.assertIn("Fermenter OG estimated", exported["notes"])
+
+        journal.insert(-1, sample(160, hydrometer=hydrometer(1.063, 21)))
+        self.assertEqual(output()["original_gravity"], target)
+        journal.pop(-2)
+        earlier_withdrawal = _entry(
+            120, "boil", "transfer", id="earlier_withdrawal", volume=_volume(3, 20)
+        )
+        journal.insert(-1, earlier_withdrawal)
+        exported = output()
+        self.assertEqual(exported["original_gravity"], _quantity(1.057, "sg"))
+        self.assertAlmostEqual(exported["batch_size"]["value"], 28)
+
+        # A non-fermenter withdrawal inside the session breaks the common estimate.
+        earlier_withdrawal["occurred_at"] = second_transfer["occurred_at"]
+        journal.remove(earlier_withdrawal)
+        journal.insert(journal.index(second_transfer), earlier_withdrawal)
+        self.assertEqual(output()["original_gravity"], target)
+        journal.remove(earlier_withdrawal)
+
+        # At equal observation times, dilution before the second transfer breaks the shared OG.
+        dilution = _entry(
+            158, "transfer", "top_up_water_added", id="dilution", volume=_volume(1, 20)
+        )
+        journal.insert(journal.index(second_transfer), dilution)
+        exported = output()
+        self.assertEqual(exported["original_gravity"], target)
+        self.assertIn("unmeasured recipe target", exported["notes"])
+        journal.remove(dilution)
+        journal.insert(-1, dilution)
+        self.assertEqual(output()["original_gravity"], _quantity(1.057, "sg"))
 
     def test_noncompleted_brew_ignores_facts_and_uses_pinned_plan(self) -> None:
         raw = _batch()

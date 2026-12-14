@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Literal
 
-from .report_measurements import pre_boil_checkpoint_stage, uses_atomic_samples
+from .report_measurements import pre_boil_checkpoint_stage
 from .report_models import ConclusionIssue
 
 if TYPE_CHECKING:
@@ -117,7 +117,7 @@ def report_issues(
     end_metrics = _reading_metrics(brew, "end")
     start_cause = _reading_cause(start_metrics, "start")
     end_cause = _reading_cause(end_metrics, "end")
-    density_cause = _fermenter_density_cause(brew, recipe)
+    density_cause = _fermenter_density_cause(brew)
     final_cause: Cause = (
         ("missing_fact", "transfer_volume")
         if volumes.transferred_l is None
@@ -206,10 +206,7 @@ def report_issues(
         volumes.evaporation_l_per_hour is not None,
         evaporation_cause
         if volumes.evaporation_balance_l is None
-        else (
-            "zero_denominator" if visited.get("boil") else "stage_in_progress",
-            "boil_duration",
-        ),
+        else ("unusable_pair", "boil_end_volume"),
         defer_missing=not volume_recorded,
     )
     mash_water_cause: Cause = ("missing_fact", "mash_water")
@@ -304,20 +301,21 @@ def report_issues(
     return issues
 
 
-def _fermenter_density_cause(brew: StartedBrew, recipe: RecipeExtract) -> Cause:
-    if uses_atomic_samples(brew):
-        if any(
-            entry["type"] == "sample"
-            and entry["stage"] == "transfer"
-            and entry.get("checkpoint") == "end"
-            and ("hydrometer" in entry or "refractometer" in entry)
-            for entry in brew["journal"]
-        ):
-            return "unusable_pair", "fermenter_density"
-        return "missing_fact", "fermenter_density"
-    if recipe.changed_after_boil:
-        return "wort_changed_after_boil", "fermenter_density"
-    return "missing_fact", "boil_end_density"
+def _fermenter_density_cause(brew: StartedBrew) -> Cause:
+    if any(
+        entry["stage"] == "transfer"
+        and entry.get("checkpoint") == "end"
+        and (
+            (
+                entry["type"] == "sample"
+                and ("hydrometer" in entry or "refractometer" in entry)
+            )
+            or (entry["type"] == "measurement" and entry["metric"] == "density")
+        )
+        for entry in brew["journal"]
+    ):
+        return "unusable_pair", "fermenter_density"
+    return "missing_fact", "fermenter_density"
 
 
 def _wcf_reason(brew: StartedBrew) -> Reason:
