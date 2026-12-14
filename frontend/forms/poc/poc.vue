@@ -6,6 +6,9 @@ import BreweryForm from "../brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "../examples";
 import type { FormValues } from "../models.jsonschema";
 
+import NativeInputs from "./native-inputs.vue";
+
+const experiment = shallowRef(true);
 const props = defineProps<{ hass: HomeAssistant }>();
 const examples = {
   "Water volumes": waterVolumes,
@@ -45,15 +48,25 @@ function rejectSubmission() {
 <template>
   <div style="padding: 16px">
     <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px">
-      <button v-for="(_, name) in examples" :key="name" :disabled="pending" @click="choose(name)">
+      <button
+        v-for="(_, name) in examples"
+        :key="name"
+        :disabled="pending"
+        @click="
+          experiment = false;
+          choose(name);
+        "
+      >
         {{ name }}
       </button>
+      <button @click="experiment = !experiment">Candidate controls / existing form</button>
       <button @click="language = hass.language === 'ru' ? 'en' : 'ru'">EN / RU</button>
       <label><input v-model="rejectNext" type="checkbox" />Reject next submission</label>
       <button v-if="pending" @click="rejectSubmission">Return server error</button>
     </div>
+    <NativeInputs v-if="experiment" :hass="hass" />
     <BreweryForm
-      v-if="selected"
+      v-else-if="selected"
       :key="selected"
       :definition="examples[selected]"
       :hass="hass"
