@@ -1090,6 +1090,16 @@
     }
   },
   "ui": {
+    "navigation": {
+      "interrupted_write": "Home Assistant did not confirm an operation. Check the current recipes or batches before trying it again.",
+      "verified": "I checked the result",
+      "import": "Import recipe",
+      "reimport": "Replace recipe from BeerJSON",
+      "create-batch": "Create batch",
+      "create-recipe": "Create recipe from batch",
+      "delete-batch": "Delete batch",
+      "delete-recipe": "Delete recipe"
+    },
     "export": {
       "recipe": "Export BeerJSON",
       "batch_plan": "Export batch plan as BeerJSON",

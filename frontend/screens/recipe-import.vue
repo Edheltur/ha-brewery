@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
-import type { ReimportTarget } from "../card-navigation";
+import type { CardNavigation, ReimportTarget } from "../card-navigation";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ canBack: boolean; target?: ReimportTarget }>();
+const props = defineProps<{
+  canBack: boolean;
+  target?: ReimportTarget;
+  operation: ReturnType<CardNavigation["importOperation"]>;
+  confirmImport?: (id: string) => void;
+}>();
 const emit = defineEmits<{ back: []; imported: [id: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
@@ -45,7 +50,10 @@ const selected = computed({
 });
 
 let disposed = false;
-onScopeDispose(() => (disposed = true));
+onScopeDispose(() => {
+  disposed = true;
+  props.operation.interrupt();
+});
 
 function clearPreview() {
   if (!pending.value && state.value.phase !== "verify") state.value = { phase: "empty" };
@@ -103,10 +111,12 @@ async function previewFile(chosen?: File) {
 async function importSelected() {
   const client = hass.value;
   const current = state.value;
-  if (!client || !allowed.value || current.phase !== "ready") return;
+  if (!client || !allowed.value || current.phase !== "ready" || props.operation.blocked()) return;
   const { draft } = current;
   if (draft.position === undefined) return;
 
+  const { operation, confirmImport } = props;
+  operation.start();
   state.value = { phase: "submitting", draft };
   try {
     const catalog = recipeCatalog(client);
@@ -119,12 +129,19 @@ async function importSelected() {
           expected_revision: target.revision,
         })
       : await catalog.importRecipe(draft.document, draft.position);
-    if (disposed) return;
-    state.value = { phase: "empty" };
-    if (allowed.value) emit("imported", result.recipe.id);
+    // Commit the confirmed destination even if its Vue screen has been unmounted.
+    if (disposed) confirmImport?.(result.recipe.id);
+    else {
+      state.value = { phase: "empty" };
+      if (allowed.value) emit("imported", result.recipe.id);
+      else confirmImport?.(result.recipe.id);
+    }
+    operation.finish();
   } catch (error) {
-    if (disposed) return;
     const code = wsErrorCode(error);
+    const uncertain = typeof code !== "string" || code === "unknown_error";
+    if (!uncertain) operation.finish();
+    if (disposed) return;
     const failure = await breweryWsError(hass.value, error);
     if (disposed) return;
     if (code === "revision_conflict" || typeof code !== "string" || code === "unknown_error") {

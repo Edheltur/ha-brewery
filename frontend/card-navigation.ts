@@ -12,7 +12,7 @@ type BrewScreen = {
 };
 export type ReimportTarget = { id: string; name: string; revision: number };
 
-type Screen =
+export type Screen =
   | { name: "catalog" }
   | { name: "import"; target?: ReimportTarget }
   | { name: "recipe"; id: string }
@@ -55,8 +55,38 @@ const recipeCreateRejections = new Set<unknown>([
   "export_failed",
 ]);
 
-export function createCardNavigation() {
-  const navigation = createNavigation<Screen>({ name: "catalog" });
+export type WriteMarker =
+  | { kind: "import" }
+  | {
+      kind: "reimport" | "create-batch" | "create-recipe" | "delete-batch" | "delete-recipe";
+      id: string;
+    };
+
+export function createCardNavigation(
+  restored?: Parameters<typeof createNavigation<Screen>>[1],
+  interrupted: readonly WriteMarker[] = [],
+) {
+  const navigation = createNavigation<Screen>({ name: "catalog" }, restored);
+  const writes = atom<readonly WriteMarker[]>(interrupted);
+  const needsReview = atom<readonly WriteMarker[]>(interrupted);
+
+  const sameWrite = (left: WriteMarker, right: WriteMarker) =>
+    left.kind === right.kind &&
+    ("id" in left ? left.id : undefined) === ("id" in right ? right.id : undefined);
+  const blocked = (marker: WriteMarker) =>
+    needsReview.get().some((entry) => sameWrite(entry, marker));
+
+  function markWrite(marker: WriteMarker, pending: boolean) {
+    const current = writes.get();
+    const other = current.filter((entry) => !sameWrite(entry, marker));
+    if (pending === (other.length !== current.length)) return;
+    writes.set(pending ? [...other, marker] : other);
+  }
+
+  function acknowledge(marker: WriteMarker) {
+    needsReview.set(needsReview.get().filter((entry) => !sameWrite(entry, marker)));
+    markWrite(marker, false);
+  }
 
   const deletions = map<Record<string, DeleteOutcome | undefined>>();
   const creations = new Map<number, Creation>();
@@ -77,10 +107,13 @@ export function createCardNavigation() {
         creations.delete(target.key);
     }
     async function create(client: HomeAssistant, request: CreateRequest, repeat = false) {
+      const marker = { kind: "create-batch", id: screen.recipeId } as const;
+      if (blocked(marker)) return;
       const attempt = state.get();
       if (attempt ? attempt.phase !== "uncertain" || !repeat : repeat) return;
       const original = attempt?.request ?? request;
       state.set({ request: original, phase: "pending" });
+      markWrite(marker, true);
       let batchId: string;
       try {
         const result = await callBreweryWS(client, {
@@ -96,6 +129,7 @@ export function createCardNavigation() {
           typeof error.code === "string" &&
           createRejections.has(error.code)
         ) {
+          markWrite(marker, false);
           clear();
           throw error;
         }
@@ -103,6 +137,7 @@ export function createCardNavigation() {
         return;
       }
       navigation.replace({ ...screen, batchId }, target.key);
+      markWrite(marker, false);
       clear();
     }
     return {
@@ -123,6 +158,24 @@ export function createCardNavigation() {
 
   return {
     ...navigation,
+    writes: readonlyType(writes),
+    needsReview: readonlyType(needsReview),
+    acknowledge,
+    importOperation(target?: ReimportTarget) {
+      const marker: WriteMarker = target ? { kind: "reimport", id: target.id } : { kind: "import" };
+      return {
+        blocked: () => writes.get().some((entry) => sameWrite(entry, marker)),
+        start: () => markWrite(marker, true),
+        finish: () => {
+          markWrite(marker, false);
+          if (blocked(marker)) acknowledge(marker);
+        },
+        interrupt: () => {
+          if (writes.get().some((entry) => sameWrite(entry, marker)) && !blocked(marker))
+            needsReview.set([...needsReview.get(), marker]);
+        },
+      };
+    },
     recipeCreation(batchId: string, origin: number) {
       function open() {
         const attempt = recipeCreations.get()[batchId];
@@ -139,9 +192,12 @@ export function createCardNavigation() {
             recipeCreations.setKey(batchId, undefined);
         },
         async create(client: HomeAssistant, name: string) {
+          const marker = { kind: "create-recipe", id: batchId } as const;
+          if (blocked(marker)) return;
           const attempt = recipeCreations.get()[batchId];
           if (attempt && attempt.phase !== "failed") return;
           recipeCreations.setKey(batchId, { phase: "pending", name });
+          markWrite(marker, true);
           let id: string;
           try {
             const result = await callBreweryWS(client, {
@@ -151,6 +207,7 @@ export function createCardNavigation() {
             });
             id = result.recipe.id;
           } catch (error) {
+            if (recipeCreateRejections.has(wsErrorCode(error))) markWrite(marker, false);
             recipeCreations.setKey(
               batchId,
               recipeCreateRejections.has(wsErrorCode(error))
@@ -161,6 +218,7 @@ export function createCardNavigation() {
           }
           recipeCreations.setKey(batchId, { phase: "created", id });
           open();
+          markWrite(marker, false);
         },
       };
     },
@@ -171,12 +229,24 @@ export function createCardNavigation() {
           : screen.name === "planning" && screen.batchId
             ? `batch:${screen.batchId}`
             : undefined;
+      const marker: WriteMarker | undefined =
+        screen.name === "recipe"
+          ? { kind: "delete-recipe", id: screen.id }
+          : screen.name === "planning" && screen.batchId
+            ? { kind: "delete-batch", id: screen.batchId }
+            : undefined;
       return {
+        blocked: () => Boolean(marker && blocked(marker)),
         state: readonlyType(deletions),
         key,
         isCurrent: () => navigation.state.get().screen === screen,
         set(outcome?: DeleteOutcome) {
           if (key !== undefined) deletions.setKey(key, outcome);
+          if (marker && outcome?.phase === "pending") markWrite(marker, true);
+          if (marker && (outcome?.phase === "deleted" || !outcome)) {
+            if (blocked(marker)) acknowledge(marker);
+            else markWrite(marker, false);
+          }
         },
       };
     },

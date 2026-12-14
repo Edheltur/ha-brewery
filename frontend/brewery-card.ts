@@ -2,6 +2,7 @@ import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
+import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
 import { stylesheetUrl } from "./stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -35,23 +36,107 @@ class BreweryCard extends HTMLElement {
   #mount = document.createElement("div");
   #app?: App;
   #hass = shallowRef<HomeAssistant>();
+  #client?: HomeAssistant;
   #navigation = createCardNavigation();
   #currentBrew: boolean;
-  #historyEnabled = false;
+  #historyOption?: boolean;
+  #sessionOption?: string;
+  #configured = false;
+  #layout?: string;
+  #layoutKnown = false;
+  #preview?: boolean;
+  #context?: string;
+  #session?: ReturnType<typeof openNavigationSession>;
+  #unsubscribe?: () => void;
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
+  #scheduled = false;
 
-  #syncHistory() {
-    if (this.#historyEnabled && this.#app) {
+  #schedule = () => {
+    if (this.#scheduled || !this.isConnected) return;
+    this.#scheduled = true;
+    queueMicrotask(() => {
+      this.#scheduled = false;
+      if (this.isConnected) this.#syncContext();
+    });
+  };
+
+  #stopHistory() {
+    this.#history?.disconnect();
+    this.#history = undefined;
+  }
+
+  #releaseSession() {
+    this.#unsubscribe?.();
+    this.#unsubscribe = undefined;
+    this.#session?.release();
+    this.#session = undefined;
+  }
+
+  #syncContext() {
+    const view = this.ownerDocument.defaultView;
+    const user = this.#client?.user?.id;
+    const path = view?.location.pathname;
+    const working = this.#preview !== true;
+    const panel = this.#layout === "panel";
+    const ready = this.#configured && this.#layoutKnown && this.#preview !== undefined;
+    // HA sets these properties separately on the same element. Never let a provisional
+    // catalog mount issue reads or overwrite a snapshot before its context is known.
+    if (working && (!this.#client || (user && !ready))) return;
+
+    const key =
+      working && ready && user && path && (panel || this.#sessionOption)
+        ? sessionKey(user, path, this.localName, this.#sessionOption)
+        : undefined;
+    const context = JSON.stringify([user, path, working, key, this.#sessionOption]);
+    const changed = this.#context !== context;
+    if (changed) {
+      this.#app?.unmount();
+      this.#app = undefined;
+      this.#stopHistory();
+      this.#releaseSession();
+      this.#context = context;
+      this.#session = view && key ? openNavigationSession(view, key) : undefined;
+      this.#navigation = this.#session ? restoredNavigation(this.#session) : createCardNavigation();
+      this.#historyBinding = this.#session?.restored?.history;
+    } else if (!this.#app && view && key) {
+      // Preserve the live navigation and in-flight operations on a same-element remount.
+      this.#session = openNavigationSession(view, key);
+    }
+
+    this.#hass.value = this.#client;
+    this.#mountApp();
+    const historyEnabled = working && (ready || !user) && (this.#historyOption ?? panel);
+    if (historyEnabled) {
       this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
+      this.#historyBinding.scope = JSON.stringify([
+        user,
+        path,
+        this.localName,
+        this.#sessionOption,
+      ]);
       this.#history ??= connectNavigationHistory(
         this.ownerDocument,
         this.#navigation,
         this.#historyBinding,
       );
     } else {
-      this.#history?.disconnect();
-      this.#history = undefined;
+      this.#stopHistory();
+    }
+
+    if (this.#session && !this.#unsubscribe) {
+      const session = this.#session;
+      const navigation = this.#navigation;
+      const save = () =>
+        session.save(navigation, this.#historyBinding, this.#history?.checkpoint());
+      // The History adapter updates its browser marker in the same store notification.
+      const stopNavigation = navigation.state.listen(() => queueMicrotask(save));
+      const stopWrites = navigation.writes.listen(save);
+      this.#unsubscribe = () => {
+        stopNavigation();
+        stopWrites();
+      };
+      if (!changed) save();
     }
   }
 
@@ -66,13 +151,32 @@ class BreweryCard extends HTMLElement {
     this.#root.append(this.#mount);
   }
 
-  set hass(hass: HomeAssistant) {
-    this.#hass.value = hass;
+  set hass(hass: HomeAssistant | undefined) {
+    const sameUser = hass?.user?.id === this.#client?.user?.id;
+    this.#client = hass;
+    if (!hass || (sameUser && this.#app && !this.#scheduled)) this.#hass.value = hass;
+    else this.#schedule();
   }
 
-  setConfig(config?: { navigation_history?: boolean }) {
-    this.#historyEnabled = config?.navigation_history === true;
-    this.#syncHistory();
+  set layout(layout: string | undefined) {
+    this.#layout = layout;
+    this.#layoutKnown = true;
+    this.#schedule();
+  }
+
+  set preview(preview: boolean) {
+    this.#preview = preview;
+    this.#schedule();
+  }
+
+  setConfig(config?: { navigation_history?: boolean; navigation_session_key?: string }) {
+    this.#configured = true;
+    this.#historyOption =
+      typeof config?.navigation_history === "boolean" ? config.navigation_history : undefined;
+    const key = config?.navigation_session_key;
+    this.#sessionOption = typeof key === "string" ? key.trim() || undefined : undefined;
+    if (this.isConnected && this.#app && !this.#client?.user?.id) this.#syncContext();
+    else this.#schedule();
   }
 
   getCardSize() {
@@ -80,12 +184,17 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this.#app) return;
+    this.ownerDocument.defaultView?.addEventListener("location-changed", this.#schedule);
+    this.#schedule();
     void loadStylesheet().then((sheet) => {
       if (sheet && !this.#root.adoptedStyleSheets.includes(sheet)) {
         this.#root.adoptedStyleSheets.push(sheet);
       }
     });
+  }
+
+  #mountApp() {
+    if (this.#app) return;
     this.#app = createApp({
       render: () =>
         h(Card, {
@@ -96,13 +205,15 @@ class BreweryCard extends HTMLElement {
         }),
     });
     this.#app.mount(this.#mount);
-    this.#syncHistory();
   }
 
   disconnectedCallback() {
     this.#app?.unmount();
     this.#app = undefined;
-    this.#syncHistory();
+    this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());
+    this.#stopHistory();
+    this.#releaseSession();
+    this.ownerDocument.defaultView?.removeEventListener("location-changed", this.#schedule);
   }
 }
 

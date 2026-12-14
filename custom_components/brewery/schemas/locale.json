@@ -1015,6 +1015,11 @@
           "required": ["recipe", "batch_plan", "completed_batch", "create", "name", "create_uncertain", "open_recipe"],
           "additionalProperties": false
         },
+        "navigation": {
+          "$ref": "#/$defs/message_map",
+          "required": ["interrupted_write", "verified", "import", "reimport", "create-batch", "create-recipe", "delete-batch", "delete-recipe"],
+          "maxProperties": 8
+        },
         "deletion": {
           "type": "object",
           "properties": {
@@ -1248,7 +1253,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export"],
+      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export", "navigation"],
       "additionalProperties": false
     }
   },

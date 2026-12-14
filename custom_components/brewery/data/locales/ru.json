@@ -1090,6 +1090,16 @@
     }
   },
   "ui": {
+    "navigation": {
+      "interrupted_write": "Home Assistant не подтвердил операцию. Перед повтором проверьте актуальные рецепты или партии.",
+      "verified": "Результат проверен",
+      "import": "Импорт рецепта",
+      "reimport": "Замена рецепта из BeerJSON",
+      "create-batch": "Создание партии",
+      "create-recipe": "Создание рецепта из партии",
+      "delete-batch": "Удаление партии",
+      "delete-recipe": "Удаление рецепта"
+    },
     "export": {
       "recipe": "Экспорт BeerJSON",
       "batch_plan": "Экспорт плана партии в BeerJSON",

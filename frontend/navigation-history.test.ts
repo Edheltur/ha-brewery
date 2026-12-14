@@ -194,3 +194,32 @@ it("does not reconnect directly to an older chain for the same recipe key", ({
   pop({ from: "/another-view" });
   expect(go).not.toHaveBeenCalled();
 });
+
+it("starts a fresh chain on a stale marker from the same logical card but preserves another scope", ({
+  onTestFinished,
+}) => {
+  const marker = "ha-brewery/navigation";
+  const original = history.state;
+  const navigation = createCardNavigation();
+  const binding = { owner: "replacement", scope: "catalog-view" };
+  const old = { owner: "old-instance", scope: "another-view", base: 0, key: 1, chain: 4 };
+  const push = vi.spyOn(history, "pushState").mockImplementation((state) => {
+    history.replaceState(state, "");
+  });
+  const adapter = connectNavigationHistory(document, navigation, binding)!;
+  onTestFinished(() => {
+    adapter.disconnect();
+    vi.restoreAllMocks();
+    history.replaceState(original, "");
+  });
+
+  history.replaceState({ [marker]: old, host: true }, "");
+  navigation.push({ name: "recipe", id: "stout" });
+  expect(push).not.toHaveBeenCalled();
+  expect(history.state).toMatchObject({ [marker]: old, host: true });
+
+  history.replaceState({ [marker]: { ...old, scope: binding.scope }, host: true }, "");
+  navigation.push({ name: "recipe", id: "porter" });
+  expect(push).toHaveBeenCalledOnce();
+  expect(history.state[marker]).toMatchObject({ owner: binding.owner, scope: binding.scope });
+});

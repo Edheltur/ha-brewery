@@ -62,7 +62,7 @@ declare module "vue" {
       onExpandedChanged?: (event: CustomEvent<{ expanded: boolean }>) => void;
       onExpandedWillChange?: (event: CustomEvent<{ expanded: boolean }>) => void;
     }>;
-    "ha-alert": Element<{ alertType: "error" }>;
+    "ha-alert": Element<{ alertType: "error" | "warning" }>;
     "ha-spinner": Element<unknown>;
     "ha-list-base": Element<unknown>;
     "ha-list-item-base": Element<unknown>;

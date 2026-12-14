@@ -78,11 +78,21 @@ function askDelete(event: MouseEvent) {
 }
 
 watch(
-  [() => Boolean(hass.value), () => props.id],
-  ([enabled], _, onCleanup) => {
-    if (!enabled || deletePending.value) return;
-    onCleanup(() => (load.value = { phase: "idle" }));
-    void loadRecipe();
+  [() => Boolean(hass.value), () => hass.value?.connection, () => props.id],
+  ([enabled, connection], _, onCleanup) => {
+    if (!enabled) return;
+    const invalidate = () => (load.value = { phase: "idle" });
+    const read = () => {
+      if (!deletePending.value) void loadRecipe();
+    };
+    connection?.addEventListener("ready", read);
+    connection?.addEventListener("disconnected", invalidate);
+    onCleanup(() => {
+      connection?.removeEventListener("ready", read);
+      connection?.removeEventListener("disconnected", invalidate);
+      invalidate();
+    });
+    read();
   },
   { immediate: true, flush: "sync" },
 );

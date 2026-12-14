@@ -1,0 +1,185 @@
+import {
+  createCardNavigation,
+  type CardNavigation,
+  type Screen,
+  type WriteMarker,
+} from "./card-navigation";
+import type { HistoryBinding } from "./navigation-history";
+
+const version = 1;
+const owners = new WeakMap<Window, Set<string>>();
+
+export function sessionKey(user: string, path: string, type: string, explicit?: string) {
+  return `ha-brewery/navigation:${JSON.stringify([version, user, path, type, explicit ?? null])}`;
+}
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
+}
+
+function id(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function index(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function safeScreen(value: unknown): Screen | undefined {
+  const screen = object(value);
+  switch (screen?.name) {
+    case "catalog":
+      return { name: "catalog" };
+    case "recipe":
+      if (id(screen.id)) return { name: "recipe", id: screen.id };
+      break;
+    case "planning":
+      if (id(screen.recipeId) && id(screen.batchId))
+        return {
+          name: "planning",
+          recipeId: screen.recipeId,
+          batchId: screen.batchId,
+          ...(screen.reportOnOpen === true ? { reportOnOpen: true } : {}),
+        };
+      break;
+    case "brew":
+    case "journal":
+    case "report":
+      if (id(screen.batchId))
+        return {
+          name: screen.name,
+          batchId: screen.batchId,
+          ...(id(screen.recipeId) ? { recipeId: screen.recipeId } : {}),
+        };
+  }
+}
+
+function writeMarker(value: unknown): WriteMarker | undefined {
+  const marker = object(value);
+  switch (marker?.kind) {
+    case "import":
+      return { kind: "import" };
+    case "reimport":
+    case "create-batch":
+    case "create-recipe":
+    case "delete-batch":
+    case "delete-recipe":
+      if (id(marker.id)) return { kind: marker.kind, id: marker.id };
+  }
+}
+
+function decode(raw: string, identity: string, url: string) {
+  const data = object(JSON.parse(raw));
+  if (
+    data?.version !== version ||
+    data.identity !== identity ||
+    !Array.isArray(data.entries) ||
+    !Array.isArray(data.writes) ||
+    !index(data.cursor) ||
+    data.cursor >= data.entries.length ||
+    !index(data.nextKey)
+  )
+    return;
+
+  const entries = [];
+  let previous = -1;
+  for (const value of data.entries as unknown[]) {
+    const entry = object(value);
+    const screen = safeScreen(entry?.screen);
+    if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
+    previous = entry.key;
+    entries.push({ key: entry.key, screen });
+  }
+  if (entries[0]?.key !== 0 || entries[0].screen.name !== "catalog") return;
+
+  const writes = [];
+  for (const value of data.writes as unknown[]) {
+    const marker = writeMarker(value);
+    if (!marker) return;
+    writes.push(marker);
+  }
+
+  const saved = object(data.history);
+  const position = object(saved?.position);
+  const owner = id(saved?.owner) ? saved.owner : undefined;
+  let history: HistoryBinding | undefined = owner ? { owner } : undefined;
+  if (
+    saved?.url === url &&
+    position &&
+    owner &&
+    position.owner === owner &&
+    position.key === entries[data.cursor].key &&
+    index(position.key) &&
+    index(position.base) &&
+    entries.some(({ key }) => key === position.base) &&
+    position.base <= position.key &&
+    index(position.chain)
+  ) {
+    const { key, base, chain } = position;
+    history = { owner, disconnected: { url, position: { owner, key, base, chain } } };
+  }
+  return { stack: { entries, cursor: data.cursor, nextKey: data.nextKey }, writes, history };
+}
+
+export function openNavigationSession(view: Window, key: string) {
+  let active = owners.get(view);
+  if (!active) owners.set(view, (active = new Set()));
+  if (active.has(key)) return;
+
+  try {
+    const storage = view.sessionStorage;
+    const raw = storage.getItem(key);
+    const restored = raw === null ? undefined : decode(raw, key, view.location.href);
+    if (raw !== null && !restored) return;
+    active.add(key);
+    let released = false;
+    return {
+      restored,
+      save(
+        navigation: CardNavigation,
+        binding?: HistoryBinding,
+        position?: HistoryBinding["disconnected"],
+      ) {
+        if (released) return;
+        try {
+          const state = navigation.state.get();
+          const entries = [];
+          for (const entry of state.entries) {
+            const screen = safeScreen(entry.screen);
+            if (!screen) break;
+            entries.push({ key: entry.key, screen });
+          }
+          const cursor = Math.min(state.cursor, entries.length - 1);
+          storage.setItem(
+            key,
+            JSON.stringify({
+              version,
+              identity: key,
+              entries,
+              cursor,
+              nextKey: navigation.nextKey(),
+              writes: navigation.writes.get(),
+              history: binding && {
+                owner: binding.owner,
+                ...(position?.position.key === entries[cursor]?.key ? position : undefined),
+              },
+            }),
+          );
+        } catch {
+          // A denied or full storage area must never block card navigation.
+        }
+      },
+      release() {
+        released = true;
+        active.delete(key);
+      },
+    };
+  } catch {
+    // Includes browsers that throw on access to sessionStorage itself.
+  }
+}
+
+export function restoredNavigation(session: NonNullable<ReturnType<typeof openNavigationSession>>) {
+  return createCardNavigation(session.restored?.stack, session.restored?.writes);
+}
