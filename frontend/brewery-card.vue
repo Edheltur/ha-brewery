@@ -12,7 +12,6 @@ import RecipeCatalog from "./screens/recipe-catalog.vue";
 import CurrentBrew from "./screens/current-brew.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";
-import { useI18n } from "./localization";
 import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 
 const props = defineProps<{
@@ -24,7 +23,7 @@ const props = defineProps<{
 const { navigation } = props;
 const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
-const i18n = useI18n(() => props.hass?.language);
+const { i18n } = provideRecipeScreenUi(() => props.hass);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const active = useTemplateRef<{ pending: boolean }>("active");
@@ -88,7 +87,6 @@ function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   else navigation.replace(report);
 }
 
-provideRecipeScreenUi(() => props.hass);
 provide(missingBatchRoute, leaveMissingBatch);
 </script>
 
