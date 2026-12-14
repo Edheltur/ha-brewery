@@ -23,6 +23,7 @@ const props = withDefaults(
     unavailableLabel: string;
     color?: string;
     xMin?: number;
+    xTicks?: Readonly<{ stepSize: number; maximumFractionDigits: number }>;
     timeAxis?: boolean;
     symmetricY?: boolean;
     pointDetails?: readonly (string | undefined)[];
@@ -63,6 +64,7 @@ const structure = computed(() => {
     Boolean(marker),
     props.xMin !== undefined,
     props.xMax !== undefined,
+    props.xTicks !== undefined,
   ]);
 });
 
@@ -83,6 +85,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     props.color,
     props.xMin,
     props.xMax,
+    props.xTicks,
     props.timeAxis,
     props.symmetricY,
     props.pointDetails,
@@ -99,6 +102,12 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
   const color = props.color ?? "var(--primary-color, #147d81)";
   const foreground = "var(--primary-text-color, currentColor)";
   const axisLabel = axisNumbers.value.format;
+  const xTicks = props.xTicks;
+  const xLabel = xTicks
+    ? createRegionalNumberFormatter(props.locale, props.numberFormat, {
+        maximumFractionDigits: xTicks.maximumFractionDigits,
+      }).format
+    : axisLabel;
   const timeAxis = props.timeAxis;
   const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
   const yLabels = yPrecision
@@ -194,11 +203,12 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
       type: "numeric",
       min: props.xMin,
       max: props.xMax,
+      stepSize: xTicks?.stepSize,
       title: { text: props.xLabel },
       labels: {
         formatter: (value) => {
           const seconds = Number(value);
-          if (!timeAxis || !Number.isFinite(seconds)) return axisLabel(seconds);
+          if (!timeAxis || !Number.isFinite(seconds)) return xLabel(seconds);
           const whole = Math.round(Math.abs(seconds));
           const minutes = Math.floor(whole / 60);
           const remainder = String(whole % 60).padStart(2, "0");

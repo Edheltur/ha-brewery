@@ -416,10 +416,21 @@ it("centres instrument disagreement on zero without rounding observations", asyn
   const card = await ready({
     mode: "scatter",
     symmetricY: true,
+    xMin: 12,
+    xMax: 15,
+    xTicks: { stepSize: 1, maximumFractionDigits: 1 },
+    pointDetails: ["first", "second", "third"],
     points,
     yAnnotations: [{ value: 0 }],
   });
   const options = card.chart().options;
+  expect(options.xaxis).toMatchObject({ min: 12, max: 15, stepSize: 1 });
+  expect(options.xaxis?.labels?.formatter?.("12.3456789")).toBe("12.3");
+  const tooltip = options.tooltip?.custom;
+  if (typeof tooltip !== "function") throw new Error("Missing scatter tooltip");
+  expect(
+    tooltip({ seriesIndex: 0, dataPointIndex: 1 } as Parameters<typeof tooltip>[0]),
+  ).toHaveProperty("textContent", "second");
   expect(options.series).toEqual([{ name: "Cooling", data: points }]);
   expect(options.annotations?.yaxis?.[0]?.y).toBe(0);
   const axis = options.yaxis;

@@ -14,7 +14,9 @@ const result = document.querySelector<HTMLElement>("#result")!;
 const settings = new URLSearchParams(location.search);
 const language = settings.get("lang") ?? "en";
 const width = Number(settings.get("width") ?? 360);
+const dark = settings.has("dark");
 document.documentElement.lang = language;
+document.documentElement.classList.toggle("dark", dark);
 document.documentElement.style.fontSize = settings.has("large") ? "200%" : "";
 const card = document.querySelector<HTMLElement>("#card")!;
 card.style.width = width + "px";
@@ -262,6 +264,7 @@ async function run() {
   };
   const client = {
     language,
+    themes: { darkMode: dark },
     connection: connection as unknown as HomeAssistant["connection"],
     callWS: callWS as HomeAssistant["callWS"],
   };
@@ -309,12 +312,65 @@ async function run() {
   await until(() => get(".plot-footer").style.width, "Lid footer did not align");
   const report = get(".report");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
-  sg.click();
+  if (!settings.has("metrology")) sg.click();
   const figures = [...report.querySelectorAll("figure.report-chart")];
   const facts = figures.map((figure) => figure.closest("section")!.querySelector("details")!);
-  check(facts.every(Boolean), "Missing observation tables");
+  check(facts.every(Boolean), "Missing observation details");
+  check(!facts[4]!.open, "Pairs should start collapsed");
   for (const table of facts) table.querySelector("summary")!.click();
   const details = facts[0]!;
+  const pairs = facts[4]!;
+  const pairSummary = pairs.querySelector("summary")!;
+  const pair = pairs.querySelector(".pairs > li")!;
+  const xLabels = [...figures[4]!.querySelectorAll(".apexcharts-xaxis-label")]
+    .map((label) => label.textContent?.trim() ?? "")
+    .filter(Boolean);
+  check(
+    xLabels.length >= 2 &&
+      new Set(xLabels).size === xLabels.length &&
+      xLabels.every((label) => /^-?\d+(?:[.,]\d)?$/.test(label)),
+    "Metrology X labels are missing, repeated or too precise: " + JSON.stringify(xLabels),
+  );
+  check(
+    pair.querySelectorAll(".pair-heading span").length === 1 &&
+      !pair.querySelector(".pair-context"),
+    "Shared context is not shown exactly once",
+  );
+  const pairValues = pair.querySelector(".pair-values")!;
+  const columns = getComputedStyle(pairValues).gridTemplateColumns.split(" ").length;
+  check(columns <= 2 && (width < 700 || columns === 2), "Unexpected pair layout");
+  check(
+    [...pair.querySelectorAll("dt, dd, dd span")].every(
+      (element) => element.scrollWidth <= element.clientWidth + 1,
+    ),
+    "A paired reading or label overflows horizontally",
+  );
+  if (settings.has("metrology")) {
+    await until(
+      () => figures.every((figure) => rendered.has(figure)),
+      "Plots did not finish rendering",
+    );
+    pairSummary.focus();
+    await frame();
+    const before = { ...operations };
+    const wsBefore = ws;
+    for (let index = 0; index < 100; index++) {
+      hass.value = { ...client, states: { "sensor.unrelated": { state: String(index) } } };
+      await frame();
+    }
+    check(
+      pairs.open &&
+        root.activeElement === pairSummary &&
+        pairs.querySelector(".pairs > li") === pair,
+      "Pair disclosure or focus was lost",
+    );
+    check(
+      JSON.stringify(operations) === JSON.stringify(before) && ws === wsBefore,
+      "Background hass triggered chart or WebSocket operations",
+    );
+    metrics.push({ language, width, dark, columns, xLabels, ha: Boolean(haModule) });
+    return;
+  }
   check(
     facts.every((table) => table.open),
     "Observation tables did not open",
@@ -391,6 +447,9 @@ async function run() {
     text: document.documentElement.style.fontSize || "100%",
     ha: Boolean(haModule),
     charts: chartCount(),
+    dark,
+    pairColumns: columns,
+    metrologyTicks: xLabels,
     ...delta,
   });
   check(
@@ -418,7 +477,7 @@ async function run() {
       values(1, "td.reading"),
       values(2, "tbody td:nth-child(2)"),
       values(3, "dd"),
-      values(4, "tbody td"),
+      values(4, ".pair-value"),
     ];
     const expected = revised
       ? [[5.4], [1.041, 1.044, 1.053], [2500, 1700], [95, 41.5], [13, 14, 1.08, 0.5]]

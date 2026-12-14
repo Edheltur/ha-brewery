@@ -5,7 +5,7 @@ import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay, type JournalEntry } from "../brew-display";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import type { BrewReport } from "../use-brew-report";
-import { pairedCoordinates } from "./report-metrology";
+import { metrologyXAxis, pairedCoordinates } from "./report-metrology";
 import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
@@ -24,13 +24,26 @@ const groups = computed(() =>
   props.report.wcf.map((group) => ({
     group,
     key: JSON.stringify([group.hydrometer, group.refractometer]),
-    rows: group.samples.map((sample, index) => ({
-      sample,
-      number: index + 1,
-      coordinates: pairedCoordinates(sample, group.applied_wcf),
-      hydrometer: entries.value.get(sample.hydrometer_entry_id),
-      refractometer: entries.value.get(sample.refractometer_entry_id),
-    })),
+    rows: group.samples.map((sample, index) => {
+      const hydrometer = entries.value.get(sample.hydrometer_entry_id);
+      const refractometer = entries.value.get(sample.refractometer_entry_id);
+      const hydrometerContext = context(hydrometer);
+      const refractometerContext = context(refractometer);
+      return {
+        sample,
+        number: index + 1,
+        key: JSON.stringify([sample.hydrometer_entry_id, sample.refractometer_entry_id]),
+        coordinates: pairedCoordinates(sample, group.applied_wcf),
+        hydrometer: source(hydrometer, "hydrometer"),
+        refractometer: source(refractometer, "refractometer", sample.refractometer_brix_before_wcf),
+        hydrometerContext,
+        refractometerContext,
+        sharedContext:
+          hydrometerContext && hydrometerContext.key === refractometerContext?.key
+            ? hydrometerContext.text
+            : undefined,
+      };
+    }),
   })),
 );
 
@@ -38,7 +51,11 @@ function instrument(name: string) {
   return i18n.value.translateDynamic(`instruments.${name}.title`) ?? name;
 }
 
-function source(row: JournalEntry | undefined, kind: "hydrometer" | "refractometer") {
+function source(
+  row: JournalEntry | undefined,
+  kind: "hydrometer" | "refractometer",
+  compensatedBrix?: number,
+) {
   const entry = row?.entry;
   const reading =
     entry?.type === "sample"
@@ -46,36 +63,60 @@ function source(row: JournalEntry | undefined, kind: "hydrometer" | "refractomet
       : entry?.type === "measurement" && entry.metric === "density"
         ? entry
         : undefined;
-  if (!row || !reading) return "—";
-  return [
-    display.value.sourceReading(row, reading.value, entry?.type === "sample" ? kind : undefined),
-    "temperature" in reading ? display.value.quantity(reading.temperature) : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  if (!row || !reading) return { original: "—", temperature: undefined };
+
+  const original = display.value.sourceReading(
+    row,
+    reading.value,
+    entry?.type === "sample" ? kind : undefined,
+  );
+  // If the displayed value is rounded, the primary reading still carries information.
+  const repeatsOriginal =
+    reading.value.unit === "brix" &&
+    reading.value.value === compensatedBrix &&
+    original === value(compensatedBrix, "brix");
+  const temperature =
+    "temperature" in reading ? display.value.quantity(reading.temperature) : undefined;
+  return { original: repeatsOriginal ? undefined : original, temperature };
 }
 
 function context(row: JournalEntry | undefined) {
-  if (!row) return "—";
-  return [
-    display.value.stage(row.entry.stage),
-    display.value.label(row),
-    display.value.time(row.entry.occurred_at),
-  ].join(" · ");
+  if (!row) return;
+  const { entry } = row;
+  const checkpoint = "checkpoint" in entry ? entry.checkpoint : undefined;
+  const timestamp = Date.parse(entry.occurred_at);
+  return {
+    key: JSON.stringify([
+      entry.stage,
+      checkpoint ?? null,
+      Number.isFinite(timestamp) ? timestamp : entry.occurred_at,
+    ]),
+    text: [
+      display.value.stage(entry.stage),
+      checkpoint
+        ? (i18n.value.translateDynamic(`brew.checkpoints.${checkpoint}.title`) ?? checkpoint)
+        : undefined,
+      display.value.time(entry.occurred_at),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
 }
 
 function factor(amount: number) {
   return value(amount, "wcf");
 }
 
+const instrumentKinds = ["hydrometer", "refractometer"] as const;
 const zeroLine = [{ value: 0 }];
 
 function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
-  const { number, hydrometer, sample, coordinates } = row;
+  const { number, sharedContext, hydrometerContext, refractometerContext, sample, coordinates } =
+    row;
   return [
-    `#${value(number, "count")} · ${context(hydrometer)}`,
-    `${i18n.value.t("brew.report.metrology.hydrometer")} · ${value(sample.hydrometer_plato, "plato")}`,
-    `${i18n.value.t("brew.report.metrology.corrected_optical")} · ${value(coordinates.refractometer, "plato")}`,
+    `#${value(number, "count")}${sharedContext ? ` · ${sharedContext}` : ""}`,
+    `${i18n.value.t("brew.report.metrology.hydrometer")} · ${value(sample.hydrometer_plato, "plato")}${sharedContext ? "" : ` · ${hydrometerContext?.text ?? "—"}`}`,
+    `${i18n.value.t("brew.report.metrology.corrected_optical")} · ${value(coordinates.refractometer, "plato")}${sharedContext ? "" : ` · ${refractometerContext?.text ?? "—"}`}`,
     value(coordinates.y, "plato", true),
   ].join("\n");
 }
@@ -84,6 +125,9 @@ const chartGroups = computed(() =>
     ...group,
     points: group.rows.map(({ coordinates: { x, y } }) => ({ x, y })),
     pointDetails: group.rows.map(pointDetails),
+    xAxis: group.rows.length
+      ? metrologyXAxis(group.rows.map(({ coordinates }) => coordinates.x))
+      : undefined,
   })),
 );
 </script>
@@ -94,7 +138,7 @@ const chartGroups = computed(() =>
     <p class="hint">{{ i18n.t("brew.report.metrology.note") }}</p>
     <p v-if="!groups.length">{{ i18n.t("brew.report.metrology.empty") }}</p>
     <div
-      v-for="{ group, key, rows, points, pointDetails } in chartGroups"
+      v-for="{ group, key, rows, points, pointDetails, xAxis } in chartGroups"
       :key="key"
       class="instrument-group"
     >
@@ -110,10 +154,13 @@ const chartGroups = computed(() =>
         <dd>{{ value(group.count, "count") }}</dd>
       </dl>
       <ReportChart
-        v-if="rows.length"
+        v-if="xAxis"
         :points="points"
         :point-details="pointDetails"
         :show-values="false"
+        :x-min="xAxis.min"
+        :x-max="xAxis.max"
+        :x-ticks="{ stepSize: xAxis.stepSize, maximumFractionDigits: 1 }"
         symmetric-y
         y-unit="plato"
         mode="scatter"
@@ -130,47 +177,50 @@ const chartGroups = computed(() =>
       <p class="hint">{{ i18n.t("brew.report.metrology.sign") }}</p>
       <details>
         <summary>{{ i18n.t("brew.report.metrology.pairs") }}</summary>
-        <div
-          class="pairs table-region"
-          tabindex="0"
-          role="region"
-          :aria-label="i18n.t('brew.report.metrology.pairs')"
-        >
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{{ i18n.t("brew.report.metrology.pair") }}</th>
-                <th scope="col">{{ i18n.t("brew.report.metrology.hydrometer") }}</th>
-                <th scope="col">{{ i18n.t("brew.report.metrology.refractometer") }}</th>
-                <th scope="col">{{ i18n.t("brew.report.metrology.observed") }}</th>
-                <th scope="col">{{ i18n.t("brew.report.metrology.difference") }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in rows" :key="row.sample.hydrometer_entry_id">
-                <th scope="row">#{{ value(row.number, "count") }}</th>
-                <td>
-                  {{ value(row.sample.hydrometer_plato, "plato") }}
-                  <div class="hint">
-                    {{ i18n.t("brew.report.metrology.source") }}:
-                    {{ source(row.hydrometer, "hydrometer") }}
-                  </div>
-                  <div class="hint">{{ context(row.hydrometer) }}</div>
-                </td>
-                <td>
-                  {{ value(row.sample.refractometer_brix_before_wcf, "brix") }}
-                  <div class="hint">
-                    {{ i18n.t("brew.report.metrology.source") }}:
-                    {{ source(row.refractometer, "refractometer") }}
-                  </div>
-                  <div class="hint">{{ context(row.refractometer) }}</div>
-                </td>
-                <td>{{ factor(row.sample.wcf) }}</td>
-                <td>{{ value(row.coordinates.y, "plato", true) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <ul class="pairs" role="list">
+          <li v-for="row in rows" :key="row.key">
+            <p class="pair-heading">
+              <strong
+                >{{ i18n.t("brew.report.metrology.pair") }} #{{
+                  value(row.number, "count")
+                }}</strong
+              >
+              <span v-if="row.sharedContext">{{ row.sharedContext }}</span>
+            </p>
+            <dl class="pair-values">
+              <div v-for="kind in instrumentKinds" :key="kind">
+                <dt>{{ i18n.t(`brew.report.metrology.${kind}`) }}</dt>
+                <dd v-if="!row.sharedContext" class="hint pair-context">
+                  {{
+                    (kind === "hydrometer" ? row.hydrometerContext : row.refractometerContext)
+                      ?.text ?? "—"
+                  }}
+                </dd>
+                <dd class="pair-value">
+                  {{
+                    kind === "hydrometer"
+                      ? value(row.sample.hydrometer_plato, "plato")
+                      : value(row.sample.refractometer_brix_before_wcf, "brix")
+                  }}
+                </dd>
+                <dd v-if="row[kind].original || row[kind].temperature" class="hint pair-source">
+                  <span v-if="row[kind].original"
+                    >{{ i18n.t("brew.report.metrology.source") }}: {{ row[kind].original }}</span
+                  >
+                  <span v-if="row[kind].temperature">{{ row[kind].temperature }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{{ i18n.t("brew.report.metrology.observed") }}</dt>
+                <dd class="pair-value">{{ factor(row.sample.wcf) }}</dd>
+              </div>
+              <div>
+                <dt>{{ i18n.t("brew.report.metrology.difference") }}</dt>
+                <dd class="pair-value">{{ value(row.coordinates.y, "plato", true) }}</dd>
+              </div>
+            </dl>
+          </li>
+        </ul>
       </details>
     </div>
   </section>
@@ -190,29 +240,47 @@ const chartGroups = computed(() =>
   overflow-wrap: break-word;
 }
 .pairs {
-  overflow-x: auto;
-  max-inline-size: 100%;
-  margin-block-start: 0.75rem;
+  container-type: inline-size;
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
 }
-.pairs table {
-  width: 100%;
-  border-collapse: collapse;
+.pairs li {
+  border-block-start: 1px solid var(--divider-color);
+  padding-block: 0.75rem;
+}
+.pair-heading {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75em;
+  margin: 0 0 0.5em;
+}
+.pair-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6em 1em;
+  margin: 0;
+}
+.pair-values dd {
+  margin: 0;
   text-align: start;
 }
-.pairs caption,
-.pairs th,
-.pairs td {
-  text-align: start;
-  vertical-align: top;
-  padding: 0.35rem;
-}
-.pairs th,
-.pairs td {
-  border-block-end: 1px solid var(--divider-color);
-}
-.pairs td {
-  min-inline-size: 5rem;
+.pair-value {
+  color: var(--primary-text-color);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.pair-source {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.5em;
+}
+.pairs {
   overflow-wrap: break-word;
+}
+@container (inline-size < 17em) {
+  .pair-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>
