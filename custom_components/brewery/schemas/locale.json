@@ -1193,6 +1193,8 @@
             "batches": { "$ref": "#/$defs/message" },
             "batches_empty": { "$ref": "#/$defs/message" },
             "batches_failed": { "$ref": "#/$defs/message" },
+            "batch_completed": { "$ref": "#/$defs/message" },
+            "batch_cancelled": { "$ref": "#/$defs/message" },
             "batch_planned": { "$ref": "#/$defs/message" },
             "import_file": { "$ref": "#/$defs/message" },
             "import_recipe": { "$ref": "#/$defs/message" },
@@ -1210,7 +1212,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_failed", "batch_planned", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {

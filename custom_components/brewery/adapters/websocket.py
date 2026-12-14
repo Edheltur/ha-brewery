@@ -60,6 +60,7 @@ from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError, StorageFormatError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
+from .catalog_events import CATALOG_SIGNAL
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
     from ..models.generated.websocket import (
         ActiveBrewEvent,
         BeerJsonExport,
+        CatalogEvent,
         CatalogWaterProfileOption,
         RecipeBjcpStyle,
         RecipeListEntry,
@@ -414,6 +416,24 @@ async def _async_delete_recipe(
             )
         return
     connection.send_result(msg["id"])
+
+
+@callback
+def _async_subscribe_catalog(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    if _storage(hass, connection, msg_id) is None:
+        return
+
+    @callback
+    def invalidate(event: CatalogEvent) -> None:
+        connection.send_event(msg_id, event)
+
+    connection.subscriptions[msg_id] = async_dispatcher_connect(
+        hass, CATALOG_SIGNAL, invalidate
+    )
+    connection.send_result(msg_id)
 
 
 def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
@@ -1010,6 +1030,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/set_water_targets": _async_set_water_targets,
         "brewery/recipes/diagnose_water_targets": _async_diagnose_water_targets,
         "brewery/recipes/list": _async_list,
+        "brewery/catalog/subscribe": _async_subscribe_catalog,
         "brewery/recipes/delete": _async_delete_recipe,
         "brewery/recipes/get": _async_get,
         "brewery/recipes/export": _async_export,

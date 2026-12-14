@@ -12,6 +12,7 @@ from ..domain.storage.sqlite import (  # noqa: TID252
     StorageFormatError,
     open_document_store,
 )
+from .catalog_events import prepare_catalog_commit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -114,7 +115,9 @@ class BreweryStorage:
 
     def _run[Result](self, operation: Callable[[DocumentStore], Result]) -> Result:
         with open_document_store(
-            self._path, validate_document=_validate_document
+            self._path,
+            validate_document=_validate_document,
+            prepare_summary_commit=partial(prepare_catalog_commit, self._hass),
         ) as store:
             return operation(store)
 
