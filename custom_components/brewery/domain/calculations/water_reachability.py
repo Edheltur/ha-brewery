@@ -1,5 +1,7 @@
 """Diagnose target concentrations with the standard salt forms."""
 
+from json import loads
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..quantities import Volume  # noqa: TID252
@@ -17,14 +19,10 @@ _STANDARD_FORMS = (
     "sodium_bicarbonate",
     "sodium_chloride",
 )
-_TOLERANCE_MG_L = {
-    "calcium": 5,
-    "magnesium": 2,
-    "sodium": 5,
-    "chloride": 5,
-    "sulfate": 5,
-    "bicarbonate": 10,
-}
+# Shared with the batch plan presentation, which compares the actual vessel profiles.
+_TOLERANCE_MG_L: dict[str, int] = loads(
+    Path(__file__).with_name("water_tolerances.json").read_text(encoding="utf-8")
+)
 
 
 def unreachable_ions(

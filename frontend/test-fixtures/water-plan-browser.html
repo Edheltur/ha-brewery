@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BREW-0111 water plan browser check</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Roboto, sans-serif;
+      color: #222;
+      background: #fff;
+      --divider-color: #bbb;
+    }
+    .dark body {
+      color-scheme: dark;
+      color: #e1e1e1;
+      background: #1c1c1c;
+      --divider-color: #555;
+    }
+    #card,
+    #result {
+      padding: 0 16px;
+      box-sizing: border-box;
+    }
+    #result {
+      white-space: pre-wrap;
+    }
+  </style>
+  <main id="card"></main>
+  <pre id="result">Running</pre>
+  <script type="module" src="./water-plan-browser.ts"></script>
+</html>

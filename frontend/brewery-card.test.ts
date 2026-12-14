@@ -2067,6 +2067,141 @@ it.each([
   expect(callWS.mock.lastCall?.[0]).not.toHaveProperty("recipe_scale");
 });
 
+it("shows one mineralization preview on creation and opens the confirmed plan", async () => {
+  const salt = "calcium_chloride_dihydrate";
+  const water = { mash_water_volume: 10, sparge_water_volume: 0, sparge_water_reserve_volume: 2 };
+  const calculation = { doses_g_l: { [salt]: 0.05 } };
+  const concentrations = { calcium: 13.63, chloride: 24.115, sulfate: 0 };
+  const projected = { concentrations_mg_l: concentrations, deviations_mg_l: { sulfate: -50 } };
+  const preview = {
+    confirmation: "creation-quote",
+    mash: { ...projected, masses_g: { [salt]: 0.5 } },
+    sparge: { ...projected, masses_g: { [salt]: 0.1 } },
+  };
+  const volume = (value: number) => ({
+    volume: { value, unit: "l" },
+    temperature: { value: 20, unit: "C" },
+  });
+  const targets = { sulfate: 50 };
+  const batch = {
+    id: "created-water-plan",
+    brew: { recipe_id: "stout", planned_at: "2026-12-09T12:00:00Z" },
+    water_plan: {
+      mash_water_volume: volume(10),
+      sparge_water_volume: volume(0),
+      sparge_water_reserve_volume: volume(2),
+      salt_additions: {
+        [salt]: { mash: { value: 0.5, unit: "g" }, sparge: { value: 0.1, unit: "g" } },
+      },
+      calculated_profiles_mg_l: { mash: concentrations, sparge: concentrations },
+    },
+  };
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [recipeEntry(stout)];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/list":
+        return [];
+      case "brewery/batches/create_form":
+        return {
+          ...batchCreateForm({ schema: planningSchema, data: water }),
+          water_targets: targets,
+        };
+      case "brewery/batches/preview_draft_water_plan":
+        return preview;
+      case "brewery/batches/create":
+        return { batch, revision: 1 };
+      case "brewery/batches/get":
+        return {
+          batch,
+          revision: 1,
+          recipe_revision: 1,
+          water_plan_status: "accepted",
+          water_targets: targets,
+        };
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: true },
+    config: { time_zone: "UTC" },
+  };
+  const root = card.shadowRoot!;
+  const enter = (field: string, value: string) => {
+    const input = root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  };
+  const button = (label: string) =>
+    Array.from(root.querySelectorAll<HTMLElement>("button, ha-button")).find(
+      (button) => button.textContent?.trim() === label,
+    );
+  const calls = (type: string) => callWS.mock.calls.filter(([request]) => request.type === type);
+  const checkDetails = (open: boolean) => {
+    const tables = root.querySelectorAll("details table");
+    expect(tables).toHaveLength(1);
+    expect(tables[0]!.closest("details")).toHaveProperty("open", open);
+    expect(Array.from(tables[0]!.querySelectorAll("td"), (cell) => cell.textContent)).toEqual([
+      "0.5",
+      "0.1",
+    ]);
+    expect(Array.from(root.querySelectorAll(".ions dd"), (cell) => cell.textContent)).toEqual([
+      "14",
+      "—",
+      "—",
+      "24",
+      "0",
+      "—",
+    ]);
+    expect(root.querySelectorAll(".water-warning")).toHaveLength(2);
+  };
+
+  await openPlanFromCatalog(root);
+  await vi.waitFor(() => expect(root.querySelector('input[id$="-planned_at"]')).toBeTruthy());
+  enter("planned_at", "2026-12-09T12:00");
+  const mode = Array.from(
+    root.querySelectorAll<HTMLElement & { name: string }>("ha-selector"),
+  ).find((selector) => selector.name === "mineralization_mode")!;
+  mode.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "direct" } }));
+  await nextTick();
+  enter(salt, "0.05");
+  await nextTick();
+  button("Preview mineralization")!.click();
+  await vi.waitFor(() => checkDetails(true));
+  expect(calls("brewery/batches/preview_draft_water_plan")).toEqual([
+    [
+      {
+        type: "brewery/batches/preview_draft_water_plan",
+        recipe_id: "stout",
+        expected_recipe_revision: 1,
+        ...water,
+        calculation,
+      },
+    ],
+  ]);
+  expect(calls("brewery/batches/create")).toHaveLength(0);
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
+  expect(calls("brewery/batches/create")).toEqual([
+    [
+      expect.objectContaining({
+        ...water,
+        mineralization: { calculation, confirmation: preview.confirmation },
+      }),
+    ],
+  ]);
+  expect(calls("brewery/batches/get")).toEqual([
+    [{ type: "brewery/batches/get", batch_id: batch.id }],
+  ]);
+  checkDetails(false);
+});
+
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
   const planned = {
     id: "batch-1",
@@ -2082,18 +2217,53 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       },
     },
   };
-  const targets = { calcium: 74, magnesium: 5, sodium: 0, chloride: 85 };
-  const concentrations = {
-    mash: { calcium: 73.9796, magnesium: 5.00395, sodium: 0, chloride: 84.94415, sulfate: 0.1 },
-    sparge: { calcium: 74, chloride: 85.14 },
+  const salt = "calcium_chloride_dihydrate";
+  const targets = { sulfate: 50, chloride: 34 };
+  const mash = {
+    masses_g: { [salt]: 1.3 },
+    concentrations_mg_l: { calcium: 19.1557, chloride: 33.8914, sulfate: 0 },
+    deviations_mg_l: { sulfate: -50, chloride: -0.1086 },
   };
+  const quotes = {
+    2.5: {
+      confirmation: "reserve-2.5",
+      mash,
+      sparge: {
+        masses_g: { [salt]: 0.18 },
+        concentrations_mg_l: { calcium: 19.6272, chloride: 34.7256, sulfate: 0 },
+        deviations_mg_l: { sulfate: -50, chloride: 0.7256 },
+      },
+    },
+    3.5: {
+      confirmation: "reserve-3.5",
+      mash,
+      sparge: {
+        masses_g: { [salt]: 0.25 },
+        concentrations_mg_l: { calcium: 19.4714, chloride: 34.45, sulfate: 0 },
+        deviations_mg_l: { sulfate: -50, chloride: 0.45 },
+      },
+    },
+  };
+  const freshQuote = {
+    confirmation: "reserve-3.5-refreshed",
+    mash,
+    sparge: {
+      masses_g: { [salt]: 0.26 },
+      concentrations_mg_l: { calcium: 20.2503, chloride: 35.828, sulfate: 0 },
+      deviations_mg_l: { sulfate: -50, chloride: 1.828 },
+    },
+  };
+  const rereadAfterWaterRejection = Promise.withResolvers<void>();
+  let waterRejectionNeedsRead = false;
+  let accepted: (typeof quotes)[keyof typeof quotes] | undefined;
   let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
   let externalCoolingChange = false;
-  const acceptedAdditions = {
-    calcium_chloride_dihydrate: { mash: { value: 3.7, unit: "g" } },
-  };
-  const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
+  const volumes: {
+    mash_water_volume: number;
+    sparge_water_volume: number;
+    sparge_water_reserve_volume?: number;
+  } = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
   let rejectNextRead = false;
   let rejectWaterSave = true;
@@ -2103,6 +2273,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     async (request: {
       type: string;
       mineralization?: { confirmation: string };
+      sparge_water_reserve_volume?: number;
       chiller_type?: string;
       use_prechiller?: boolean;
     }) => {
@@ -2141,6 +2312,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision: ++revision };
         case "brewery/batches/get":
+          if (waterRejectionNeedsRead) {
+            waterRejectionNeedsRead = false;
+            await rereadAfterWaterRejection.promise;
+          }
           if (rejectNextRead) {
             rejectNextRead = false;
             throw new Error("Connection lost");
@@ -2151,8 +2326,27 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
               clarifications: cooling,
               water_plan: {
                 ...planned.water_plan,
-                ...(status === "accepted"
-                  ? { salt_additions: acceptedAdditions, calculated_profiles_mg_l: concentrations }
+                ...(volumes.sparge_water_reserve_volume === undefined
+                  ? {}
+                  : {
+                      sparge_water_reserve_volume: {
+                        volume: { value: volumes.sparge_water_reserve_volume, unit: "l" },
+                        temperature: { value: 20, unit: "C" },
+                      },
+                    }),
+                ...(accepted && status === "accepted"
+                  ? {
+                      salt_additions: {
+                        [salt]: {
+                          mash: { value: accepted.mash.masses_g[salt], unit: "g" },
+                          sparge: { value: accepted.sparge.masses_g[salt], unit: "g" },
+                        },
+                      },
+                      calculated_profiles_mg_l: {
+                        mash: accepted.mash.concentrations_mg_l,
+                        sparge: accepted.sparge.concentrations_mg_l,
+                      },
+                    }
                   : {}),
               },
             },
@@ -2198,9 +2392,16 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         case "brewery/batches/set_water_volumes":
           if (request.mineralization && rejectWaterSave) {
             rejectWaterSave = false;
+            waterRejectionNeedsRead = true;
             throw { code: "water_plan_outdated" };
           }
-          if (request.mineralization) status = "accepted";
+          if (request.mineralization) {
+            accepted = [...Object.values(quotes), freshQuote].find(
+              (quote) => quote.confirmation === request.mineralization?.confirmation,
+            );
+            if (!accepted) throw new Error("Missing confirmed quote");
+            status = "accepted";
+          }
           Object.assign(
             volumes,
             Object.fromEntries(Object.entries(request).filter(([field]) => names.includes(field))),
@@ -2210,25 +2411,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           date = "2026-12-10T12:15:00";
           planned.brew.planned_at = "2026-12-10T12:15:00+02:00";
           return { batch: planned, revision: ++revision };
-        case "brewery/batches/preview_draft_water_plan":
-          return {
-            confirmation: "preview",
-            mash: {
-              masses_g: { calcium_chloride_dihydrate: 3.7 },
-              concentrations_mg_l: concentrations.mash,
-              deviations_mg_l: {
-                calcium: -0.0204,
-                magnesium: 0.00395,
-                sodium: 0,
-                chloride: -0.05585,
-              },
-            },
-            sparge: {
-              masses_g: { calcium_chloride_dihydrate: 0.4 },
-              concentrations_mg_l: concentrations.sparge,
-              deviations_mg_l: { calcium: 0, chloride: 0.14 },
-            },
-          };
+        case "brewery/batches/preview_draft_water_plan": {
+          const reserve = request.sparge_water_reserve_volume;
+          if (reserve !== 2.5 && reserve !== 3.5) throw new Error("Unexpected reserve");
+          return reserve === 3.5 && !rejectWaterSave ? freshQuote : quotes[reserve];
+        }
         case "brewery/batches/start":
           if (recipeRevision === 1) {
             status = "outdated";
@@ -2288,23 +2475,44 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
-  const checkConcentrations = () => {
-    const [mash, sparge] = root.querySelectorAll("table");
-    const rows = (table: HTMLTableElement) =>
-      Array.from(table.querySelectorAll("tbody tr"), (row) =>
+  const checkMineralization = (variant: "2.5" | "3.5" | "refreshed") => {
+    const tables = root.querySelectorAll("table");
+    expect(tables).toHaveLength(1);
+    expect(
+      Array.from(tables[0]!.querySelectorAll("thead th"), (cell) => cell.textContent?.trim()),
+    ).toEqual(["Salt", "Mash", "Sparge"]);
+    expect(
+      Array.from(tables[0]!.querySelectorAll("tbody tr"), (row) =>
         Array.from(row.children, (cell) => cell.textContent?.trim()),
-      );
-    expect(rows(mash!)).toEqual([
-      ["Ca²⁺", "74", "−<0.1"],
-      ["Mg²⁺", "5", "+<0.1"],
-      ["Na⁺", "0", "0"],
-      ["Cl⁻", "85", "−0.1"],
-      ["SO₄²⁻", "<1", "—"],
+      ),
+    ).toEqual([
+      [
+        "Calcium chloride dihydrate",
+        "1.3",
+        { "2.5": "0.18", "3.5": "0.25", refreshed: "0.26" }[variant],
+      ],
     ]);
-    expect(mash?.querySelector('[aria-label="No target"]')).toBeTruthy();
-    expect(rows(sparge!)).toEqual([
-      ["Ca²⁺", "74", "0"],
-      ["Cl⁻", "85", "+0.1"],
+    const profiles = Array.from(root.querySelectorAll(".ions"));
+    const mash = ["19", "—", "—", "34", "0", "—"];
+    expect(profiles.map((profile) => profile.previousElementSibling?.textContent?.trim())).toEqual(
+      variant === "3.5" ? ["Mash and sparge"] : ["Mash water", "Sparge water"],
+    );
+    expect(
+      profiles.map((profile) =>
+        Array.from(profile.querySelectorAll("dd"), (cell) => cell.textContent?.trim()),
+      ),
+    ).toEqual(
+      variant === "3.5"
+        ? [mash]
+        : [mash, ["20", "—", "—", variant === "2.5" ? "35" : "36", "0", "—"]],
+    );
+    expect(
+      Array.from(root.querySelectorAll(".water-warning"), (warning) =>
+        warning.textContent?.trim().replace(/\s+/g, " "),
+      ),
+    ).toEqual([
+      "Mash water · Outside tolerance · SO₄²⁻",
+      "Sparge water · Outside tolerance · SO₄²⁻",
     ]);
   };
   const calculateAndAccept = async (rejected = false) => {
@@ -2313,32 +2521,62 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       .querySelector("ha-selector")!
       .dispatchEvent(new CustomEvent("value-changed", { detail: { value: "direct" } }));
     await nextTick();
-    enter("calcium_chloride_dihydrate", "0,2");
+    enter("calcium_chloride_dihydrate", "0,07");
     await click("Preview mineralization");
-    await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
-    checkConcentrations();
-    const total = [...root.querySelectorAll("details section")].find(
-      (section) => section.querySelector("h4")?.textContent === "Total salt amounts",
-    );
-    expect(total?.querySelector("li")?.textContent).toContain("4.1 g");
+    await vi.waitFor(() => checkMineralization(rejected ? "2.5" : "refreshed"));
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
+      expect(root.querySelector(".water-warning")).toBeNull();
       expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
       await click("Preview mineralization");
-      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(false));
+      await vi.waitFor(() => checkMineralization("3.5"));
     }
+    const requests = (type: string) =>
+      callWS.mock.calls.filter(([request]) => request.type === type);
+    const readsBeforeSave = requests("brewery/batches/get").length;
+    const writesBeforeSave = requests("brewery/batches/set_water_volumes").length;
+    const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
     await click("Save");
     if (rejected) {
-      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(true));
+      await vi.waitFor(() => {
+        expect(root.textContent).toContain("The water plan is out of date.");
+        expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+      });
+      expect(button("Preview mineralization")).toHaveProperty("disabled", true);
+      rereadAfterWaterRejection.resolve();
+      // Preview becomes available only once the error handler finishes rereading the batch.
+      await vi.waitFor(() =>
+        expect(button("Preview mineralization")).toHaveProperty("disabled", false),
+      );
+      expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+      expect(root.querySelector("details table")).toBeNull();
+      expect(root.querySelector(".ions")).toBeNull();
+      expect(root.querySelector(".water-warning")).toBeNull();
+      expect(input("mash_water_volume").value).toBe("18.5");
+      expect(input("sparge_water_volume").value).toBe("0");
       expect(input("sparge_water_reserve_volume").value).toBe("3,5");
-      expect(input("calcium_chloride_dihydrate").value).toBe("0,2");
+      expect(input(salt).value).toBe("0,07");
+      expect(button("Save")).toHaveProperty("disabled", true);
+      expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
       await click("Preview mineralization");
-      await vi.waitFor(() => expect((button("Save") as HTMLButtonElement).disabled).toBe(false));
+      await vi.waitFor(() => checkMineralization("refreshed"));
+      expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", true);
+      expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(
+        previewsBeforeSave + 1,
+      );
       await click("Save");
+      const writes = requests("brewery/batches/set_water_volumes");
+      expect(
+        writes.slice(writesBeforeSave).map(([request]) => request.mineralization?.confirmation),
+      ).toEqual([quotes[3.5].confirmation, freshQuote.confirmation]);
     }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
-    checkConcentrations();
+    checkMineralization("refreshed");
+    expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", false);
+    expect(root.querySelector(".water-volumes")?.textContent).toContain(
+      "Sparge water reserve: 3.5 L",
+    );
   };
 
   await openPlanFromCatalog(root);
@@ -2440,8 +2678,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 3.5,
     mineralization: {
-      confirmation: "preview",
-      calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.2 } },
+      confirmation: freshQuote.confirmation,
+      calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.07 } },
     },
   });
 
@@ -2525,7 +2763,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   );
   expect(root.textContent).toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
-  expect(root.textContent).toContain("3.7 g");
+  checkMineralization("refreshed");
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
