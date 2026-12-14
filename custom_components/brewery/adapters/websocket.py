@@ -605,7 +605,9 @@ async def _async_planning(
     time_zone = hass.config.time_zone
     try:
         result = await storage.async_run(
-            lambda store: run_planning_command(store, _loader(), msg, time_zone)
+            lambda store: run_planning_command(
+                store, _loader(), msg, time_zone, _bjcp_catalog
+            )
         )
     except UnscalableIngredientError as error:
         _send_error(

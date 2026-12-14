@@ -996,6 +996,70 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(result["success"], result)
         return result["result"]["batch"]["id"]
 
+    async def test_batch_style_resolves_only_pinned_bjcp_identity(self) -> None:
+        recognized = {
+            "name": "American Light Lager",
+            "category": "Standard American Beer",
+            "category_number": 1,
+            "style_letter": "A",
+            "style_guide": "BJCP 2021",
+            "type": "beer",
+        }
+        original = {key: value for key, value in self.original.items() if key != "mash"}
+        cases = (
+            (recognized, {"edition": 2021, "code": "1A", "name": recognized["name"]}),
+            ({**recognized, "name": "Author's light lager"}, None),
+            (
+                {
+                    **recognized,
+                    "name": "Unspecified Specialty IPA",
+                    "category_number": 21,
+                    "style_letter": "B",
+                },
+                None,
+            ),
+            ({**recognized, "style_guide": "BJCP 2015"}, None),
+        )
+        for day, (pinned, expected) in enumerate(cases, start=1):
+            with self.subTest(pinned=pinned):
+                imported = await self._command(
+                    "import",
+                    document=self._document({**original, "style": pinned}),
+                    position=0,
+                )
+                recipe_id = imported["result"]["recipe"]["id"]
+                batch_id = await self._create_batch_id(
+                    recipe_id, f"2090-02-{day:02d}T10:00:00Z"
+                )
+                started = await self._batch_command(
+                    "start",
+                    batch_id=batch_id,
+                    expected_revision=1,
+                    expected_recipe_revision=1,
+                )
+                self.assertTrue(started["success"], started)
+                current = {**recognized, "name": "American Lager", "style_letter": "B"}
+                reimported = await self._command(
+                    "reimport",
+                    recipe_id=recipe_id,
+                    expected_revision=1,
+                    position=0,
+                    document=self._document({**original, "style": current}),
+                )
+                self.assertTrue(reimported["success"], reimported)
+                read_recipe = await self._command("get", recipe_id=recipe_id)
+                self.assertEqual(read_recipe["result"]["bjcp_style"]["code"], "1B")
+                result = (await self._batch_command("get", batch_id=batch_id))["result"]
+                self.assertEqual(result["batch"], started["result"]["batch"])
+                self.assertEqual(result["revision"], started["result"]["revision"])
+                self.assertEqual(
+                    result["batch"]["brew"]["recipe"]["beerjson"]["style"], pinned
+                )
+                if expected is None:
+                    self.assertNotIn("bjcp_style", result)
+                else:
+                    self.assertEqual(result["bjcp_style"], expected)
+
     async def test_batch_catalog_after_restart(self) -> None:
         self.assertEqual((await self._batch_command("list"))["result"], [])
         invalid = await self._batch_command("list", batch_id="unexpected")

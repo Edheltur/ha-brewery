@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import { bjcpStyleWithOriginal } from "../localization";
+import type { RecipeResult } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
 import { journalDisplay } from "./brew-display";
 import BrewJournal from "./brew-journal.vue";
@@ -42,7 +44,11 @@ const display = computed(() =>
     ? journalDisplay(i18n.value, hass.value, snapshot.value.state.time_zone)
     : undefined,
 );
-const recipe = shallowRef<{ name: string; style?: string }>();
+const recipe = shallowRef<{ name: string; style?: string; bjcp?: RecipeResult["bjcp_style"] }>();
+const styleName = computed(() => {
+  const bjcp = recipe.value?.bjcp;
+  return bjcp ? bjcpStyleWithOriginal(i18n.value, bjcp) : recipe.value?.style;
+});
 const recipeFailure = ref(false);
 const recipeRetry = ref(0);
 watch(
@@ -68,7 +74,7 @@ watch(
         return;
       }
       const { name, style } = brew.recipe.beerjson;
-      recipe.value = { name, style: style?.name };
+      recipe.value = { name, style: style?.name, bjcp: result.bjcp_style };
     } catch {
       if (!disposed) recipeFailure.value = true;
     }
@@ -101,7 +107,9 @@ const duration = computed(() => {
     <article v-if="snapshot && display" class="report">
       <header>
         <h3>{{ recipe?.name ?? recipeName ?? batchId }}</h3>
-        <div v-if="recipe?.style">{{ recipe.style }}</div>
+        <div v-if="styleName">
+          {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
+        </div>
         <div>
           <time :datetime="snapshot.state.started_at">{{
             display.time(snapshot.state.started_at)

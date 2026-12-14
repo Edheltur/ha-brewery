@@ -1,3 +1,8 @@
+import { IntlMessageFormat } from "intl-messageformat";
+import process from "../custom_components/brewery/data/process.json";
+import en from "../custom_components/brewery/data/locales/en.json";
+import ru from "../custom_components/brewery/data/locales/ru.json";
+import historicalProcess from "../tests/fixtures/process-with-separate-measurements.json";
 import { expect, it } from "vitest";
 import { createBreweryLocalization } from "./localization";
 
@@ -47,3 +52,54 @@ it.each([
   expect(t("units.volume.bbl")).toBe(us);
   expect(t("units.volume.ibbl")).toBe(imperial);
 });
+
+type MessageElement = ReturnType<IntlMessageFormat["getAst"]>[number];
+
+function messageArguments(nodes: readonly MessageElement[]): string[] {
+  return nodes.flatMap((node) => {
+    if ("options" in node) {
+      return [
+        node.value,
+        ...Object.values(node.options).flatMap(({ value }) => messageArguments(value)),
+      ];
+    }
+    if ("children" in node) return messageArguments(node.children);
+    return "value" in node && node.type !== 0 ? [node.value] : [];
+  });
+}
+
+type HintBinding = { args: object } & (
+  | { key: string; item_key?: undefined }
+  | { item_key: string; key?: undefined }
+);
+type HintCommand = { name: string; hints?: readonly HintBinding[] };
+type HintProcess = {
+  stages: readonly { commands?: readonly HintCommand[] }[];
+  common_commands: readonly HintCommand[];
+};
+
+it.each([
+  ["en", en],
+  ["ru", ru],
+] as const)(
+  "matches %s ICU hint arguments to current and historical process bindings",
+  (language, catalog) => {
+    const templates: Record<string, string> = catalog.process.hints;
+    const definitions: readonly HintProcess[] = [process, historicalProcess];
+    for (const definition of definitions) {
+      const commands = [
+        ...definition.stages.flatMap(({ commands }) => commands ?? []),
+        ...definition.common_commands,
+      ];
+      for (const command of commands) {
+        for (const hint of command.hints ?? []) {
+          const key = hint.item_key ?? hint.key;
+          const template = templates[key];
+          expect(template, key).toBeDefined();
+          const args = messageArguments(new IntlMessageFormat(template, language).getAst());
+          expect([...new Set(args)].sort(), key).toEqual(Object.keys(hint.args).sort());
+        }
+      }
+    }
+  },
+);
