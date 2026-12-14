@@ -2305,34 +2305,76 @@ async function openBatchCreation(
   return { card, root, confirm, callWS };
 }
 
-it("sends an explicit empty grain selection with batch creation", async () => {
-  const mass = { value: 4, unit: "kg" };
-  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
-  const { root, confirm, callWS } = await openBatchCreation(create, {
-    previewGrain(request) {
-      const empty =
-        "milling_indices" in request &&
-        Array.isArray(request.milling_indices) &&
-        request.milling_indices.length === 0;
-      return {
-        options: [{ index: 3, name: "Whole malt", mass }],
-        grain: {
-          has_grain: true,
-          total_mass: mass,
-          milling_mass: empty ? { value: 0, unit: "kg" } : mass,
-        },
-      };
+it("keeps grain preparation stable during HA updates and submits an explicit empty selection", async () => {
+  const vienna = { value: 5, unit: "kg" };
+  const pale = { value: 3, unit: "kg" };
+  const initial = {
+    options: [
+      { index: 0, name: "Vienna", mass: vienna },
+      { index: 1, name: "Pale ale", mass: pale },
+    ],
+    grain: {
+      has_grain: true,
+      total_mass: { value: 8, unit: "kg" },
+      milling_mass: { value: 8, unit: "kg" },
     },
+  };
+  const changed = Promise.withResolvers<unknown>();
+  const empty = Promise.withResolvers<unknown>();
+  const unexpected = Promise.withResolvers<unknown>();
+  const previewGrain = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(unexpected.promise);
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { card, root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+  const choices = () => [...root.querySelectorAll<HTMLInputElement>(".grain-option input")];
+  const summary = () => root.querySelector(".grain-option")?.closest("fieldset")?.parentElement;
+  await vi.waitFor(() => {
+    expect(choices()).toHaveLength(2);
+    expect(summary()?.querySelectorAll("p")).toHaveLength(2);
   });
-  const choice = () => root.querySelector<HTMLInputElement>("fieldset .grain-option input")!;
-  await vi.waitFor(() => expect(choice()?.checked).toBe(true));
-  choice().click();
-  await vi.waitFor(() =>
-    expect(callWS).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "brewery/batches/preview_grain", milling_indices: [] }),
-    ),
+  const textBefore = summary()!.textContent;
+
+  for (let update = 0; update < 3; update++) {
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { is_admin: true },
+      config: { time_zone: "Europe/Riga" },
+    };
+    await nextTick();
+    expect(summary()?.textContent).toBe(textBefore);
+    expect(confirm().disabled).toBe(false);
+  }
+  expect(previewGrain).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+
+  previewGrain.mockReset().mockReturnValueOnce(changed.promise).mockReturnValueOnce(empty.promise);
+  choices()[0].click();
+  await nextTick();
+  expect(confirm().disabled).toBe(true);
+  expect(previewGrain).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ milling_indices: [1] }),
   );
+  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  await vi.waitFor(() => {
+    expect(summary()?.querySelectorAll("p")[1]?.textContent).toContain("3 kg");
+    expect(confirm().disabled).toBe(false);
+  });
+  expect(choices().map(({ checked }) => checked)).toEqual([false, true]);
+
+  choices()[1].click();
+  await nextTick();
+  expect(previewGrain).toHaveBeenNthCalledWith(2, expect.objectContaining({ milling_indices: [] }));
+  expect(confirm().disabled).toBe(true);
+  empty.resolve({
+    ...initial,
+    grain: { ...initial.grain, milling_mass: { value: 0, unit: "kg" } },
+  });
   await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(summary()?.textContent).toContain("0 kg");
   expect(root.querySelector(".conditioning")).toBeNull();
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
@@ -2386,7 +2428,12 @@ it.each([
           const mass = { value: 1, unit: "kg" };
           return {
             options: names.map((name, index) => ({ index, name, mass })),
-            grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+            grain: {
+              has_grain: true,
+              requires_milling: true,
+              total_mass: mass,
+              milling_mass: mass,
+            },
           };
         }
         case "brewery/batches/set_grain":
@@ -2398,7 +2445,8 @@ it.each([
           return {};
       }
     });
-    const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
+    const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+    const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
       [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
@@ -2412,6 +2460,24 @@ it.each([
     await vi.waitFor(() => expect(row()).toBeTruthy());
     row()!.click();
     await vi.waitFor(() => expect(button("Select grain for milling")?.disabled).toBe(false));
+    if (recipeRevision === 1) {
+      const chooseGrain = button("Select grain for milling")!;
+      const section = chooseGrain.closest("section")!;
+      await vi.waitFor(() => expect(section.querySelectorAll("li")).toHaveLength(2));
+      const summary = section.textContent;
+      const calls = callWS.mock.calls.length;
+      for (let update = 0; update < 3; update++) {
+        card.hass = {
+          language: "en",
+          callWS: callWS as HomeAssistant["callWS"],
+          user: { is_admin: true },
+        };
+        await nextTick();
+        expect(section.textContent).toBe(summary);
+        expect(button("Select grain for milling")).toBe(chooseGrain);
+      }
+      expect(callWS.mock.calls).toHaveLength(calls);
+    }
     button("Select grain for milling")!.click();
     await vi.waitFor(() => expect(choices()).toHaveLength(2));
     choices()[0].click();
@@ -2427,6 +2493,21 @@ it.each([
       ),
     );
     await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+    if (recipeRevision === 1) {
+      const calls = callWS.mock.calls.length;
+      const summary = choices()[0].closest("section")!.textContent;
+      for (let update = 0; update < 3; update++) {
+        card.hass = {
+          language: "en",
+          callWS: callWS as HomeAssistant["callWS"],
+          user: { is_admin: true },
+        };
+        await nextTick();
+        expect(choices()[0].closest("section")?.textContent).toBe(summary);
+        expect(button("Save")?.disabled).toBe(false);
+      }
+      expect(callWS.mock.calls).toHaveLength(calls);
+    }
     button("Save")!.click();
 
     await vi.waitFor(() => {

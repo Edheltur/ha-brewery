@@ -66,7 +66,8 @@ watch(
     () => props.recipeId,
     () => props.recipeRevision,
     () => props.scale,
-    selection,
+    // A direct shallowRef source would also trigger on same-availability HA updates.
+    () => selection.value,
     conditioning,
     retry,
     () => Boolean(hass.value),
@@ -77,7 +78,11 @@ watch(
     error.value = false;
     stale.value = false;
     if (props.editing) emit("change", payload(), false, []);
-    if (!client || !validPercentage.value) return;
+    if (!client) {
+      preview.value = undefined;
+      return;
+    }
+    if (!validPercentage.value) return;
     let active = true;
     onCleanup(() => {
       active = false;
