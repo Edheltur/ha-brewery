@@ -255,3 +255,62 @@ it("keeps a configured preview out of working storage and history until HA leave
   access.mockRestore();
   expect(sessionStorage.getItem(key)).toBe(original);
 });
+
+it("waits for HA layout and preview before explicit History even without a user ID", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("section {}")),
+  );
+  const callWS = vi.fn(async () => []) as unknown as HomeAssistant["callWS"];
+  const card = document.createElement("brewery-card") as Element;
+  const listen = vi.spyOn(window, "addEventListener");
+  const push = vi.spyOn(history, "pushState");
+  const replace = vi.spyOn(history, "replaceState");
+  const subscriptions = () => listen.mock.calls.filter(([name]) => name === "popstate").length;
+  card.hass = { language: "en", user: { is_admin: false }, callWS };
+  card.setConfig({ navigation_history: true });
+  document.body.append(card);
+  await vi.waitFor(() => expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/list" }));
+  expect(subscriptions()).toBe(0);
+  card.layout = "panel";
+  await Promise.resolve();
+  expect(subscriptions()).toBe(0);
+  card.preview = true;
+  await Promise.resolve();
+  expect(subscriptions()).toBe(0);
+  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  card.preview = false;
+  await vi.waitFor(() => expect(subscriptions()).toBe(1));
+});
+
+it("settles only its own import attempt while a new instance restores its minimal marker", () => {
+  const nav = createCardNavigation();
+  const operation = nav.importOperation();
+  const finish = operation.start()!;
+  const marker = { kind: "import" } as const;
+  nav.acknowledge(marker);
+  expect(operation.start()).toBeUndefined();
+  expect(nav.needsReview.get()).toEqual([]);
+  expect(nav.writes.get()).toEqual([marker]);
+
+  const session = openNavigationSession(window, key)!;
+  session.save(nav);
+  session.release();
+  const restoredSession = openNavigationSession(window, key)!;
+  const restored = restoredNavigation(restoredSession);
+  expect(restored.needsReview.get()).toEqual([marker]);
+  finish(false);
+  expect(restored.writes.get()).toEqual([marker]);
+  restoredSession.release();
+
+  const finishNext = operation.start()!;
+  const staleConfirmation = vi.fn();
+  finish(false, staleConfirmation);
+  expect(staleConfirmation).not.toHaveBeenCalled();
+  expect(nav.writes.get()).toEqual([marker]);
+  finishNext(true);
+  expect(nav.needsReview.get()).toEqual([marker]);
+  nav.acknowledge(marker);
+  expect(nav.writes.get()).toEqual([]);
+});

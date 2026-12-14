@@ -19,6 +19,8 @@ class FileUpload extends HTMLElement {
 
 type CardElement = HTMLElement & {
   hass: HomeAssistant;
+  layout?: string;
+  preview: boolean;
   setConfig(config: { navigation_history?: boolean }): void;
 };
 
@@ -207,6 +209,8 @@ function mountCatalog(
   loadBackendTranslation?: HomeAssistant["loadBackendTranslation"],
 ) {
   const card = document.createElement("brewery-card") as CardElement;
+  card.layout = undefined;
+  card.preview = false;
   card.hass = { language: "en", callWS, user: { is_admin: admin }, loadBackendTranslation };
   document.body.append(card);
   return card;
@@ -437,6 +441,8 @@ it("catches up catalog events, retries with the focused row intact and ignores t
     throw new Error(type);
   }) as HomeAssistant["callWS"];
   const card = document.createElement("brewery-card") as CardElement;
+  card.layout = undefined;
+  card.preview = false;
   const hass = {
     language: "en",
     callWS,
@@ -538,6 +544,120 @@ function chooseFile(input: FileUpload, contents: string) {
   const file = new File([contents], "recipes.json", { type: "application/json" });
   input.dispatchEvent(new CustomEvent("file-picked", { detail: { files: [file] } }));
 }
+
+it("keeps a live single-recipe import locked when remounting the same element", async () => {
+  const reply = Promise.withResolvers<typeof stout>();
+  const next = Promise.withResolvers<typeof stout>();
+  const imported = vi.fn().mockReturnValueOnce(reply.promise).mockReturnValueOnce(next.promise);
+  const callWS = vi.fn(async ({ type, recipe_id }: { type: string; recipe_id?: string }) => {
+    switch (type) {
+      case "brewery/batches/list":
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/recipes/preview":
+        return [{ position: 0, name: "Dry stout" }];
+      case "brewery/recipes/import":
+        return imported();
+      case "brewery/recipes/get":
+        return { ...stout, recipe: { ...stout.recipe, id: recipe_id } };
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const root = card.shadowRoot!;
+  chooseFile(await openImport(root), "first");
+  await vi.waitFor(() => expect(imported).toHaveBeenCalledOnce());
+  card.remove();
+  document.body.append(card);
+  const input = () => root.querySelector<FileUpload>("ha-file-upload")!;
+  await vi.waitFor(() => expect(input()?.disabled).toBe(true));
+  expect(root.textContent).not.toContain("I checked the result");
+  chooseFile(input(), "duplicate");
+  await nextTick();
+  expect(imported).toHaveBeenCalledOnce();
+  reply.resolve(stout);
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/get", recipe_id: "stout" }),
+  );
+  root.querySelector("ha-button")!.click();
+  chooseFile(await openImport(root), "next");
+  await vi.waitFor(() => expect(imported).toHaveBeenCalledTimes(2));
+  next.resolve({ ...stout, recipe: { ...stout.recipe, id: "next" } });
+  await vi.waitFor(() =>
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/get", recipe_id: "next" }),
+  );
+});
+
+it.each(["success", "missing"] as const)(
+  "reads a saved batch once on an already-connected replacement after late %s on the old connection",
+  async (scenario) => {
+    const planned_at = "2026-12-09T14:00:00Z";
+    const planned = {
+      batch_id: "batch-1",
+      recipe_id: "stout",
+      recipe_name: "Dry stout",
+      planned_at,
+      status: "planned",
+      revision: 1,
+    };
+    const batch = {
+      batch: { id: planned.batch_id, brew: { planned_at } },
+      recipe_name: "Fresh plan",
+      revision: 2,
+      edit_form: batchCreateForm({ schema: [], data: {} }).form,
+    };
+    const old = Promise.withResolvers<unknown>();
+    const fresh = Promise.withResolvers<unknown>();
+    const getA = vi.fn(() => old.promise);
+    const getB = vi.fn(() => fresh.promise);
+    const client = (read: typeof getA) => ({
+      language: "en",
+      user: { is_admin: true },
+      connection: Object.assign(new EventTarget(), {
+        connected: true,
+        subscribeMessage: async () => async () => {},
+      }),
+      callWS: (({ type }: { type: string }) => {
+        if (type === "brewery/batches/get") return read();
+        if (type === "brewery/batches/preview_grain")
+          return Promise.resolve({
+            options: [],
+            grain: { has_grain: false, requires_milling: false },
+          });
+        return Promise.resolve(type === "brewery/batches/list" ? [planned] : []);
+      }) as HomeAssistant["callWS"],
+    });
+    const card = document.createElement("brewery-card") as CardElement;
+    card.hass = client(getA);
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(getA).toHaveBeenCalledOnce());
+    card.hass = client(getB);
+    await nextTick();
+    if (scenario === "success") old.resolve({ ...batch, recipe_name: "Stale plan" });
+    else old.reject({ code: "batch_not_found" });
+    await vi.waitFor(() => expect(getB).toHaveBeenCalledOnce());
+    expect(root.textContent).not.toContain("Stale plan");
+    expect(row()).toBeNull();
+    if (scenario === "success") {
+      fresh.resolve(batch);
+      await vi.waitFor(() => {
+        expect(root.querySelector("h2")?.textContent).toBe("Fresh plan");
+        expect(root.querySelector(".planned-start time")?.getAttribute("datetime")).toBe(
+          planned_at,
+        );
+      });
+    } else {
+      fresh.reject({ code: "batch_not_found" });
+      await vi.waitFor(() => expect(row()).toBeTruthy());
+    }
+    expect(getB).toHaveBeenCalledOnce();
+  },
+);
 
 it("imports the second entry, returns to the catalog and reopens its ingredients", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
@@ -6508,7 +6628,10 @@ it("retries the pinned recipe independently and discards late recipes across nav
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report")).toHaveLength(2);
 
   hass.value = undefined;
-  await vi.waitFor(() => expect(root.querySelector(".report")).toBeNull());
+  await vi.waitFor(() =>
+    expect(root.querySelector(".report-status")?.textContent).toContain("out of date"),
+  );
+  expect(header()).toContain("Pinned B");
   hass.value = client;
   await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b", "b"]));
   pending[3].resolve(reply("b", "Pinned B", "Porter"));
@@ -6579,6 +6702,8 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
   );
   function mount(historyEnabled = false) {
     const card = document.createElement("brewery-current-brew-card") as CardElement;
+    card.layout = undefined;
+    card.preview = false;
     card.setConfig({ navigation_history: historyEnabled });
     card.hass = {
       language: "en",

@@ -45,8 +45,13 @@ function returnToCatalog(uncertain = false) {
   navigation.replace({ name: "catalog" });
 }
 
-function confirmImport(key: number) {
-  return (id: string) => navigation.replace({ name: "recipe", id }, key);
+function confirmImport(key: number, origin: typeof screen.value) {
+  return (id: string) => {
+    if (
+      navigation.state.get().entries.some((entry) => entry.key === key && entry.screen === origin)
+    )
+      navigation.replace({ name: "recipe", id }, key);
+  };
 }
 
 function leaveMissingBatch(batchId: string) {
@@ -121,14 +126,9 @@ provide(missingBatchRoute, leaveMissingBatch);
     :can-back="current.canBack"
     :target="screen.target"
     :operation="navigation.importOperation(screen.target)"
-    :confirm-import="screen.target ? undefined : confirmImport(current.key)"
+    :confirm-import="screen.target ? undefined : confirmImport(current.key, screen)"
     @back="back()"
-    @imported="
-      (id) =>
-        screen.name === 'import' && screen.target
-          ? back()
-          : navigation.replace({ name: 'recipe', id })
-    "
+    @reimported="back()"
   />
   <RecipeDetails
     v-else-if="screen.name === 'recipe'"

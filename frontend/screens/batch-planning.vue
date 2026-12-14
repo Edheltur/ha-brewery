@@ -615,7 +615,9 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       leaveAfterMissing();
       return;
     }
-    failure.value = await breweryWsError(client, error);
+    const message = await breweryWsError(client, error);
+    if (disposed || epoch !== connectionEpoch) return;
+    failure.value = message;
     if (
       errorCode === "planning_conflict" ||
       errorCode === "milling_selection_outdated" ||
@@ -629,10 +631,12 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       quote.value = undefined;
       try {
         await read(client, preserveForm);
-        if (preserveForm && scaleRequired.value) await previewScale();
+        if (!disposed && epoch === connectionEpoch && preserveForm && scaleRequired.value)
+          await previewScale();
       } catch (readError) {
+        if (disposed || epoch !== connectionEpoch) return;
         reloadRequired.value = true;
-        if (!disposed && wsErrorCode(readError) === "batch_not_found") leaveAfterMissing();
+        if (wsErrorCode(readError) === "batch_not_found") leaveAfterMissing();
       }
     }
   } finally {
@@ -655,19 +659,19 @@ watch(
     }
     function ready() {
       if (deletePending.value) return;
+      reloadRequired.value = true;
       if (running.value) refreshOnIdle = true;
       else void run((client) => read(client, true), true);
     }
     connection?.addEventListener("ready", ready);
     connection?.addEventListener("disconnected", disconnected);
     onCleanup(() => {
-      connectionEpoch++;
-      refreshOnIdle = false;
+      disconnected();
       connection?.removeEventListener("ready", ready);
       connection?.removeEventListener("disconnected", disconnected);
     });
     if (!connection || connection.connected) {
-      if (!deletePending.value) void run(read, true);
+      ready();
     } else disconnected();
   },
   { immediate: true },

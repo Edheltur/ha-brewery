@@ -84,10 +84,12 @@ export function createCardNavigation(
   }
 
   function acknowledge(marker: WriteMarker) {
+    if (!blocked(marker)) return;
     needsReview.set(needsReview.get().filter((entry) => !sameWrite(entry, marker)));
     markWrite(marker, false);
   }
 
+  const importAttempts = map<Record<string, symbol | undefined>>();
   const deletions = map<Record<string, DeleteOutcome | undefined>>();
   const creations = new Map<number, Creation>();
   const recipeCreations = map<Record<string, RecipeAttempt | undefined>>();
@@ -163,16 +165,26 @@ export function createCardNavigation(
     acknowledge,
     importOperation(target?: ReimportTarget) {
       const marker: WriteMarker = target ? { kind: "reimport", id: target.id } : { kind: "import" };
+      const key = target ? `reimport:${target.id}` : "import";
+      const locked = () => writes.get().some((entry) => sameWrite(entry, marker));
       return {
-        blocked: () => writes.get().some((entry) => sameWrite(entry, marker)),
-        start: () => markWrite(marker, true),
-        finish: () => {
-          markWrite(marker, false);
-          if (blocked(marker)) acknowledge(marker);
-        },
-        interrupt: () => {
-          if (writes.get().some((entry) => sameWrite(entry, marker)) && !blocked(marker))
-            needsReview.set([...needsReview.get(), marker]);
+        active: readonlyType(importAttempts),
+        pending: (attempts: ReturnType<typeof importAttempts.get>) => Boolean(attempts[key]),
+        locked,
+        start() {
+          if (locked()) return;
+          const token = Symbol();
+          importAttempts.setKey(key, token);
+          markWrite(marker, true);
+          return (uncertain: boolean, confirmed?: () => void) => {
+            if (importAttempts.get()[key] !== token) return;
+            if (uncertain) needsReview.set([...needsReview.get(), marker]);
+            else {
+              confirmed?.();
+              markWrite(marker, false);
+            }
+            importAttempts.setKey(key, undefined);
+          };
         },
       };
     },

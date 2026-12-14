@@ -106,7 +106,7 @@ class BreweryCard extends HTMLElement {
 
     this.#hass.value = this.#client;
     this.#mountApp();
-    const historyEnabled = working && (ready || !user) && (this.#historyOption ?? panel);
+    const historyEnabled = working && ready && (this.#historyOption ?? panel);
     if (historyEnabled) {
       this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
       this.#historyBinding.scope = JSON.stringify([
