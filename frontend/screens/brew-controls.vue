@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
-import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
+import {
+  actionFocusAvailable,
+  confirmBrewTransition,
+  restoreDeletionFocus,
+} from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
@@ -79,8 +83,9 @@ const cancelTransition = computed(() =>
     (command) => command.kind === "transition" && command.to === "cancelled",
   ),
 );
+const cancelling = shallowRef<{ name: string; trigger: HTMLElement }>();
 const cancelPending = computed(
-  () => cancelTransition.value !== undefined && inFlight.value === cancelTransition.value.name,
+  () => cancelling.value !== undefined && inFlight.value === cancelling.value.name,
 );
 // Completed confirmations leave the command list. Keep their row and details while this stage is open.
 const operationCommands = shallowRef(new Map<string, BrewAction | undefined>());
@@ -189,6 +194,21 @@ const confirmation = shallowRef<{
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
 const disabled = computed(() => blocked.value || !props.live || !admin.value);
+watch(
+  [cancelling, () => props.live, blocked],
+  async ([request, live, busy], _, onCleanup) => {
+    if (!request || !live || busy) return;
+    let active = true;
+    onCleanup(() => (active = false));
+    const current = () => active && cancelling.value === request && props.live && !blocked.value;
+    await restoreDeletionFocus(
+      request.trigger,
+      () => current() && actionFocusAvailable(request.trigger),
+    );
+    if (current()) cancelling.value = undefined;
+  },
+  { flush: "post" },
+);
 let openDialog: AbortController | undefined;
 let warned: typeof confirmation.value;
 onScopeDispose(() => openDialog?.abort());
@@ -409,10 +429,8 @@ function confirmTransition() {
   }
   if (current.cancelling) {
     confirmation.value = undefined;
-    void execute(command, current.revision, undefined, false, current.trigger).then(async () => {
-      await nextTick();
-      await restoreDeletionFocus(current.trigger, () => !disabled.value);
-    });
+    cancelling.value = { name: command.name, trigger: current.trigger };
+    void execute(command, current.revision, undefined, false, current.trigger);
   } else {
     void execute(command, current.revision, undefined, true, current.trigger);
   }
@@ -898,13 +916,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             @click="choose(command, $event.currentTarget)"
           >
             {{ title(command) }}
-            <ha-icon
-              v-if="inFlight !== command.name"
-              slot="end"
-              icon="mdi:arrow-right"
-              aria-hidden="true"
-            />
-            <ha-spinner v-else slot="end" aria-hidden="true" />
+            <span slot="end" class="command-indicator" aria-hidden="true">
+              <ha-spinner v-if="inFlight === command.name" />
+              <ha-icon v-else icon="mdi:arrow-right" />
+            </span>
           </ha-button>
         </div>
       </div>
@@ -980,5 +995,39 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .transition-actions > ha-dropdown {
   grid-column: 2;
+}
+.command ha-button,
+.transition ha-button {
+  width: 100%;
+  --ha-button-height: 44px;
+}
+.command ha-button::part(base),
+.transition ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
+}
+.command ha-button::part(label),
+.transition ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.command-indicator {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+}
+ha-button ha-spinner {
+  --ha-spinner-size: 24px;
+}
+.command {
+  min-width: 0;
+}
+.command p {
+  margin: 0.25rem 0;
+}
+progress {
+  width: 100%;
 }
 </style>

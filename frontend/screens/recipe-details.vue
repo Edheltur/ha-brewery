@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { CardDeletion, ReimportTarget } from "../card-navigation";
-import { restoreDeletionFocus } from "../ha-confirm-deletion";
+import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { deleteIcon, useDeletion } from "./use-deletion";
 import MoreActions from "./more-actions.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
@@ -34,7 +34,8 @@ type Load =
 
 const sending = ref(false);
 const savingWater = ref(false);
-const exportPending = ref(false);
+const exporter = useTemplateRef<{ pending: boolean }>("exporter");
+const exportPending = computed(() => Boolean(exporter.value?.pending));
 const busy = computed(() => sending.value || savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
@@ -82,7 +83,7 @@ function askDelete(event: MouseEvent) {
 async function selectMoreAction(
   action: string,
   trigger: HTMLElement,
-  download: () => Promise<void>,
+  download: (isCurrent: () => boolean) => Promise<void>,
 ) {
   const current = recipe.value;
   if (!current || pending.value || confirming.value) return;
@@ -94,9 +95,14 @@ async function selectMoreAction(
     });
   }
   if (action === "export") {
-    await download();
+    const request = load.value;
+    const isCurrent = () => load.value === request && trigger.isConnected;
+    await download(isCurrent);
     await nextTick();
-    await restoreDeletionFocus(trigger, () => !pending.value && !confirming.value);
+    await restoreDeletionFocus(
+      trigger,
+      () => isCurrent() && !pending.value && !confirming.value && actionFocusAvailable(trigger),
+    );
   }
 }
 
@@ -200,10 +206,10 @@ function waterSaved(result: RecipeResult) {
     />
     <RecipeExportActions
       v-if="recipe"
+      ref="exporter"
       source="recipe"
       :id="id"
       :disabled="sending || savingWater || deletePending || confirming"
-      @pending="exportPending = $event"
     >
       <template #actions="{ download }">
         <div class="planning-actions">
@@ -256,6 +262,18 @@ function waterSaved(result: RecipeResult) {
   align-items: end;
   gap: 8px;
   margin-block: 12px;
+}
+.planning-actions > ha-button {
+  --ha-button-height: 44px;
+}
+.planning-actions > ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
+}
+.planning-actions > ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 .planning-actions > ha-dropdown {
   grid-column: 2;

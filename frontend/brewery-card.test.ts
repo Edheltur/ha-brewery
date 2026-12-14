@@ -3876,6 +3876,7 @@ it("keeps the active brew menu usable without a cancellation command", async () 
   await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
   for (const [index, stage] of [
     "preparation",
+    "mash_water_heating",
     "mashing",
     "lautering",
     "pre_boil",
@@ -5640,6 +5641,89 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
   expect(download).toHaveBeenCalledOnce();
 });
+
+it.each(["disconnect", "replacement"] as const)(
+  "isolates recipe exports across a connection %s",
+  async (change) => {
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:current");
+    onTestFinished(() => {
+      download.mockRestore();
+      createUrl.mockRestore();
+    });
+    const first = Promise.withResolvers<{ name: string; document: string }>();
+    const second = Promise.withResolvers<{ name: string; document: string }>();
+    const socket = () =>
+      Object.assign(new EventTarget(), {
+        connected: true,
+        subscribeMessage: async () => async () => {},
+      });
+    const a = socket();
+    const b = socket();
+    const exports = [first, second];
+    let reads = 0;
+    const callWS = vi.fn(async ({ type }: { type: string }) => {
+      if (type === "brewery/recipes/list") return [recipeEntry(stout)];
+      if (type === "brewery/batches/list") return [];
+      if (type === "brewery/recipes/get") return { ...stout, revision: ++reads };
+      if (type === "brewery/recipes/export") return exports.shift()!.promise;
+      throw new Error(type);
+    });
+    const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+    const setConnection = (connection: typeof a) => {
+      card.hass = {
+        language: "en",
+        user: { is_admin: true },
+        callWS: callWS as HomeAssistant["callWS"],
+        connection: connection as HomeAssistant["connection"],
+      };
+    };
+    setConnection(a);
+    const root = card.shadowRoot!;
+    const item = () => root.querySelector<HTMLElement>('ha-dropdown-item[value="export"]')!;
+    const trigger = () => root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
+    await vi.waitFor(() => expect(root.querySelector("ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>("ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(item()).toBeTruthy());
+    const oldTrigger = trigger();
+    const oldFocus = vi.spyOn(oldTrigger, "focus");
+    selectMenuItem(item());
+    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    if (change === "disconnect") {
+      a.connected = false;
+      a.dispatchEvent(new Event("disconnected"));
+      a.connected = true;
+      a.dispatchEvent(new Event("ready"));
+    } else setConnection(b);
+    await vi.waitFor(() => {
+      expect(reads).toBe(2);
+      expect(trigger()).toBeTruthy();
+      expect(trigger()).not.toBe(oldTrigger);
+      expect(trigger()).toHaveProperty("disabled", false);
+      expect(root.querySelector(".planning-actions ha-button")).toHaveProperty("disabled", false);
+    });
+    const newFocus = vi.spyOn(trigger(), "focus");
+    selectMenuItem(item());
+    selectMenuItem(item());
+    if (change === "disconnect") first.resolve({ name: "Old", document: "old" });
+    else first.reject({ code: "export_failed" });
+    await nextTick();
+    await nextTick();
+    expect(trigger().getAttribute("aria-busy")).toBe("true");
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(download).not.toHaveBeenCalled();
+    expect(oldFocus).not.toHaveBeenCalled();
+    expect(newFocus).not.toHaveBeenCalled();
+    expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/recipes/export")).toEqual([
+      [{ type: "brewery/recipes/export", recipe_id: stout.recipe.id }],
+      [{ type: "brewery/recipes/export", recipe_id: stout.recipe.id }],
+    ]);
+    second.resolve({ name: "New", document: "new" });
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    expect(download.mock.contexts[0]).toMatchObject({ download: "New.json" });
+    await vi.waitFor(() => expect(newFocus).toHaveBeenCalledOnce());
+  },
+);
 
 it("creates a named recipe from a live completed brew and opens it in Russian", async () => {
   const created = Promise.withResolvers<typeof stout>();
@@ -8144,6 +8228,69 @@ it.each(["catalog", "current"] as const)(
     await open();
     dialogButton(dialog(), "Cancel")!.click();
     await vi.waitFor(() => expect(history.state).toEqual(position));
+    expect(writes()).toHaveLength(2);
+  },
+);
+
+it.each(["reject", "reply", "leave"] as const)(
+  "restores cancellation focus only on the current brew after reconnect (%s)",
+  async (outcome) => {
+    const dialog = manageDialog(onTestFinished, "brewery-transition-dialog");
+    const initial = brewSnapshot({
+      commands: [{ kind: "transition", name: "cancel_brew", to: "cancelled", skipped_actions: [] }],
+    });
+    const first = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
+    const retry = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+    const fixture = brewFixture(initial, (request) => {
+      if (request.type === "brewery/brews/execute") {
+        return request.expected_revision === 1 ? first.promise : retry.promise;
+      }
+      throw new Error(String(request.type));
+    });
+    await fixture.open();
+    const trigger = fixture.root.querySelector<HTMLElement>("ha-dropdown ha-icon-button")!;
+    const focus = vi.spyOn(trigger, "focus");
+    const writes = () =>
+      fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/execute");
+    const confirm = async () => {
+      selectMenuItem(fixture.root.querySelector<HTMLElement>('ha-dropdown-item[value="cancel"]')!);
+      await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+      dialogButton(dialog(), "Cancel brew")!.click();
+      await vi.waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("true"));
+    };
+    await confirm();
+    fixture.socket.connected = false;
+    fixture.socket.dispatchEvent(new Event("disconnected"));
+    await vi.waitFor(() => expect(fixture.button("Open report")).toBeUndefined());
+    if (outcome === "reply") first.resolve({ outcome: "revision_conflict", state: initial });
+    else first.reject(new Error("Connection lost"));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("false"));
+    expect(focus).not.toHaveBeenCalled();
+    if (outcome === "leave") {
+      await fixture.click("Open log");
+      await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
+    }
+    fixture.push({ ...initial, revision: 3 }, false);
+    fixture.socket.connected = true;
+    fixture.socket.dispatchEvent(new Event("ready"));
+    expect(writes()).toHaveLength(1);
+    if (outcome === "leave") {
+      await vi.waitFor(() =>
+        expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"),
+      );
+      expect(focus).not.toHaveBeenCalled();
+      return;
+    }
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    await confirm();
+    expect(writes().map(([r]) => r.expected_revision)).toEqual([1, 3]);
+    retry.resolve({
+      outcome: "applied",
+      state: { ...initial, revision: 4, stage: "cancelled", commands: [] },
+    });
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Cancelled"),
+    );
     expect(writes()).toHaveLength(2);
   },
 );
