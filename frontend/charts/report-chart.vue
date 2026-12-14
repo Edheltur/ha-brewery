@@ -40,7 +40,7 @@ const props = withDefaults(
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
 const hasPlotFooter = Boolean(useSlots()["plot-footer"]);
-const plotBounds = ref<{ left: number; width: number }>();
+const plotBounds = ref<{ left: number; width: number; containerWidth: number }>();
 const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
@@ -300,10 +300,21 @@ watch(
       const grid = Array.from(mount.querySelectorAll(".apexcharts-gridline"), (line) =>
         line.getBoundingClientRect(),
       ).find(({ width }) => width > 0);
-      if (!grid) return;
-      const left = grid.left - container!.getBoundingClientRect().left;
-      if (plotBounds.value?.left !== left || plotBounds.value.width !== grid.width) {
-        plotBounds.value = { left, width: grid.width };
+      const { left: containerLeft, width: containerWidth } = container!.getBoundingClientRect();
+      if (!grid) {
+        // Keep the last alignment across redraws at the same width. At a new
+        // width the unaligned footer can use the container until the grid returns.
+        if (plotBounds.value?.containerWidth !== containerWidth) plotBounds.value = undefined;
+        return;
+      }
+      const left = grid.left - containerLeft;
+      const previous = plotBounds.value;
+      if (
+        previous?.left !== left ||
+        previous.width !== grid.width ||
+        previous.containerWidth !== containerWidth
+      ) {
+        plotBounds.value = { left, width: grid.width, containerWidth };
       }
     }
 

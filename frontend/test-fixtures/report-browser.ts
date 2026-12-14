@@ -1,5 +1,6 @@
 import { createApp, h, shallowRef } from "vue";
 import Apex from "../charts/apex";
+import { samplePchip, type ChartPoint } from "../charts/pchip";
 import Card from "../brewery-card.vue";
 import BrewCooling from "../screens/brew-cooling.vue";
 import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
@@ -7,7 +8,7 @@ import { createCardNavigation } from "../card-navigation";
 import type { BrewReport } from "../screens/use-brew-report";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
-import { fullReport, fullReportState } from "./brew-report";
+import { fact, fullReport, fullReportState } from "./brew-report";
 
 const result = document.querySelector<HTMLElement>("#result")!;
 const settings = new URLSearchParams(location.search);
@@ -21,12 +22,152 @@ card.style.maxWidth = "100%";
 const root = card.attachShadow({ mode: "open" });
 const metrics: unknown[] = [];
 const operations = { render: 0, updateOptions: 0, destroy: 0 };
+type Series = { type?: string; data: ChartPoint[] }[];
+const rendered = new WeakMap<Element, { chart: Apex; series: Series; updates: number }>();
+let rejectUpdate: Element | undefined;
 for (const name of ["render", "updateOptions", "destroy"] as const) {
   const original = Apex.prototype[name];
   Apex.prototype[name] = function (this: Apex, ...args: unknown[]) {
     operations[name]++;
-    return Reflect.apply(original, this, args);
+    if (name === "destroy") return Reflect.apply(original, this, args);
+    const { el, w } = this as unknown as { el: HTMLElement; w: { config: { series: Series } } };
+    const figure = el.closest(".report-chart")!;
+    if (name === "updateOptions" && figure === rejectUpdate) {
+      rejectUpdate = undefined;
+      return Promise.reject(new Error("Fixture chart update failure"));
+    }
+    return Promise.resolve(Reflect.apply(original, this, args)).then((result) => {
+      const previous = rendered.get(figure);
+      rendered.set(figure, {
+        chart: this,
+        series: structuredClone(w.config.series.map(({ type, data }) => ({ type, data }))),
+        updates: name === "updateOptions" ? (previous?.updates ?? 0) + 1 : 0,
+      });
+      return result;
+    });
   };
+}
+
+function reportPair(revised = false) {
+  const report = structuredClone(fullReport());
+  const state = structuredClone(fullReportState());
+  const hydrometer = revised ? 13 : 12.4;
+  const optical = revised ? 14.04 : 13.02;
+  const observedWcf = optical / hydrometer;
+  state.mash_ph_target = { lower: 5.2, upper: 5.6 };
+  report.density.unshift(
+    {
+      stage: "mashing",
+      occurred_at: report.ph[0]!.occurred_at,
+      density: { plato: revised ? 10.1 : 10, sg: revised ? 1.041 : 1.04 },
+    },
+    {
+      stage: "boil",
+      occurred_at: report.boil_conditions[1]!.occurred_at,
+      density: { plato: 11, sg: 1.044 },
+    },
+  );
+  for (const [index, reading] of report.density.slice(0, 2).entries()) {
+    state.journal[index]!.entries.push(
+      fact({
+        id: "sg-" + index,
+        type: "measurement",
+        metric: "density",
+        stage: reading.stage,
+        occurred_at: reading.occurred_at,
+        instrument: "hydrometer",
+        temperature: { value: 20, unit: "C" },
+        value: { value: reading.density!.sg, unit: "sg" },
+      }),
+    );
+  }
+  report.ph[0]!.ph = revised ? 5.4 : 5.3;
+  report.boil_conditions[1]!.power_w = revised ? 1700 : 1800;
+  report.cooling[1]!.temperature_c = revised ? 41.5 : 42.5;
+  report.density[2]!.density = { plato: hydrometer, sg: revised ? 1.053 : 1.05 };
+  const group = report.wcf[0]!;
+  Object.assign(group, {
+    average: observedWcf,
+    minimum: observedWcf,
+    maximum: observedWcf,
+    delta: observedWcf - group.applied_wcf,
+  });
+  Object.assign(group.samples[0]!, {
+    hydrometer_plato: hydrometer,
+    refractometer_brix_before_wcf: optical,
+    wcf: observedWcf,
+  });
+  const phEntry = state.journal[0]!.entries[0]!.entry;
+  const hydroEntry = state.journal[2]!.entries[0]!.entry;
+  const opticalEntry = state.journal[2]!.entries[1]!.entry;
+  check(phEntry.type === "measurement" && phEntry.metric === "ph", "Missing pH fixture");
+  check(
+    hydroEntry.type === "measurement" && hydroEntry.metric === "density",
+    "Missing hydrometer fixture",
+  );
+  check(
+    opticalEntry.type === "measurement" && opticalEntry.metric === "density",
+    "Missing optical fixture",
+  );
+  phEntry.value.value = report.ph[0]!.ph;
+  hydroEntry.value.value = report.density[2]!.density.sg;
+  opticalEntry.value.value = optical;
+  state.journal[1]!.entries[1] = fact(report.boil_conditions[1]!);
+  for (const [index, reading] of report.cooling.entries()) {
+    state.journal[2]!.entries.push(
+      fact({
+        id: "temperature-" + index,
+        type: "measurement",
+        metric: "temperature",
+        stage: "cooling",
+        occurred_at: reading.occurred_at,
+        value: { value: reading.temperature_c, unit: "C" },
+      }),
+    );
+  }
+  state.cooling = report.cooling;
+  if (revised) {
+    report.revision = state.revision = 2;
+    report.stage = state.stage = "completed";
+    report.stages[2]!.finished = true;
+    const transferStart = state.observed_at;
+    report.stages.push({
+      stage: "transfer",
+      entered_at: transferStart,
+      elapsed_seconds: 60,
+      finished: true,
+      planned_seconds: null,
+      delta_seconds: null,
+    });
+    state.journal.push({
+      stage: "transfer",
+      entered_at: transferStart,
+      duration_seconds: 60,
+      entries: [],
+    });
+    report.elapsed_seconds += 60;
+    state.stage_started_at = state.observed_at = report.observed_at = "2026-12-14T10:02:30Z";
+    state.time_zone = "Asia/Yekaterinburg";
+  }
+  return { state, report };
+}
+
+function point(x: number, y: number): ChartPoint {
+  return { x, y };
+}
+
+function expectPoints(actual: ChartPoint[] | undefined, expected: ChartPoint[], label: string) {
+  check(
+    actual?.length === expected.length &&
+      expected.every(({ x, y }, index) => {
+        const value = actual[index]!;
+        return (
+          Math.abs(value.x - x) < 1e-10 &&
+          (y === null ? value.y === null : value.y !== null && Math.abs(value.y - y) < 1e-10)
+        );
+      }),
+    label + " coordinates: " + JSON.stringify(actual),
+  );
 }
 
 function check(condition: unknown, message: string): asserts condition {
@@ -76,22 +217,8 @@ async function run() {
 
   const batchA = "batch-1";
   const batchB = "batch-2";
-  const baseState = fullReportState();
-  const baseReport = fullReport();
-  // Three density observations exercise SG across separate stages.
-  baseReport.density.unshift(
-    {
-      stage: "mashing",
-      occurred_at: baseReport.ph[0]!.occurred_at,
-      density: { plato: 10, sg: 1.04 },
-    },
-    {
-      stage: "boil",
-      occurred_at: baseReport.boil_conditions[1]!.occurred_at,
-      density: { plato: 11, sg: 1.044 },
-    },
-  );
-  baseState.mash_ph_target = { lower: 5.2, upper: 5.6 };
+  const { state: baseState, report: baseReport } = reportPair();
+  const { state: revisedState, report: newer } = reportPair(true);
   let state = baseState;
   let ws = 0;
   const subscribers = new Set<(state: BrewState) => void>();
@@ -106,7 +233,8 @@ async function run() {
         request.batch_id === batchA
           ? state
           : {
-              ...state,
+              ...revisedState,
+              revision: state.revision,
               batch_id: request.batch_id,
               stage: "completed",
               journal: [],
@@ -143,18 +271,31 @@ async function run() {
   const app = createApp(() => h(Card, { hass: hass.value, navigation, back: navigation.back }));
   app.mount(root.appendChild(document.createElement("div")));
 
-  function publish(revision: number, patch: Partial<BrewState> = {}) {
-    state = { ...baseState, revision, ...patch };
+  function publish(revision: number, snapshot = revisedState) {
+    state = { ...snapshot, revision };
     for (const receive of subscribers) receive(state);
+  }
+  function boilRevision(revision: number, power: number) {
+    const report = structuredClone(newer);
+    const state = structuredClone(revisedState);
+    state.revision = report.revision = revision;
+    report.boil_conditions[1]!.power_w = power;
+    state.journal[1]!.entries[1] = fact(report.boil_conditions[1]!);
+    return { state, report };
   }
   function pinned(id: string, name: string) {
     return { batch: { id, brew: { recipe: { beerjson: { name } } } } };
   }
-  const get = <T extends HTMLElement = HTMLElement>(selector: string) =>
+  const get = <T extends Element = HTMLElement>(selector: string) =>
     root.querySelector<T>(selector)!;
   const chartCount = () => root.querySelectorAll(".plot .apexcharts-svg").length;
   const heading = () => get(".report header h3")?.textContent;
-  const status = () => get(".report-status > span:not([aria-hidden])")?.textContent;
+  const status = () => {
+    const label = get(".report-status > span:not([aria-hidden])");
+    return label?.checkVisibility({ visibilityProperty: true }) ? label.textContent : undefined;
+  };
+  const stale = language === "ru" ? "Отчёт устарел." : "Report is out of date.";
+  const updating = language === "ru" ? "Отчёт обновляется." : "Updating report.";
   const reportRequests = (count: number) =>
     until(() => reports.length === count, "Expected " + count + " report requests");
 
@@ -169,9 +310,15 @@ async function run() {
   const report = get(".report");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
   sg.click();
-  const details = get<HTMLDetailsElement>(".report details");
-  details.querySelector("summary")!.click();
-  check(details.open, "Observation table did not open");
+  const figures = [...report.querySelectorAll("figure.report-chart")];
+  const facts = figures.map((figure) => figure.closest("section")!.querySelector("details")!);
+  check(facts.every(Boolean), "Missing observation tables");
+  for (const table of facts) table.querySelector("summary")!.click();
+  const details = facts[0]!;
+  check(
+    facts.every((table) => table.open),
+    "Observation tables did not open",
+  );
   const expansion = get("ha-expansion-panel");
   const haHeader = expansion.shadowRoot?.querySelector<HTMLElement>("#summary");
   if (haModule) {
@@ -217,7 +364,7 @@ async function run() {
   const firstWs = ws;
   const context = () =>
     get(".report") === report &&
-    details.open &&
+    facts.every((table) => table.open) &&
     (!haModule || expansion.hasAttribute("expanded")) &&
     sg.getAttribute("aria-pressed") === "true" &&
     root.activeElement === sg &&
@@ -251,54 +398,116 @@ async function run() {
     "Background hass changed report",
   );
 
-  // A new revision may change every analytical series. State must not get ahead of its report.
-  const newer = structuredClone(baseReport);
-  newer.revision = 2;
-  newer.stage = "completed";
-  newer.ph[0]!.ph = 5.4;
-  newer.density[0]!.density = { plato: 10.1, sg: 1.041 };
-  newer.boil_conditions[1]!.power_w = 1700;
-  newer.cooling[1]!.temperature_c = 41.5;
-  newer.wcf[0]!.samples[0]!.sg_difference = 0.0007;
-  publish(2, { stage: "completed", time_zone: "Asia/Yekaterinburg" });
+  // Read the accessible values from the actual sections, including cooling's definition list.
+  function expectFacts(revised: boolean) {
+    const numeric = (element: Element) =>
+      Number(
+        element
+          .firstChild!.textContent!.trim()
+          .replace(/[\s\u2212]/g, (char) => (char === "−" ? "-" : ""))
+          .replaceAll(",", language === "ru" ? "." : "")
+          .match(/^[+-]?\d+(?:\.\d+)?/)?.[0],
+      );
+    const values = (index: number, selector: string) =>
+      [...facts[index]!.querySelectorAll(selector)].map((cell) => {
+        check(cell.checkVisibility({ visibilityProperty: true }), "Observation value is hidden");
+        return numeric(cell);
+      });
+    const actual = [
+      values(0, "td.reading"),
+      values(1, "td.reading"),
+      values(2, "tbody td:nth-child(2)"),
+      values(3, "dd"),
+      values(4, "tbody td"),
+    ];
+    const expected = revised
+      ? [[5.4], [1.041, 1.044, 1.053], [2500, 1700], [95, 41.5], [13, 14, 1.08, 0.5]]
+      : [[5.3], [1.04, 1.044, 1.05], [2500, 1800], [95, 42.5], [12.4, 13, 1.05, 0.1]];
+    check(
+      JSON.stringify(actual) === JSON.stringify(expected),
+      "Wrong observation values: " + JSON.stringify(actual),
+    );
+  }
+  function expectPlots(revised: boolean) {
+    const [ph, density, boil, cooling, pairs] = figures.map(
+      (figure) => rendered.get(figure)!.series,
+    );
+    expectPoints(ph![1]!.data, [point(10, revised ? 5.4 : 5.3)], "pH");
+    expectPoints(
+      density![0]!.data,
+      [point(10, revised ? 1.041 : 1.04), point(3600, 1.044), point(5460, revised ? 1.053 : 1.05)],
+      "SG",
+    );
+    const power = revised ? 1700 : 1800;
+    expectPoints(boil![0]!.data, [point(0, 2500), point(1800, power), point(3600, power)], "Power");
+    const temperatures = [point(0, 95), point(60, revised ? 41.5 : 42.5)];
+    expectPoints(cooling![0]!.data, temperatures, "Cooling line");
+    expectPoints(cooling![1]!.data, temperatures, "Cooling markers");
+    expectPoints(
+      pairs![0]!.data,
+      [revised ? point(13.25, 0.5) : point((12.4 + 13.02 / 1.04) / 2, 13.02 / 1.04 - 12.4)],
+      "WCF pair",
+    );
+  }
+  await until(
+    () => figures.every((figure) => rendered.has(figure)),
+    "Plots did not finish their initial render",
+  );
+  expectPlots(false);
+  expectFacts(false);
+
+  publish(2);
   await reportRequests(2);
   await frame();
-  check(status() && context() && maxShift() === 0, "Deferred revision lost report context");
+  check(
+    status()?.startsWith(updating) && context() && maxShift() === 0,
+    "Deferred revision lost report context",
+  );
   check(time() === originalTime, "Deferred revision mixed new state with an old report");
-  const beforeRevision = { ...operations };
+  expectPlots(false);
+  expectFacts(false);
+  const oldPlots = figures.map((figure) => rendered.get(figure)!);
   reports[1]!.resolve(newer);
   await until(
-    () => operations.updateOptions >= beforeRevision.updateOptions + 5,
-    "Revision did not update all five plots",
+    () =>
+      figures.every((figure, index) => rendered.get(figure)!.updates > oldPlots[index]!.updates),
+    "Revision did not finish updating each plot",
   );
   check(
-    operations.render === beforeRevision.render && operations.destroy === beforeRevision.destroy,
+    figures.every((figure, index) => rendered.get(figure)!.chart === oldPlots[index]!.chart),
     "Revision recreated charts",
   );
   check(
-    root.activeElement === sg && details.open && get(".report") === report,
+    root.activeElement === sg &&
+      facts[0]!.open &&
+      (!haModule || expansion.hasAttribute("expanded")) &&
+      get(".report") === report,
     "Revision lost report DOM",
   );
   check(sg.getAttribute("aria-pressed") === "true" && !status(), "Revision did not retain SG");
   check(time() !== originalTime, "Associated state was not installed with the new report");
+  expectPlots(true);
+  expectFacts(true);
   const settledScroll = scrollY;
   await frame();
   const settledGeometry = geometry();
 
   // An old request cannot win after disconnect, reconnect, failure and a direct retry.
-  publish(3);
+  const delayed = boilRevision(3, 1675);
+  publish(3, delayed.state);
   await reportRequests(3);
   connection.connected = false;
   connection.dispatchEvent(new Event("disconnected"));
   await frame();
   check(
-    status() && heading() === "Pinned A" && get(".report") === report,
+    status()?.startsWith(stale) && heading() === "Pinned A" && get(".report") === report,
     "Disconnect hid the agreed snapshot",
   );
+  state = { ...revisedState, revision: 4 };
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
   await reportRequests(4);
-  reports[2]!.resolve({ ...newer, revision: 3, stage: "cancelled" });
+  reports[2]!.resolve(delayed.report);
   reports[3]!.reject(new Error("Fixture transport failure"));
   await until(() => get('ha-alert[role="alert"]'), "Expected visible report error");
   check(
@@ -309,11 +518,16 @@ async function run() {
     geometry().every((value, index) => value === settledGeometry[index]),
     "Failed refresh moved report sections",
   );
-  check(heading() === "Pinned A" && get(".report") === report, "Failed refresh mixed snapshots");
+  check(
+    status()?.startsWith(stale) && heading() === "Pinned A" && get(".report") === report,
+    "Failed refresh lost the visible stale snapshot",
+  );
+  expectPlots(true);
+  expectFacts(true);
   const retry = get("ha-alert[role=alert] + ha-button");
   retry.click();
   await reportRequests(5);
-  reports[4]!.resolve({ ...newer, revision: 3 });
+  reports[4]!.resolve({ ...newer, revision: 4 });
   recipes[1]!.resolve(pinned(batchA, "Pinned A"));
   await until(() => !status(), "Retry failed");
   check(
@@ -335,18 +549,18 @@ async function run() {
   );
 
   // The analytical read can observe a revision before the subscription does.
-  publish(4);
+  publish(5);
   await reportRequests(6);
-  reports[5]!.resolve({ ...newer, revision: 5 });
+  reports[5]!.resolve({ ...newer, revision: 6 });
   await until(() => get('ha-alert[role="alert"]'), "Expected visible revision mismatch");
   check(get(".report") === report && details.open, "Mismatched revision replaced the snapshot");
-  state = { ...state, revision: 5 };
+  state = { ...state, revision: 6 };
   get("ha-alert[role=alert] + ha-button").click();
   await reportRequests(7);
-  reports[6]!.resolve({ ...newer, revision: 5 });
+  reports[6]!.resolve({ ...newer, revision: 6 });
   await until(() => !status(), "Mismatch retry did not read fresh state");
 
-  publish(6);
+  publish(7);
   await reportRequests(8);
   connection.dispatchEvent(new Event("ready"));
   await reportRequests(9);
@@ -357,10 +571,9 @@ async function run() {
   const lateRecipeA = recipes.at(-2)!;
   pendingRecipeB.resolve(pinned(batchB, "Pinned B"));
   reports[9]!.resolve({
-    ...fullReport(),
-    stage: "completed",
+    ...newer,
     batch_id: batchB,
-    revision: 6,
+    revision: 7,
     ph: [],
     density: [],
     cooling: [],
@@ -372,8 +585,8 @@ async function run() {
     "Empty second report did not load",
   );
   lateRecipeA.resolve(pinned(batchA, "Late A"));
-  reports[7]!.resolve({ ...newer, revision: 6 });
-  reports[8]!.resolve({ ...newer, revision: 6 });
+  reports[7]!.resolve({ ...newer, revision: 7 });
+  reports[8]!.resolve({ ...newer, revision: 7 });
   await frame();
   check(heading() === "Pinned B" && chartCount() === 0, "Late response leaked into another batch");
 
@@ -388,19 +601,123 @@ async function run() {
   coolingApp.mount(root.appendChild(document.createElement("div")));
   await until(() => chartCount() === 1, "Active cooling plot is missing");
   const beforeCooling = { ...operations };
-  active.value = {
-    ...baseState,
-    revision: 5,
-    cooling: [...baseState.cooling!, { occurred_at: baseState.observed_at, temperature_c: 39 }],
-  };
+  const activeReading = { occurred_at: baseState.observed_at, temperature_c: 39 };
+  const cooled = structuredClone(baseState);
+  cooled.revision = 2;
+  cooled.cooling!.push(activeReading);
+  cooled.journal.at(-1)!.entries.push(
+    fact({
+      id: "temperature-2",
+      type: "measurement",
+      metric: "temperature",
+      stage: "cooling",
+      occurred_at: activeReading.occurred_at,
+      value: { value: activeReading.temperature_c, unit: "C" },
+    }),
+  );
+  active.value = cooled;
+  const activeFigure = get("figure.report-chart");
   await until(
-    () => operations.updateOptions > beforeCooling.updateOptions,
-    "Active cooling did not update",
+    () => (rendered.get(activeFigure)?.updates ?? 0) > 0,
+    "Active cooling did not finish updating",
   );
   check(
     operations.render === beforeCooling.render && operations.destroy === beforeCooling.destroy,
     "Active cooling recreated its plot",
   );
+  const actualCooling = rendered.get(activeFigure)!.series;
+  const measured = [point(0, 95), point(60, 42.5), point(90, 39)];
+  expectPoints(actualCooling[1]!.data, measured, "Active cooling markers");
+  const curve = actualCooling[0]!.data;
+  expectPoints(curve, samplePchip(measured), "Active cooling PCHIP");
+  check(
+    curve.length > measured.length && Math.abs(curve[6]!.y! - 68.75) > 0.1,
+    "Cooling curve stayed linear",
+  );
+  get<HTMLDetailsElement>("figure details").open = true;
+  check(
+    [...activeFigure.querySelectorAll("tbody td")]
+      .map((cell) => Number(cell.textContent?.replace(",", ".")))
+      .join() === "0,95,60,42.5,90,39",
+    "Active cooling table contains interpolated or missing values",
+  );
+  coolingApp.unmount();
+
+  card.style.maxWidth = "none";
+  card.style.width = "640px";
+  state = baseState;
+  const freshRead = reports.length;
+  navigation.push({ name: "report", batchId: batchA });
+  const boilApp = createApp(() => h(Card, { hass: hass.value, navigation, back: navigation.back }));
+  boilApp.mount(root.appendChild(document.createElement("div")));
+  await reportRequests(freshRead + 1);
+  recipes.at(-1)!.resolve(pinned(batchA, "Pinned A"));
+  reports[freshRead]!.resolve(baseReport);
+  const band = () => get(".plot-footer");
+  const boilFigure = () => band()?.parentElement;
+  const aligned = () => {
+    const grid = [...(boilFigure()?.querySelectorAll(".apexcharts-gridline") ?? [])]
+      .map((line) => line.getBoundingClientRect())
+      .find(({ width }) => width > 0);
+    const box = band()?.getBoundingClientRect();
+    return (
+      grid && box && Math.abs(box.left - grid.left) < 1 && Math.abs(box.width - grid.width) < 1
+    );
+  };
+  await until(aligned, "Wide lid band did not align");
+  const boilSection = band().closest("section")!;
+  const boilDetails = boilSection.querySelector("details")!;
+  boilDetails.open = true;
+  const tableRegion = boilDetails.querySelector<HTMLElement>(".table-region")!;
+  const table = boilDetails.querySelector("table")!;
+  const fits = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    return box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+  };
+  const tableFits = () =>
+    fits(tableRegion) && (fits(table) || getComputedStyle(tableRegion).overflowX === "auto");
+  const figure = boilFigure()!;
+  const wide = band().getBoundingClientRect();
+  check(wide.width > 320, "The original lid band must exceed the narrow card width");
+  rejectUpdate = figure;
+  publish(2);
+  await reportRequests(freshRead + 2);
+  reports[freshRead + 1]!.resolve(newer);
+  await until(
+    () =>
+      figure.querySelector(".chart-error")?.checkVisibility() &&
+      !figure.querySelector(".apexcharts-gridline"),
+    "Expected the failed chart to lose its grid",
+  );
+  check(
+    band().getBoundingClientRect().width === wide.width &&
+      band().getBoundingClientRect().left === wide.left,
+    "The lid band moved on failure at the same width",
+  );
+  const failedChart = rendered.get(figure)!.chart;
+  card.style.width = "320px";
+  await until(
+    () => fits(band()) && tableFits(),
+    "The lid band or table overflowed after narrowing without a grid",
+  );
+  check(
+    !figure.querySelector(".apexcharts-gridline") && rendered.get(figure)!.chart === failedChart,
+    "Resize retried a failed chart with unchanged data",
+  );
+  const recovered = boilRevision(3, 1600);
+  publish(3, recovered.state);
+  await reportRequests(freshRead + 3);
+  reports[freshRead + 2]!.resolve(recovered.report);
+  await until(
+    () =>
+      rendered.get(figure)!.chart !== failedChart &&
+      !figure.querySelector(".chart-error") &&
+      aligned(),
+    "Recovery did not realign the narrow lid band",
+  );
+  check(fits(band()) && tableFits() && boilDetails.open, "Recovered lid band or table overflows");
+  boilApp.unmount();
   metrics.push({
     changedSeries: 5,
     delayedRevision: "pass",
@@ -409,6 +726,7 @@ async function run() {
     switchBatch: "pass",
     cooling: "pass",
     resize: "pass",
+    failedFooterResize: "pass",
   });
 }
 
