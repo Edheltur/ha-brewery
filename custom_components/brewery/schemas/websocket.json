@@ -960,7 +960,7 @@
             },
             "result": {
               "type": "array",
-              "items": { "$ref": "#/$defs/RecipeResult" }
+              "items": { "$ref": "#/$defs/RecipeListEntry" }
             }
           },
           "required": ["request", "result"],
@@ -1427,6 +1427,18 @@
       ],
       "additionalProperties": false
     },
+    "RecipeListEntry": {
+      "title": "RecipeListEntry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string" },
+        "style": { "type": "string" }
+      },
+      "required": ["id", "revision", "name"],
+      "additionalProperties": false
+    },
     "BatchListEntry": {
       "title": "BatchListEntry",
       "type": "object",
@@ -1435,9 +1447,12 @@
         "recipe_id": { "type": "string" },
         "recipe_name": { "type": "string" },
         "planned_at": { "type": "string", "format": "date-time" },
-        "started": { "type": "boolean" }
+        "revision": { "type": "integer", "minimum": 1 },
+        "status": { "enum": ["planned", "active", "completed", "cancelled"] },
+        "stage": { "type": "string" },
+        "started_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["batch_id", "recipe_id", "recipe_name", "planned_at", "started"],
+      "required": ["batch_id", "revision", "recipe_id", "recipe_name", "planned_at", "status"],
       "additionalProperties": false
     },
     "RecipePreview": {

@@ -36,6 +36,7 @@ from ..domain.tempered_volumes import (
     with_temperature,
 )
 from .beerjson_import import require_yeast
+from .catalog_projection import batch_summary
 from .instruments import select_instruments
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
@@ -303,7 +304,7 @@ class BatchPlanning:
                     batch["water_plan"], current, mineralization, draft_id=None
                 )
                 batch = self._loader.batch_payload(batch)
-            self._store.insert(_BATCH, batch_id, batch)
+            self._store.insert(_BATCH, batch_id, batch, summary=batch_summary(batch))
         return StoredDocument(batch, revision=1)
 
     def milling_recipe(
@@ -773,6 +774,10 @@ class BatchPlanning:
     def _update(self, batch: Batch, expected_revision: int) -> StoredDocument[Batch]:
         batch = self._loader.batch_payload(batch)
         revision = self._store.replace(
-            _BATCH, batch["id"], batch, expected_revision=expected_revision
+            _BATCH,
+            batch["id"],
+            batch,
+            summary=batch_summary(batch),
+            expected_revision=expected_revision,
         )
         return StoredDocument(batch, revision)

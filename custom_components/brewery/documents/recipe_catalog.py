@@ -10,6 +10,7 @@ from ..domain.storage.sqlite import (  # noqa: TID252
     StoredDocument,
 )
 from .beerjson_import import import_recipe
+from .catalog_projection import batch_summary, recipe_summary
 from .numbers import parse_number
 from .schema_loader import DocumentValidationError
 
@@ -64,7 +65,7 @@ class RecipeCatalog:
         if target_ions is not None:
             payload["target_ions"] = target_ions
         recipe = self._loader.recipe_payload(payload)
-        self._store.insert(_RECIPE, recipe_id, recipe)
+        self._store.insert(_RECIPE, recipe_id, recipe, summary=recipe_summary(recipe))
         return StoredDocument(recipe, revision=1)
 
     def reimport(
@@ -91,6 +92,7 @@ class RecipeCatalog:
                 _RECIPE,
                 recipe_id,
                 recipe,
+                summary=recipe_summary(recipe),
                 expected_revision=expected_revision,
             )
         return StoredDocument(recipe, revision)
@@ -116,7 +118,11 @@ class RecipeCatalog:
                         f"$.target_ions.values.{ion}", "Expected a finite concentration"
                     )
             revision = self._store.replace(
-                _RECIPE, recipe_id, recipe, expected_revision=expected_revision
+                _RECIPE,
+                recipe_id,
+                recipe,
+                summary=recipe_summary(recipe),
+                expected_revision=expected_revision,
             )
         return StoredDocument(recipe, revision)
 
@@ -155,10 +161,12 @@ class RecipeCatalog:
             if clarifications is not None and "milling_indices" in clarifications:
                 del clarifications["milling_indices"]
                 clarifications["milling_selection_outdated"] = True
+                batch = self._loader.batch_payload(batch)
                 self._store.replace(
                     "batch",
                     batch["id"],
-                    self._loader.batch_payload(batch),
+                    batch,
+                    summary=batch_summary(batch),
                     expected_revision=document.revision,
                 )
 

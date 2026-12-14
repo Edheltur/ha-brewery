@@ -38,6 +38,7 @@ from ..documents.beerjson_export import (
 )
 from ..documents.beerjson_import import MissingYeastError, load_recipes
 from ..documents.brew_journal import BrewNotStartedError
+from ..documents.catalog_projection import recipe_summaries
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -56,7 +57,7 @@ from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_reachability import unreachable_ions
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.efsm import CommandUnavailable
-from ..domain.storage.sqlite import RevisionConflictError
+from ..domain.storage.sqlite import RevisionConflictError, StorageFormatError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
 from .instruments import SampleFormError
@@ -80,6 +81,7 @@ if TYPE_CHECKING:
         BeerJsonExport,
         CatalogWaterProfileOption,
         RecipeBjcpStyle,
+        RecipeListEntry,
         RecipePreview,
         RecipeResult,
         RecipeWaterOptions,
@@ -414,15 +416,24 @@ async def _async_delete_recipe(
     connection.send_result(msg["id"])
 
 
+def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
+    return [
+        {"id": recipe_id, "revision": revision, **summary}
+        for recipe_id, (revision, summary) in recipe_summaries(store).items()
+    ]
+
+
 @websocket_api.async_response
 async def _async_list(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
-    results = await storage.async_run(
-        lambda store: [_recipe_result(document) for document in _catalog(store).list()]
-    )
+    try:
+        results = await storage.async_run(_recipe_list)
+    except StorageFormatError as error:
+        connection.send_error(msg["id"], "invalid_storage", str(error))
+        return
     connection.send_result(msg["id"], results)
 
 
@@ -633,7 +644,12 @@ async def _async_planning(
             {"path": error.path},
         )
         return
-    except ValueError, OverflowError:
+    except (ValueError, OverflowError) as error:
+        if msg["type"] == "brewery/batches/list" and isinstance(
+            error, StorageFormatError
+        ):
+            connection.send_error(msg["id"], "invalid_storage", str(error))
+            return
         _send_error(
             connection,
             msg["id"],
@@ -690,9 +706,7 @@ async def _read_active_brews(
 
     async def read() -> ActiveBrewEvent:
         try:
-            brews = await storage.async_run(
-                lambda store: active_brews(store, _loader())
-            )
+            brews = await storage.async_run(lambda store: active_brews(store))
             return {"brews": brews}
         except Exception:
             _LOGGER.exception("Could not read active brews")

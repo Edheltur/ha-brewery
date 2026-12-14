@@ -219,7 +219,9 @@ class BrewJournalTest(TestCase):
         )
         batch["brew"]["instruments"].extend(catalog_profiles.values())
         with open_document_store(self.path) as store:
-            store.insert("batch", self.batch_id, self.loader.batch_payload(batch))
+            store.insert(
+                "batch", self.batch_id, self.loader.batch_payload(batch), summary={}
+            )
 
     def _read_brew(self) -> StartedBrew:
         with open_document_store(self.path) as store:
@@ -365,7 +367,11 @@ class BrewJournalTest(TestCase):
         process["common_commands"].append({"name": "cancel", "to": "cancelled"})
         with store.transaction():
             store.update(
-                "batch", self.batch_id, batch, expected_revision=current.revision
+                "batch",
+                self.batch_id,
+                batch,
+                summary={},
+                expected_revision=current.revision,
             )
         return BrewJournal(store, self.loader, {"note": NoteHandler()})
 
@@ -528,7 +534,11 @@ class BrewJournalTest(TestCase):
             ]
             with store.transaction():
                 stored = store.update(
-                    "batch", self.batch_id, batch, expected_revision=current.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
                 )
 
             def inspect_transition() -> AvailableTransition:
@@ -958,7 +968,11 @@ class BrewJournalTest(TestCase):
             }
             with store.transaction():
                 store.update(
-                    "batch", self.batch_id, batch, expected_revision=current.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
                 )
 
             def submit(
@@ -1062,7 +1076,11 @@ class BrewJournalTest(TestCase):
             volume_entry["value"] = _tempered(20, 20)
             with store.transaction():
                 store.update(
-                    "batch", self.batch_id, batch, expected_revision=current.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
                 )
             self.assertAlmostEqual(recommendation(), 4)
 
@@ -1414,7 +1432,11 @@ class BrewJournalTest(TestCase):
         }
         with store.transaction():
             store.update(
-                "batch", self.batch_id, payload, expected_revision=current.revision
+                "batch",
+                self.batch_id,
+                payload,
+                summary={},
+                expected_revision=current.revision,
             )
 
     @staticmethod
@@ -1440,7 +1462,11 @@ class BrewJournalTest(TestCase):
         brew["instruments"].extend(snapshot.values())
         with store.transaction():
             store.update(
-                "batch", self.batch_id, batch, expected_revision=current.revision
+                "batch",
+                self.batch_id,
+                batch,
+                summary={},
+                expected_revision=current.revision,
             )
 
     def test_optical_snapshot_survives_catalog_replacement_and_reopen(self) -> None:
@@ -1714,7 +1740,11 @@ class BrewJournalTest(TestCase):
             plan["sparge_water_volume"] = _tempered(plan_l, 20)
         with store.transaction():
             stored = store.update(
-                "batch", self.batch_id, batch, expected_revision=current.revision
+                "batch",
+                self.batch_id,
+                batch,
+                summary={},
+                expected_revision=current.revision,
             )
         journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
         revision = stored.revision
@@ -1804,7 +1834,11 @@ class BrewJournalTest(TestCase):
             reloaded["water_plan"]["sparge_water_volume"] = _tempered(5, 20)
             with store.transaction():
                 overrun = store.update(
-                    "batch", self.batch_id, reloaded, expected_revision=saved.revision
+                    "batch",
+                    self.batch_id,
+                    reloaded,
+                    summary={},
+                    expected_revision=saved.revision,
                 )
             journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
             self.assertEqual(self._sparge_offer(journal), (overrun.revision, None, ()))
@@ -1898,6 +1932,7 @@ class BrewJournalTest(TestCase):
                         "batch",
                         self.batch_id,
                         batch,
+                        summary={},
                         expected_revision=current.revision,
                     )
                 journal = self._start_lautering(store, plan_l)
@@ -1944,6 +1979,7 @@ class BrewJournalTest(TestCase):
                         "batch",
                         self.batch_id,
                         original,
+                        summary={},
                         expected_revision=final.revision,
                     )
 
@@ -1966,7 +2002,11 @@ class BrewJournalTest(TestCase):
             )
             with store.transaction():
                 store.update(
-                    "batch", self.batch_id, batch, expected_revision=result.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=result.revision,
                 )
             _, offer, warnings = self._sparge_offer(journal)
             assert offer is not None
@@ -2018,6 +2058,7 @@ class BrewJournalTest(TestCase):
                 "batch",
                 self.batch_id,
                 self.loader.batch_payload(batch),
+                summary={},
                 expected_revision=current.revision,
             )
         journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
@@ -2546,7 +2587,11 @@ class BrewJournalTest(TestCase):
             )
             with store.transaction():
                 stored = store.update(
-                    "batch", self.batch_id, batch, expected_revision=current.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
                 )
             journal = BrewJournal(store, self.loader, {})
             revision = stored.revision
@@ -2730,7 +2775,11 @@ class BrewJournalTest(TestCase):
             )
             with store.transaction():
                 stored = store.update(
-                    "batch", self.batch_id, batch, expected_revision=current.revision
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
                 )
             journal = BrewJournal(store, self.loader, {})
             moved = journal.execute(

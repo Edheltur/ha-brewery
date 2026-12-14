@@ -80,6 +80,7 @@ class DocumentStore:
         payload: Mapping[str, object],
         *,
         expected_revision: int,
+        summary: Mapping[str, object],
     ) -> StoredDocument[dict[str, object]]:
         """Stage a replacement and return a detached snapshot of the stored JSON."""
         revisions = self._require_revision(
@@ -87,7 +88,9 @@ class DocumentStore:
         )
         encoded = strict_json.dumps(dict(payload))
         document = _decode_document(encoded, expected_revision + 1)
-        self._write_replacement(document_type, document_id, encoded, document.revision)
+        self._write_replacement(
+            document_type, document_id, encoded, summary, document.revision
+        )
         revisions[(document_type, document_id)] = document.revision
         return document
 
@@ -98,6 +101,7 @@ class DocumentStore:
         payload: Mapping[str, object],
         *,
         expected_revision: int,
+        summary: Mapping[str, object],
     ) -> int:
         """Stage a replacement and return its revision."""
         revisions = self._require_revision(
@@ -105,19 +109,30 @@ class DocumentStore:
         )
         encoded = strict_json.dumps(dict(payload))
         revision = expected_revision + 1
-        self._write_replacement(document_type, document_id, encoded, revision)
+        self._write_replacement(document_type, document_id, encoded, summary, revision)
         revisions[(document_type, document_id)] = revision
         return revision
 
     def _write_replacement(
-        self, document_type: str, document_id: str, encoded: str, revision: int
+        self,
+        document_type: str,
+        document_id: str,
+        encoded: str,
+        summary: Mapping[str, object],
+        revision: int,
     ) -> None:
         self._connection.execute(
             """
-            UPDATE documents SET payload = ?, revision = ?
+            UPDATE documents SET payload = ?, summary = ?, revision = ?
             WHERE document_type = ? AND document_id = ?
             """,
-            (encoded, revision, document_type, document_id),
+            (
+                encoded,
+                strict_json.dumps(dict(summary)),
+                revision,
+                document_type,
+                document_id,
+            ),
         )
 
     def delete(
@@ -134,15 +149,25 @@ class DocumentStore:
         revisions.pop((document_type, document_id), None)
 
     def insert(
-        self, document_type: str, document_id: str, payload: Mapping[str, object]
+        self,
+        document_type: str,
+        document_id: str,
+        payload: Mapping[str, object],
+        *,
+        summary: Mapping[str, object],
     ) -> None:
         """Insert a new document at revision 1."""
         self._connection.execute(
             """
-            INSERT INTO documents (document_type, document_id, payload, revision)
-            VALUES (?, ?, ?, 1)
+            INSERT INTO documents (document_type, document_id, payload, summary, revision)
+            VALUES (?, ?, ?, ?, 1)
             """,
-            (document_type, document_id, strict_json.dumps(dict(payload))),
+            (
+                document_type,
+                document_id,
+                strict_json.dumps(dict(payload)),
+                strict_json.dumps(dict(summary)),
+            ),
         )
 
     def read(
@@ -193,6 +218,26 @@ class DocumentStore:
         if self._read_revisions is not None:
             self._read_revisions.update(revisions)
         return documents
+
+    def list_summaries(self, document_type: str) -> Iterator[tuple[str, int, object]]:
+        """Read only summary and metadata in document ID order."""
+        rows = self._connection.execute(
+            """
+            SELECT document_id, revision, summary FROM documents
+            WHERE document_type = ? ORDER BY document_id
+            """,
+            (document_type,),
+        ).fetchall()
+        for document_id, revision, encoded in rows:
+            try:
+                if not isinstance(encoded, str):
+                    raise ValueError("Missing or non-text summary")
+                summary = strict_json.loads(encoded)
+            except ValueError as err:
+                raise StorageFormatError(
+                    f"Invalid {document_type} summary for {document_id!r}: {err}"
+                ) from err
+            yield document_id, revision, summary
 
 
 def _decode_document(
@@ -322,6 +367,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
             document_type TEXT NOT NULL,
             document_id TEXT NOT NULL,
             payload TEXT NOT NULL,
+            summary TEXT NOT NULL,
             revision INTEGER NOT NULL CHECK (revision >= 1),
             PRIMARY KEY (document_type, document_id)
         )
@@ -329,7 +375,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
     )
 
 
-_FIRST_SUPPORTED_VERSION = 7
+_FIRST_SUPPORTED_VERSION = 8
 
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,

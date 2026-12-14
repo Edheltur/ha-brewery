@@ -85,7 +85,8 @@ async function previewFile(chosen?: File) {
           document,
           options,
           planned: target
-            ? batches.filter((batch) => batch.recipe_id === target.id && !batch.started).length
+            ? batches.filter((batch) => batch.recipe_id === target.id && batch.status === "planned")
+                .length
             : undefined,
           position: options.length === 1 ? options[0].position : undefined,
         },

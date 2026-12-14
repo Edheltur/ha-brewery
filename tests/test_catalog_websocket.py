@@ -1,8 +1,9 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import OperationalError
@@ -26,6 +27,10 @@ from homeassistant.util import slugify
 from custom_components import brewery
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.catalog_projection import (
+    batch_summary,
+    recipe_summary,
+)
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
@@ -89,6 +94,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     def _document(self, *recipes: dict) -> str:
         return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})
 
+    @staticmethod
+    def _recipe_entry(result: dict) -> dict:
+        recipe = result["recipe"]
+        beerjson = recipe["beerjson"]
+        entry = {
+            "id": recipe["id"],
+            "revision": result["revision"],
+            "name": beerjson["name"],
+        }
+        if "style" in beerjson:
+            entry["style"] = beerjson["style"]["name"]
+        return entry
+
     async def test_preview_import_and_read_after_restart(self) -> None:
         selected = {
             **self.original,
@@ -118,7 +136,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await self._start()
 
         self.client = self._connect(admin=False)
-        self.assertEqual((await self._command("list"))["result"], [imported])
+        self.assertEqual(
+            (await self._command("list"))["result"], [self._recipe_entry(imported)]
+        )
         read = await self._command("get", recipe_id=imported["recipe"]["id"])
         self.assertEqual(read["result"]["recipe"], imported["recipe"])
         self.assertEqual(read["result"]["revision"], imported["revision"])
@@ -462,14 +482,27 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             reply["error"]["translation_placeholders"],
             {"path": "$.beerjson.recipes[0].author"},
         )
-        self.assertEqual((await self._command("list"))["result"], [imported])
+        self.assertEqual(
+            (await self._command("list"))["result"], [self._recipe_entry(imported)]
+        )
 
     async def test_reimport_checks_revision_and_admin(self) -> None:
         original = self._document(self.original)
         imported = (await self._command("import", document=original, position=0))[
             "result"
         ]
-        updated = {**self.original, "name": "Updated recipe"}
+        updated = {
+            **self.original,
+            "name": "Updated recipe",
+            "style": {
+                "name": "Author's style",
+                "category": "Standard American Beer",
+                "category_number": 1,
+                "style_letter": "A",
+                "style_guide": "BJCP 2021",
+                "type": "beer",
+            },
+        }
         fields = {
             "document": self._document(updated),
             "recipe_id": imported["recipe"]["id"],
@@ -480,14 +513,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         denied = await self._command("reimport", **fields)
         self.assertEqual(denied["error"]["code"], "unauthorized")
         self.client = self._connect(admin=True)
-        result = (await self._command("reimport", **fields))["result"]
+        reply = await self._command("reimport", **fields)
+        self.assertTrue(reply["success"], reply)
+        result = reply["result"]
         self.assertEqual(
             result,
             {"recipe": {"id": fields["recipe_id"], "beerjson": updated}, "revision": 2},
         )
         stale = await self._command("reimport", **fields)
         self.assertEqual(stale["error"]["code"], "revision_conflict")
-        self.assertEqual((await self._command("list"))["result"], [result])
+        self.assertEqual(
+            (await self._command("list"))["result"], [self._recipe_entry(result)]
+        )
 
     async def test_registered_commands_validate_request_fields(self) -> None:
         document = self._document(self.original)
@@ -813,6 +850,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                             "batch",
                             batch_id,
                             payload,
+                            summary=batch_summary(payload),
                             expected_revision=current.revision,
                         ).revision
 
@@ -1134,7 +1172,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     "recipe_id": recipe_id,
                     "recipe_name": "Revised name",
                     "planned_at": new_date,
-                    "started": False,
+                    "status": "planned",
+                    "revision": 2,
                 },
                 *[entry for entry in before if entry["batch_id"] != moved],
             ],
@@ -1143,13 +1182,129 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [entry["recipe_name"] for entry in entries],
             ["Revised name"] * 4 + [self.original["name"]],
         )
-        self.assertEqual([entry["started"] for entry in entries], [False] * 4 + [True])
+        self.assertEqual(
+            [entry["status"] for entry in entries], ["planned"] * 4 + ["active"]
+        )
         read = await self._batch_command("get", batch_id=future)
         self.assertEqual(read["result"]["batch"]["id"], future)
         denied = await self._batch_command(
             "reschedule", batch_id=moved, planned_at=new_date, expected_revision=2
         )
         self.assertEqual(denied["error"]["code"], "unauthorized")
+
+    async def test_catalog_projections_diagnose_corruption_without_reading_payload(
+        self,
+    ) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        planned_id = await self._create_batch_id(recipe_id, "2090-01-01T10:00:00Z")
+        started = await self._start_brew_for_ws(recipe_id=recipe_id)
+        started_id = started["batch"]["id"]
+        path = Path(self.directory) / ".storage" / "brewery" / "brewery.sqlite3"
+        connect = sqlite3.connect
+
+        def without_payload(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            connection.set_authorizer(
+                lambda action, table, column, *_: (
+                    sqlite3.SQLITE_DENY
+                    if (action, table, column)
+                    == (sqlite3.SQLITE_READ, "documents", "payload")
+                    else sqlite3.SQLITE_OK
+                )
+            )
+            return connection
+
+        with closing(connect(path, autocommit=True)) as raw:
+
+            def overwrite(document_id, column, value):
+                assert column in {"payload", "summary"}
+                raw.execute(
+                    f"UPDATE documents SET {column} = ? WHERE document_id = ?",  # noqa: S608
+                    (value, document_id),
+                )
+
+            def projection(document_id):
+                return raw.execute(
+                    "SELECT summary FROM documents WHERE document_id = ?",
+                    (document_id,),
+                ).fetchone()[0]
+
+            recipe_json = projection(recipe_id)
+            planned_json = projection(planned_id)
+            started_json = projection(started_id)
+            original_name = json.loads(recipe_json)["name"]
+            overwrite(recipe_id, "summary", json.dumps({"name": "External label"}))
+            with patch.object(sqlite3, "connect", without_payload):
+                [entry] = (await self._command("list"))["result"]
+                self.assertEqual(entry["name"], "External label")
+                rows = (await self._batch_command("list"))["result"]
+                self.assertEqual(
+                    [row["recipe_name"] for row in rows],
+                    ["External label", original_name],
+                )
+                self.assertEqual(
+                    await self.hass.data[STORAGE].async_run(active_brews),
+                    [
+                        {
+                            "batch_id": started_id,
+                            "recipe_id": recipe_id,
+                            "recipe_name": original_name,
+                            "started_at": started["batch"]["brew"]["started_at"],
+                        }
+                    ],
+                )
+            detail = (await self._command("get", recipe_id=recipe_id))["result"]
+            self.assertEqual(detail["recipe"]["beerjson"]["name"], original_name)
+            overwrite(recipe_id, "summary", recipe_json)
+
+            planned = json.loads(planned_json)
+            active = json.loads(started_json)
+            no_name = {
+                key: value for key, value in active.items() if key != "recipe_name"
+            }
+            for document_id, malformed in (
+                (planned_id, "null"),
+                (planned_id, "{"),
+                (
+                    planned_id,
+                    json.dumps({**planned, "started_at": active["started_at"]}),
+                ),
+                (planned_id, json.dumps({**planned, "recipe_id": "missing"})),
+                (started_id, json.dumps({**active, "stage": "completed"})),
+                (
+                    started_id,
+                    json.dumps({**active, "status": "cancelled", "stage": "completed"}),
+                ),
+                (started_id, json.dumps(no_name)),
+            ):
+                with self.subTest(malformed=malformed):
+                    overwrite(document_id, "summary", malformed)
+                    with patch.object(sqlite3, "connect", without_payload):
+                        reply = await self._batch_command("list")
+                        self.assertEqual(reply["error"]["code"], "invalid_storage")
+                        self.assertIn(document_id, reply["error"]["message"])
+                    overwrite(
+                        document_id,
+                        "summary",
+                        planned_json if document_id == planned_id else started_json,
+                    )
+
+            overwrite(recipe_id, "summary", '{"name":false}')
+            with patch.object(sqlite3, "connect", without_payload):
+                reply = await self._command("list")
+                self.assertEqual(reply["error"]["code"], "invalid_storage")
+            overwrite(recipe_id, "summary", recipe_json)
+
+            overwrite(started_id, "payload", "{}")
+            with patch.object(sqlite3, "connect", without_payload):
+                self.assertTrue((await self._batch_command("list"))["success"])
+                self.assertTrue(await self.hass.data[STORAGE].async_run(active_brews))
+            self.assertFalse(
+                (await self._batch_command("get", batch_id=started_id))["success"]
+            )
+            self.assertTrue(
+                (await self._batch_command("get", batch_id=planned_id))["success"]
+            )
 
     async def test_delete_planned_batch_and_recipe_preserves_started_batch(
         self,
@@ -1537,6 +1692,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     "batch",
                     batch_id,
                     current.payload,
+                    summary=batch_summary(current.payload),
                     expected_revision=current.revision,
                 )
 
@@ -1621,7 +1777,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 del legacy["clarifications"]["mash_ph_target"]
                 legacy["brew"]["process"] = legacy_process
                 return store.update(
-                    "batch", batch_id, legacy, expected_revision=current.revision
+                    "batch",
+                    batch_id,
+                    legacy,
+                    summary=batch_summary(legacy),
+                    expected_revision=current.revision,
                 )
 
         historical = await storage.async_run(store_historical)
@@ -2044,12 +2204,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         invalid = await batch_command("create_recipe", name="   ")
         self.assertEqual(invalid["error"]["code"], "invalid_recipe_name")
-        self.assertEqual((await self._command("list"))["result"], [original])
+        self.assertEqual(
+            (await self._command("list"))["result"], [self._recipe_entry(original)]
+        )
 
         with self._failed_commit():
             failed = await batch_command("create_recipe", name="Should roll back")
         self.assertFalse(failed["success"])
-        self.assertEqual((await self._command("list"))["result"], [original])
+        self.assertEqual(
+            (await self._command("list"))["result"], [self._recipe_entry(original)]
+        )
 
         result = (await batch_command("create_recipe", name="  Уточнённый  "))["result"]
         new_recipe = result["recipe"]
@@ -2082,6 +2246,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     kind,
                     document_id,
                     {**current.payload, field: None},
+                    summary={},
                     expected_revision=current.revision,
                 )
 
@@ -2957,6 +3122,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             {row["batch_id"] for row in await membership()}, {first_id, second_id}
         )
 
+        async def projection(batch_id):
+            rows = (await self._batch_command("list"))["result"]
+            return next(row for row in rows if row["batch_id"] == batch_id)
+
+        initial = await projection(first_id)
         request = {
             "batch_id": first_id,
             "action": "cancel_brew",
@@ -2969,6 +3139,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 ]
             )
         self.assertTrue(tablet_replies.empty())
+        self.assertEqual(await projection(first_id), initial)
 
         self.assertEqual(
             (await self._command("execute", namespace="brews", **request))["result"][
@@ -2977,6 +3148,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "applied",
         )
         self.assertEqual([row["batch_id"] for row in await membership()], [second_id])
+        cancelled = await projection(first_id)
+        self.assertEqual(cancelled["stage"], "cancelled")
+        self.assertEqual(cancelled["status"], "cancelled")
+        stale = await self._command("execute", namespace="brews", **request)
+        self.assertTrue(stale["success"])
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        self.assertEqual(await projection(first_id), cancelled)
         revision = second["revision"]
         for action in (
             *_START_MASH,
@@ -2999,8 +3177,34 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 confirm_skips=True,
             )
             self.assertEqual(response["result"]["outcome"], "applied")
-            revision = response["result"]["state"]["revision"]
+            state = response["result"]["state"]
+            revision = state["revision"]
+            row = await projection(second_id)
+            self.assertEqual(row["revision"], revision)
+            self.assertEqual(row["stage"], state["stage"])
+            self.assertEqual(
+                row["status"], "completed" if action == "finish_brew" else "active"
+            )
         self.assertEqual(await membership(), [])
+        state = (await self._command("get", namespace="brews", batch_id=second_id))[
+            "result"
+        ]
+        note = await self._command(
+            "add_historical",
+            namespace="brews",
+            batch_id=second_id,
+            stage="completed",
+            action="add_note",
+            occurred_at=state["observed_at"],
+            values={"text": "Inspected after completion"},
+            expected_revision=revision,
+        )
+        self.assertEqual(note["result"]["outcome"], "applied")
+        terminal = await projection(second_id)
+        self.assertEqual(terminal["stage"], "completed")
+        self.assertEqual(terminal["status"], "completed")
+        self.assertEqual(terminal["revision"], revision + 1)
+        self.assertEqual(await self.hass.data[STORAGE].async_run(active_brews), [])
 
         tablet.async_handle({"id": 2, "type": "unsubscribe_events", "subscription": 1})
         self.assertTrue((await receive())["success"])
@@ -3752,7 +3956,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 )
                 del entry["amount"]
                 return store.update(
-                    "batch", batch_id, payload, expected_revision=current.revision
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=current.revision,
                 )
 
         legacy = await storage.async_run(persist_legacy_dose)
@@ -3921,7 +4129,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 assert record is not None
                 del record.payload["beerjson"]["ingredients"]["culture_additions"]
                 return store.update(
-                    "recipe", recipe_id, record.payload, expected_revision=1
+                    "recipe",
+                    recipe_id,
+                    record.payload,
+                    summary=recipe_summary(record.payload),
+                    expected_revision=1,
                 )
 
         legacy = await storage.async_run(save_legacy)
@@ -4283,7 +4495,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         def save(store: DocumentStore) -> StoredDocument[dict]:
             with store.transaction():
                 return store.update(
-                    "batch", batch_id, batch, expected_revision=started["revision"]
+                    "batch",
+                    batch_id,
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=started["revision"],
                 )
 
         async def command(name: str, **fields: object) -> dict:

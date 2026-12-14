@@ -158,6 +158,14 @@ const stout = {
   },
 };
 
+function recipeEntry(result: {
+  revision: number;
+  recipe: { id: string; beerjson: { name: string; style?: { name: string } } };
+}) {
+  const { id, beerjson } = result.recipe;
+  return { id, revision: result.revision, name: beerjson.name, style: beerjson.style?.name };
+}
+
 const coolingSchema = [
   {
     name: "chiller_type",
@@ -220,7 +228,8 @@ it.each([
             recipe_id: "stout",
             recipe_name: stout.recipe.beerjson.name,
             planned_at: plannedAt,
-            started: true,
+            status: "active",
+            revision: 2,
           },
         ];
       case "brewery/batches/get":
@@ -256,13 +265,15 @@ it("opens saved batches independently of recipes and refreshes on return", async
     recipe_id: "stout",
     recipe_name: "Dry stout",
     planned_at: "2026-12-09T14:00:00Z",
-    started: false,
+    status: "planned",
+    revision: 1,
   };
   const started = {
     ...planned,
     batch_id: "batch-2",
     planned_at: "2026-12-06T14:00:00Z",
-    started: true,
+    status: "active",
+    revision: 2,
   };
   const callWS = vi.fn(async (request: { type: string; batch_id?: string }) => {
     switch (request.type) {
@@ -308,7 +319,7 @@ it("opens saved batches independently of recipes and refreshes on return", async
 it("retries a batch catalog error without replacing the recipe catalog", async () => {
   const batches = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/batches/list" ? batches() : [stout],
+    type === "brewery/batches/list" ? batches() : [recipeEntry(stout)],
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
 
@@ -340,7 +351,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
       case "brewery/batches/list":
         return [];
       case "brewery/recipes/list":
-        return callWS.mock.calls.length === 1 ? [] : [stout];
+        return callWS.mock.calls.length === 1 ? [] : [recipeEntry(stout)];
       case "brewery/recipes/preview":
         return [
           { position: 0, name: "Amber" },
@@ -442,7 +453,7 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
 
 it("shows the catalog to a non-admin without offering import", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/batches/list" ? [] : [stout],
+    type === "brewery/batches/list" ? [] : [recipeEntry(stout)],
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   await vi.waitFor(() =>
@@ -491,7 +502,7 @@ it("shows a safe message and the field path when HA has no translation", async (
 it("refreshes with updated hass and reloads the catalog on reconnect", async () => {
   const first = vi.fn(async () => []);
   const updated = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? [stout] : [],
+    type === "brewery/recipes/list" ? [recipeEntry(stout)] : [],
   );
   const card = mountCatalog(first as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
@@ -518,11 +529,11 @@ it("refreshes with updated hass and reloads the catalog on reconnect", async () 
 });
 
 it("keeps the previous catalog on return and discards a refresh from the previous visit", async () => {
-  const stale = Promise.withResolvers<(typeof stout)[]>();
-  const fresh = Promise.withResolvers<(typeof stout)[]>();
+  const stale = Promise.withResolvers<ReturnType<typeof recipeEntry>[]>();
+  const fresh = Promise.withResolvers<ReturnType<typeof recipeEntry>[]>();
   const list = vi
     .fn()
-    .mockResolvedValueOnce([stout])
+    .mockResolvedValueOnce([recipeEntry(stout)])
     .mockReturnValueOnce(stale.promise)
     .mockReturnValueOnce(fresh.promise);
   const callWS = vi.fn(({ type }: { type: string }) =>
@@ -564,7 +575,7 @@ it("discards a recipe response after leaving and reopening the same recipe", asy
       ? Promise.resolve([])
       : type === "brewery/recipes/get"
         ? get()
-        : Promise.resolve([stout]),
+        : Promise.resolve([recipeEntry(stout)]),
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const open = async () => {
@@ -595,7 +606,7 @@ it("locks an import while it is pending and leaves another card independently us
   const submitted = Promise.withResolvers<typeof stout>();
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     if (type === "brewery/batches/list") return [];
-    if (type === "brewery/recipes/list") return [stout];
+    if (type === "brewery/recipes/list") return [recipeEntry(stout)];
     if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
     if (type === "brewery/recipes/import") return submitted.promise;
     return stout;
@@ -696,7 +707,7 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
       type === "brewery/batches/list"
         ? []
         : type === "brewery/recipes/list"
-          ? [entry]
+          ? [recipeEntry(entry)]
           : {
               ...entry,
               bjcp_style: confirmed
@@ -761,7 +772,11 @@ it("preserves imported water-agent quantities and still rounds other small doses
     },
   };
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [entry] : entry,
+    type === "brewery/batches/list"
+      ? []
+      : type === "brewery/recipes/list"
+        ? [recipeEntry(entry)]
+        : entry,
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
   const recipe = await vi.waitFor(() => {
@@ -786,7 +801,11 @@ it("preserves imported water-agent quantities and still rounds other small doses
 
 it("keeps the active recipe when HA changes language", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [stout] : stout,
+    type === "brewery/batches/list"
+      ? []
+      : type === "brewery/recipes/list"
+        ? [recipeEntry(stout)]
+        : stout,
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
@@ -840,7 +859,7 @@ function mountShopping(state = "0") {
       case "brewery/batches/list":
         return [];
       case "brewery/recipes/list":
-        return [recipe];
+        return [recipeEntry(recipe)];
       case "brewery/recipes/get":
         return recipe;
       case "config/entity_registry/list":
@@ -982,7 +1001,7 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
   const callWS = vi.fn(async (message: { type: string }) => {
     switch (message.type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/batches/list":
         return [
           {
@@ -990,7 +1009,8 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
             recipe_id: stout.recipe.id,
             recipe_name: stout.recipe.beerjson.name,
             planned_at: planned.brew.planned_at,
-            started: false,
+            status: "planned",
+            revision: 1,
           },
         ];
       case "brewery/batches/get":
@@ -1181,7 +1201,7 @@ async function mountWaterProfileEditor() {
       case "brewery/batches/list":
         return [];
       case "brewery/recipes/list":
-        return [recipe];
+        return [recipeEntry(recipe)];
       case "brewery/recipes/get":
         return recipe;
       case "brewery/recipes/diagnose_water_targets":
@@ -1382,7 +1402,7 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/recipes/get":
         return stout;
       case "brewery/batches/list":
@@ -1469,7 +1489,7 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
   const callWS = vi.fn(async (request: { type: string; mash_ph_target?: typeof target }) => {
     switch (request.type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/batches/list":
         return [
           {
@@ -1477,7 +1497,8 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
             recipe_id: "stout",
             recipe_name: "Dry stout",
             planned_at: planned.brew.planned_at,
-            started: false,
+            status: "planned",
+            revision: 1,
           },
         ];
       case "brewery/batches/get":
@@ -1585,7 +1606,7 @@ it.each([
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/recipes/get":
         return stout;
       case "brewery/batches/list":
@@ -1763,7 +1784,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     }) => {
       switch (request.type) {
         case "brewery/recipes/list":
-          return [stout];
+          return [recipeEntry(stout)];
         case "brewery/recipes/get":
           return stout;
         case "brewery/batches/list":
@@ -1773,7 +1794,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
               recipe_id: planned.brew.recipe_id,
               recipe_name: "Dry stout",
               planned_at: planned.brew.planned_at,
-              started: false,
+              status: "planned",
+              revision: 1,
             },
           ];
         case "brewery/batches/create_form":
@@ -2265,7 +2287,7 @@ async function openBatchCreation(
   const callWS = vi.fn(async (request: { type: string }) => {
     switch (request.type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/recipes/get":
         return stout;
       case "brewery/batches/list":
@@ -2396,7 +2418,8 @@ it.each([
       recipe_id: "stout",
       recipe_name: "Dry stout",
       planned_at: "2026-12-09T12:00:00Z",
-      started: false,
+      status: "planned",
+      revision: 1,
     };
     const rescheduledAt = "2026-12-10T12:00:00Z";
     let revision = 1;
@@ -2404,7 +2427,7 @@ it.each([
     const callWS = vi.fn(async (request: { type: string }) => {
       switch (request.type) {
         case "brewery/recipes/list":
-          return [stout];
+          return [recipeEntry(stout)];
         case "brewery/batches/list":
           return [planned];
         case "brewery/batches/get":
@@ -2617,7 +2640,11 @@ it("opts into history only for true and releases it on disable", async ({ onTest
   });
 
   const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/batches/list" ? [] : type === "brewery/recipes/list" ? [stout] : stout,
+    type === "brewery/batches/list"
+      ? []
+      : type === "brewery/recipes/list"
+        ? [recipeEntry(stout)]
+        : stout,
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
@@ -2650,7 +2677,8 @@ it("finds the saved batch after losing the create response", async () => {
     recipe_id: "stout",
     recipe_name: "Dry stout",
     planned_at: "2026-12-09T14:00:00+02:00",
-    started: false,
+    status: "planned",
+    revision: 1,
   };
   const batches: (typeof saved)[] = [];
   const create = vi.fn(async () => {
@@ -2840,7 +2868,7 @@ it("reconfirms an updated recipe revision after a delete conflict and refreshes 
   const callWS = vi.fn(async (request: { type: string; expected_revision?: number }) => {
     switch (request.type) {
       case "brewery/recipes/list":
-        return current ? [current] : [];
+        return current ? [recipeEntry(current)] : [];
       case "brewery/batches/list":
         return [];
       case "brewery/recipes/get":
@@ -2911,12 +2939,13 @@ it("checks a batch after a lost delete response and reports confirmed absence wi
     recipe_id: "stout",
     recipe_name: "Dry stout",
     planned_at: "2090-12-09T14:00:00Z",
-    started: false,
+    status: "planned",
+    revision: 1,
   };
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
       case "brewery/recipes/list":
-        return [stout];
+        return [recipeEntry(stout)];
       case "brewery/batches/list":
         return absent ? [] : [planned];
       case "brewery/batches/get":
@@ -2973,12 +3002,13 @@ it.each([
       recipe_id: "stout",
       recipe_name: "Dry stout",
       planned_at: "2090-12-09T14:00:00Z",
-      started: false,
+      status: "planned",
+      revision: 1,
     };
     const callWS = vi.fn(async ({ type }: { type: string }) => {
       switch (type) {
         case "brewery/recipes/list":
-          return deleted && kind === "recipe" ? [] : [stout];
+          return deleted && kind === "recipe" ? [] : [recipeEntry(stout)];
         case "brewery/batches/list":
           return deleted && kind === "batch" ? [] : [planned];
         case "brewery/recipes/get":
@@ -3133,7 +3163,8 @@ function brewFixture(
             recipe_id: "stout",
             recipe_name: "Dry stout",
             planned_at: brewStart,
-            started: true,
+            status: "active",
+            revision: 2,
           },
         ];
       case "brewery/batches/get":
@@ -4809,7 +4840,7 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   });
   const result = Promise.withResolvers<{ name: string; document: string }>();
   const callWS = vi.fn(async ({ type }: { type: string }) => {
-    if (type === "brewery/recipes/list") return [stout];
+    if (type === "brewery/recipes/list") return [recipeEntry(stout)];
     if (type === "brewery/batches/list") return [];
     if (type === "brewery/recipes/get") return stout;
     if (type === "brewery/recipes/export") return result.promise;
@@ -4990,7 +5021,8 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
     recipe_id: stout.recipe.id,
     recipe_name: "Dry stout",
     planned_at: "2026-12-10T12:15:00Z",
-    started: false,
+    status: "planned",
+    revision: 1,
   };
   const exportReply = Promise.withResolvers<never>();
   const refreshed = Promise.withResolvers<unknown>();
@@ -5300,7 +5332,8 @@ it.each([
             recipe_id: "stout",
             recipe_name: "Current recipe",
             planned_at: brewStart,
-            started: true,
+            status: "active",
+            revision: 2,
           },
         ];
       case "brewery/batches/get":
@@ -6905,14 +6938,14 @@ it("reimports from recipe details only after confirmation and preserves the reci
   const callWS = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.type) {
       case "brewery/recipes/list":
-        return [current];
+        return [recipeEntry(current)];
       case "brewery/recipes/get":
         return current;
       case "brewery/batches/list":
         return [
-          { recipe_id: stout.recipe.id, started: false },
-          { recipe_id: stout.recipe.id, started: true },
-          { recipe_id: "other", started: false },
+          { recipe_id: stout.recipe.id, status: "planned", revision: 1 },
+          { recipe_id: stout.recipe.id, status: "active", revision: 2 },
+          { recipe_id: "other", status: "planned", revision: 1 },
         ];
       case "brewery/recipes/preview":
         return [{ position: 0, name: "Revised stout" }];

@@ -15,6 +15,7 @@ from ..documents.batch_planning import (
     validate_milling_selection,
 )
 from ..documents.beerjson_export import is_completed_brew
+from ..documents.catalog_projection import batch_summaries
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
@@ -31,7 +32,6 @@ from ..domain.calculations.water_volumes import (
     liters,
     water_volume_defaults,
 )
-from ..domain.efsm.journal import restore_stage
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -181,55 +181,42 @@ def _parse_planned_at(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp)
 
 
-def active_brews(store: DocumentStore, loader: DocumentLoader) -> list[ActiveBrewEntry]:
-    """Project active membership from the stored stage and pinned recipe."""
-    entries: list[ActiveBrewEntry] = []
-    for batch in BatchPlanning(store, loader).list():
-        brew = batch["brew"]
-        if "recipe" not in brew:
-            continue
-        if restore_stage(brew).stage in {"completed", "cancelled"}:
-            continue
-        recipe = brew["recipe"]
-        entries.append(
-            {
-                "batch_id": batch["id"],
-                "recipe_id": recipe["id"],
-                "recipe_name": recipe["beerjson"]["name"],
-                "started_at": brew["started_at"],
-            }
-        )
+def active_brews(store: DocumentStore) -> list[ActiveBrewEntry]:
+    """Read active membership and pinned recipe labels from projections."""
+    entries: list[ActiveBrewEntry] = [
+        {
+            "batch_id": batch_id,
+            "recipe_id": summary["recipe_id"],
+            "recipe_name": name,
+            "started_at": summary["started_at"],
+        }
+        for batch_id, _, summary, name in batch_summaries(store)
+        if summary["status"] == "active"
+    ]
     return sorted(
         entries,
         key=lambda entry: (
-            datetime.fromisoformat(entry["started_at"]),
+            _parse_planned_at(entry["started_at"]),
             entry["batch_id"],
         ),
     )
 
 
-def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]:
+def _list(store: DocumentStore) -> list[BatchListEntry]:
     entries: list[BatchListEntry] = []
-    recipes: dict[str, Recipe] = {}
-    with store.read_transaction():
-        for batch in planning.list():
-            brew = batch["brew"]
-            if "recipe_id" in brew:
-                recipe_id = brew["recipe_id"]
-                if recipe_id not in recipes:
-                    recipes[recipe_id] = planning.original_recipe(batch)
-                recipe = recipes[recipe_id]
-            else:
-                recipe = brew["recipe"]
-            entries.append(
-                {
-                    "batch_id": batch["id"],
-                    "recipe_id": recipe["id"],
-                    "recipe_name": recipe["beerjson"]["name"],
-                    "planned_at": brew["planned_at"],
-                    "started": "started_at" in brew,
-                }
-            )
+    for batch_id, revision, summary, name in batch_summaries(store):
+        entry: BatchListEntry = {
+            "batch_id": batch_id,
+            "revision": revision,
+            "recipe_id": summary["recipe_id"],
+            "recipe_name": name,
+            "planned_at": summary["planned_at"],
+            "status": summary["status"],
+        }
+        if summary["status"] != "planned":
+            entry["stage"] = summary["stage"]
+            entry["started_at"] = summary["started_at"]
+        entries.append(entry)
 
     now = datetime.now(UTC)
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
@@ -237,9 +224,9 @@ def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]
     def order(entry: BatchListEntry) -> tuple[int, timedelta, str]:
         instant = _parse_planned_at(entry["planned_at"])
         elapsed = instant - epoch
-        if not entry["started"] and instant >= now:
+        if entry["status"] == "planned" and instant >= now:
             return 0, elapsed, entry["batch_id"]
-        return (2 if entry["started"] else 1), -elapsed, entry["batch_id"]
+        return (1 if entry["status"] == "planned" else 2), -elapsed, entry["batch_id"]
 
     return sorted(entries, key=order)
 
@@ -555,7 +542,7 @@ def run_planning_command(
         case "brewery/batches/create_form":
             return _create_form(store, loader, msg["recipe_id"])
         case "brewery/batches/list":
-            return _list(store, planning)
+            return _list(store)
         case "brewery/batches/get":
             return _get(
                 store, loader, planning, msg["batch_id"], time_zone, bjcp_catalog

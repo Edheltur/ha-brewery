@@ -585,7 +585,11 @@ class BatchPlanningTest(unittest.TestCase):
         del batch.payload["water_plan"]["sparge_water_reserve_volume"]
         with self.store.transaction():
             incomplete = self.store.update(
-                "batch", batch_id, batch.payload, expected_revision=batch.revision
+                "batch",
+                batch_id,
+                batch.payload,
+                summary={},
+                expected_revision=batch.revision,
             )
         with self.assertRaises(WaterVolumesRequiredError):
             self.planning.start(
@@ -1125,7 +1129,9 @@ class BatchPlanningTest(unittest.TestCase):
             "values": {"sulfate": 50000, "chloride": 50000},
         }
         with self.store.transaction():
-            stored = self.store.update("recipe", recipe_id, recipe, expected_revision=1)
+            stored = self.store.update(
+                "recipe", recipe_id, recipe, summary={}, expected_revision=1
+            )
         batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
         batch_id = batch.payload["id"]
         self.assertEqual(
@@ -1162,7 +1168,11 @@ class BatchPlanningTest(unittest.TestCase):
         }
         with self.store.transaction():
             equivalent = self.store.update(
-                "recipe", recipe_id, recipe, expected_revision=stored.revision
+                "recipe",
+                recipe_id,
+                recipe,
+                summary={},
+                expected_revision=stored.revision,
             )
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.ACCEPTED
@@ -1171,7 +1181,11 @@ class BatchPlanningTest(unittest.TestCase):
         recipe["target_ions"]["values"]["sulfate"] = 0
         with self.store.transaction():
             changed = self.store.update(
-                "recipe", recipe_id, recipe, expected_revision=equivalent.revision
+                "recipe",
+                recipe_id,
+                recipe,
+                summary={},
+                expected_revision=equivalent.revision,
             )
         self.assertEqual(
             self.planning.water_plan_status(moved.payload), WaterPlanStatus.OUTDATED
@@ -1252,7 +1266,9 @@ class BatchPlanningTest(unittest.TestCase):
         batch["water_plan"]["salt_additions"] = {}
         batch["water_plan"]["calculated_profiles_mg_l"] = None
         with self.store.transaction():
-            prepared = self.store.update("batch", batch_id, batch, expected_revision=1)
+            prepared = self.store.update(
+                "batch", batch_id, batch, summary={}, expected_revision=1
+            )
         with self.assertRaises(RecipeInUseError):
             self.catalog.delete(first, expected_revision=1)
         relinked = self.planning.change_recipe(
@@ -1288,7 +1304,7 @@ class BatchPlanningTest(unittest.TestCase):
         brew = json.loads((SCHEMAS / "brew.json").read_text())["examples"][-1]
         brew["recipe"] = recipe
         batch = self.loader.batch_payload({"id": "started", "brew": brew})
-        self.store.insert("batch", batch["id"], batch)
+        self.store.insert("batch", batch["id"], batch, summary={})
 
         self.catalog.delete(recipe["id"], expected_revision=1)
         self.assertEqual(self.planning.recipe(batch), recipe)
