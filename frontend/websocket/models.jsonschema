@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "ActiveBrewEntry": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/ActiveBrewEntry" },
+    "CatalogEvent": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/CatalogEvent" },
     "ActiveBrewEvent": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/ActiveBrewEvent" },
     "BrewState": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/BrewState" },
     "Commands": { "$ref": "../../custom_components/brewery/schemas/websocket.json#/$defs/Commands" },

@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { onActivated, onDeactivated, ref, shallowRef, watch } from "vue";
+import { onActivated, onDeactivated, ref, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
-import { recipeCatalog } from "../recipe-catalog-api";
-import { breweryWsError, callBreweryWS, type HomeAssistant } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
-import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
+import { useRecipeScreenUi } from "./recipe-screen-ui";
+import { useCatalogLists } from "./use-catalog-lists";
 
 defineProps<{ deleteUncertain: boolean }>();
 const emit = defineEmits<{
@@ -15,63 +14,61 @@ const emit = defineEmits<{
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 
-type Load = { phase: "idle" | "loading" } | { phase: "failed"; failure: CatalogFailure };
-
 const active = ref(false);
-const recipes = shallowRef<Commands["brewery/recipes/list"]["result"]>([]);
-const load = shallowRef<Load>({ phase: "idle" });
-const batches = shallowRef<Commands["brewery/batches/list"]["result"]>([]);
-const batchLoad = shallowRef<Load>({ phase: "idle" });
 onActivated(() => (active.value = true));
 onDeactivated(() => (active.value = false));
 
+const {
+  recipes: { rows: recipes, load },
+  batches: { rows: batches, load: batchLoad },
+  refresh,
+} = useCatalogLists(hass, active);
+
+const refreshButton = useTemplateRef<HTMLElement>("refreshButton");
+const recipeList = useTemplateRef<HTMLElement>("recipeList");
+const batchList = useTemplateRef<HTMLElement>("batchList");
+let focus: { root: Document | ShadowRoot; element: HTMLElement } | undefined;
+
+watch([recipes, batches], () => {
+  focus = undefined;
+  const root = (recipeList.value ?? batchList.value)?.getRootNode();
+  if (!(root instanceof ShadowRoot || root instanceof Document)) return;
+  let element = root.activeElement;
+  if (!recipeList.value?.contains(element) && !batchList.value?.contains(element)) return;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+  if (element instanceof HTMLElement) focus = { root, element };
+});
+
 watch(
-  () => active.value && Boolean(hass.value),
-  (enabled, _, onCleanup) => {
-    if (!enabled) return;
-    onCleanup(() => {
-      load.value = { phase: "idle" };
-      batchLoad.value = { phase: "idle" };
-    });
-    refresh();
+  [recipes, batches],
+  () => {
+    if (
+      active.value &&
+      focus &&
+      (!focus.root.activeElement || focus.root.activeElement === document.body)
+    ) {
+      // Reordering a keyed row can blur its native HA button.
+      const target = focus.element.isConnected ? focus.element : refreshButton.value;
+      target?.focus({ preventScroll: true });
+    }
+    focus = undefined;
   },
-  { flush: "sync" },
+  { flush: "post" },
 );
 
-function refresh() {
-  void loadCatalog(
-    load,
-    (client) => recipeCatalog(client).list(),
-    (result) => (recipes.value = result),
-  );
-  void loadCatalog(
-    batchLoad,
-    (client) => callBreweryWS(client, { type: "brewery/batches/list" }),
-    (result) => (batches.value = result),
-  );
+type Batch = Commands["brewery/batches/list"]["result"][number];
+
+function batchStatus(batch: Batch) {
+  if (batch.status !== "active") return i18n.value.t(`ui.catalog.batch_${batch.status}`);
+  const stage = batch.stage;
+  if (!stage) return i18n.value.t("ui.states.unavailable");
+  const key = `process.stages.${stage}.title`;
+  const label = i18n.value.translateDynamic(key);
+  return label === key ? stage : (label ?? stage);
 }
 
-async function loadCatalog<T>(
-  state: typeof load,
-  list: (client: HomeAssistant) => Promise<T>,
-  update: (result: T) => void,
-) {
-  const client = hass.value;
-  if (!client || !active.value) return;
-
-  const request = { phase: "loading" } as const;
-  state.value = request;
-  try {
-    const result = await list(client);
-    if (state.value === request) {
-      update(result);
-      state.value = { phase: "idle" };
-    }
-  } catch (error) {
-    if (state.value !== request) return;
-    const failure = await breweryWsError(client, error);
-    if (state.value === request) state.value = { phase: "failed", failure };
-  }
+function batchDate(batch: Batch) {
+  return batch.status === "planned" ? batch.planned_at : batch.started_at;
 }
 </script>
 
@@ -92,14 +89,15 @@ async function loadCatalog<T>(
       @click="emit('import')"
       >{{ i18n.t("ui.catalog.import_file") }}</ha-button
     >
-    <ha-button
-      appearance="plain"
-      :disabled="load.phase === 'loading' && batchLoad.phase === 'loading'"
-      @click="refresh"
-    >
+    <ha-button ref="refreshButton" appearance="plain" @click="refresh">
       {{ i18n.t("ui.actions.refresh") }}
     </ha-button>
-    <ha-list-base v-if="recipes.length" class="recipes" :aria-label="i18n.t('ui.catalog.recipes')">
+    <ha-list-base
+      v-if="recipes.length"
+      ref="recipeList"
+      class="recipes"
+      :aria-label="i18n.t('ui.catalog.recipes')"
+    >
       <ha-list-item-button v-for="entry in recipes" :key="entry.id" @click="emit('open', entry.id)">
         <span slot="headline">{{ entry.name }}</span>
         <span v-if="entry.style" slot="supporting-text">{{ entry.style }}</span>
@@ -113,7 +111,7 @@ async function loadCatalog<T>(
       <ha-alert v-else-if="batchLoad.phase === 'failed'" alert-type="error" role="alert">
         {{ batchLoad.failure.message ?? i18n.t("ui.catalog.batches_failed") }}
       </ha-alert>
-      <ha-list-base v-else-if="batches.length" class="batches">
+      <ha-list-base v-if="batches.length" ref="batchList" class="batches">
         <ha-list-item-button
           v-for="batch in batches"
           :key="batch.batch_id"
@@ -121,20 +119,16 @@ async function loadCatalog<T>(
         >
           <span slot="headline">{{ batch.recipe_name }}</span>
           <span slot="supporting-text">
-            <time v-if="hass" :datetime="batch.planned_at">{{
-              formatDateTime(batch.planned_at, hass)
+            <time v-if="hass && batchDate(batch)" :datetime="batchDate(batch)">{{
+              formatDateTime(batchDate(batch)!, hass)
             }}</time>
             ·
-            {{
-              i18n.t(
-                batch.status !== "planned" ? "ui.planning.started" : "ui.catalog.batch_planned",
-              )
-            }}
+            {{ batchStatus(batch) }}
           </span>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
       </ha-list-base>
-      <p v-else>{{ i18n.t("ui.catalog.batches_empty") }}</p>
+      <p v-else-if="batchLoad.phase === 'idle'">{{ i18n.t("ui.catalog.batches_empty") }}</p>
     </section>
   </RecipeScreen>
 </template>

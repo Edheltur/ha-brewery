@@ -273,6 +273,8 @@ it("opens saved batches independently of recipes and refreshes on return", async
     batch_id: "batch-2",
     planned_at: "2026-12-06T14:00:00Z",
     status: "active",
+    stage: "mashing",
+    started_at: "2026-12-06T15:00:00Z",
     revision: 2,
   };
   const callWS = vi.fn(async (request: { type: string; batch_id?: string }) => {
@@ -296,7 +298,7 @@ it("opens saved batches independently of recipes and refreshes on return", async
     "Dry stout",
   ]);
   expect(rows()[0].textContent).toContain("Planned");
-  expect(rows()[1].textContent).toContain("Brew started");
+  expect(rows()[1].textContent).toContain("Mashing");
   expect(rows()[0].querySelector("time")?.dateTime).toBe(planned.planned_at);
   rows()[1].click();
   await vi.waitFor(() => expect(rows()).toHaveLength(0));
@@ -329,6 +331,196 @@ it("retries a batch catalog error without replacing the recipe catalog", async (
   root.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("No batches yet."));
   expect(root.querySelector(".recipes")).toBeTruthy();
+});
+
+it("renders catalog status, pinned stages and HA dates in both languages", async () => {
+  const planned = {
+    batch_id: "planned",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-11-01T10:00:00Z",
+    status: "planned",
+    revision: 1,
+  };
+  const labels = [
+    ["preparation", "Preparation", "Подготовка"],
+    ["mash_water_heating", "Heating mash water", "Нагрев заторной воды"],
+    ["mashing", "Mashing", "Затирание"],
+    ["lautering", "Lautering and sparging", "Фильтрация и промывка"],
+    ["pre_boil", "Pre-boil", "Подготовка к кипячению"],
+    ["boil", "Boiling", "Кипячение"],
+    ["cooling", "Cooling", "Охлаждение"],
+    ["transfer", "Transfer to fermenters", "Перелив в ферментеры"],
+    ["legacy_stage", "legacy_stage", "legacy_stage"],
+    ["completed", "Completed", "Завершена"],
+    ["cancelled", "Cancelled", "Отменена"],
+  ];
+  const startedAt = "2026-11-02T10:30:00Z";
+  const entries = [
+    planned,
+    ...labels.map(([stage]) => ({
+      ...planned,
+      batch_id: stage,
+      status: ["completed", "cancelled"].includes(stage) ? stage : "active",
+      stage,
+      started_at: startedAt,
+    })),
+  ];
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/batches/list" ? entries : [],
+  ) as HomeAssistant["callWS"];
+  const card = mountCatalog(callWS);
+  const root = card.shadowRoot!;
+  const rows = () => [...root.querySelectorAll(".batches [slot=supporting-text]")];
+  const zone = {
+    config: { time_zone: "Asia/Yekaterinburg" },
+    locale: { number_format: "language", time_format: "24" as const },
+  };
+  for (const [language, index, plannedLabel] of [
+    ["en", 1, "Planned"],
+    ["ru", 2, "Запланирована"],
+  ] as const) {
+    card.hass = { ...zone, language, callWS };
+    await vi.waitFor(() =>
+      expect(rows().map((row) => row.textContent?.split("·").at(-1)?.trim())).toEqual([
+        plannedLabel,
+        ...labels.map((label) => label[index]),
+      ]),
+    );
+    expect(rows().map((row) => row.querySelector("time")?.dateTime)).toEqual([
+      planned.planned_at,
+      ...labels.map(() => startedAt),
+    ]);
+    expect(rows()[0].querySelector("time")?.textContent).toContain("15:00");
+    expect(rows()[1].querySelector("time")?.textContent).toContain("15:30");
+  }
+  expect(callWS).toHaveBeenCalledTimes(2);
+});
+
+it("catches up catalog events, retries with the focused row intact and ignores the previous connection", async () => {
+  const connect = Promise.withResolvers<() => Promise<void>>();
+  const initial = Promise.withResolvers<unknown[]>();
+  const reconnectRead = Promise.withResolvers<unknown[]>();
+  const deactivatedRead = Promise.withResolvers<unknown[]>();
+  const failed = Promise.withResolvers<unknown[]>();
+  const close = vi.fn(async () => {});
+  type Change = { catalogs: ("recipes" | "batches")[] };
+  const listeners: ((change: Change) => void)[] = [];
+  const subscribeMessage = vi.fn((receive: (change: Change) => void) => {
+    listeners.push(receive);
+    return listeners.length === 1 ? connect.promise : Promise.resolve(close);
+  });
+  const connection = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+  const batch = {
+    batch_id: "id",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-11-01T10:00:00Z",
+    status: "planned",
+    revision: 1,
+  };
+  const batches = vi
+    .fn()
+    .mockReturnValueOnce(initial.promise)
+    .mockResolvedValueOnce([batch])
+    .mockReturnValueOnce(failed.promise)
+    .mockResolvedValueOnce([{ ...batch, recipe_name: "Renamed" }])
+    .mockReturnValueOnce(reconnectRead.promise)
+    .mockResolvedValueOnce([{ ...batch, recipe_name: "After reconnect" }])
+    .mockReturnValueOnce(deactivatedRead.promise)
+    .mockResolvedValue([{ ...batch, recipe_name: "After Back" }]);
+  const recipes = vi.fn(async () => [recipeEntry(stout)]);
+  const callWS = vi.fn(({ type }: { type: string }) => {
+    if (type === "brewery/batches/list") return batches();
+    if (type === "brewery/recipes/list") return recipes();
+    if (type === "brewery/recipes/get") return Promise.resolve(stout);
+    throw new Error(type);
+  }) as HomeAssistant["callWS"];
+  const card = document.createElement("brewery-card") as CardElement;
+  const hass = {
+    language: "en",
+    callWS,
+    connection: connection as unknown as HomeAssistant["connection"],
+  };
+  card.hass = hass;
+  document.body.append(card);
+  const root = card.shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const button = () => root.querySelector<HTMLElement>("ha-button")!;
+  const publish = () => listeners.at(-1)!({ catalogs: ["batches"] });
+
+  await vi.waitFor(() => expect(listeners).toHaveLength(1));
+  expect(callWS).not.toHaveBeenCalled();
+  publish();
+  connect.resolve(close);
+  await vi.waitFor(() => expect(batches).toHaveBeenCalledTimes(1));
+  publish();
+  publish();
+  expect(batches).toHaveBeenCalledTimes(1);
+  initial.resolve([{ ...batch, recipe_name: "Overtaken first read" }]);
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Dry stout"));
+  expect(batches).toHaveBeenCalledTimes(2);
+  expect(recipes).toHaveBeenCalledTimes(1);
+
+  const focused = row()!;
+  focused.tabIndex = 0;
+  focused.focus();
+  expect(root.activeElement).toBe(focused);
+  publish();
+  await nextTick();
+  expect(root.activeElement).toBe(focused);
+  failed.reject(new Error("offline"));
+  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog."));
+  expect(row()).toBe(focused);
+  expect(root.activeElement).toBe(focused);
+
+  button().click();
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Renamed"));
+  expect(row()).toBe(focused);
+  expect(root.activeElement).toBe(focused);
+  expect(root.textContent).not.toContain("Could not load the batch catalog.");
+
+  card.hass = { ...hass, states: { "sensor.unrelated": { state: "1" } } };
+  await nextTick();
+  expect(batches).toHaveBeenCalledTimes(4);
+  expect(subscribeMessage).toHaveBeenCalledTimes(1);
+
+  publish(); // Read on the old connection is still pending.
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(row()?.textContent).toContain("After reconnect"));
+  expect(close).toHaveBeenCalledTimes(1);
+  listeners[0]({ catalogs: ["batches"] });
+  reconnectRead.resolve([{ ...batch, recipe_name: "Old connection" }]);
+  await nextTick();
+  expect(row()?.textContent).toContain("After reconnect");
+  expect(batches).toHaveBeenCalledTimes(6);
+
+  publish();
+  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
+  expect(close).toHaveBeenCalledTimes(2);
+  button().click();
+  await vi.waitFor(() => expect(row()?.textContent).toContain("After Back"));
+  deactivatedRead.resolve([{ ...batch, recipe_name: "Previous visit" }]);
+  await nextTick();
+  expect(row()?.textContent).toContain("After Back");
+  expect(batches).toHaveBeenCalledTimes(8);
+  expect(subscribeMessage).toHaveBeenCalledTimes(3);
+  expect(subscribeMessage.mock.calls[0]?.slice(1)).toEqual([
+    { type: "brewery/catalog/subscribe" },
+    { resubscribe: false },
+  ]);
+
+  row()!.tabIndex = 0;
+  row()!.focus();
+  button().tabIndex = 0;
+  batches.mockResolvedValueOnce([]);
+  publish();
+  await vi.waitFor(() => expect(row()).toBeNull());
+  expect(root.activeElement).toBe(button());
 });
 
 async function openImport(root: ShadowRoot) {
@@ -3151,7 +3343,13 @@ function brewFixture(
     callback(snapshot);
     return unsubscribe;
   });
-  const socket = Object.assign(connection, { connected: true, subscribeMessage });
+  const socket = Object.assign(connection, {
+    connected: true,
+    subscribeMessage: (callback: (value: BrewState) => void, request: { type: string }) =>
+      request.type === "brewery/catalog/subscribe"
+        ? Promise.resolve(async () => {})
+        : subscribeMessage(callback),
+  });
   const callWS = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.type) {
       case "brewery/recipes/list":

@@ -10,6 +10,10 @@ from tempfile import TemporaryDirectory
 from ...serialization import strict_json  # noqa: TID252
 
 type _Migration = Callable[[sqlite3.Connection], None]
+type SummaryChanges = Mapping[tuple[str, str], tuple[str | None, str | None]]
+type PrepareSummaryCommit = Callable[
+    [DocumentStore, SummaryChanges], Callable[[], None] | None
+]
 type DocumentValidator = Callable[[str, str], None]
 
 
@@ -41,19 +45,50 @@ class RevisionConflictError(ValueError):
 class DocumentStore:
     """Access documents on the connection owned by open_document_store."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        prepare_summary_commit: PrepareSummaryCommit | None = None,
+    ) -> None:
         self._connection = connection
+        self._prepare_summary_commit = prepare_summary_commit
+        self._summary_changes: dict[tuple[str, str], tuple[str | None, str | None]] = {}
         self._read_revisions: dict[tuple[str, str], int] | None = None
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Run one command, including its reads, within a write transaction."""
+        publish = None
         with _write_transaction(self._connection):
             self._read_revisions = {}
             try:
                 yield
+                if self._summary_changes and self._prepare_summary_commit is not None:
+                    publish = self._prepare_summary_commit(self, self._summary_changes)
             finally:
                 self._read_revisions = None
+                self._summary_changes.clear()
+        if publish is not None:
+            publish()
+
+    def _record_summary(
+        self, document_type: str, document_id: str, summary: str | None
+    ) -> None:
+        if self._prepare_summary_commit is None or self._read_revisions is None:
+            return
+        key = (document_type, document_id)
+        if key in self._summary_changes:
+            previous = self._summary_changes[key][0]
+        else:
+            row = self._connection.execute(
+                "SELECT summary FROM documents WHERE document_type = ? AND document_id = ?",
+                key,
+            ).fetchone()
+            previous = row[0] if row is not None else None
+        if previous == summary:
+            self._summary_changes.pop(key, None)
+        else:
+            self._summary_changes[key] = previous, summary
 
     @contextmanager
     def read_transaction(self) -> Iterator[None]:
@@ -121,6 +156,8 @@ class DocumentStore:
         summary: Mapping[str, object],
         revision: int,
     ) -> None:
+        encoded_summary = strict_json.dumps(dict(summary))
+        self._record_summary(document_type, document_id, encoded_summary)
         self._connection.execute(
             """
             UPDATE documents SET payload = ?, summary = ?, revision = ?
@@ -128,7 +165,7 @@ class DocumentStore:
             """,
             (
                 encoded,
-                strict_json.dumps(dict(summary)),
+                encoded_summary,
                 revision,
                 document_type,
                 document_id,
@@ -142,6 +179,7 @@ class DocumentStore:
         revisions = self._require_revision(
             document_type, document_id, expected_revision
         )
+        self._record_summary(document_type, document_id, None)
         self._connection.execute(
             "DELETE FROM documents WHERE document_type = ? AND document_id = ?",
             (document_type, document_id),
@@ -157,6 +195,8 @@ class DocumentStore:
         summary: Mapping[str, object],
     ) -> None:
         """Insert a new document at revision 1."""
+        encoded_summary = strict_json.dumps(dict(summary))
+        self._record_summary(document_type, document_id, encoded_summary)
         self._connection.execute(
             """
             INSERT INTO documents (document_type, document_id, payload, summary, revision)
@@ -166,7 +206,7 @@ class DocumentStore:
                 document_type,
                 document_id,
                 strict_json.dumps(dict(payload)),
-                strict_json.dumps(dict(summary)),
+                encoded_summary,
             ),
         )
 
@@ -257,12 +297,15 @@ def _decode_document(
 
 @contextmanager
 def open_document_store(
-    path: Path, *, validate_document: DocumentValidator | None = None
+    path: Path,
+    *,
+    validate_document: DocumentValidator | None = None,
+    prepare_summary_commit: PrepareSummaryCommit | None = None,
 ) -> Iterator[DocumentStore]:
     """Open or migrate a document store before allowing access to it."""
     with closing(sqlite3.connect(path, autocommit=True)) as connection:
         _migrate(connection, path, validate_document)
-        yield DocumentStore(connection)
+        yield DocumentStore(connection, prepare_summary_commit)
 
 
 def _migrate(

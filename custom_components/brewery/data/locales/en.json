@@ -1253,6 +1253,8 @@
       "batches": "Batch catalog",
       "batches_empty": "No batches yet.",
       "batches_failed": "Could not load the batch catalog.",
+      "batch_completed": "Completed",
+      "batch_cancelled": "Cancelled",
       "batch_planned": "Planned",
       "reimport_target": "Replace recipe {name}",
       "reimport_effect": "Planned batches: {count}. Their plans may need to be updated. Started brews keep their snapshots.",

@@ -15,6 +15,20 @@
       "required": ["batch_id", "recipe_id", "recipe_name", "started_at"],
       "additionalProperties": false
     },
+    "CatalogEvent": {
+      "title": "CatalogEvent",
+      "type": "object",
+      "properties": {
+        "catalogs": {
+          "type": "array",
+          "items": { "enum": ["recipes", "batches"] },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": ["catalogs"],
+      "additionalProperties": false
+    },
     "ActiveBrewEvent": {
       "title": "ActiveBrewEvent",
       "type": "object",
@@ -749,6 +763,21 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/catalog/subscribe": {
+          "description": "Acknowledge after registering for CatalogEvent invalidations. Read the lists after acknowledgement.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/brews/subscribe_active": {
           "type": "object",
           "properties": {
@@ -1419,6 +1448,7 @@
         "brewery/brews/report",
         "brewery/brews/subscribe",
         "brewery/brews/subscribe_active",
+        "brewery/catalog/subscribe",
         "brewery/brews/historical_actions",
         "brewery/brews/execute",
         "brewery/brews/correct_entry",

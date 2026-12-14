@@ -3303,6 +3303,280 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(tablet_replies.empty())
         tablet.async_handle_close()
 
+    async def test_catalog_subscription_only_invalidates_changed_committed_lists(
+        self,
+    ) -> None:
+        async_register_command(self.hass, handle_unsubscribe_events)
+        admin, admin_replies = self.client, self.replies
+        reader = self._connect(admin=False)
+        reader_replies = self.replies
+        reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
+
+        async def receive():
+            reply = await asyncio.wait_for(reader_replies.get(), 5)
+            return reply if isinstance(reply, dict) else json.loads(reply)
+
+        self.assertTrue((await receive())["success"])
+        self.client, self.replies = admin, admin_replies
+        validator = load_validators()["websocket.json"]
+        event_schema = validator.evolve(
+            schema={**validator.schema, "$ref": "#/$defs/CatalogEvent"}
+        )
+
+        async def changed(*catalogs):
+            reply = await receive()
+            self.assertEqual((reply["type"], reply["id"]), ("event", 1))
+            event_schema.validate(reply["event"])
+            self.assertEqual(reply["event"], {"catalogs": sorted(catalogs)})
+
+        async def unchanged():
+            await self.hass.async_block_till_done()
+            self.assertTrue(reader_replies.empty())
+
+        async def list_as_reader(namespace):
+            self.client, self.replies = reader, reader_replies
+            try:
+                reply = await self._command("list", namespace=namespace)
+                self.assertTrue(reply["success"], reply)
+                return reply["result"]
+            finally:
+                self.client, self.replies = admin, admin_replies
+
+        recipe_id = await self._import_plannable_recipe()
+        await changed("recipes")
+        planned_at = "2090-01-01T10:00:00Z"
+        batch_id = await self._create_batch_id(recipe_id, planned_at)
+        await changed("batches")
+        [row] = await list_as_reader("batches")
+        self.assertEqual((row["status"], row["planned_at"]), ("planned", planned_at))
+
+        moved = "2090-02-01T15:00:00+05:00"
+        reschedule = {
+            "batch_id": batch_id,
+            "planned_at": moved,
+            "expected_revision": 1,
+        }
+        connect = sqlite3.connect
+
+        def reject_commit(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+
+            def authorize(action, first, *_):
+                if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(authorize)
+            return connection
+
+        with patch.object(sqlite3, "connect", reject_commit):
+            self.assertFalse(
+                (await self._batch_command("reschedule", **reschedule))["success"]
+            )
+        await unchanged()
+        self.assertEqual(await list_as_reader("batches"), [row])
+
+        self.assertTrue(
+            (await self._batch_command("reschedule", **reschedule))["success"]
+        )
+        await changed("batches")
+        self.assertEqual((await list_as_reader("batches"))[0]["planned_at"], moved)
+        conflict = await self._batch_command("reschedule", **reschedule)
+        self.assertEqual(conflict["error"]["code"], "planning_conflict")
+        await unchanged()
+        self.assertTrue(
+            (
+                await self._batch_command(
+                    "start",
+                    batch_id=batch_id,
+                    expected_revision=2,
+                    expected_recipe_revision=1,
+                )
+            )["success"]
+        )
+        await changed("batches")
+        [initial] = await list_as_reader("batches")
+        self.assertEqual(
+            (initial["status"], initial["stage"]), ("active", "preparation")
+        )
+        self.assertNotEqual(initial["started_at"], initial["planned_at"])
+
+        revision = initial["revision"]
+
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], (action, reply))
+            self.assertEqual(reply["result"]["outcome"], "applied")
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        stage = initial["stage"]
+        visited = [stage]
+        for action in (
+            *_START_MASH,
+            "finish_mashing",
+            "measure_start_volume",
+            "finish_lautering",
+            "start_boil",
+            "finish_boil",
+            "prepare_fermenter",
+            "finish_cooling",
+            "record_transfer",
+            "finish_brew",
+        ):
+            values = (
+                {"yeast_index": "0"}
+                if action == "record_transfer"
+                else {"value": 20, "temperature": 20}
+                if action == "measure_start_volume"
+                else {}
+            )
+            state = await execute(action, **values)
+            if action == "measure_start_volume":
+                self.assertEqual(state["stage"], stage)
+            if state["stage"] == stage:
+                await unchanged()
+            else:
+                stage = state["stage"]
+                visited.append(stage)
+                await changed("batches")
+                [row] = await list_as_reader("batches")
+                self.assertEqual(row["stage"], stage)
+                self.assertEqual(
+                    row["status"], "completed" if stage == "completed" else "active"
+                )
+                self.assertEqual(row["started_at"], initial["started_at"])
+        self.assertEqual(
+            visited,
+            [
+                "preparation",
+                "mash_water_heating",
+                "mashing",
+                "lautering",
+                "pre_boil",
+                "boil",
+                "cooling",
+                "transfer",
+                "completed",
+            ],
+        )
+
+        note = await self._command(
+            "add_historical",
+            namespace="brews",
+            batch_id=batch_id,
+            stage="completed",
+            action="add_note",
+            occurred_at=state["observed_at"],
+            values={"text": "Inspected the fermenter"},
+            expected_revision=revision,
+        )
+        self.assertEqual(note["result"]["outcome"], "applied")
+        await unchanged()
+
+        cancelled = await self._start_brew_for_ws(recipe_id=recipe_id)
+        await changed("batches")  # create
+        await changed("batches")  # start
+        reply = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=cancelled["batch"]["id"],
+            action="cancel_brew",
+            expected_revision=cancelled["revision"],
+        )
+        self.assertEqual(reply["result"]["outcome"], "applied")
+        await changed("batches")
+
+        plannable = {
+            key: value for key, value in self.original.items() if key != "mash"
+        }
+        spare = await self._create_batch_id(recipe_id, planned_at)
+        await changed("batches")
+        reimport = {"recipe_id": recipe_id, "position": 0}
+        self.assertTrue(
+            (
+                await self._command(
+                    "reimport",
+                    **reimport,
+                    expected_revision=1,
+                    document=self._document(
+                        {**plannable, "notes": "Only recipe notes changed"}
+                    ),
+                )
+            )["success"]
+        )
+        await unchanged()
+        self.assertTrue(
+            (
+                await self._command(
+                    "reimport",
+                    **reimport,
+                    expected_revision=2,
+                    document=self._document({**plannable, "name": "New catalog name"}),
+                )
+            )["success"]
+        )
+        await changed("recipes", "batches")
+
+        def deny_payload(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+
+            def authorize(action, table, column, *_):
+                if (action, table, column) == (
+                    sqlite3.SQLITE_READ,
+                    "documents",
+                    "payload",
+                ):
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(authorize)
+            return connection
+
+        with patch.object(sqlite3, "connect", deny_payload):
+            [recipe] = await list_as_reader("recipes")
+            rows = {row["status"]: row for row in await list_as_reader("batches")}
+        self.assertEqual(recipe["name"], "New catalog name")
+        self.assertEqual(rows["planned"]["recipe_name"], "New catalog name")
+        self.assertEqual(rows["cancelled"]["recipe_name"], plannable["name"])
+        self.assertEqual(rows["completed"]["recipe_name"], plannable["name"])
+
+        self.assertTrue(
+            (await self._batch_command("delete", batch_id=spare, expected_revision=1))[
+                "success"
+            ]
+        )
+        await changed("batches")
+        self.assertTrue(
+            (await self._command("delete", recipe_id=recipe_id, expected_revision=3))[
+                "success"
+            ]
+        )
+        await changed("recipes")
+        self.assertEqual(await list_as_reader("recipes"), [])
+        self.assertEqual(
+            {row["status"] for row in await list_as_reader("batches")},
+            {"completed", "cancelled"},
+        )
+
+        reader.async_handle(
+            {"id": reader.last_id + 1, "type": "unsubscribe_events", "subscription": 1}
+        )
+        self.assertTrue((await receive())["success"])
+        await self._import_plannable_recipe()
+        await unchanged()
+        reader.async_handle_close()
+
     async def test_active_brew_subscription_tracks_committed_membership(self) -> None:
         async_register_command(self.hass, handle_unsubscribe_events)
         phone, phone_replies = self.client, self.replies
