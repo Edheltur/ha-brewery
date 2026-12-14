@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { createApp, nextTick } from "vue";
+import { createApp, h, nextTick } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import "./brewery-card";
@@ -8,6 +8,8 @@ import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import type { ActiveBrewEntry, ActiveBrewEvent, BrewState } from "./websocket/models.jsonschema";
 
+import BrewJournal from "./screens/brew-journal.vue";
+import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 import type { BrewReport } from "./screens/use-brew-report";
 
 class FileUpload extends HTMLElement {
@@ -3306,21 +3308,24 @@ it("shows a mash reading outside the pinned target and leaves the transition ava
   expect(fixture.root.textContent).toContain("Unknown");
 });
 
-it("keeps a historical sample draft after a field error and submits the corrected reading", async () => {
+it("keeps a sample correction draft after a field error and submits the corrected reading", async () => {
   const snapshot = brewSnapshot({
     stage: "boil",
-    journal: [{ stage: "boil", entered_at: brewStart, duration_seconds: 7200, entries: [] }],
-  });
-  const fixture = brewFixture(snapshot, (request) => {
-    if (request.type === "brewery/brews/historical_actions")
-      return {
-        revision: 1,
+    journal: [
+      {
         stage: "boil",
-        actions: [
+        entered_at: brewStart,
+        duration_seconds: 7200,
+        entries: [
           {
-            name: "measure_end_sample",
-            action_type: "measurement",
-            parameters: {},
+            entry: {
+              id: "sample",
+              type: "sample",
+              stage: "boil",
+              occurred_at: brewObserved,
+              ph: { instrument: "ph818", value: { value: 5.3, unit: "pH" } },
+            },
+            can_delete: true,
             form: {
               schema: ["hydrometer", "hydrometer_temperature"].map((name) => ({
                 name,
@@ -3332,8 +3337,11 @@ it("keeps a historical sample draft after a field error and submits the correcte
             },
           },
         ],
-      };
-    if (request.type !== "brewery/brews/add_historical") return undefined;
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, (request) => {
+    if (request.type !== "brewery/brews/correct_entry") return undefined;
     if (!Object.hasOwn(request.values as object, "hydrometer_temperature"))
       throw {
         code: "invalid_brew_input",
@@ -3348,9 +3356,11 @@ it("keeps a historical sample draft after a field error and submits the correcte
   });
   await fixture.open();
   await fixture.click("Brew log");
-  await fixture.click("Add entry");
-  await fixture.click("Choose action");
-  await fixture.click("Measure end-of-boil sample");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".entry-content ha-icon-button")).toBeTruthy(),
+  );
+  fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+  await nextTick();
   fixture.enter("hydrometer", "1.057");
   await fixture.click("Save entry");
   const hint = "Enter the hydrometer sample temperature.";
@@ -3363,11 +3373,9 @@ it("keeps a historical sample draft after a field error and submits the correcte
   expect(fixture.root.textContent).not.toContain(hint);
   await fixture.click("Save entry");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/add_historical",
+    type: "brewery/brews/correct_entry",
     batch_id: "batch-1",
-    stage: "boil",
-    occurred_at: brewObserved,
-    action: "measure_end_sample",
+    entry_id: "sample",
     expected_revision: 1,
     values: { hydrometer: 1.057, hydrometer_temperature: 20 },
   });
@@ -3613,11 +3621,12 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   await fixture.click("Brew log");
   const row = () =>
     [...fixture.root.querySelectorAll<HTMLElement>(".entry-content")].find(
-      (element) => element.querySelector("time")?.dateTime !== neighbor.entry.occurred_at,
+      (element) =>
+        element.querySelector("ha-icon-button") &&
+        element.querySelector("time")?.dateTime !== neighbor.entry.occurred_at,
     )!;
   await vi.waitFor(() => expect(row()?.textContent).toContain("0 L · 80 °C"));
-  expect(row().textContent).toContain("0 L at 20 °C");
-  row().click();
+  row().querySelector<HTMLElement>("ha-icon-button")!.click();
   await vi.waitFor(() => expect(fixture.input("value")?.value).toBe("0"));
   expect(fixture.root.querySelector("ha-expansion-panel")?.noCollapse).toBe(true);
   fixture.enter("temperature", "81,5");
@@ -3657,12 +3666,12 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   });
   await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
   expect(
-    [...fixture.root.querySelectorAll<HTMLTimeElement>(".entry-content time")].map(
-      (time) => time.dateTime,
-    ),
+    [
+      ...fixture.root.querySelectorAll<HTMLTimeElement>(".entry-content:has(ha-icon-button) time"),
+    ].map((time) => time.dateTime),
   ).toEqual([neighbor.entry.occurred_at, edited.entry.occurred_at]);
 
-  row().click();
+  row().querySelector<HTMLElement>("ha-icon-button")!.click();
   await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
   fixture.enter("value", "2,12547");
   const deleted = structuredClone(moved);
@@ -3678,183 +3687,284 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   expect(row()).toBeUndefined();
 });
 
-it("uses the chosen historical instant to offer actions, and confirms deletion separately", async ({
-  onTestFinished,
-}) => {
-  const coolingStart = "2026-10-24T23:45:00Z";
+it.each(["completed", "cancelled"] as const)(
+  "edits the %s log and adds an untimed note without changing the ending",
+  async (ending) => {
+    const observed = "2026-10-25T02:05:00Z";
+    const finish = "2026-10-25T01:45:00Z";
+    const early = { ...volumeRow.entry, id: "early", occurred_at: "2026-10-24T20:45:00Z" };
+    const late = { ...volumeRow.entry, id: "late", occurred_at: "2026-10-24T21:03:00Z" };
+    const snapshot = brewSnapshot({
+      stage: ending,
+      started_at: "2026-10-24T20:40:00Z",
+      stage_started_at: finish,
+      observed_at: observed,
+      journal: [
+        {
+          stage: "cooling",
+          entered_at: "2026-10-24T20:40:00Z",
+          duration_seconds: 18300,
+          entries: [
+            { ...volumeRow, entry: early },
+            { ...volumeRow, entry: late },
+          ],
+        },
+        {
+          stage: ending,
+          entered_at: finish,
+          duration_seconds: null,
+          entries: [
+            {
+              entry: {
+                id: "finish",
+                type: "transition",
+                stage: "cooling",
+                to: ending,
+                occurred_at: finish,
+              },
+              can_delete: false,
+              form: {
+                schema: [
+                  {
+                    name: "text",
+                    label_key: "brew.journal.fields.text",
+                    selector: { text: { multiline: true } },
+                  },
+                ],
+                data: {},
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const showDialog = manageDeleteDialog(onTestFinished);
+    let state = snapshot;
+    const fixture = brewFixture(state, (request) => {
+      if (request.type === "brewery/brews/report") return brewReport(state.revision);
+      if (request.type === "brewery/brews/delete_entry") throw { code: "invalid_brew_input" };
+      if (request.type === "brewery/brews/correct_entry") {
+        state = structuredClone(state);
+        state.revision++;
+        state.journal[1]!.entries[0]!.entry.text = (request.values as { text: string }).text;
+        return { outcome: "applied", state };
+      }
+      if (request.type === "brewery/brews/add_historical") {
+        state = structuredClone(state);
+        state.revision++;
+        state.journal[1]!.entries.push({
+          entry: {
+            id: "note",
+            type: "note",
+            stage: ending,
+            occurred_at: observed,
+            text: (request.values as { text: string }).text,
+          },
+          can_delete: true,
+          form: { schema: [], data: {} },
+        });
+        return { outcome: "applied", state };
+      }
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    if (ending === "completed") await fixture.openBatch();
+    else await fixture.open();
+    await fixture.click("Brew log");
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
+    );
+    const [cooling, terminal] = fixture.root.querySelectorAll("ha-expansion-panel");
+    expect(cooling?.expanded).toBe(false);
+    expect(terminal?.expanded).toBe(true);
+    expect(terminal?.secondary).toBe("03:45");
+    expect(
+      [...cooling!.querySelectorAll(".entry-content time")].map((time) => time.textContent),
+    ).toEqual(["23:40", "23:45", "00:03"]);
+    cooling!.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
+    await nextTick();
+    expect(cooling?.expanded).toBe(true);
+    expect(terminal?.expanded).toBe(true);
+    expect(cooling!.querySelector("ha-button")).toBeNull();
+
+    const edit = (panel: HTMLElement) => panel.querySelector<HTMLElement>("ha-icon-button")!;
+    const text = (value: string) => {
+      fixture.root
+        .querySelector("form ha-selector")!
+        .dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
+    };
+    edit(terminal!).click();
+    await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    expect(fixture.input("occurred_at")).toBeFalsy();
+    expect(fixture.button("Delete entry")).toBeUndefined();
+    expect(edit(cooling!)).toHaveProperty("disabled", true);
+    expect(fixture.button("Add note")).toHaveProperty("disabled", true);
+    expect(terminal?.noCollapse).toBe(true);
+    terminal!.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: false } }));
+    text("End confirmed");
+    await fixture.click("Save entry");
+    expect(fixture.callWS).toHaveBeenLastCalledWith({
+      type: "brewery/brews/correct_entry",
+      batch_id: "batch-1",
+      expected_revision: 1,
+      entry_id: "finish",
+      values: { text: "End confirmed" },
+    });
+    await vi.waitFor(() => expect(terminal!.textContent).toContain("End confirmed"));
+    expect(terminal?.expanded).toBe(true);
+
+    edit(cooling!).click();
+    await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
+    fixture.enter("value", "2,12547");
+    await fixture.click("Delete entry");
+    await vi.waitFor(() => expect(showDialog()).toBeTruthy());
+    expect(showDialog()!.shadowRoot!.textContent).toContain("23:45");
+    expect(showDialog()!.shadowRoot!.textContent).toContain("0 L · 80 °C");
+    expect(showDialog()!.shadowRoot!.textContent).toContain("recalculated");
+    showDialog()!.closeDialog();
+    await vi.waitFor(() =>
+      expect(fixture.button("Delete entry")).toHaveProperty("disabled", false),
+    );
+    const deletes = () =>
+      fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/delete_entry");
+    expect(deletes()).toHaveLength(0);
+    expect(fixture.input("value").value).toBe("2,12547");
+    await fixture.click("Delete entry");
+    showDialog()!.shadowRoot!.querySelector<HTMLElement>("[slot=primaryAction]")!.click();
+    await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert")).toBeTruthy());
+    expect(deletes()).toHaveLength(1);
+    expect(fixture.input("value").value).toBe("2,12547");
+    await fixture.click("Cancel");
+
+    await fixture.click("Add note");
+    await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    text("Packaged next day");
+    await fixture.click("Save entry");
+    expect(fixture.callWS).toHaveBeenLastCalledWith({
+      type: "brewery/brews/add_historical",
+      batch_id: "batch-1",
+      expected_revision: 2,
+      stage: ending,
+      occurred_at: observed,
+      action: "add_note",
+      values: { text: "Packaged next day" },
+    });
+    await vi.waitFor(() => expect(terminal!.textContent).toContain("Packaged next day"));
+    expect(terminal?.secondary).toBe("03:45");
+    expect(
+      fixture.callWS.mock.calls.some(([r]) => r.type === "brewery/brews/historical_actions"),
+    ).toBe(false);
+  },
+);
+
+it("changes the pitching time in the transfer fact and preserves its other timestamp", async () => {
   const snapshot = brewSnapshot({
-    stage: "completed",
-    stage_started_at: "2026-10-25T01:45:00Z",
+    stage: "transfer",
     journal: [
-      { stage: "cooling", entered_at: coolingStart, duration_seconds: 7200, entries: [volumeRow] },
       {
-        stage: "completed",
-        entered_at: "2026-10-25T01:45:00Z",
-        duration_seconds: null,
+        stage: "transfer",
+        entered_at: brewStart,
+        duration_seconds: 7200,
         entries: [
           {
             entry: {
-              id: "finish",
-              type: "transition",
-              stage: "cooling",
-              to: "completed",
-              occurred_at: "2026-10-25T01:45:00Z",
+              type: "transfer",
+              id: "transfer-1",
+              stage: "transfer",
+              occurred_at: volumeRow.entry.occurred_at,
+              volume: { volume: { value: 18, unit: "l" }, temperature: { value: 12, unit: "C" } },
+              yeast_index: 0,
+              yeast_occurred_at: "2026-10-25T01:56:00Z",
             },
-            can_delete: false,
-            form: { schema: [localField], data: { occurred_at: "2026-10-25T03:45:00" } },
+            can_delete: true,
+            yeast_name: "Lager yeast",
+            form: {
+              schema: [
+                localField,
+                {
+                  ...localField,
+                  name: "yeast_occurred_at",
+                  label_key: "brew.journal.fields.yeast_occurred_at",
+                },
+                {
+                  name: "yeast_index",
+                  label_key: "brew.journal.fields.yeast_index",
+                  selector: { select: { options: [{ value: "0", label_key: "Lager yeast" }] } },
+                },
+              ],
+              data: {
+                occurred_at: "2026-10-25T03:30:00",
+                yeast_occurred_at: "2026-10-25T03:56:00",
+                yeast_index: "0",
+              },
+            },
           },
         ],
       },
     ],
   });
-  const showDialog = manageDeleteDialog(onTestFinished);
-  let reportRevision = 1;
-  const fixture = brewFixture(snapshot, (request) => {
-    if (request.type === "brewery/brews/report") {
-      const report = brewReport(reportRevision);
-      report.volumes.transferred_l = reportRevision === 4 ? 18 : 0;
-      return report;
-    }
-    if (request.type === "brewery/brews/historical_actions" && request.stage === "cooling")
-      return {
-        revision: 2,
-        stage: "cooling",
-        actions: [
-          {
-            name: "measure_volume",
-            action_type: "measurement",
-            parameters: {},
-            form: volumeRow.form,
-          },
-        ],
-      };
-    if (request.type === "brewery/brews/historical_actions")
-      return {
-        revision: 1,
-        stage: "completed",
-        actions: [
-          {
-            name: "add_note",
-            action_type: "note",
-            parameters: {},
-            form: {
-              schema: [
-                localField,
-                {
-                  name: "text",
-                  label_key: "brew.journal.fields.text",
-                  required: true,
-                  selector: { text: { multiline: true } },
-                },
-              ],
-              data: { occurred_at: "2026-10-25T04:00:00" },
-            },
-          },
-        ],
-      };
-    const state = structuredClone(snapshot);
-    state.revision =
-      request.type === "brewery/brews/delete_entry" ? 4 : request.stage === "cooling" ? 3 : 2;
-    if (state.revision >= 3) {
-      const reading = structuredClone(volumeRow);
-      reading.entry.id = "historical";
-      reading.entry.occurred_at = coolingStart;
-      state.journal[0]!.entries.unshift(reading);
-    }
-    if (state.revision === 4) state.journal[0]!.entries.pop();
-    return { outcome: "applied", state };
-  });
-  await fixture.openBatch();
+  const corrected = structuredClone(snapshot);
+  corrected.revision++;
+  const entry = corrected.journal[0]!.entries[0]!.entry;
+  if (entry.type === "transfer") entry.yeast_occurred_at = "2026-10-25T02:00:00Z";
+  const fixture = brewFixture(snapshot, () => ({ outcome: "applied", state: corrected }));
+  await fixture.open();
   await fixture.click("Brew log");
-  await vi.waitFor(() =>
-    expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
-  );
-  const [cooling, terminal] = fixture.root.querySelectorAll("ha-expansion-panel");
-  expect(cooling?.expanded).toBe(false);
-  expect(terminal?.expanded).toBe(true);
-  expect(terminal?.secondary).toContain("03:45");
-  terminal!.querySelector<HTMLElement>(".entry-content")!.click();
-  await vi.waitFor(() => expect(fixture.input("occurred_at")).toBeTruthy());
-  expect(fixture.button("Delete entry")).toBeUndefined();
-  await fixture.click("Cancel");
-
-  terminal!.querySelector<HTMLElement>("ha-button")!.click();
-  await fixture.click("Choose action");
-  expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/historical_actions",
-    batch_id: "batch-1",
-    stage: "completed",
-    occurred_at: brewObserved,
-  });
-  await fixture.click("Add note");
-  await vi.waitFor(() =>
-    expect(fixture.root.querySelector("ha-selector[name=text], ha-selector")).toBeTruthy(),
-  );
-  fixture.root
-    .querySelector("ha-selector")!
-    .dispatchEvent(new CustomEvent("value-changed", { detail: { value: "Packaged next day" } }));
+  const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+  await vi.waitFor(() => expect(pencil()).toBeTruthy());
+  expect(pencil()!.parentElement!.textContent).toContain("18 L · 12 °C · Lager yeast · 03:56");
+  pencil()!.click();
+  await vi.waitFor(() => expect(fixture.input("yeast_occurred_at")).toBeTruthy());
+  fixture.enter("yeast_occurred_at", "2026-10-25T04:00");
   await fixture.click("Save entry");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/add_historical",
+    type: "brewery/brews/correct_entry",
     batch_id: "batch-1",
     expected_revision: 1,
-    stage: "completed",
-    occurred_at: brewObserved,
-    action: "add_note",
-    values: { text: "Packaged next day" },
+    entry_id: "transfer-1",
+    values: { yeast_index: "0", yeast_occurred_at: "2026-10-25T04:00:00+02:00" },
   });
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
-
-  cooling!.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
-  cooling!.querySelector<HTMLElement>("ha-button")!.click();
-  await fixture.click("Choose action");
-  expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/historical_actions",
-    batch_id: "batch-1",
-    stage: "cooling",
-    occurred_at: coolingStart,
-  });
-  await fixture.click("Measure wort volume");
-  fixture.enter("value", "2,12547");
-  await fixture.click("Save entry");
-  expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/add_historical",
-    batch_id: "batch-1",
-    expected_revision: 2,
-    stage: "cooling",
-    occurred_at: coolingStart,
-    action: "measure_volume",
-    values: { value: 2.12547, temperature: 80 },
-  });
-  await vi.waitFor(() => expect(cooling!.querySelectorAll(".entry-content")).toHaveLength(2));
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
-  cooling!.querySelectorAll<HTMLElement>(".entry-content")[1]!.click();
-  await fixture.click("Delete entry");
-  await vi.waitFor(() => expect(showDialog()).toBeTruthy());
-  expect(
-    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/delete_entry"),
-  ).toBe(false);
-  showDialog()!.shadowRoot!.querySelector<HTMLElement>("[slot=primaryAction]")!.click();
-  expect(fixture.callWS).toHaveBeenLastCalledWith({
-    type: "brewery/brews/delete_entry",
-    batch_id: "batch-1",
-    expected_revision: 3,
-    entry_id: "zero",
-  });
-  await vi.waitFor(() => expect(cooling!.querySelectorAll(".entry-content")).toHaveLength(1));
-  expect(terminal?.secondary).toContain("03:45");
-
-  reportRevision = 4;
-  fixture.push({ ...snapshot, revision: 4 });
-  await vi.waitFor(() => expect(fixture.button("‹ Back")).toHaveProperty("disabled", false));
-  await fixture.click("‹ Back");
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector(".report tbody td:nth-child(3)")?.textContent).toBe("18 L"),
+    expect(pencil()!.parentElement!.textContent).toContain("Lager yeast · 04:00"),
   );
-  expect(
-    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/report"),
-  ).toHaveLength(2);
+  expect(pencil()!.parentElement!.querySelector("time")?.dateTime).toBe(
+    volumeRow.entry.occurred_at,
+  );
+});
+
+it("renders the same journal clock and initially closed stages in read-only mode", async () => {
+  const snapshot = brewSnapshot({
+    stage: "completed",
+    journal: [
+      { stage: "cooling", entered_at: brewStart, duration_seconds: 7200, entries: [volumeRow] },
+      { stage: "completed", entered_at: brewObserved, duration_seconds: null, entries: [] },
+    ],
+  });
+  const mutate = vi.fn();
+  const app = createApp({
+    setup() {
+      const hass: HomeAssistant = {
+        language: "en",
+        locale: { time_format: "12", number_format: "language" },
+        user: { is_admin: true },
+        callWS: vi.fn(),
+      };
+      provideRecipeScreenUi(() => hass);
+      return () => h(BrewJournal, { state: snapshot, live: true, mutate, readOnly: true });
+    },
+  });
+  const root = document.createElement("div");
+  app.mount(root);
+  onTestFinished(() => app.unmount());
+  const stages = [...root.querySelectorAll("ha-expansion-panel")];
+  expect(stages.map(({ expanded }) => expanded)).toEqual([false, false]);
+  stages[0]!.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
+  await nextTick();
+  expect(stages.map(({ expanded }) => expanded)).toEqual([true, false]);
+  expect(stages[0]!.textContent).toContain("03:30");
+  await vi.waitFor(() => expect(stages[0]!.textContent).toContain("0 L · 80 °C"));
+  expect(root.querySelector("ha-icon-button, ha-button, form")).toBeNull();
+  expect(mutate).not.toHaveBeenCalled();
 });
 
 it("isolates a late subscription to batch A after opening batch B", async () => {
@@ -6000,9 +6110,9 @@ it.each([
     });
     await fixture.open();
     await fixture.click("Brew log");
-    const row = () => fixture.root.querySelector<HTMLElement>(".entry-content");
-    await vi.waitFor(() => expect(row()).toBeTruthy());
-    row()!.click();
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
     await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
     expect(fixture.input("amount")?.parentElement?.querySelector("span")?.textContent).toBe(label);
   },
