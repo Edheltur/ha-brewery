@@ -5341,12 +5341,14 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   }
   const a = data("batch-1", 27, 62, "Batch A boil note");
   const b = data("batch-2", 31, 78, "Batch B boil note");
-  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
-    const isA = batch_id === "batch-1";
-    if (type === "brewery/brews/get") return isA ? a.state : b.state;
-    if (type === "brewery/brews/report") return isA ? reportA.promise : reportB.promise;
-    return [];
-  });
+  const callWS = vi.fn(
+    async ({ type, batch_id }: { type: string; batch_id: string }): Promise<unknown> => {
+      const isA = batch_id === "batch-1";
+      if (type === "brewery/brews/get") return isA ? a.state : b.state;
+      if (type === "brewery/brews/report") return isA ? reportA.promise : reportB.promise;
+      return [];
+    },
+  );
   const navigation = createCardNavigation();
   navigation.push({ name: "report", batchId: "batch-1", recipeName: "Batch A" });
   const root = document.createElement("div");
@@ -5437,18 +5439,20 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
     snapshots.set(snapshot.batch_id, snapshot);
     for (const callback of states.get(snapshot.batch_id) ?? []) callback(snapshot);
   }
-  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id: string }) => {
-    if (type === "brewery/brews/execute") {
-      const completed = brewSnapshot({ batch_id, stage: "completed", revision: 2 });
-      push(completed);
-      publish(membership.filter((brew) => brew.batch_id !== batch_id));
-      return { outcome: "applied", state: completed };
-    }
-    if (type === "brewery/brews/report") {
-      return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
-    }
-    throw new Error(type);
-  });
+  const callWS = vi.fn(
+    async ({ type, batch_id }: { type: string; batch_id: string }): Promise<unknown> => {
+      if (type === "brewery/brews/execute") {
+        const completed = brewSnapshot({ batch_id, stage: "completed", revision: 2 });
+        push(completed);
+        publish(membership.filter((brew) => brew.batch_id !== batch_id));
+        return { outcome: "applied", state: completed };
+      }
+      if (type === "brewery/brews/report") {
+        return brewReport(snapshots.get(batch_id)!.revision, { batch_id });
+      }
+      throw new Error(type);
+    },
+  );
   function mount(historyEnabled = false) {
     const card = document.createElement("brewery-current-brew-card") as CardElement;
     card.setConfig({ navigation_history: historyEnabled });
@@ -6289,79 +6293,143 @@ it("reimports from recipe details only after confirmation and preserves the reci
   );
 });
 
-it("keeps cancellation behind one menu and a revision-bound confirmation", async ({
-  onTestFinished,
-}) => {
-  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog");
-  const reply = Promise.withResolvers<never>();
-  const cancel = {
-    kind: "transition",
-    name: "cancel_brew",
-    to: "cancelled",
-    skipped_actions: [],
-  } as const;
-  const initial = preparationSnapshot();
-  initial.commands.push(
-    { ...cancel, skipped_actions: [] },
-    {
+it.each(["catalog", "current"] as const)(
+  "keeps cancellation addressable through dismissal, rejection and a late reply (%s)",
+  async (entry) => {
+    const original = history.state;
+    const dialog = manageDialog(onTestFinished, "brewery-transition-dialog", true);
+    onTestFinished(() => history.replaceState(original, ""));
+    const cancel = {
+      kind: "transition",
+      name: "cancel_brew",
+      to: "cancelled",
+      skipped_actions: [],
+    } satisfies BrewState["commands"][number];
+    const initial = preparationSnapshot();
+    initial.commands.push(cancel, {
       kind: "transition",
       name: "alternative",
       to: "mashing",
       skipped_actions: [],
-    },
-  );
-  const fixture = brewFixture(initial, () => reply.promise);
-  const writes = () =>
-    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
-  await fixture.open();
-  const menu = () => fixture.root.querySelector("ha-dropdown")!;
-  const trigger = () => menu().querySelector<HTMLElement>("ha-icon-button");
-  const select = () =>
-    menu().dispatchEvent(
-      new CustomEvent("wa-select", {
-        detail: {
-          item: { value: menu().querySelector("ha-dropdown-item")?.getAttribute("value") },
-        },
-      }),
-    );
-  await vi.waitFor(() => expect(trigger()).toBeTruthy());
-  expect(fixture.root.querySelectorAll("ha-dropdown")).toHaveLength(1);
-  expect(fixture.button("Start heating mash water")).toHaveProperty("disabled", true);
-  expect(trigger()).toHaveProperty("disabled", false);
-  const focus = vi.spyOn(trigger()!, "focus");
-  trigger()!.click();
-  expect(writes()).toHaveLength(0);
-  select();
-  await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
-  dialogButton(dialog(), "Cancel")!.click();
-  await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
-  expect(writes()).toHaveLength(0);
+    });
+    const first = Promise.withResolvers<never>();
+    const late = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
+    const fixture = await (async () => {
+      if (entry === "catalog") {
+        let requests = 0;
+        const catalog = brewFixture(initial, () =>
+          ++requests === 1 ? first.promise : late.promise,
+        );
+        catalog.card.setConfig({ navigation_history: true });
+        await catalog.open();
+        return catalog;
+      }
+      const current = currentFixture([initial], [currentBatch(initial.batch_id)]);
+      current.callWS
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => late.promise);
+      return { ...current, root: current.mount(true).shadowRoot! };
+    })();
+    const { root, push } = fixture;
+    const writes = () =>
+      fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
+    const menu = () => root.querySelector("ha-dropdown")!;
+    const trigger = () => menu().querySelector<HTMLElement>("ha-icon-button")!;
+    const select = () =>
+      menu().dispatchEvent(
+        new CustomEvent("wa-select", {
+          detail: {
+            item: { value: menu().querySelector("ha-dropdown-item")?.getAttribute("value") },
+          },
+        }),
+      );
+    await vi.waitFor(() => expect(menu()).toBeTruthy());
+    const position = history.state;
+    expect(root.querySelectorAll("ha-dropdown")).toHaveLength(1);
+    expect(root.querySelector(".transitions ha-button")).toHaveProperty("disabled", true);
+    expect(trigger()).toHaveProperty("disabled", false);
+    const stableTrigger = trigger();
+    const focus = vi.spyOn(stableTrigger, "focus");
+    const open = async () => {
+      trigger().click();
+      select();
+      await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+    };
 
-  select();
-  await vi.waitFor(() => expect(dialog()).toBeTruthy());
-  fixture.push({ ...initial, revision: 2, commands: [{ ...cancel, skipped_actions: [] }] });
-  await vi.waitFor(() => expect(dialog()).toBeNull());
-  expect(writes()).toHaveLength(0);
-  expect(fixture.root.querySelectorAll(".transitions ha-button")).toHaveLength(0);
-  select();
-  await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
-  dialogButton(dialog(), "Cancel brew")!.click();
-  await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", true));
-  select();
-  expect(writes()).toEqual([
-    [
-      {
-        type: "brewery/brews/execute",
-        batch_id: "batch-1",
-        action: "cancel_brew",
-        expected_revision: 2,
-      },
-    ],
-  ]);
-  reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
-  await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", false));
-  expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
-});
+    for (const dismiss of [
+      () => history.back(),
+      () =>
+        dialog()!
+          .shadowRoot!.querySelector("ha-dialog")!
+          .dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          ),
+      () => dialogButton(dialog(), "Cancel")!.click(),
+    ]) {
+      focus.mockClear();
+      await open();
+      dismiss();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+      await vi.waitFor(() => expect(history.state).toEqual(position));
+      await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+      expect(writes()).toHaveLength(0);
+    }
+
+    await open();
+    const revised = { ...initial, revision: 2, commands: [cancel] };
+    push(revised);
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await vi.waitFor(() => expect(history.state).toEqual(position));
+    expect(writes()).toHaveLength(0);
+    expect(root.querySelectorAll(".transitions ha-button")).toHaveLength(0);
+    // Keep an ordinary transition alongside the retry to verify addressability.
+    push({ ...initial, revision: 3 });
+    await vi.waitFor(() => expect(root.querySelector(".transitions ha-button")).toBeTruthy());
+
+    focus.mockClear();
+    await open();
+    expect(writes()).toHaveLength(0);
+    dialogButton(dialog(), "Cancel brew")!.click();
+    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    expect(trigger()).toBe(stableTrigger);
+    expect(trigger()).toHaveProperty("disabled", true);
+    expect([...root.querySelectorAll("ha-spinner")]).toEqual([
+      trigger().querySelector("ha-spinner"),
+    ]);
+    expect(root.querySelector('.transitions [aria-busy="true"]')).toBeNull();
+    select();
+    expect(writes()).toEqual([
+      [
+        {
+          type: "brewery/brews/execute",
+          batch_id: initial.batch_id,
+          action: "cancel_brew",
+          expected_revision: 3,
+        },
+      ],
+    ]);
+    first.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    expect(trigger()).toHaveProperty("disabled", false);
+    expect(trigger().getAttribute("aria-busy")).toBe("false");
+    expect(trigger().querySelector("ha-spinner")).toBeNull();
+    expect(root.querySelector('[role="alert"]')).toBeTruthy();
+
+    await open();
+    expect(writes()).toHaveLength(1);
+    dialogButton(dialog(), "Cancel brew")!.click();
+    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    expect(writes()).toHaveLength(2);
+    push({ ...initial, revision: 4 });
+    late.resolve({ outcome: "revision_conflict", state: { ...revised, commands: [] } });
+    await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", false));
+    expect(root.querySelector(".transitions ha-button")).toBeTruthy();
+    await open();
+    dialogButton(dialog(), "Cancel")!.click();
+    await vi.waitFor(() => expect(history.state).toEqual(position));
+    expect(writes()).toHaveLength(2);
+  },
+);
 
 it.each([
   ["ru", "Измерить плотность", "Измерить объём", "За 10 мин до конца этапа", "00:02"],
@@ -6393,28 +6461,22 @@ it.each([
     await vi.waitFor(() => expect(fixture.button(gravity)).toHaveProperty("disabled", true));
     expect(fixture.button(volume)).toHaveProperty("disabled", false);
     const due = "2026-10-24T21:02:43Z";
-    const timing = [
-      {
-        recipe_addition_index: null,
-        due_at: due,
-        timing: { relative_to: "stage_end", offset: { value: -10, unit: "min" } },
-      },
-      {
-        recipe_addition_index: null,
-        due_at: null,
-        timing: { relative_to: "stage_start", offset: { value: 0.025, unit: "hr" } },
-      },
-      {
-        recipe_addition_index: null,
-        due_at: null,
-        timing: { relative_to: "stage_start", offset: { value: 0.5, unit: "sec" } },
-      },
-      {
-        recipe_addition_index: null,
-        due_at: null,
-        timing: { relative_to: "stage_end", offset: { value: 0, unit: "week" } },
-      },
-    ] satisfies typeof sample.timing;
+    const offsets = [
+      { value: -10, unit: "min" },
+      { value: 1.01, unit: "min" },
+      { value: -59.999, unit: "sec" },
+      { value: 60, unit: "sec" },
+      { value: 3599.999, unit: "sec" },
+      { value: 60, unit: "min" },
+      { value: 0.000001, unit: "day" },
+      { value: -0.5, unit: "week" },
+      { value: 0, unit: "hr" },
+    ] as const;
+    const timing = offsets.map((offset, index) => ({
+      recipe_addition_index: null,
+      due_at: index === 0 ? due : null,
+      timing: { relative_to: "stage_end" as const, offset },
+    })) satisfies typeof sample.timing;
     fixture.push(
       brewSnapshot({
         stage: "boil",
@@ -6438,10 +6500,37 @@ it.each([
       expect(time.textContent?.trim().replace(/\s+/g, " ")).toBe(clock);
       expect(time.parentElement?.textContent?.replace(/\s+/g, " ")).toContain(relative + " · ");
     }
-    expect(fixture.root.querySelector(".operations")?.textContent).toMatch(
-      /1\s*(мин|min)\s+30\s*(с|sec)/,
-    );
-    expect(fixture.root.querySelector(".operations")?.textContent).toMatch(/0[,.]5\s*(с|sec)/);
-    expect(fixture.root.querySelector(".operations")?.querySelectorAll("time")).toHaveLength(1);
+    const expected =
+      language === "ru"
+        ? [
+            "Через 1 мин 0,6 с после конца этапа",
+            "За 59,999 с до конца этапа",
+            "Через 1 мин после конца этапа",
+            "Через 59 мин 59,999 с после конца этапа",
+            "Через 1 ч после конца этапа",
+            "Через 0,0864 с после конца этапа",
+            "За 84 ч до конца этапа",
+            "В конце этапа",
+          ]
+        : [
+            "1 min 0.6 sec after stage end",
+            "59.999 sec before stage end",
+            "1 min after stage end",
+            "59 min 59.999 sec after stage end",
+            "1 hr after stage end",
+            "0.0864 sec after stage end",
+            "84 hr before stage end",
+            "At stage end",
+          ];
+    const root = fixture.root;
+    for (const rows of [
+      root.querySelectorAll(".operations .operation-detail"),
+      root.querySelectorAll(".command > p"),
+    ]) {
+      const [dated, ...undated] = [...rows];
+      expect(dated.querySelector("time")?.getAttribute("datetime")).toBe(due);
+      expect(undated.map((row) => row.textContent?.trim().replace(/\s+/g, " "))).toEqual(expected);
+      expect(undated.every((row) => !row.querySelector("time"))).toBe(true);
+    }
   },
 );

@@ -81,6 +81,9 @@ const cancelTransition = computed(() =>
     (command) => command.kind === "transition" && command.to === "cancelled",
   ),
 );
+const cancelPending = computed(
+  () => cancelTransition.value !== undefined && inFlight.value === cancelTransition.value.name,
+);
 // Completed confirmations leave the command list. Keep their row and details while this stage is open.
 const operationCommands = shallowRef(new Map<string, BrewAction | undefined>());
 const operations = computed(() => {
@@ -407,9 +410,10 @@ function confirmTransition() {
   }
   if (current.cancelling) {
     confirmation.value = undefined;
-    void execute(command, current.revision, undefined, false, current.trigger).then(() =>
-      restoreDeletionFocus(current.trigger, () => !disabled.value),
-    );
+    void execute(command, current.revision, undefined, false, current.trigger).then(async () => {
+      await nextTick();
+      await restoreDeletionFocus(current.trigger, () => !disabled.value);
+    });
   } else {
     void execute(command, current.revision, undefined, true, current.trigger);
   }
@@ -921,9 +925,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           ref="moreActions"
           slot="trigger"
           :label="i18n.t('brew.messages.more_actions')"
-          :path="moreIcon"
+          :path="cancelPending ? '' : moreIcon"
+          :aria-busy="cancelPending"
           :disabled="disabled"
-        />
+        >
+          <ha-spinner v-if="cancelPending" aria-hidden="true" />
+        </ha-icon-button>
         <ha-dropdown-item :value="cancelTransition.name" :disabled="disabled">
           {{ title(cancelTransition) }}
         </ha-dropdown-item>
@@ -988,6 +995,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .transition-actions ha-icon-button {
   --ha-icon-button-size: 44px;
+}
+.transition-actions ha-icon-button ha-spinner {
+  display: block;
+  --ha-spinner-size: 24px;
 }
 .command ha-button,
 .transition ha-button {

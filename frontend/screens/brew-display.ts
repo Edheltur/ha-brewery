@@ -181,7 +181,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
     style: "unit",
     unit: "second",
     unitDisplay: "short",
-    maximumSignificantDigits: 15,
+    maximumSignificantDigits: 17,
   });
 
   function timing(action: BrewAction, row: BrewAction["timing"][number]) {
@@ -197,25 +197,40 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
       const { offset, relative_to } = row.timing;
       const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
       relative = localize(`process.timing.${direction}_${relative_to}`, {
-        duration: duration(Math.abs(offset.value) * secondsPerUnit[offset.unit], true),
+        duration: offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]),
       });
     }
     return [option?.label, relative].filter(Boolean).join(" · ");
   }
 
-  function duration(elapsed: number, preserveFraction = false) {
+  function offsetDuration(value: number, unitSeconds: number) {
+    // Decompose the decimal offset before converting to seconds, so subtraction
+    // of whole minutes cannot magnify binary rounding in the remainder.
+    const [mantissa, exponent = "0"] = value.toString().split("e");
+    const [whole, fraction = ""] = mantissa.split(".");
+    const decimalPlaces = fraction.length - Number(exponent);
+    const scale = 10n ** BigInt(Math.max(0, decimalPlaces));
+    const ticks =
+      BigInt(whole + fraction) * BigInt(unitSeconds) * 10n ** BigInt(Math.max(0, -decimalPlaces));
+    const secondTicks = ticks % (60n * scale);
+    const second = Number(`${secondTicks}e-${Math.max(0, decimalPlaces)}`);
+    return durationParts(Number(ticks / scale), second, fractionalSeconds);
+  }
+
+  function durationParts(elapsed: number, second: number, secondFormatter: Intl.NumberFormat) {
     const hour = Math.floor(elapsed / 3600);
     const minute = Math.floor(elapsed / 60) % 60;
-    const second = (preserveFraction ? elapsed : Math.floor(elapsed)) % 60;
     return [
       hour ? hours.format(hour) : "",
       minute ? minutes.format(minute) : "",
-      second || (!hour && !minute)
-        ? (preserveFraction ? fractionalSeconds : seconds).format(second)
-        : "",
+      second || (!hour && !minute) ? secondFormatter.format(second) : "",
     ]
       .filter(Boolean)
       .join(" ");
+  }
+
+  function duration(elapsed: number) {
+    return durationParts(elapsed, Math.floor(elapsed) % 60, seconds);
   }
 
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
