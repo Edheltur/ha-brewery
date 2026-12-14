@@ -172,6 +172,44 @@ class TestDocumentStore(TestCase):
                             )
                         self.assertEqual(error.exception.current, current)
 
+    def test_replace_rejects_normalized_key_collision_before_writing(self) -> None:
+        scalar = "\U0001f37a"
+        pair = "\ud83c\udf7a"
+        invalid = {"items": ({"fields": {scalar: 1, pair: 2}},)}
+        original = StoredDocument({"name": "Original"}, 1)
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", original.payload)
+            # Catch the rejection inside the transaction so it will commit.
+            with store.transaction():
+                with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                    store.replace("recipe", "id", invalid, expected_revision=1)
+                for document_id, current in (("id", original), ("missing", None)):
+                    with self.subTest(document_id=document_id):
+                        with self.assertRaises(RevisionConflictError) as error:
+                            store.replace(
+                                "recipe", document_id, invalid, expected_revision=2
+                            )
+                        self.assertEqual(error.exception.current, current)
+
+        with open_document_store(self.path) as store:
+            self.assertEqual(store.read("recipe", "id"), original)
+            self.assertIsNone(store.read("recipe", "missing"))
+            with store.transaction():
+                self.assertEqual(
+                    store.replace(
+                        "recipe",
+                        "id",
+                        {"fields": {pair: 2, "β": 3}},
+                        expected_revision=1,
+                    ),
+                    2,
+                )
+        with open_document_store(self.path) as store:
+            self.assertEqual(
+                store.read("recipe", "id"),
+                StoredDocument({"fields": {scalar: 2, "β": 3}}, 2),
+            )
+
     def test_read_transaction_keeps_snapshot_and_allows_writer_to_begin(self) -> None:
         with (
             open_document_store(self.path) as reader,

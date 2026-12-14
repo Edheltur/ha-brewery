@@ -182,13 +182,16 @@ class DocumentStore:
             """,
             (document_type,),
         )
-        documents = [
-            _decode_document(payload, revision, parse_float=parse_float)
-            for payload, revision, _ in rows
-        ]
+        documents = []
+        revisions: dict[tuple[str, str], int] = {}
+        for payload, revision, document_id in rows:
+            documents.append(
+                _decode_document(payload, revision, parse_float=parse_float)
+            )
+            if self._read_revisions is not None:
+                revisions[(document_type, document_id)] = revision
         if self._read_revisions is not None:
-            for _, revision, document_id in rows:
-                self._read_revisions[(document_type, document_id)] = revision
+            self._read_revisions.update(revisions)
         return documents
 
 
