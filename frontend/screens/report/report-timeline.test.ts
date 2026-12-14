@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boilTimeline, coolingPoints, relativeSeconds } from "./report-timeline";
+import { relativeSeconds } from "../../date-time-format";
+import { boilTimeline, coolingPoints } from "./report-timeline";
 
 const stage = { entered_at: "2026-12-09T10:00:00+05:00", elapsed_seconds: 600 };
 const condition = (occurred_at: string, power_w: number, lid_open: boolean) => ({

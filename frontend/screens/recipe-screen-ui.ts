@@ -1,4 +1,4 @@
-import { inject, provide, toRef, type InjectionKey } from "vue";
+import { computed, inject, provide, toRef, type InjectionKey } from "vue";
 import { useI18n } from "../localization";
 import type { breweryWsError, HomeAssistant } from "../websocket/home-assistant";
 
@@ -15,6 +15,17 @@ export function useRecipeScreenUi() {
 
 function createScreenUi(getHass: () => HomeAssistant | undefined) {
   const hass = toRef(getHass);
+  const available = computed(() => Boolean(hass.value));
+  const language = computed<string>((previous) => hass.value?.language ?? previous ?? "en");
+  const numberFormat = computed(() => hass.value?.locale?.number_format);
+  const timeFormat = computed(() => hass.value?.locale?.time_format);
+  const dark = computed(() => hass.value?.themes?.darkMode ?? false);
+  const admin = computed(() => hass.value?.user?.is_admin ?? false);
   const i18n = useI18n(() => hass.value?.language);
-  return { hass, i18n };
+  const formatting = computed(() => ({
+    language: language.value,
+    numberFormat: numberFormat.value,
+    timeFormat: timeFormat.value,
+  }));
+  return { hass, available, language, numberFormat, dark, admin, i18n, formatting };
 }

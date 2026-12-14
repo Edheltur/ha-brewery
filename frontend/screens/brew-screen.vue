@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, useTemplateRef, watch } from "vue";
 import { callBreweryWS } from "../websocket/home-assistant";
+import { provideBrewClock } from "./brew-clock";
 import BrewControls from "./brew-controls.vue";
 import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -37,22 +38,7 @@ watch(
   { immediate: true },
 );
 
-const elapsed = ref<number>();
-watch(
-  [state, live],
-  ([snapshot, connected], _, onCleanup) => {
-    const stage = snapshot?.journal.at(-1);
-    elapsed.value = stage?.duration_seconds ?? undefined;
-    if (!connected || stage?.duration_seconds == null) return;
-    const seconds = stage.duration_seconds;
-    const received = performance.now();
-    const timer = setInterval(() => {
-      elapsed.value = seconds + (performance.now() - received) / 1000;
-    }, 1000);
-    onCleanup(() => clearInterval(timer));
-  },
-  { immediate: true },
-);
+provideBrewClock(state, live);
 
 async function readSnapshot() {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
@@ -97,7 +83,6 @@ async function mutate(request: BrewRequest) {
         ref="editor"
         :state="state"
         :live="live"
-        :elapsed="elapsed"
         :mutate="mutate"
         :read-snapshot="readSnapshot"
       />
@@ -106,7 +91,6 @@ async function mutate(request: BrewRequest) {
         ref="editor"
         :state="state"
         :live="live"
-        :elapsed="elapsed"
         :mutate="mutate"
         :refresh="refresh"
       >

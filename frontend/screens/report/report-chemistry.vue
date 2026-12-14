@@ -15,13 +15,13 @@ import {
   ogTarget,
 } from "./report-chemistry";
 import { useReportFormat } from "./report-format";
-import { relativeSeconds } from "./report-timeline";
+import { relativeSeconds } from "../../date-time-format";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
-const { hass } = useRecipeScreenUi();
+const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value } = useReportFormat();
 const scale = ref<"plato" | "sg">("plato");
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const ph = computed(() =>
   chemistryObservations(props.state.started_at, props.report.ph, props.state.journal, "ph"),
 );
@@ -46,7 +46,7 @@ const stages = computed(() =>
 );
 function stageColor(stage: string) {
   const appearance = stageAppearance(stage);
-  return hass.value?.themes?.darkMode ? appearance?.dark : appearance?.light;
+  return dark.value ? appearance?.dark : appearance?.light;
 }
 const phPoints = computed(() =>
   chemistryLine(
@@ -183,9 +183,9 @@ const target = computed(() =>
       :points="phPoints"
       :point-details="details(phPoints, phFacts)"
       mode="line"
-      :locale="hass?.language ?? 'en'"
-      :number-format="hass?.locale?.number_format"
-      :dark="hass?.themes?.darkMode ?? false"
+      :locale="language"
+      :number-format="numberFormat"
+      :dark="dark"
       :title="text('brew.measurements.ph.title')"
       time-axis
       :x-label="text('brew.report.relative_time')"
@@ -229,9 +229,9 @@ const target = computed(() =>
       :point-details="details(densityPoints, densityFacts)"
       in-place
       mode="line"
-      :locale="hass?.language ?? 'en'"
-      :number-format="hass?.locale?.number_format"
-      :dark="hass?.themes?.darkMode ?? false"
+      :locale="language"
+      :number-format="numberFormat"
+      :dark="dark"
       :title="text('brew.measurements.density.title')"
       time-axis
       :x-label="text('brew.report.relative_time')"

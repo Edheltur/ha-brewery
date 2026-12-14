@@ -14,7 +14,7 @@ const props = defineProps<{
   requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, available, i18n } = useRecipeScreenUi();
 const host = useTemplateRef<HTMLElement>("host");
 const { state: components } = useHaComponents(
   () => props.requires ?? [],
@@ -28,7 +28,7 @@ const loading = computed(
 
 <template>
   <section
-    v-if="hass && i18n.status !== 'initial'"
+    v-if="available && i18n.status !== 'initial'"
     ref="host"
     class="card"
     :aria-busy="loading || i18n.status === 'switching'"

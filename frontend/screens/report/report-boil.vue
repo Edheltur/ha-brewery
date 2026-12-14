@@ -10,11 +10,11 @@ import { useReportFormat } from "./report-format";
 import { boilTimeline } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
-const { hass } = useRecipeScreenUi();
+const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value, checkpointText } = useReportFormat();
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const color = computed(() =>
-  hass.value?.themes?.darkMode ? stageAppearance("boil")?.dark : stageAppearance("boil")?.light,
+  dark.value ? stageAppearance("boil")?.dark : stageAppearance("boil")?.light,
 );
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "boil"));
 const timeline = computed(() =>
@@ -55,6 +55,7 @@ function powerDetails(x: number) {
 function lidClass(open: boolean | null) {
   return open === null ? "unknown" : open ? "open" : "closed";
 }
+const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerDetails(x)));
 </script>
 
 <template>
@@ -90,11 +91,11 @@ function lidClass(open: boolean | null) {
       <template v-else>
         <ReportChart
           :points="timeline.power"
-          :point-details="timeline.power.map(({ x }) => powerDetails(x))"
+          :point-details="powerTooltips"
           mode="stepline"
-          :locale="hass?.language ?? 'en'"
-          :number-format="hass?.locale?.number_format"
-          :dark="hass?.themes?.darkMode ?? false"
+          :locale="language"
+          :number-format="numberFormat"
+          :dark="dark"
           :title="text('brew.journal.fields.power_w')"
           :time-axis="true"
           :x-label="text('brew.report.relative_time')"

@@ -25,7 +25,7 @@ const props = defineProps<{
   canOpenBatch: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, formatting } = useRecipeScreenUi();
 const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(hass, props.batchId);
 const readError = computed(
   () =>
@@ -40,8 +40,8 @@ const readError = computed(
       : undefined),
 );
 const display = computed(() =>
-  snapshot.value && hass.value
-    ? journalDisplay(i18n.value, hass.value, snapshot.value.state.time_zone)
+  snapshot.value
+    ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
     : undefined,
 );
 const recipe = shallowRef<{ name: string; style?: string; bjcp?: RecipeResult["bjcp_style"] }>();

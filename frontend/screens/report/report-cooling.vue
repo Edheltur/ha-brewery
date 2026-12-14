@@ -10,13 +10,11 @@ import { useReportFormat } from "./report-format";
 import { coolingPoints } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
-const { hass } = useRecipeScreenUi();
+const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value } = useReportFormat();
-const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
+const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const color = computed(() =>
-  hass.value?.themes?.darkMode
-    ? stageAppearance("cooling")?.dark
-    : stageAppearance("cooling")?.light,
+  dark.value ? stageAppearance("cooling")?.dark : stageAppearance("cooling")?.light,
 );
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "cooling"));
 const points = computed(() =>
@@ -69,9 +67,9 @@ const chiller = computed(() =>
       v-if="points.length > 1"
       :points="points"
       mode="pchip"
-      :locale="hass?.language ?? 'en'"
-      :number-format="hass?.locale?.number_format"
-      :dark="hass?.themes?.darkMode ?? false"
+      :locale="language"
+      :number-format="numberFormat"
+      :dark="dark"
       :title="text('brew.measurements.temperature.title')"
       :time-axis="true"
       :x-label="text('brew.report.relative_time')"
