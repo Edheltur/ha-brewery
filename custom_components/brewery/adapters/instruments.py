@@ -82,7 +82,7 @@ def _reading_selector(profile: InstrumentProfile | PhInstrumentProfile) -> Numbe
         and profile["principle"] == "hydrometer"
     ):
         # The stored Brix code represents a mass fraction on this instrument.
-        selector["unit_of_measurement"] = "%"
+        selector["unit_label_key"] = "units.sugar_mass_fraction"
     else:
         group = "acidity" if profile["metric"] == "ph" else "recipe_target"
         selector["unit_label_key"] = f"units.{group}.{unit}"

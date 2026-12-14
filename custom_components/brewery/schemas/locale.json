@@ -53,6 +53,7 @@
           "required": ["C", "F"],
           "additionalProperties": false
         },
+        "sugar_mass_fraction": { "$ref": "#/$defs/message" },
         "acidity": {
           "type": "object",
           "properties": { "pH": { "$ref": "#/$defs/message" } },
@@ -114,7 +115,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["power", "recipe_target", "mass", "volume", "temperature", "acidity"],
+      "required": ["power", "recipe_target", "mass", "volume", "temperature", "acidity", "sugar_mass_fraction"],
       "additionalProperties": false
     },
     "process": {

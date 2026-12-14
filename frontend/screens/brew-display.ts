@@ -78,10 +78,12 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
   function quantity(
     value: unknown,
     context: "source" | "ingredientDose" | "spargeRemainder" = "source",
+    labelKey?: string,
   ) {
     if (!isQuantity(value)) return;
-    const unit =
-      value.unit === "C" || value.unit === "F"
+    const unit = labelKey
+      ? quantityUnitLabel(i18n, value.unit, labelKey)
+      : value.unit === "C" || value.unit === "F"
         ? i18n.t(`units.temperature.${value.unit}`)
         : value.unit === "W"
           ? i18n.t("units.power.W")
@@ -371,10 +373,13 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
         ? visibleFields(row.form.schema, row.form.data).find(({ name }) => name === "value")
             ?.selector
         : undefined;
-    const percent =
-      kind === "hydrometer" ||
-      (selector && "number" in selector && selector.number.unit_of_measurement === "%");
-    return display.quantity(percent ? { ...value, unit: "%" } : value);
+    const labelKey =
+      kind === "hydrometer"
+        ? "units.sugar_mass_fraction"
+        : selector && "number" in selector
+          ? selector.number.unit_label_key
+          : undefined;
+    return display.quantity(value, "source", labelKey);
   }
 
   function facts(
