@@ -244,7 +244,17 @@ def _volumes(
     end_l, end_order = end_reading if end_reading is not None else (None, None)
     start_order = start.volume_order
     sparge_values, top_up_values, top_up_before_start, interval_top_ups = [], [], [], []
+    other_withdrawal = False
     for time, index, entry in journal_order(brew):
+        order = (time, index)
+        in_interval = (
+            start_order is not None
+            and end_order is not None
+            and start_order < order < end_order
+        )
+        # Recorded transfer volumes are positive when present. An unmeasured
+        # transfer also prevents interpreting the balance as evaporation.
+        other_withdrawal |= in_interval and entry["type"] == "transfer"
         if entry["type"] not in {"sparge_water_added", "top_up_water_added"}:
             continue
         liters = TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
@@ -252,14 +262,9 @@ def _volumes(
             sparge_values.append(liters)
         elif entry["stage"] == "boil":
             top_up_values.append(liters)
-            order = (time, index)
             if start_order is not None and order < start_order:
                 top_up_before_start.append(liters)
-            elif (
-                start_order is not None
-                and end_order is not None
-                and start_order < order < end_order
-            ):
+            elif in_interval:
                 interval_top_ups.append(liters)
     sparge = _water_sum(sparge_values)
     top_up = _water_sum(top_up_values)
@@ -295,7 +300,7 @@ def _volumes(
     )
     evaporation_rate = (
         _ratio(evaporation, interval_seconds, 3600)
-        if evaporation is not None and evaporation >= 0
+        if evaporation is not None and evaporation >= 0 and not other_withdrawal
         else None
     )
     return VolumeBalance(

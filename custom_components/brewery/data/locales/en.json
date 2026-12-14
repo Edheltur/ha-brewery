@@ -487,6 +487,7 @@
       "transferred": "To fermenters",
       "efficiency": "Brewhouse efficiency",
       "reference": "Volumes are referenced to 20 °C.",
+      "og_estimate_note": "Reported OG is an estimate for the wort in the fermenters based on the transfer checkpoint sample.",
       "efficiency_note": "Efficiency is estimated from the recipe’s extract potential.",
       "efficiency_marker": "The marker indicates 100%.",
       "sufficient": "Data are sufficient for the applicable calculations.",

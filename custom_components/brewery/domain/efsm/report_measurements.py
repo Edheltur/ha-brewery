@@ -205,13 +205,48 @@ def observed_density(
 def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
     """Read the last transfer density attempt for a single or established homogeneous transfer."""
     profiles = density_profiles(brew["instruments"])
-    if sum(entry["type"] == "transfer" for entry in brew["journal"]) > 1:
-        return None
-    for _, _, entry in reversed(journal_order(brew)):
-        if entry["stage"] == "transfer" and entry.get("checkpoint") == "end":
-            result = observed_density(entry, profiles)
-            if result is not None:
-                return result if isinstance(result, NormalizedDensity) else None
+    ordered = [entry for _, _, entry in journal_order(brew)]
+    transfer_indices = [
+        index for index, entry in enumerate(ordered) if entry["type"] == "transfer"
+    ]
+    for index in range(len(ordered) - 1, -1, -1):
+        entry = ordered[index]
+        if entry["stage"] != "transfer" or entry.get("checkpoint") != "end":
+            continue
+        result = observed_density(entry, profiles)
+        if result is None:
+            continue
+        if not isinstance(result, NormalizedDensity) or not transfer_indices:
+            return None
+        if len(transfer_indices) > 1:
+            first = min(index, transfer_indices[0])
+            last = max(index, transfer_indices[-1])
+            transition_index = next(
+                (
+                    candidate
+                    for candidate in range(first - 1, -1, -1)
+                    if ordered[candidate]["type"] == "transition"
+                ),
+                None,
+            )
+            if (
+                transition_index is None
+                or ordered[transition_index].get("to") != "transfer"
+            ):
+                return None
+            if any(
+                event["type"]
+                in {
+                    "transition",
+                    "ingredient_added",
+                    "top_up_water_added",
+                    "sparge_water_added",
+                }
+                or (event["type"] == "transfer" and event["stage"] != "transfer")
+                for event in ordered[transition_index + 1 : last + 1]
+            ):
+                return None
+        return result
     return None
 
 

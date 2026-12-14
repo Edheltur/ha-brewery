@@ -158,11 +158,12 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
     if transferred is not None:
         recipe["batch_size"] = {"unit": "l", "value": transferred}
     final = extract.fermenters_estimate
-    if transferred and final.density is not None:
+    if final.density is not None:
         recipe["original_gravity"] = {"unit": "sg", "value": final.density.sg}
+        notes.append("Fermenter OG estimated from the comparable transfer sample.")
     else:
         notes.append(
-            "Comparable fermenter gravity unavailable. Original gravity retained if present."
+            "Comparable fermenter gravity unavailable. Original gravity retained if present as an unmeasured recipe target."
         )
     if extract.boil_start.efficiency_pct is not None:
         recipe["efficiency"]["mash"] = {

@@ -1941,8 +1941,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("measure_end_sample", hydrometer=1.054, hydrometer_temperature=20)
         for action in ("finish_boil", "prepare_fermenter", "finish_cooling"):
             await execute(action)
+        await execute("record_transfer", volume=3, temperature=20, yeast_index="0")
         await execute("measure_og_sample", hydrometer=1.057, hydrometer_temperature=20)
-        await execute("record_transfer", volume=7, temperature=20, yeast_index="0")
+        await execute("record_transfer", volume=4, temperature=20, yeast_index="0")
         active = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — batch plan", active["notes"])
         self.assertEqual(active["batch_size"], planned_export["batch_size"])

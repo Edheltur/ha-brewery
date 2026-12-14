@@ -206,12 +206,7 @@ def report_issues(
         volumes.evaporation_l_per_hour is not None,
         evaporation_cause
         if volumes.evaporation_balance_l is None
-        else (
-            "unusable_pair"
-            if volumes.evaporation_balance_l < 0
-            else "zero_denominator",
-            "boil_end_volume",
-        ),
+        else ("unusable_pair", "boil_end_volume"),
         defer_missing=not volume_recorded,
     )
     mash_water_cause: Cause = ("missing_fact", "mash_water")

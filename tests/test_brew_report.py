@@ -774,6 +774,59 @@ class BrewReportTest(TestCase):
         self.assertAlmostEqual(report.volumes.evaporation_l_per_hour, 5 * 60 / 62)
         self.assertAlmostEqual(report.volumes.evaporation_pct_per_hour, 20 * 60 / 62)
 
+    def test_boil_withdrawal_keeps_the_discrepancy_and_suppresses_speed(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        journal = brew["journal"]
+        for entry in journal:
+            if entry["stage"] == "boil" and entry.get("metric") == "volume":
+                entry["value"] = _volume(
+                    30 if entry["checkpoint"] == "start" else 27, 20
+                )
+        brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = [
+            {
+                "name": "Cascade",
+                "alpha_acid": _quantity(5, "%"),
+                "amount": _quantity(15, "g"),
+                "timing": {"use": "add_to_boil", "time": _quantity(5, "min")},
+            }
+        ]
+        journal.append(
+            _entry(
+                127,
+                "boil",
+                "ingredient_added",
+                id="hops",
+                ingredient_kind="hop",
+                recipe_addition_index=0,
+            )
+        )
+        journal.append(
+            _entry(
+                128,
+                "boil",
+                "sample",
+                id="small_sample",
+                hydrometer={
+                    "instrument": "hydrometer_sg_20c",
+                    "value": _quantity(1.052, "sg"),
+                    "temperature": _quantity(20, "C"),
+                },
+            )
+        )
+        normal = self._report(raw)
+        self.assertAlmostEqual(normal.volumes.evaporation_balance_l, 5)
+        self.assertAlmostEqual(normal.volumes.evaporation_l_per_hour, 5)
+
+        journal.append(
+            _entry(129, "boil", "transfer", id="withdrawal", volume=_volume(3, 20))
+        )
+        withdrawal = self._report(raw)
+        self.assertAlmostEqual(withdrawal.volumes.evaporation_balance_l, 5)
+        self.assertIsNone(withdrawal.volumes.evaporation_l_per_hour)
+        self.assertIsNone(withdrawal.volumes.evaporation_pct_per_hour)
+        self.assertEqual(withdrawal.extract.boil_end, normal.extract.boil_end)
+
     def test_equal_volume_times_keep_the_balance_without_physical_rate(self) -> None:
         raw = _batch()
         journal = raw["brew"]["journal"]

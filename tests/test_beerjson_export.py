@@ -370,9 +370,30 @@ class BeerJsonExportTest(TestCase):
         self.assertIn("Comparable fermenter gravity unavailable", exported["notes"])
 
         journal.pop(-2)
+        second_transfer["occurred_at"] = sample(158)["occurred_at"]
         journal.insert(-1, second_transfer)
-        recipe.pop("original_gravity")
-        self.assertNotIn("original_gravity", output())
+        exported = output()
+        self.assertEqual(exported["original_gravity"], _quantity(1.057, "sg"))
+        self.assertIn("Fermenter OG estimated", exported["notes"])
+
+        journal.insert(-1, sample(160, hydrometer=hydrometer(1.063, 21)))
+        self.assertEqual(output()["original_gravity"], target)
+        journal.pop(-2)
+        second_transfer["stage"] = "cooling"
+        self.assertEqual(output()["original_gravity"], target)
+        second_transfer["stage"] = "transfer"
+
+        # At equal observation times, dilution before the second transfer breaks the shared OG.
+        dilution = _entry(
+            158, "transfer", "top_up_water_added", id="dilution", volume=_volume(1, 20)
+        )
+        journal.insert(journal.index(second_transfer), dilution)
+        exported = output()
+        self.assertEqual(exported["original_gravity"], target)
+        self.assertIn("unmeasured recipe target", exported["notes"])
+        journal.remove(dilution)
+        journal.insert(-1, dilution)
+        self.assertEqual(output()["original_gravity"], _quantity(1.057, "sg"))
 
     def test_noncompleted_brew_ignores_facts_and_uses_pinned_plan(self) -> None:
         raw = _batch()
