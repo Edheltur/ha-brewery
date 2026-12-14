@@ -17,9 +17,14 @@ function snapshot<Screen>(entries: readonly Entry<Screen>[], cursor: number) {
   } as const;
 }
 
-export function createNavigation<Screen extends object>(initialScreen: Screen) {
-  let nextKey = 1;
-  const state = atom(snapshot([{ key: 0, screen: initialScreen }] as Entry<Screen>[], 0));
+export function createNavigation<Screen extends object>(
+  initialScreen: Screen,
+  restored?: { entries: readonly Entry<Screen>[]; cursor: number; nextKey: number },
+) {
+  let nextKey = restored?.nextKey ?? 1;
+  const state = atom(
+    snapshot(restored?.entries ?? [{ key: 0, screen: initialScreen }], restored?.cursor ?? 0),
+  );
 
   function moveTo(key: number) {
     const { entries, cursor } = state.get();
@@ -30,6 +35,7 @@ export function createNavigation<Screen extends object>(initialScreen: Screen) {
 
   return {
     state: readonlyType(state),
+    nextKey: () => nextKey,
     push(screen: Screen, reuseNext = false) {
       const { entries, cursor } = state.get();
       const entry = { key: (reuseNext && entries[cursor + 1]?.key) || nextKey++, screen };

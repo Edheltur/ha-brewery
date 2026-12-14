@@ -1,14 +1,20 @@
 <script setup lang="ts">
+import { useStore } from "@nanostores/vue";
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
-import type { ReimportTarget } from "../card-navigation";
+import type { CardNavigation, ReimportTarget } from "../card-navigation";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ canBack: boolean; target?: ReimportTarget }>();
-const emit = defineEmits<{ back: []; imported: [id: string] }>();
+const props = defineProps<{
+  canBack: boolean;
+  target?: ReimportTarget;
+  operation: ReturnType<CardNavigation["importOperation"]>;
+  confirmImport?: (id: string) => void;
+}>();
+const emit = defineEmits<{ back: []; reimported: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
 
@@ -30,8 +36,9 @@ type ImportState =
 const state = shallowRef<ImportState>({ phase: "empty" });
 const draft = computed(() => ("draft" in state.value ? state.value.draft : undefined));
 const file = computed(() => ("file" in state.value ? state.value.file : draft.value?.file));
+const attempts = useStore(props.operation.active);
 const pending = computed(
-  () => state.value.phase === "previewing" || state.value.phase === "submitting",
+  () => state.value.phase === "previewing" || props.operation.pending(attempts.value),
 );
 const failure = computed(() => ("failure" in state.value ? state.value.failure : undefined));
 const selected = computed({
@@ -61,6 +68,7 @@ async function previewFile(chosen?: File) {
     !client ||
     !allowed.value ||
     !chosen ||
+    props.operation.locked() ||
     state.value.phase === "submitting" ||
     state.value.phase === "verify"
   )
@@ -107,6 +115,9 @@ async function importSelected() {
   const { draft } = current;
   if (draft.position === undefined) return;
 
+  const { operation, confirmImport } = props;
+  const finish = operation.start();
+  if (!finish) return;
   state.value = { phase: "submitting", draft };
   try {
     const catalog = recipeCatalog(client);
@@ -119,12 +130,16 @@ async function importSelected() {
           expected_revision: target.revision,
         })
       : await catalog.importRecipe(draft.document, draft.position);
-    if (disposed) return;
-    state.value = { phase: "empty" };
-    if (allowed.value) emit("imported", result.recipe.id);
+    finish(false, () => {
+      if (!disposed) state.value = { phase: "empty" };
+      if (confirmImport) confirmImport(result.recipe.id);
+    });
+    if (!confirmImport && !disposed && allowed.value) emit("reimported");
   } catch (error) {
-    if (disposed) return;
     const code = wsErrorCode(error);
+    const uncertain = typeof code !== "string" || code === "unknown_error";
+    finish(uncertain);
+    if (disposed) return;
     const failure = await breweryWsError(hass.value, error);
     if (disposed) return;
     if (code === "revision_conflict" || typeof code !== "string" || code === "unknown_error") {

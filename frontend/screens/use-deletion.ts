@@ -131,6 +131,7 @@ export function useDeletion(options: {
       !options.available() ||
       options.busy() ||
       pending.value ||
+      operation.blocked() ||
       confirming.value ||
       !hass.value?.user?.is_admin ||
       components.value !== "ready"
@@ -156,6 +157,7 @@ export function useDeletion(options: {
           client?.user?.is_admin &&
           options.available() &&
           !options.busy() &&
+          !operation.blocked() &&
           !pending.value
         )
           void run(client, remove);

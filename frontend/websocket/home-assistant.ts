@@ -4,7 +4,7 @@ export interface HomeAssistant {
   language: string;
   config?: { time_zone: string };
   states?: Readonly<Record<string, { state: string }>>;
-  user?: { is_admin: boolean };
+  user?: { id?: string; is_admin: boolean };
   themes?: { darkMode: boolean };
   locale?: { number_format: string; time_format?: "12" | "24" | "language" | "system" };
   connection?: {

@@ -3,11 +3,12 @@ import type { CardNavigation } from "./card-navigation";
 const owners = new WeakSet<Document>();
 const marker = "ha-brewery/navigation";
 
-type Position = { owner: string; key: number; base: number; chain: number };
-let nextChain = 0;
+type Position = { owner: string; key: number; base: number; chain: number; scope?: string };
+let nextChain = crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 export type HistoryBinding = {
   owner: string;
+  scope?: string;
   disconnected?: { url: string; position: Position };
 };
 
@@ -20,14 +21,15 @@ export function connectNavigationHistory(
   if (!view || owners.has(document)) return;
   owners.add(document);
 
-  const { owner, disconnected } = binding;
+  const { owner, scope, disconnected } = binding;
   const { history, location } = view;
   const url = location.href;
   let traversing = false;
   let connected = true;
   function position(state: Record<string, unknown> | null): Position | undefined {
     const value = state?.[marker] as Position | undefined;
-    if (location.href === url && !state?.dialog && value?.owner === owner) return value;
+    if (location.href === url && !state?.dialog && value?.owner === owner && value.scope === scope)
+      return value;
   }
 
   const previous = disconnected?.url === url ? disconnected.position : undefined;
@@ -46,6 +48,17 @@ export function connectNavigationHistory(
     history.state?.dialog && previous?.key === navigation.state.get().key ? previous : undefined;
   const direct = position(history.state);
   let current = matchesPrevious(direct) ? direct : undefined;
+  if (previous) nextChain = Math.max(nextChain, previous.chain + 1);
+
+  function checkpoint(): HistoryBinding["disconnected"] {
+    const active = position(history.state);
+    const own = history.state?.dialog
+      ? (current ?? beneathDialog)
+      : active && current?.chain === active.chain
+        ? active
+        : undefined;
+    return own ? { url, position: own } : undefined;
+  }
 
   const onPop = (event: PopStateEvent) => {
     traversing = false;
@@ -61,10 +74,14 @@ export function connectNavigationHistory(
 
     const { entries, cursor } = navigation.state.get();
     const index = entries.findIndex(({ key }) => key === target.key);
-    if (index === -1) return;
-    if (navigation.moveTo(target.key)) {
-      current = target;
-    } else {
+    if (index === -1 || target.base !== current.base) {
+      current = undefined;
+      return;
+    }
+    const origin = current;
+    current = target;
+    if (!navigation.moveTo(target.key)) {
+      current = origin;
       traversing = true;
       history.go(cursor - index);
     }
@@ -89,7 +106,9 @@ export function connectNavigationHistory(
         (typeof state !== "object" || Object.getPrototypeOf(state) !== Object.prototype)
       )
         return;
-      current = { owner, key: previous.key, base: previous.key, chain: nextChain++ };
+      const old = history.state?.[marker] as Position | undefined;
+      if (old && old.owner !== owner && (!scope || old.scope !== scope)) return;
+      current = { owner, scope, key: previous.key, base: previous.key, chain: nextChain++ };
       history.replaceState({ ...history.state, [marker]: current }, "");
     }
     current = { ...current, key: next.key };
@@ -97,6 +116,7 @@ export function connectNavigationHistory(
   });
 
   return {
+    checkpoint,
     back() {
       if (location.href !== url) return;
       if (traversing || history.state?.dialog) return;

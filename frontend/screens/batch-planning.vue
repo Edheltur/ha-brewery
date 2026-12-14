@@ -248,6 +248,8 @@ const reloadRequired = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
+let connectionEpoch = 0;
+let refreshOnIdle = false;
 onScopeDispose(() => (disposed = true));
 const canDelete = computed(() => Boolean(id && !reloadRequired.value && batch.value?.edit_form));
 const {
@@ -564,10 +566,11 @@ const needsQuote = computed(
 const displayVolumes = computed(() => batch.value?.batch.water_plan);
 
 async function read(client: HomeAssistant, preserveForm = false) {
+  const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
   if (id) {
     const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
-    if (disposed) return;
+    if (disposed || epoch !== connectionEpoch) return;
     batch.value = result;
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
@@ -580,7 +583,7 @@ async function read(client: HomeAssistant, preserveForm = false) {
       type: "brewery/batches/create_form",
       recipe_id: props.recipeId,
     });
-    if (disposed) return;
+    if (disposed || epoch !== connectionEpoch) return;
     creationPlan.value = result;
   }
   reloadRequired.value = false;
@@ -600,18 +603,21 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
   const client = hass.value;
   if (!client || running.value || (!loading && pending.value)) return;
   running.value = true;
+  const epoch = connectionEpoch;
   failure.value = undefined;
   reason.value = undefined;
   try {
     await action(client);
   } catch (error) {
-    if (disposed) return;
+    if (disposed || epoch !== connectionEpoch) return;
     const errorCode = wsErrorCode(error);
     if (id && errorCode === "batch_not_found") {
       leaveAfterMissing();
       return;
     }
-    failure.value = await breweryWsError(client, error);
+    const message = await breweryWsError(client, error);
+    if (disposed || epoch !== connectionEpoch) return;
+    failure.value = message;
     if (
       errorCode === "planning_conflict" ||
       errorCode === "milling_selection_outdated" ||
@@ -625,21 +631,48 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       quote.value = undefined;
       try {
         await read(client, preserveForm);
-        if (preserveForm && scaleRequired.value) await previewScale();
+        if (!disposed && epoch === connectionEpoch && preserveForm && scaleRequired.value)
+          await previewScale();
       } catch (readError) {
+        if (disposed || epoch !== connectionEpoch) return;
         reloadRequired.value = true;
-        if (!disposed && wsErrorCode(readError) === "batch_not_found") leaveAfterMissing();
+        if (wsErrorCode(readError) === "batch_not_found") leaveAfterMissing();
       }
     }
   } finally {
     running.value = false;
+    if (refreshOnIdle && !disposed) {
+      refreshOnIdle = false;
+      void run((client) => read(client, true), true);
+    }
   }
 }
 
 watch(
-  () => Boolean(hass.value),
-  (enabled) => {
-    if (enabled && !deletePending.value) void run(read, true);
+  [() => Boolean(hass.value), () => hass.value?.connection],
+  ([enabled, connection], _, onCleanup) => {
+    if (!enabled) return;
+    function disconnected() {
+      connectionEpoch++;
+      refreshOnIdle = false;
+      reloadRequired.value = true;
+    }
+    function ready() {
+      if (deletePending.value) return;
+      reloadRequired.value = true;
+      if (running.value) refreshOnIdle = true;
+      else void run((client) => read(client, true), true);
+    }
+    connection?.addEventListener("ready", ready);
+    connection?.addEventListener("disconnected", disconnected);
+    onCleanup(() => {
+      disconnected();
+      connection?.removeEventListener("ready", ready);
+      connection?.removeEventListener("disconnected", disconnected);
+    });
+    if (!connection || connection.connected) {
+      ready();
+    } else disconnected();
   },
   { immediate: true },
 );

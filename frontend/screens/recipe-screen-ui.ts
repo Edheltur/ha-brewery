@@ -6,7 +6,9 @@ export type CatalogFailure = Awaited<ReturnType<typeof breweryWsError>>;
 const screenUi: InjectionKey<ReturnType<typeof createScreenUi>> = Symbol();
 
 export function provideRecipeScreenUi(hass: () => HomeAssistant | undefined) {
-  provide(screenUi, createScreenUi(hass));
+  const ui = createScreenUi(hass);
+  provide(screenUi, ui);
+  return ui;
 }
 
 export function useRecipeScreenUi() {

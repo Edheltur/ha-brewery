@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, useTemplateRef, watch } from "vue";
+import { computed, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { CardNavigation } from "./card-navigation";
+import { missingBatchRoute } from "./card-navigation-context";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import BrewReportScreen from "./screens/brew-report-screen.vue";
 import BrewScreen from "./screens/brew-screen.vue";
@@ -21,6 +22,9 @@ const props = defineProps<{
 }>();
 const { navigation } = props;
 const current = useStore(navigation.state);
+const needsReview = useStore(navigation.needsReview);
+const { i18n } = provideRecipeScreenUi(() => props.hass);
+const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const active = useTemplateRef<{ pending: boolean }>("active");
 onScopeDispose(
@@ -39,6 +43,22 @@ watch(
 function returnToCatalog(uncertain = false) {
   deleteUncertain.value = uncertain;
   navigation.replace({ name: "catalog" });
+}
+
+function confirmImport(key: number, origin: typeof screen.value) {
+  return (id: string) => {
+    if (
+      navigation.state.get().entries.some((entry) => entry.key === key && entry.screen === origin)
+    )
+      navigation.replace({ name: "recipe", id }, key);
+  };
+}
+
+function leaveMissingBatch(batchId: string) {
+  const active = navigation.state.get().screen;
+  if (!("batchId" in active) || active.batchId !== batchId) return;
+  missingBatch.value = true;
+  returnToCatalog();
 }
 
 function openCurrentBrew(batchId: string, recipeId: string, recipeName: string) {
@@ -72,13 +92,22 @@ function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   else navigation.replace(report);
 }
 
-provideRecipeScreenUi(() => props.hass);
+provide(missingBatchRoute, leaveMissingBatch);
 </script>
 
 <template>
+  <ha-alert v-if="needsReview.length && hass?.user?.is_admin" alert-type="warning" role="alert">
+    {{ i18n.t("ui.navigation.interrupted_write") }}
+    <div v-for="marker in needsReview" :key="JSON.stringify(marker)">
+      {{ i18n.t(`ui.navigation.${marker.kind}`) }}
+      <ha-button appearance="plain" @click="navigation.acknowledge(marker)">
+        {{ i18n.t("ui.navigation.verified") }}
+      </ha-button>
+    </div>
+  </ha-alert>
   <CurrentBrew
     v-if="screen.name === 'catalog' && currentBrew"
-    :auto-open="!current.canForward"
+    :auto-open="!current.canForward && !missingBatch"
     @open="openCurrentBrew"
   />
   <KeepAlive>
@@ -96,13 +125,10 @@ provideRecipeScreenUi(() => props.hass);
     :key="current.key"
     :can-back="current.canBack"
     :target="screen.target"
+    :operation="navigation.importOperation(screen.target)"
+    :confirm-import="screen.target ? undefined : confirmImport(current.key, screen)"
     @back="back()"
-    @imported="
-      (id) =>
-        screen.name === 'import' && screen.target
-          ? back()
-          : navigation.replace({ name: 'recipe', id })
-    "
+    @reimported="back()"
   />
   <RecipeDetails
     v-else-if="screen.name === 'recipe'"

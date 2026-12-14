@@ -1,7 +1,14 @@
-import { ref, shallowRef, watch, type Ref } from "vue";
+import { inject, ref, shallowRef, watch, type Ref } from "vue";
 import { relativeSeconds } from "../date-time-format";
 import type { BrewState, Commands } from "../websocket/models.jsonschema";
-import { breweryWsError, callBreweryWS, type HomeAssistant } from "../websocket/home-assistant";
+import {
+  breweryWsError,
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "../websocket/home-assistant";
+
+import { missingBatchRoute } from "../card-navigation-context";
 
 export type BrewMutation = Commands["brewery/brews/execute"]["result"];
 type MutationName = "execute" | "correct_entry" | "delete_entry" | "add_historical";
@@ -12,6 +19,7 @@ export type BrewRequest = {
 }[MutationName];
 
 export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: string) {
+  const missingBatch = inject(missingBatchRoute, undefined);
   const state = shallowRef<BrewState>();
   const live = ref(false);
   const loading = ref(true);
@@ -79,6 +87,23 @@ export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: stri
             loading.value = false;
           }
         } catch (error) {
+          if (epoch !== generation) return;
+          if (!state.value && missingBatch) {
+            let code = wsErrorCode(error);
+            // The brew endpoint reports both an unstarted batch and an absent batch this way.
+            if (code === "brew_not_started") {
+              try {
+                await callBreweryWS(client, { type: "brewery/batches/get", batch_id: batchId });
+              } catch (readError) {
+                code = wsErrorCode(readError);
+              }
+            }
+            if (epoch !== generation) return;
+            if (code === "batch_not_found") {
+              missingBatch(batchId);
+              return;
+            }
+          }
           const message = await breweryWsError(client, error);
           if (epoch !== generation) return;
           failure.value = message;
