@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { Commands } from "../websocket/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
+import { ionScales } from "../water-ions";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
@@ -33,7 +34,8 @@ const vessels = computed(() =>
           return mass ? [{ salt, ...mass }] : [];
         });
     if (!concentrations && !masses.length) return [];
-    const rows = Object.entries(concentrations ?? {}).map(([ion, value]) => {
+    const rows = Object.entries(concentrations ?? {}).map(([key, value]) => {
+      const ion = key as keyof typeof ionScales;
       const concentration = value as number;
       const target = props.targets?.[ion];
       return {
@@ -51,7 +53,6 @@ const vessels = computed(() =>
         name,
         rows,
         masses,
-        showDeviation: Boolean(preview || Object.keys(props.targets ?? {}).length),
       },
     ];
   }),
@@ -85,20 +86,28 @@ const totals = computed(() => {
         <thead>
           <tr>
             <th scope="col">{{ i18n.t("ui.planning.ion") }}</th>
-            <th scope="col">{{ i18n.t("water.fields.actual") }}</th>
-            <th v-if="vessel.showDeviation" scope="col">{{ i18n.t("water.fields.deviation") }}</th>
+            <th scope="col">
+              {{ i18n.t("ui.planning.actual_concentration") }}
+            </th>
+            <th scope="col" :aria-label="i18n.t('ui.planning.concentration_deviation_label')">
+              {{ i18n.t("ui.planning.concentration_deviation") }}
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="{ ion, concentration, deviation } in vessel.rows" :key="ion">
-            <th scope="row">{{ i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion }}</th>
-            <td>{{ formatter.quantity({ value: concentration, unit: "mg/l" }, "source") }}</td>
-            <td v-if="vessel.showDeviation">
-              {{
-                deviation === undefined
-                  ? i18n.t("ui.planning.no_ion_target")
-                  : formatter.quantity({ value: deviation, unit: "mg/l" }, "source")
-              }}
+            <th scope="row" :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
+              {{ ionScales[ion]?.symbol ?? ion }}
+            </th>
+            <td>{{ formatter.waterPlanIon(concentration, "concentration") }}</td>
+            <td>
+              <span
+                v-if="deviation === undefined"
+                role="img"
+                :aria-label="i18n.t('ui.planning.no_ion_target')"
+                >—</span
+              >
+              <template v-else>{{ formatter.waterPlanIon(deviation, "deviation") }}</template>
             </td>
           </tr>
         </tbody>
@@ -127,7 +136,16 @@ table {
 th,
 td {
   padding: 4px;
-  overflow-wrap: anywhere;
+  text-align: end;
+}
+th:first-child {
   text-align: start;
+}
+tbody th,
+td {
+  white-space: nowrap;
+}
+td {
+  font-variant-numeric: tabular-nums;
 }
 </style>

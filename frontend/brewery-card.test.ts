@@ -1201,8 +1201,14 @@ async function mountWaterProfileEditor() {
   const editor = [...root.querySelectorAll("ha-expansion-panel")].find(
     (panel) => panel.header === "Target ion concentrations",
   )!;
-  const expand = (expanded: boolean) =>
+  const expand = async (expanded: boolean) => {
+    editor.dispatchEvent(new CustomEvent("expanded-will-change", { detail: { expanded } }));
+    await nextTick();
+    if (expanded) expect(editor.querySelector("form")).toBeTruthy();
+    editor.expanded = expanded;
     editor.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded } }));
+    await nextTick();
+  };
   const tab = async (label: string) => {
     [...editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((button) => button.textContent?.trim() === label)!
@@ -1227,16 +1233,14 @@ async function mountWaterProfileEditor() {
 it("keeps recipe water selection and the individual draft independent across tabs", async () => {
   const { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis } =
     await mountWaterProfileEditor();
-  expand(true);
-  await nextTick();
+  await expand(true);
   expect(editor.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("80.005 mg/l");
   await tab("History");
   await save();
   expect(requests("/set_water_targets")).toHaveLength(0);
 
-  expand(true);
-  await nextTick();
+  await expand(true);
   await tab("History");
   await choose(0);
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
@@ -1246,13 +1250,11 @@ it("keeps recipe water selection and the individual draft independent across tab
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("80 mg/l");
   await tab("Custom");
   expect(input(0).value).toBe("80");
-  expand(false);
-  await nextTick();
+  await expand(false);
   expect(editor.querySelector("form")).toBeNull();
   expect(requests("/set_water_targets")).toHaveLength(0);
 
-  expand(true);
-  await nextTick();
+  await expand(true);
   await tab("Custom");
   expect(input(0).value).toBe("80.005");
   editor.querySelector<HTMLButtonElement>(".author button")!.click();
@@ -1293,8 +1295,7 @@ it("keeps recipe water selection and the individual draft independent across tab
 
 it("saves only the ions of the explicitly selected replacement water profile", async () => {
   const { recipe, expand, tab, choose, save, requests } = await mountWaterProfileEditor();
-  expand(true);
-  await nextTick();
+  await expand(true);
   await tab("History");
   await choose(0);
   await tab("Science");
@@ -1313,16 +1314,13 @@ it("saves only the ions of the explicitly selected replacement water profile", a
 
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
   const { editor, expand, tab, input, requests, firstDiagnosis } = await mountWaterProfileEditor();
-  expand(true);
-  await nextTick();
+  await expand(true);
   await tab("Custom");
   await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
-  expand(false);
-  await nextTick();
+  await expand(false);
   expect(editor.querySelector("form")).toBeNull();
-  expand(true);
-  await nextTick();
+  await expand(true);
   await tab("Custom");
   input(4).value = "120,5";
   input(4).dispatchEvent(new Event("input"));
@@ -1737,6 +1735,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       },
     },
   };
+  const targets = { calcium: 74, magnesium: 5, sodium: 0, chloride: 85 };
+  const concentrations = {
+    mash: { calcium: 73.9796, magnesium: 5.00395, sodium: 0, chloride: 84.94415, sulfate: 0.1 },
+    sparge: { calcium: 74, chloride: 85.14 },
+  };
   let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
   let externalCoolingChange = false;
@@ -1800,13 +1803,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
               clarifications: cooling,
               water_plan: {
                 ...planned.water_plan,
-                ...(status === "accepted" ? { salt_additions: acceptedAdditions } : {}),
+                ...(status === "accepted"
+                  ? { salt_additions: acceptedAdditions, calculated_profiles_mg_l: concentrations }
+                  : {}),
               },
             },
             suggest_ice: cooling.use_prechiller === true && cooling.chiller_type !== "none",
             revision,
             recipe_revision: recipeRevision,
-            water_targets: { calcium: 54.123, chloride: 100 },
+            water_targets: targets,
             water_plan_status: status,
             start_form: {
               data: { instruments: [] },
@@ -1862,13 +1867,18 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             confirmation: "preview",
             mash: {
               masses_g: { calcium_chloride_dihydrate: 3.7 },
-              concentrations_mg_l: { calcium: 54.123, magnesium: 0, chloride: 96 },
-              deviations_mg_l: { calcium: 0, chloride: -4 },
+              concentrations_mg_l: concentrations.mash,
+              deviations_mg_l: {
+                calcium: -0.0204,
+                magnesium: 0.00395,
+                sodium: 0,
+                chloride: -0.05585,
+              },
             },
             sparge: {
               masses_g: { calcium_chloride_dihydrate: 0.4 },
-              concentrations_mg_l: { calcium: 54.125 },
-              deviations_mg_l: { calcium: 0.002 },
+              concentrations_mg_l: concentrations.sparge,
+              deviations_mg_l: { calcium: 0, chloride: 0.14 },
             },
           };
         case "brewery/batches/start":
@@ -1930,6 +1940,25 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
+  const checkConcentrations = () => {
+    const [mash, sparge] = root.querySelectorAll("table");
+    const rows = (table: HTMLTableElement) =>
+      Array.from(table.querySelectorAll("tbody tr"), (row) =>
+        Array.from(row.children, (cell) => cell.textContent?.trim()),
+      );
+    expect(rows(mash!)).toEqual([
+      ["Ca²⁺", "74", "−<0.1"],
+      ["Mg²⁺", "5", "+<0.1"],
+      ["Na⁺", "0", "0"],
+      ["Cl⁻", "85", "−0.1"],
+      ["SO₄²⁻", "<1", "—"],
+    ]);
+    expect(mash?.querySelector('[aria-label="No target"]')).toBeTruthy();
+    expect(rows(sparge!)).toEqual([
+      ["Ca²⁺", "74", "0"],
+      ["Cl⁻", "85", "+0.1"],
+    ]);
+  };
   const calculateAndAccept = async (rejected = false) => {
     await click("Edit water preparation");
     root
@@ -1939,17 +1968,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     enter("calcium_chloride_dihydrate", "0,2");
     await click("Preview mineralization");
     await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
-    const [mash, sparge] = root.querySelectorAll("table");
-    const rows = (table: HTMLTableElement) =>
-      Array.from(table.querySelectorAll("tbody tr"), (row) =>
-        Array.from(row.children, (cell) => cell.textContent?.trim()),
-      );
-    expect(rows(mash!)).toEqual([
-      ["Calcium", "54.123 mg/l", "0 mg/l"],
-      ["Magnesium", "0 mg/l", "No target"],
-      ["Chloride", "96 mg/l", "-4 mg/l"],
-    ]);
-    expect(rows(sparge!)).toEqual([["Calcium", "54.125 mg/l", "0.002 mg/l"]]);
+    checkConcentrations();
     const total = [...root.querySelectorAll("details section")].find(
       (section) => section.querySelector("h4")?.textContent === "Total salt amounts",
     );
@@ -1971,6 +1990,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       await click("Save");
     }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
+    checkConcentrations();
   };
 
   await openPlanFromCatalog(root);
