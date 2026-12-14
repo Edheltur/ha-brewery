@@ -5,7 +5,7 @@ import {
   onScopeDispose,
   ref,
   shallowRef,
-  watchEffect,
+  watch,
   type ObjectDirective,
   type WatchStopHandle,
 } from "vue";
@@ -37,34 +37,43 @@ const currentDuration = computed(() => {
   return seconds === undefined ? undefined : display.value.duration(seconds);
 });
 
-// HA renders the subtitle from a property. Update it without rerendering journal rows.
+// The directive owns the HA property for both live and recorded durations.
 type StagePanel = HTMLElementTagNameMap["ha-expansion-panel"];
 const subtitleEffects = new WeakMap<StagePanel, WatchStopHandle>();
-function bindLiveDuration(panel: StagePanel) {
+function setSecondary(panel: StagePanel, recorded: string | undefined) {
+  subtitleEffects.get(panel)?.();
+  subtitleEffects.delete(panel);
+  if (recorded !== undefined) {
+    panel.secondary = recorded;
+    return;
+  }
   subtitleEffects.set(
     panel,
-    watchEffect(() => {
-      const duration = currentDuration.value;
-      if (duration !== undefined) panel.secondary = duration;
-    }),
+    watch(
+      currentDuration,
+      (duration) => {
+        if (duration !== undefined) panel.secondary = duration;
+      },
+      { immediate: true, flush: "post" },
+    ),
   );
 }
-const vLiveDuration: ObjectDirective<StagePanel, boolean> = {
+const vStageSecondary: ObjectDirective<StagePanel, string | undefined> = {
   mounted(panel, { value }) {
-    if (value) bindLiveDuration(panel);
+    setSecondary(panel, value);
   },
   updated(panel, { value, oldValue }) {
-    if (value === oldValue) return;
-    if (value) bindLiveDuration(panel);
-    else {
-      subtitleEffects.get(panel)?.();
-      subtitleEffects.delete(panel);
-    }
+    if (value !== oldValue) setSecondary(panel, value);
   },
   beforeUnmount(panel) {
     subtitleEffects.get(panel)?.();
   },
 };
+function stageSecondary(stage: JournalStage) {
+  if (stage.duration_seconds === null) return display.value.clockTime(stage.entered_at);
+  if (elapsed && !props.readOnly && stage.stage === props.state.stage) return undefined;
+  return display.value.duration(stage.duration_seconds);
+}
 const canEdit = computed(() => !props.readOnly && Boolean(admin.value && props.mutate));
 const pencilPath =
   "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25M20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
@@ -343,12 +352,7 @@ function rows(stage: JournalStage) {
       v-for="(stage, index) in state.journal"
       :key="stage.stage"
       :header="display.stage(stage.stage)"
-      v-live-duration="!readOnly && stage.stage === state.stage && stage.duration_seconds !== null"
-      :secondary.prop="
-        stage.duration_seconds === null
-          ? display.clockTime(stage.entered_at)
-          : display.duration(stage.duration_seconds)
-      "
+      v-stage-secondary="stageSecondary(stage)"
       :expanded="
         draft?.stage === stage.stage ||
         (expanded[stage.stage] ?? (!readOnly && stage.stage === state.stage))
