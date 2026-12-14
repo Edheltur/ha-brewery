@@ -3201,6 +3201,47 @@ function brewFixture(
   };
 }
 
+it("shows the same saved brew to English and Russian readers", async () => {
+  const snapshot = brewSnapshot({
+    stage: "preparation",
+    commands: [
+      {
+        kind: "action",
+        name: "weigh_grain",
+        action_type: "confirm_operation",
+        parameters: {},
+        form: { schema: [], data: {} },
+        hints: [
+          { key: "total_mass", args: { mass: { value: 1.5, unit: "kg" } } },
+          {
+            key: "ingredient_amount",
+            args: { name: "Pale {A}", amount: { value: 1.5, unit: "kg" } },
+          },
+          { key: "legacy_hint_id", args: {} },
+        ],
+        timing: [],
+      },
+    ],
+  });
+  const english = brewFixture(snapshot, () => undefined);
+  const russian = brewFixture(snapshot, () => undefined, "ru");
+  await english.open();
+  await russian.open();
+
+  await vi.waitFor(() => {
+    expect(english.root.textContent).toContain("Total grain mass: 1.5 kg");
+    expect(russian.root.textContent).toContain("Общая масса зерна: 1,5 кг");
+  });
+  expect(english.root.textContent).toContain("Pale {A} · 1.5 kg");
+  expect(russian.root.textContent).toContain("Pale {A} · 1,5 кг");
+  for (const { root, callWS } of [english, russian]) {
+    expect(root.textContent).toContain("legacy_hint_id");
+    expect(callWS).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "brewery/batches/get", batch_id: snapshot.batch_id }),
+    );
+  }
+});
+
 it("compares the entered mash sample locally until the brewer saves it", async () => {
   const snapshot = brewSnapshot({
     stage: "mashing",

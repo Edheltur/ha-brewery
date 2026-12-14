@@ -174,7 +174,7 @@ export function brewDisplay(i18n: BreweryLocalization, hass: HomeAssistant, zone
         if (amount !== undefined) values[name] = amount;
       }
     }
-    return localize(`process.hints.${key}`, values) ?? localize(key, values);
+    return localize(`process.hints.${key}`, values) ?? i18n.translateDynamic(key, values);
   }
 
   const fractionalSeconds = new Intl.NumberFormat(hass.language, {
