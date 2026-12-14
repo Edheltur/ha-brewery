@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import catalog from "../../custom_components/brewery/data/water_profiles.json";
+import tolerances from "../../custom_components/brewery/domain/calculations/water_tolerances.json";
 import type { Commands } from "../websocket/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
 import { ions, ionScales } from "../water-ions";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
+import { recognizeProfile, targetsMgL, type Targets } from "./water-profile-selection";
 import WaterSaltTable from "./water-salt-table.vue";
 
 type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 type Plan = NonNullable<Commands["brewery/batches/get"]["result"]["batch"]["water_plan"]>;
 
-const props = defineProps<{ preview?: Preview; plan?: Plan }>();
+const props = defineProps<{ preview?: Preview; plan?: Plan; targets?: Targets }>();
 const { formatting, i18n } = useRecipeScreenUi();
 const vessels = ["mash", "sparge"] as const;
 const doses = computed(() =>
@@ -27,6 +30,11 @@ const doses = computed(() =>
     });
   }),
 );
+const referenceProfiles = catalog.profiles.map(({ ions }) => ({ values: targetsMgL(ions) }));
+const individualTargets = computed(() => {
+  const targets = props.targets;
+  return targets && !recognizeProfile(targets, referenceProfiles) ? targets : undefined;
+});
 const profiles = computed(() => {
   const format = createQuantityFormatter(
     i18n.value,
@@ -40,6 +48,15 @@ const profiles = computed(() => {
     return {
       vessel,
       available: concentrations !== undefined,
+      outsideTolerance: ions.filter((ion) => {
+        const actual = concentrations?.[ion];
+        const target = individualTargets.value?.[ion];
+        return (
+          actual !== undefined &&
+          target !== undefined &&
+          Math.abs(actual - target) > tolerances[ion]
+        );
+      }),
       values: ions.map((ion) => {
         const value = concentrations?.[ion];
         return value === undefined ? undefined : format.waterPlanIon(value, "concentration");
@@ -59,7 +76,16 @@ const shared = computed(() => {
 
 <template>
   <details :open="preview ? true : undefined">
-    <summary>{{ i18n.t("ui.planning.water_details") }}</summary>
+    <summary>
+      {{ i18n.t("ui.planning.water_details") }}
+      <template v-for="profile in profiles" :key="profile.vessel">
+        <span v-if="profile.outsideTolerance.length" class="water-warning">
+          {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
+          {{ i18n.t("water.messages.unreachable") }} ·
+          {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
+        </span>
+      </template>
+    </summary>
     <WaterSaltTable :doses="doses" />
     <h4>
       {{ i18n.t("ui.planning.actual_concentration") }},
@@ -95,6 +121,10 @@ h5,
 dl,
 p {
   margin-block: 0.5em;
+}
+.water-warning {
+  display: block;
+  color: var(--warning-color, var(--primary-text-color));
 }
 .unit {
   white-space: nowrap;

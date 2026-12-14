@@ -1979,6 +1979,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 calculation=direct,
             )
         )["result"]
+        for vessel in ("mash", "sparge"):
+            self.assertEqual(preview[vessel]["concentrations_mg_l"]["sulfate"], 0)
+            self.assertEqual(preview[vessel]["deviations_mg_l"]["sulfate"], -50)
         accepted = {"calculation": direct, "confirmation": preview["confirmation"]}
         stale = await self._batch_command(
             "create",

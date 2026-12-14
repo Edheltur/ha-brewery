@@ -55,12 +55,17 @@ createApp({
       },
     }));
     return () => [
-      h(WaterPlanDetails, { preview, id: "preview" }),
+      h(WaterPlanDetails, { preview, id: "preview", targets: { calcium: 69.2 } }),
       h(WaterPlanDetails, { plan, id: "accepted" }),
-      h(WaterPlanDetails, { preview: { ...preview, sparge: null }, id: "zero" }),
+      h(WaterPlanDetails, {
+        preview: { ...preview, sparge: null },
+        id: "zero",
+        targets: { sulfate: 50 },
+      }),
       h(WaterPlanDetails, {
         plan: { salt_additions: { [dihydrate]: { mash: mass(1) } } },
         id: "unknown",
+        targets: { sulfate: 50 },
       }),
       h("div", { id: "preparation" }, [
         h(BrewProgram, {
@@ -99,54 +104,178 @@ async function check() {
   unknown.querySelector("summary")!.click();
   assert(accepted.open && unknown.open, "Saved details did not expand");
 
-  const rows = (parent: string) =>
-    Array.from(card.querySelectorAll(`${parent} tbody tr`), (row) =>
-      Array.from(row.querySelectorAll("td"), (cell) => cell.textContent?.trim()),
-    );
-  const decimal = (n: number) => new Intl.NumberFormat(language).format(n);
-  const expectedRows = [
-    [decimal(3.7), "—"],
-    [decimal(1.25), decimal(0.15)],
-    ["—", decimal(0.4)],
-  ];
-  for (const id of ["#preview", "#accepted", "#preparation"]) {
-    assert(JSON.stringify(rows(id)) === JSON.stringify(expectedRows), id + " doses");
-    const table = card.querySelector(id + " table")!;
-    assert(table.querySelectorAll("th[scope=col]").length === 3, id + " column headers");
-    const names = Array.from(table.querySelectorAll("th[scope=row]"), (cell) =>
-      cell.textContent?.trim(),
-    );
+  const labels =
+    language === "ru"
+      ? {
+          headers: ["Соль", "Затор", "Промывка"],
+          salts: [
+            "Хлорид кальция, безводный",
+            "Сульфат кальция, двуводный (гипс)",
+            "Хлорид кальция, двуводный",
+          ],
+          volumes: ["20 л", "2 л при 20 °C"],
+          profiles: ["Затор и промывка", "Заторная вода", "Промывочная вода"],
+          unavailable: "Концентрации недоступны",
+          warning: "Вне допусков",
+        }
+      : {
+          headers: ["Salt", "Mash", "Sparge"],
+          salts: [
+            "Calcium chloride, anhydrous",
+            "Calcium sulfate dihydrate (gypsum)",
+            "Calcium chloride dihydrate",
+          ],
+          volumes: ["20 L", "2 L at 20 °C"],
+          profiles: ["Mash and sparge", "Mash water", "Sparge water"],
+          unavailable: "Concentrations unavailable",
+          warning: "Outside tolerance",
+        };
+  const clean = (element: Element) => element.textContent?.trim().replace(/\s+/g, " ");
+  const equal = (actual: unknown, expected: unknown, detail: string) => {
     assert(
-      new Set(names).size === 3 && names.every((name) => name && !name.includes("_")),
-      id + " chemical forms",
+      JSON.stringify(actual) === JSON.stringify(expected),
+      detail + ": " + JSON.stringify(actual),
+    );
+  };
+  const decimal = (n: number) => new Intl.NumberFormat(language).format(n);
+  const rows = [
+    [labels.salts[0], decimal(3.7), "—"],
+    [labels.salts[1], decimal(1.25), decimal(0.15)],
+    [labels.salts[2], "—", decimal(0.4)],
+  ];
+  equal(card.querySelectorAll("table").length, 5, "Table count");
+  for (const [id, expectedRows] of [
+    ["preview", rows],
+    ["accepted", rows],
+    ["preparation", rows],
+    [
+      "zero",
+      [
+        [labels.salts[0], decimal(3.7), "—"],
+        [labels.salts[1], decimal(1.25), "—"],
+      ],
+    ],
+    ["unknown", [[labels.salts[2], "1", "—"]]],
+  ] as const) {
+    const tables = card.querySelectorAll<HTMLTableElement>(`#${id} table`);
+    equal(tables.length, 1, id + " table count");
+    const table = tables[0]!;
+    const heads = Array.from(table.querySelectorAll("th[scope=col]"));
+    const volumes = Array.from(table.querySelectorAll("th small"), clean);
+    equal(volumes, id === "preparation" ? labels.volumes : [], id + " vessel volumes");
+    equal(
+      heads.map(clean),
+      id === "preparation"
+        ? [
+            labels.headers[0],
+            labels.headers[1] + " " + labels.volumes[0],
+            labels.headers[2] + " " + labels.volumes[1],
+          ]
+        : labels.headers,
+      id + " salt and vessel headers",
+    );
+    equal(
+      Array.from(table.tBodies[0]!.rows, (row) => Array.from(row.cells, clean)),
+      expectedRows,
+      id + " salt rows",
+    );
+
+    const stacked = params.has("large");
+    const header = heads.map((cell) => cell.getBoundingClientRect());
+    let previousBottom = table.tHead!.getBoundingClientRect().bottom;
+    for (const row of table.tBodies[0]!.rows) {
+      const rowRect = row.getBoundingClientRect();
+      const [salt, mash, sparge] = Array.from(row.cells, (cell) => cell.getBoundingClientRect());
+      assert(rowRect.top >= previousBottom - 1, id + " overlapping rows");
+      previousBottom = rowRect.bottom;
+      assert(
+        mash.right <= sparge.left + 1 && Math.abs(mash.top - sparge.top) <= 1,
+        id + " overlapping vessel cells",
+      );
+      for (const [cell, column] of [
+        [mash, header[1]!],
+        [sparge, header[2]!],
+      ] as const) {
+        assert(
+          Math.abs(cell.left - column.left) <= 1 && Math.abs(cell.right - column.right) <= 1,
+          id + " vessel column alignment",
+        );
+        assert(cell.bottom <= rowRect.bottom + 1, id + " cell below its row");
+      }
+      if (stacked) {
+        assert(
+          salt.bottom <= mash.top + 1 &&
+            Math.abs(salt.left - mash.left) <= 1 &&
+            Math.abs(salt.right - sparge.right) <= 1,
+          id + " salt name above both vessels",
+        );
+      } else {
+        assert(
+          salt.right <= mash.left + 1 &&
+            Math.abs(salt.left - header[0]!.left) <= 1 &&
+            Math.abs(salt.top - mash.top) <= 1,
+          id + " salt name next to vessel cells",
+        );
+      }
+    }
+  }
+
+  const shared = ["74", "5", "0", "85", "<1", "25"];
+  for (const [id, expected] of [
+    ["preview", [[labels.profiles[0], shared]]],
+    [
+      "accepted",
+      [
+        [labels.profiles[1], shared],
+        [labels.profiles[2], ["78", ...shared.slice(1)]],
+      ],
+    ],
+    [
+      "zero",
+      [
+        [labels.profiles[1], shared],
+        [labels.profiles[2], labels.unavailable],
+      ],
+    ],
+    [
+      "unknown",
+      [
+        [labels.profiles[1], labels.unavailable],
+        [labels.profiles[2], labels.unavailable],
+      ],
+    ],
+  ] as const) {
+    equal(
+      Array.from(card.querySelectorAll(`#${id} section`), (section) => [
+        clean(section.querySelector("h5")!),
+        section.querySelector(".ions")
+          ? Array.from(section.querySelectorAll("dd"), clean)
+          : clean(section.querySelector("p")!),
+      ]),
+      expected,
+      id + " profiles",
     );
   }
-  const profiles = (parent: string) =>
-    Array.from(card.querySelectorAll(parent + " .ions"), (row) =>
-      Array.from(row.querySelectorAll("dd"), (cell) => cell.textContent),
-    );
-  const shared = ["74", "5", "0", "85", "<1", "25"];
-  assert(
-    JSON.stringify(profiles("#preview")) === JSON.stringify([shared]),
-    "Equal displayed profiles",
+  const warnings = (id: string) =>
+    Array.from(card.querySelectorAll(`#${id} .water-warning`), clean);
+  equal(
+    warnings("preview"),
+    [`${labels.profiles[2]} · ${labels.warning} · Ca²⁺`],
+    "Compare unrounded concentrations",
   );
-  assert(
-    JSON.stringify(profiles("#accepted")) === JSON.stringify([shared, ["78", ...shared.slice(1)]]),
-    "Different profiles",
+  equal(warnings("accepted"), [], "Unspecified target");
+  equal(
+    warnings("zero"),
+    [`${labels.profiles[1]} · ${labels.warning} · SO₄²⁻`],
+    "Skip zero-volume vessel",
   );
-  assert(JSON.stringify(profiles("#zero")) === JSON.stringify([shared]), "Zero water profile");
-  assert(profiles("#unknown").length === 0, "Unknown water profile");
-  assert(
-    card.querySelector("#preparation small:last-child") &&
-      card.querySelector("#preparation thead")?.textContent?.includes("2"),
-    "Preparation volumes",
-  );
+  equal(warnings("unknown"), [], "Skip unknown concentrations");
   assert(!card.textContent?.includes("Δ"), "Unexpected deviation column");
 
   const viewport = document.documentElement.clientWidth;
   assert(document.documentElement.scrollWidth <= viewport, "Page overflow");
   const bounds = card.getBoundingClientRect();
-  for (const cell of card.querySelectorAll("th, td, dt, dd, h4, h5")) {
+  for (const cell of card.querySelectorAll("th, td, dt, dd, h4, h5, .water-warning")) {
     const rect = cell.getBoundingClientRect();
     assert(
       rect.left >= bounds.left && rect.right <= bounds.right,

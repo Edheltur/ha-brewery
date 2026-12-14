@@ -16,6 +16,7 @@ import {
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
 import WaterPlanDetails from "./water-plan-details.vue";
+import { targetsMgL } from "./water-profile-selection";
 import { ions } from "../water-ions";
 import { planningTimestamp } from "./planning-date";
 import type { CardDeletion } from "../card-navigation";
@@ -219,14 +220,7 @@ const quote = shallowRef<{ calculation: Calculation; preview: Preview; recipeRev
 const mineralizationMode = computed(() => scaledDraft.value.mineralization_mode);
 const targets = computed<Partial<Record<(typeof ions)[number], number>>>(() => {
   const planned = batch.value?.water_targets ?? creationPlan.value?.water_targets;
-  if (planned) return planned;
-  const source = savedRecipe.value?.target_ions;
-  return Object.fromEntries(
-    ions.flatMap((ion) => {
-      const value = source?.values[ion];
-      return value === undefined ? [] : [[ion, value / (source?.unit === "ppb" ? 1000 : 1)]];
-    }),
-  );
+  return planned ?? targetsMgL(savedRecipe.value?.target_ions);
 });
 const hasTargets = computed(() => Object.keys(targets.value).length > 0);
 const saltForms = saltCatalog.salts.filter(({ ions }) => ions !== null);
@@ -1051,7 +1045,7 @@ function start(values: FormValues) {
               >
                 {{ i18n.t("ui.planning.preview_mineralization") }}
               </ha-button>
-              <WaterPlanDetails v-if="quote" :preview="quote.preview" />
+              <WaterPlanDetails v-if="quote" :preview="quote.preview" :targets="targets" />
               <template v-if="!id && grainRecipeRevision !== undefined">
                 <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
                 <GrainPlan
@@ -1095,6 +1089,7 @@ function start(values: FormValues) {
             !entry && displayVolumes?.salt_additions && (status === 'accepted' || !batch?.edit_form)
           "
           :plan="displayVolumes"
+          :targets="targets"
         />
         <button
           v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
