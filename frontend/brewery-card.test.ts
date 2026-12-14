@@ -2091,7 +2091,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let revision = 1;
   let externalCoolingChange = false;
   const acceptedAdditions = {
-    calcium_chloride_dihydrate: { mash: { value: 3.7, unit: "g" } },
+    calcium_chloride_dihydrate: {
+      mash: { value: 3.7, unit: "g" },
+      sparge: { value: 0.4, unit: "g" },
+    },
+    calcium_chloride_anhydrous: { mash: { value: 150, unit: "mg" } },
   };
   const volumes = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
@@ -2214,7 +2218,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           return {
             confirmation: "preview",
             mash: {
-              masses_g: { calcium_chloride_dihydrate: 3.7 },
+              masses_g: { calcium_chloride_dihydrate: 3.7, calcium_chloride_anhydrous: 0.15 },
               concentrations_mg_l: concentrations.mash,
               deviations_mg_l: {
                 calcium: -0.0204,
@@ -2288,23 +2292,32 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
-  const checkConcentrations = () => {
-    const [mash, sparge] = root.querySelectorAll("table");
-    const rows = (table: HTMLTableElement) =>
-      Array.from(table.querySelectorAll("tbody tr"), (row) =>
+  const checkMineralization = () => {
+    const tables = root.querySelectorAll("table");
+    expect(tables).toHaveLength(1);
+    expect(
+      Array.from(tables[0]!.querySelectorAll("thead th"), (cell) => cell.textContent?.trim()),
+    ).toEqual(["Salt", "Mash", "Sparge"]);
+    expect(
+      Array.from(tables[0]!.querySelectorAll("tbody tr"), (row) =>
         Array.from(row.children, (cell) => cell.textContent?.trim()),
-      );
-    expect(rows(mash!)).toEqual([
-      ["Ca²⁺", "74", "−<0.1"],
-      ["Mg²⁺", "5", "+<0.1"],
-      ["Na⁺", "0", "0"],
-      ["Cl⁻", "85", "−0.1"],
-      ["SO₄²⁻", "<1", "—"],
+      ),
+    ).toEqual([
+      ["Calcium chloride dihydrate", "3.7", "0.4"],
+      ["Calcium chloride, anhydrous", "0.15", "—"],
     ]);
-    expect(mash?.querySelector('[aria-label="No target"]')).toBeTruthy();
-    expect(rows(sparge!)).toEqual([
-      ["Ca²⁺", "74", "0"],
-      ["Cl⁻", "85", "+0.1"],
+    const profiles = Array.from(root.querySelectorAll(".ions"));
+    expect(profiles.map((profile) => profile.previousElementSibling?.textContent?.trim())).toEqual([
+      "Mash water",
+      "Sparge water",
+    ]);
+    expect(
+      profiles.map((profile) =>
+        Array.from(profile.querySelectorAll("dd"), (cell) => cell.textContent?.trim()),
+      ),
+    ).toEqual([
+      ["74", "5", "0", "85", "<1", "—"],
+      ["74", "—", "—", "85", "—", "—"],
     ]);
   };
   const calculateAndAccept = async (rejected = false) => {
@@ -2315,12 +2328,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     await nextTick();
     enter("calcium_chloride_dihydrate", "0,2");
     await click("Preview mineralization");
-    await vi.waitFor(() => expect(root.querySelectorAll("table")).toHaveLength(2));
-    checkConcentrations();
-    const total = [...root.querySelectorAll("details section")].find(
-      (section) => section.querySelector("h4")?.textContent === "Total salt amounts",
-    );
-    expect(total?.querySelector("li")?.textContent).toContain("4.1 g");
+    await vi.waitFor(checkMineralization);
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
@@ -2338,7 +2346,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       await click("Save");
     }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
-    checkConcentrations();
+    checkMineralization();
   };
 
   await openPlanFromCatalog(root);
@@ -2525,7 +2533,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   );
   expect(root.textContent).toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
-  expect(root.textContent).toContain("3.7 g");
+  checkMineralization();
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");

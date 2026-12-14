@@ -199,6 +199,7 @@ export function createQuantityFormatter(
   }
 
   return {
+    number,
     waterPlanIon(value: number, kind: "concentration" | "deviation") {
       const context = kind === "deviation" ? "waterPlanDeviation" : "waterPlanConcentration";
       const sign = value < 0 ? "−" : value > 0 && kind === "deviation" ? "+" : "";

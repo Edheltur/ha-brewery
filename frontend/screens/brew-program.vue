@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { BrewState } from "../websocket/models.jsonschema";
 import { brewDisplay } from "./brew-display";
+import WaterSaltTable from "./water-salt-table.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -60,34 +61,17 @@ function time(seconds: number | null) {
     </p>
   </template>
 
-  <template v-if="section === 'water'">
-    <template v-for="vessel in ['mash', 'sparge'] as const" :key="vessel">
-      <template v-if="program.salts?.some((salt) => salt.vessel === vessel)">
-        <h4>
-          {{
-            i18n.t(
-              vessel === "mash" ? "brew.preparation.mash_water" : "brew.preparation.sparge_water",
-            )
-          }}
-          <span>{{
-            vessel === "mash"
-              ? display.quantity(program.mash_water)
-              : program.sparge_with_reserve &&
-                display.volumeAtReference(program.sparge_with_reserve.value, "calculatedWater")
-          }}</span>
-        </h4>
-        <dl>
-          <template
-            v-for="salt in program.salts.filter((row) => row.vessel === vessel)"
-            :key="salt.salt"
-          >
-            <dt>{{ i18n.translateDynamic(`salts.${salt.salt}.title`) ?? salt.salt }}</dt>
-            <dd>{{ display.quantity(salt.mass) }}</dd>
-          </template>
-        </dl>
-      </template>
-    </template>
-  </template>
+  <WaterSaltTable
+    v-if="section === 'water' && program.salts?.length"
+    :doses="program.salts"
+    :volumes="{
+      mash: display.quantity(program.mash_water),
+      sparge:
+        program.sparge_with_reserve &&
+        display.volumeAtReference(program.sparge_with_reserve.value, 'calculatedWater'),
+    }"
+    source-precision
+  />
 
   <p v-if="section === 'brewery'">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
   <dl v-if="section === 'brewery' || section === 'heating'">

@@ -1095,7 +1095,6 @@ function start(values: FormValues) {
             !entry && displayVolumes?.salt_additions && (status === 'accepted' || !batch?.edit_form)
           "
           :plan="displayVolumes"
-          :targets="targets"
         />
         <button
           v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
