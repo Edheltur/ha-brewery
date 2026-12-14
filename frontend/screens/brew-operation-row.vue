@@ -30,6 +30,9 @@ defineEmits<{ toggle: [] }>();
 </template>
 
 <style scoped>
+.indicator ha-spinner {
+  --ha-spinner-size: 24px;
+}
 .operation {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px;

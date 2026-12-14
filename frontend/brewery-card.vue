@@ -139,7 +139,6 @@ provideRecipeScreenUi(() => props.hass);
     ref="active"
     :key="current.key"
     :batch-id="screen.batchId"
-    :recipe-creation="navigation.recipeCreation(screen.batchId, current.key)"
     :journal="screen.name === 'journal'"
     :recipe-name="screen.name === 'brew' ? screen.recipeName : undefined"
     :can-back="current.canBack"

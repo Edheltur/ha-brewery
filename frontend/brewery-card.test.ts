@@ -3027,6 +3027,7 @@ function brewFixture(
   respond: (request: Record<string, unknown>) => unknown,
   language = "en",
   numberFormat = "language",
+  timeFormat: NonNullable<HomeAssistant["locale"]>["time_format"] = "24",
 ) {
   let snapshot = initial;
   const connection = new EventTarget();
@@ -3069,7 +3070,7 @@ function brewFixture(
     language,
     connection: socket as HomeAssistant["connection"],
     config: { time_zone: "Europe/Riga" },
-    locale: { number_format: numberFormat, time_format: "24" },
+    locale: { number_format: numberFormat, time_format: timeFormat },
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
@@ -3830,7 +3831,19 @@ it("isolates a late subscription to batch A after opening batch B", async () => 
 
 it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", async () => {
   const ack = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
-  const fixture = brewFixture(brewSnapshot({ commands: spargeCommands }), () => ack.promise);
+  const commands: BrewState["commands"] = [
+    ...spargeCommands,
+    {
+      kind: "action",
+      name: "add_manual_sparge_water",
+      action_type: "measurement",
+      parameters: {},
+      form: { schema: [], data: {} },
+      hints: [],
+      timing: [],
+    },
+  ];
+  const fixture = brewFixture(brewSnapshot({ commands }), () => ack.promise);
   await fixture.open();
   await vi.waitFor(() => expect(fixture.button("Add 2 L of water")).toBeDefined());
   const button = fixture.button("Add 2 L of water")!;
@@ -3848,6 +3861,12 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
       },
     ],
   ]);
+  await nextTick();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.querySelector("ha-spinner")).toBeTruthy();
+  const neighbor = fixture.button("Add a different water portion");
+  expect(neighbor).toBeTruthy();
+  expect(neighbor?.querySelector("ha-spinner")).toBeNull();
   fixture.push(brewSnapshot({ revision: 3, stage: "pre_boil", sparge: null }));
   await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
   ack.resolve({
@@ -4437,7 +4456,8 @@ it("creates a named recipe from a live completed brew and opens it in Russian", 
     "ru",
   );
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.button("Экспорт плана партии в BeerJSON")).toBeTruthy());
+  await vi.waitFor(() => expect(fixture.root.querySelector(".stage h3")).toBeTruthy());
+  expect(fixture.button("Экспорт плана партии в BeerJSON")).toBeUndefined();
   expect(fixture.button(label)).toBeUndefined();
   fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
   await fixture.click("Детали партии");
@@ -5159,7 +5179,10 @@ it("system Back restores the brew screen after its interim report becomes final"
   expect(fixture.root.querySelector(".report header")?.textContent).not.toContain("Interim report");
 
   history.back();
-  await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Completed"),
+  );
+  expect(fixture.button("Export refined BeerJSON")).toBeUndefined();
   expect(heading()).toBe("Completed");
   expect(history.state).toEqual(brewPosition);
   expect(fixture.root.querySelector(".report")).toBeNull();
@@ -5290,7 +5313,10 @@ it.each([true, false])(
     expect(history.length).toBe(length);
 
     history.back();
-    await vi.waitFor(() => expect(fixture.button("Export refined BeerJSON")).toBeTruthy());
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Completed"),
+    );
+    expect(fixture.button("Export refined BeerJSON")).toBeUndefined();
     expect(fixture.root.querySelector(".report")).toBeNull();
     expect(history.state).toEqual(brewPosition);
 
@@ -5641,6 +5667,7 @@ it("opens the same readiness program from the catalog and the current brew card"
     await vi.waitFor(() =>
       expect(root.querySelector(".stage h3")?.textContent).toBe("Preparation"),
     );
+    expect(currentButton(card, "Export batch plan as BeerJSON")).toBeUndefined();
     expect(root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 1");
     expect(currentButton(card, "Start heating mash water")).toHaveProperty("disabled", true);
     const group = root.querySelector<HTMLDetailsElement>(".operations details")!;
@@ -6261,3 +6288,160 @@ it("reimports from recipe details only after confirmation and preserves the reci
     })),
   );
 });
+
+it("keeps cancellation behind one menu and a revision-bound confirmation", async ({
+  onTestFinished,
+}) => {
+  const dialog = manageDialog(onTestFinished, "brewery-transition-dialog");
+  const reply = Promise.withResolvers<never>();
+  const cancel = {
+    kind: "transition",
+    name: "cancel_brew",
+    to: "cancelled",
+    skipped_actions: [],
+  } as const;
+  const initial = preparationSnapshot();
+  initial.commands.push(
+    { ...cancel, skipped_actions: [] },
+    {
+      kind: "transition",
+      name: "alternative",
+      to: "mashing",
+      skipped_actions: [],
+    },
+  );
+  const fixture = brewFixture(initial, () => reply.promise);
+  const writes = () =>
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
+  await fixture.open();
+  const menu = () => fixture.root.querySelector("ha-dropdown")!;
+  const trigger = () => menu().querySelector<HTMLElement>("ha-icon-button");
+  const select = () =>
+    menu().dispatchEvent(
+      new CustomEvent("wa-select", {
+        detail: {
+          item: { value: menu().querySelector("ha-dropdown-item")?.getAttribute("value") },
+        },
+      }),
+    );
+  await vi.waitFor(() => expect(trigger()).toBeTruthy());
+  expect(fixture.root.querySelectorAll("ha-dropdown")).toHaveLength(1);
+  expect(fixture.button("Start heating mash water")).toHaveProperty("disabled", true);
+  expect(trigger()).toHaveProperty("disabled", false);
+  const focus = vi.spyOn(trigger()!, "focus");
+  trigger()!.click();
+  expect(writes()).toHaveLength(0);
+  select();
+  await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+  dialogButton(dialog(), "Cancel")!.click();
+  await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+  expect(writes()).toHaveLength(0);
+
+  select();
+  await vi.waitFor(() => expect(dialog()).toBeTruthy());
+  fixture.push({ ...initial, revision: 2, commands: [{ ...cancel, skipped_actions: [] }] });
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(writes()).toHaveLength(0);
+  expect(fixture.root.querySelectorAll(".transitions ha-button")).toHaveLength(0);
+  select();
+  await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+  dialogButton(dialog(), "Cancel brew")!.click();
+  await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", true));
+  select();
+  expect(writes()).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: "batch-1",
+        action: "cancel_brew",
+        expected_revision: 2,
+      },
+    ],
+  ]);
+  reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
+  await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", false));
+  expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
+});
+
+it.each([
+  ["ru", "Измерить плотность", "Измерить объём", "За 10 мин до конца этапа", "00:02"],
+  ["en", "Measure gravity", "Measure volume", "10 min before stage end", "12:02 AM"],
+] as const)(
+  "renders compact active brew labels and precise machine-readable deadlines (%s)",
+  async (language, gravity, volume, relative, clock) => {
+    const action = (name: string): Extract<BrewState["commands"][number], { kind: "action" }> => ({
+      kind: "action",
+      name,
+      action_type: "measurement",
+      parameters: {},
+      form: { schema: [], data: {} },
+      hints: [],
+      timing: [],
+    });
+    const sample = action("measure_pre_boil_sample");
+    sample.parameters = { unavailable_reason: "no_sample_instruments" };
+    const fixture = brewFixture(
+      brewSnapshot({
+        commands: [sample, action("measure_start_volume")],
+      }),
+      () => undefined,
+      language,
+      "language",
+      language === "en" ? "12" : "24",
+    );
+    await fixture.open();
+    await vi.waitFor(() => expect(fixture.button(gravity)).toHaveProperty("disabled", true));
+    expect(fixture.button(volume)).toHaveProperty("disabled", false);
+    const due = "2026-10-24T21:02:43Z";
+    const timing = [
+      {
+        recipe_addition_index: null,
+        due_at: due,
+        timing: { relative_to: "stage_end", offset: { value: -10, unit: "min" } },
+      },
+      {
+        recipe_addition_index: null,
+        due_at: null,
+        timing: { relative_to: "stage_start", offset: { value: 0.025, unit: "hr" } },
+      },
+      {
+        recipe_addition_index: null,
+        due_at: null,
+        timing: { relative_to: "stage_start", offset: { value: 0.5, unit: "sec" } },
+      },
+      {
+        recipe_addition_index: null,
+        due_at: null,
+        timing: { relative_to: "stage_end", offset: { value: 0, unit: "week" } },
+      },
+    ] satisfies typeof sample.timing;
+    fixture.push(
+      brewSnapshot({
+        stage: "boil",
+        revision: 2,
+        commands: [
+          {
+            ...action("insert_chiller"),
+            action_type: "confirm_operation",
+            timing,
+          },
+          { ...action("alternative"), timing },
+        ],
+      }),
+    );
+    const deadlines = () =>
+      [...fixture.root.querySelectorAll("time")].filter(
+        (time) => time.getAttribute("datetime") === due,
+      );
+    await vi.waitFor(() => expect(deadlines()).toHaveLength(2));
+    for (const time of deadlines()) {
+      expect(time.textContent?.trim().replace(/\s+/g, " ")).toBe(clock);
+      expect(time.parentElement?.textContent?.replace(/\s+/g, " ")).toContain(relative + " · ");
+    }
+    expect(fixture.root.querySelector(".operations")?.textContent).toMatch(
+      /1\s*(мин|min)\s+30\s*(с|sec)/,
+    );
+    expect(fixture.root.querySelector(".operations")?.textContent).toMatch(/0[,.]5\s*(с|sec)/);
+    expect(fixture.root.querySelector(".operations")?.querySelectorAll("time")).toHaveLength(1);
+  },
+);

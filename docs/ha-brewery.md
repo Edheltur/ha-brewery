@@ -189,7 +189,7 @@ flowchart TD
     s_mashing -->|Закончить затирание| s_lautering
     s_mashing -->|Отменить варку| end_mashing_1[" "]
     style end_mashing_1 fill:none,stroke:none
-    a_lautering["Внести {amount} воды<br/>Внести другую порцию воды<br/>Измерить предкипельную плотность<br/>Измерить предкипельный объём<br/>Добавить заметку"]
+    a_lautering["Внести {amount} воды<br/>Внести другую порцию воды<br/>Измерить плотность<br/>Измерить объём<br/>Добавить заметку"]
     s_lautering -.- a_lautering
     s_lautering -->|Закончить фильтрацию и промывку| s_pre_boil
     s_lautering -->|Отменить варку| end_lautering_1[" "]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { confirmBrewTransition, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { forwardHaptic } from "../ha-haptic";
 import BrewAdditionRow from "./brew-addition-row.vue";
@@ -22,12 +22,14 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   elapsed?: number;
-  externalPending: boolean;
   refresh: () => void;
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, hass.value!, props.state.time_zone));
+const moreActions = useTemplateRef<HTMLElement>("moreActions");
+const moreIcon =
+  "M16 12a2 2 0 1 1 4 0 2 2 0 0 1-4 0m-6 0a2 2 0 1 1 4 0 2 2 0 0 1-4 0m-6 0a2 2 0 1 1 4 0 2 2 0 0 1-4 0";
 const surface = useTemplateRef<HTMLElement>("surface");
 
 const inFlight = shallowRef<string>();
@@ -187,9 +189,7 @@ const confirmation = shallowRef<{
 }>();
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
-const disabled = computed(
-  () => blocked.value || props.externalPending || !props.live || !hass.value?.user?.is_admin,
-);
+const disabled = computed(() => blocked.value || !props.live || !hass.value?.user?.is_admin);
 let openDialog: AbortController | undefined;
 let warned: typeof confirmation.value;
 onScopeDispose(() => openDialog?.abort());
@@ -235,7 +235,7 @@ watch(
         openDialog = undefined;
         if (accepted || confirmation.value !== value) return;
         confirmation.value = undefined;
-        void restoreDeletionFocus(value.trigger, () => !blocked.value);
+        void nextTick(() => restoreDeletionFocus(value.trigger, () => !disabled.value));
       },
     });
     if (!value.cancelling && warned !== value) {
@@ -295,7 +295,7 @@ async function commit(
   feedback?: "selection",
   trigger?: HTMLElement,
 ) {
-  if (pending.value || props.externalPending || !props.live || !hass.value?.user?.is_admin) return;
+  if (pending.value || !props.live || !hass.value?.user?.is_admin) return;
   inFlight.value = name;
   failure.value = undefined;
   const haptic = feedback ?? commandFeedback(command);
@@ -364,7 +364,7 @@ function execute(
   );
 }
 
-function choose(command: BrewCommand, event?: MouseEvent) {
+function choose(command: BrewCommand, target?: EventTarget | null) {
   if (
     disabled.value ||
     (command.kind === "transition" && command.blocking_actions?.length) ||
@@ -372,7 +372,7 @@ function choose(command: BrewCommand, event?: MouseEvent) {
   )
     return;
   failure.value = undefined;
-  const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+  const trigger = target instanceof HTMLElement ? target : undefined;
   if (command.kind === "transition" && command.to === "cancelled") {
     if (!trigger) return;
     confirmation.value = {
@@ -388,15 +388,15 @@ function choose(command: BrewCommand, event?: MouseEvent) {
   } else void execute(command, props.state.revision, undefined, false, trigger);
 }
 
+function selectMoreAction(event: CustomEvent<{ item: { value: string } }>) {
+  const command = cancelTransition.value;
+  if (command && event.detail.item.value === command.name) choose(command, moreActions.value);
+}
+
 function confirmTransition() {
   const current = confirmation.value;
   if (!current) return;
-  if (
-    !props.live ||
-    props.externalPending ||
-    !hass.value?.user?.is_admin ||
-    props.state.revision !== current.revision
-  ) {
+  if (!props.live || !hass.value?.user?.is_admin || props.state.revision !== current.revision) {
     confirmation.value = undefined;
     return;
   }
@@ -405,7 +405,14 @@ function confirmTransition() {
     confirmation.value = undefined;
     return;
   }
-  void execute(command, current.revision, undefined, !current.cancelling, current.trigger);
+  if (current.cancelling) {
+    confirmation.value = undefined;
+    void execute(command, current.revision, undefined, false, current.trigger).then(() =>
+      restoreDeletionFocus(current.trigger, () => !disabled.value),
+    );
+  } else {
+    void execute(command, current.revision, undefined, true, current.trigger);
+  }
 }
 
 const additions = computed(() =>
@@ -748,8 +755,13 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           class="operation-detail"
         >
           {{ row.command && display.timing(row.command, rowTiming) }}
+          <template
+            v-if="rowTiming.due_at && row.command && display.timing(row.command, rowTiming)"
+          >
+            ·
+          </template>
           <time v-if="rowTiming.due_at" :datetime="rowTiming.due_at">{{
-            display.time(rowTiming.due_at)
+            display.plannedTime(rowTiming.due_at)
           }}</time>
         </span>
       </BrewOperationRow>
@@ -770,7 +782,8 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           v-if="hass?.user?.is_admin"
           appearance="outlined"
           :disabled="disabled || Boolean(command.parameters.unavailable_reason)"
-          @click="choose(command, $event)"
+          :aria-busy="inFlight === command.name"
+          @click="choose(command, $event.currentTarget)"
         >
           <ha-icon
             v-if="actionIcon(command)"
@@ -779,7 +792,14 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             aria-hidden="true"
           />
           {{ title(command) }}
-          <ha-spinner v-if="inFlight === command.name" slot="end" aria-hidden="true" />
+          <span
+            v-if="!command.form.schema.length"
+            slot="end"
+            class="command-indicator"
+            aria-hidden="true"
+          >
+            <ha-spinner v-if="inFlight === command.name" />
+          </span>
         </ha-button>
         <p v-if="command.parameters.unavailable_reason === 'no_density_instruments'">
           {{ i18n.t("ui.density.no_density_instruments") }}
@@ -831,8 +851,12 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
         </p>
         <p v-for="(row, index) in command.timing" :key="index">
-          <span v-if="display.timing(command, row)">{{ display.timing(command, row) }} · </span>
-          <time v-if="row.due_at" :datetime="row.due_at">{{ display.time(row.due_at) }}</time>
+          <span v-if="display.timing(command, row)"
+            >{{ display.timing(command, row) }}<template v-if="row.due_at"> · </template></span
+          >
+          <time v-if="row.due_at" :datetime="row.due_at">{{
+            display.plannedTime(row.due_at)
+          }}</time>
           <span v-else-if="!row.timing">{{ i18n.t("process.timing.unscheduled") }}</span>
         </p>
       </div>
@@ -852,49 +876,58 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :key="command.name"
         appearance="plain"
         :disabled="disabled"
-        @click="choose(command, $event)"
+        @click="choose(command, $event.currentTarget)"
         ><ha-icon slot="start" icon="mdi:note-text" aria-hidden="true" />{{
           title(command)
         }}</ha-button
       >
       <slot />
-      <details v-if="cancelTransition && hass?.user?.is_admin">
-        <summary>{{ i18n.t("brew.messages.more_actions") }}</summary>
-        <ha-button
-          appearance="plain"
-          :disabled="disabled"
-          @click="choose(cancelTransition, $event)"
-          >{{ title(cancelTransition) }}</ha-button
-        >
-      </details>
     </div>
-    <div v-if="!draft && primaryTransitions.length && hass?.user?.is_admin" class="transitions">
-      <div v-for="command in primaryTransitions" :key="command.name" class="transition">
-        <p v-if="command.blocking_actions?.length" role="status">
-          {{
-            i18n.t("brew.messages.transition_blocked", {
-              operations: command.blocking_actions
-                .map((name) => display.command(state.stage, name))
-                .join(", "),
-            })
-          }}
-        </p>
-        <ha-button
-          appearance="filled"
-          variant="brand"
-          :disabled="disabled || Boolean(command.blocking_actions?.length)"
-          @click="choose(command, $event)"
-        >
-          {{ title(command) }}
-          <ha-icon
-            v-if="inFlight !== command.name"
-            slot="end"
-            icon="mdi:arrow-right"
-            aria-hidden="true"
-          />
-          <ha-spinner v-else slot="end" aria-hidden="true" />
-        </ha-button>
+    <div
+      v-if="!draft && (primaryTransitions.length || cancelTransition) && hass?.user?.is_admin"
+      class="transition-actions"
+    >
+      <div class="transitions">
+        <div v-for="command in primaryTransitions" :key="command.name" class="transition">
+          <p v-if="command.blocking_actions?.length" role="status">
+            {{
+              i18n.t("brew.messages.transition_blocked", {
+                operations: command.blocking_actions
+                  .map((name) => display.command(state.stage, name))
+                  .join(", "),
+              })
+            }}
+          </p>
+          <ha-button
+            appearance="filled"
+            variant="brand"
+            :disabled="disabled || Boolean(command.blocking_actions?.length)"
+            :aria-busy="inFlight === command.name"
+            @click="choose(command, $event.currentTarget)"
+          >
+            {{ title(command) }}
+            <ha-icon
+              v-if="inFlight !== command.name"
+              slot="end"
+              icon="mdi:arrow-right"
+              aria-hidden="true"
+            />
+            <ha-spinner v-else slot="end" aria-hidden="true" />
+          </ha-button>
+        </div>
       </div>
+      <ha-dropdown v-if="cancelTransition" placement="top-end" @wa-select="selectMoreAction">
+        <ha-icon-button
+          ref="moreActions"
+          slot="trigger"
+          :label="i18n.t('brew.messages.more_actions')"
+          :path="moreIcon"
+          :disabled="disabled"
+        />
+        <ha-dropdown-item :value="cancelTransition.name" :disabled="disabled">
+          {{ title(cancelTransition) }}
+        </ha-dropdown-item>
+      </ha-dropdown>
     </div>
   </div>
 </template>
@@ -911,7 +944,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .commands {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.5rem;
 }
 .brew-controls,
@@ -947,14 +980,39 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   align-items: center;
   gap: 4px;
 }
-.auxiliary summary {
-  display: list-item;
-  min-height: 48px;
-  align-content: center;
-  cursor: pointer;
+.transition-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
 }
+.transition-actions ha-icon-button {
+  --ha-icon-button-size: 44px;
+}
+.command ha-button,
 .transition ha-button {
   width: 100%;
+  --ha-button-height: 44px;
+}
+.command ha-button::part(base),
+.transition ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
+}
+.command ha-button::part(label),
+.transition ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.command-indicator {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+}
+ha-button ha-spinner {
+  --ha-spinner-size: 24px;
 }
 .command {
   min-width: 0;
