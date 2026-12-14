@@ -9,6 +9,7 @@ import type { FormValues } from "../models.jsonschema";
 import NativeInputs from "./native-inputs.vue";
 
 const experiment = shallowRef(true);
+const baseline = shallowRef<InstanceType<typeof BreweryForm>>();
 const props = defineProps<{ hass: HomeAssistant }>();
 const examples = {
   "Water volumes": waterVolumes,
@@ -62,11 +63,19 @@ function rejectSubmission() {
       <button @click="experiment = !experiment">Candidate controls / existing form</button>
       <button @click="language = hass.language === 'ru' ? 'en' : 'ru'">EN / RU</button>
       <label><input v-model="rejectNext" type="checkbox" />Reject next submission</label>
+      <button
+        v-if="!experiment && selected === 'Water volumes'"
+        :disabled="pending"
+        @click="baseline?.setNumbers({ reserve: 2.12547 })"
+      >
+        Update reserve via setNumbers
+      </button>
       <button v-if="pending" @click="rejectSubmission">Return server error</button>
     </div>
     <NativeInputs v-if="experiment" :hass="hass" />
     <BreweryForm
       v-else-if="selected"
+      ref="baseline"
       :key="selected"
       :definition="examples[selected]"
       :hass="hass"
