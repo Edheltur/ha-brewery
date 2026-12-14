@@ -39,13 +39,13 @@ const chiller = computed(() =>
     <h3>{{ text("process.stages.cooling.title") }}</h3>
     <dl>
       <dt>{{ text("brew.report.first_temperature") }}</dt>
-      <dd>{{ value(points[0]?.y ?? null, text("units.temperature.C")) }}</dd>
+      <dd>{{ value(points[0]?.y ?? null, "C") }}</dd>
       <template v-if="points.length > 1">
         <dt>{{ text("brew.report.last_temperature") }}</dt>
-        <dd>{{ value(points[points.length - 1].y, text("units.temperature.C")) }}</dd>
+        <dd>{{ value(points[points.length - 1].y, "C") }}</dd>
       </template>
       <dt>{{ text("brew.fields.cooling_rate") }}</dt>
-      <dd>{{ value(report.cooling_c_per_minute, text("brew.report.c_per_min")) }}</dd>
+      <dd>{{ value(report.cooling_c_per_minute, "c_per_min") }}</dd>
       <dt>{{ text("batch.fields.chiller_type") }}</dt>
       <dd>{{ chiller }}</dd>
       <dt>{{ text("batch.fields.use_prechiller") }}</dt>
@@ -57,7 +57,7 @@ const chiller = computed(() =>
         }}
       </dd>
       <dt>{{ text("brew.report.cooling_goal") }}</dt>
-      <dd>{{ value(report.cooling_target_c, text("units.temperature.C")) }}</dd>
+      <dd>{{ value(report.cooling_target_c, "C") }}</dd>
       <template v-if="points.length === 1">
         <dt>{{ text("brew.report.measurement_time") }}</dt>
         <dd>
@@ -76,6 +76,7 @@ const chiller = computed(() =>
       :time-axis="true"
       :x-label="text('brew.report.relative_time')"
       :y-label="text('units.temperature.C')"
+      y-unit="C"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
       :x-min="0"
@@ -88,7 +89,7 @@ const chiller = computed(() =>
           [
             display.duration(points[index].x),
             display.time(reading.occurred_at),
-            value(reading.temperature_c, text('units.temperature.C')),
+            value(reading.temperature_c, 'C'),
           ].join('\n'),
         )
       "
@@ -98,7 +99,7 @@ const chiller = computed(() =>
       <dl>
         <template v-for="(reading, index) in report.cooling" :key="index">
           <dt>{{ display.duration(points[index].x) }} · {{ display.time(reading.occurred_at) }}</dt>
-          <dd>{{ value(reading.temperature_c, text("units.temperature.C")) }}</dd>
+          <dd>{{ display.quantity({ value: reading.temperature_c, unit: "C" }) }}</dd>
         </template>
       </dl>
     </details>

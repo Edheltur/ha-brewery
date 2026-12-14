@@ -66,8 +66,8 @@ function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}
     root,
     unmount,
     chart: (index = 0) => charts[offset + index],
-    change: (value: number) => {
-      props.value = { ...props.value, points: [{ x: 1, y: value }] };
+    change: (value: number, patch: Partial<typeof props.value> = {}) => {
+      props.value = { ...props.value, points: [{ x: 1, y: value }], ...patch };
     },
     visibleChart: () => root.querySelector("[data-test-chart]:not([hidden])")?.textContent,
     measurements: () => Array.from(root.querySelectorAll("tbody td"), (cell) => cell.textContent),
@@ -328,18 +328,34 @@ it("updates the existing density plot with the new scale and tooltip data", asyn
   const chart = card.chart();
   chart.rendering.resolve();
   await flush();
-  card.change(1.05);
-  await vi.waitFor(() =>
-    expect(chart.updateOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ series: [{ name: "Cooling", data: [{ x: 1, y: 1.05 }] }] }),
-      false,
-      false,
-      false,
-    ),
-  );
+  for (const [unit, y, label, og] of [
+    ["sg", 1.05, "1.050 SG", 1.06],
+    ["plato", 12.5, "12.5 °P", 13.1],
+  ] as const) {
+    const target = { x: 1, y: og, label: "OG" };
+    card.change(y, {
+      yUnit: unit,
+      yLabel: unit,
+      pointDetails: [label],
+      pointAnnotations: [target],
+    });
+    await vi.waitFor(() => {
+      const updated = chart.updateOptions.mock.lastCall?.[0];
+      expect(updated?.series).toEqual([{ name: "Cooling", data: [{ x: 1, y }] }]);
+      expect(updated?.annotations?.points?.[0]).toMatchObject({ x: target.x, y: og });
+      const tooltip = updated?.tooltip?.custom;
+      if (typeof tooltip !== "function") throw new Error("Missing custom tooltip");
+      expect(
+        tooltip({ seriesIndex: 0, dataPointIndex: 0 } as Parameters<typeof tooltip>[0]),
+      ).toHaveProperty("textContent", label);
+      const axis = updated?.yaxis;
+      if (!axis || Array.isArray(axis)) throw new Error("Missing numeric axis");
+      expect(axis.labels?.formatter?.(y)).toBe(label.split(" ")[0]);
+    });
+  }
   expect(card.chart(1)).toBeUndefined();
   expect(chart.destroy).not.toHaveBeenCalled();
-  expect(card.measurements()).toEqual(["1", "1.05"]);
+  expect(card.measurements()).toEqual(["1", "12.5"]);
 });
 
 it("centres instrument disagreement on zero without rounding observations", async () => {

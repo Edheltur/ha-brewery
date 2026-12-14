@@ -101,3 +101,22 @@ it("translates known units without probing missing keys", async ({ onTestFinishe
   quantityUnitLabel(i18n, "l", "units.volume.missing_for_test");
   expect(warn).toHaveBeenCalledWith("Missing translation", "units.volume.missing_for_test");
 });
+
+it("formats report results without confusing a rounded small result with zero", async () => {
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("ru");
+  const format = createQuantityFormatter(state.get(), "ru", "decimal_comma");
+  const result = (value: number, unit: string, signed = false) =>
+    format.quantity({ value, unit }, "brewReport", signed);
+  expect(result(0.03, "plato", true)).toBe("< +0,1 °P");
+  expect(result(-0.03, "plato", true)).toBe("> -0,1 °P");
+  expect(result(0, "plato", true)).toBe("0 °P");
+  expect(result(0.0007, "kg")).toBe("< 0,01 кг");
+  expect(result(0.03, "l")).toBe("< 0,1 л");
+  expect(result(1.05, "sg")).toBe("1,050 SG");
+  expect(result(5.2, "ph")).toBe("5,20");
+  expect(result(1.1, "wcf")).toBe("1,10");
+  expect(result(20.24, "C")).toBe("20,2 °C");
+  expect(result(3.24, "l_per_hour")).toBe("3,2 л/ч");
+  expect(format.quantity({ value: 12.345, unit: "brix" }, "source")).toBe("12,345 °Bx");
+});

@@ -453,6 +453,7 @@
       "milling_selected": "Зерно выбрано для помола"
     },
     "report": {
+      "recipe_unavailable": "Не удалось загрузить рецепт, закреплённый за варкой.",
       "evaporation_mismatch": "Невязка объёмов при кипячении",
       "measurement_time": "Время записи",
       "relative_time": "Относительное время (мин:сек)",

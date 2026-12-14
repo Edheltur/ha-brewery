@@ -51,6 +51,7 @@ export function useBrewReport(hass: Ref<HomeAssistant | undefined>, batchId: str
   );
   return {
     snapshot,
+    live,
     mismatch,
     failure: computed(() => stateFailure.value ?? failure.value),
     loading: computed(

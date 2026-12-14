@@ -31,13 +31,8 @@ const rows = computed(() => {
       "l",
       true,
     ],
-    ["evaporation_rate_volume", v.evaporation_l_per_hour, text("brew.report.l_per_hour"), true],
-    [
-      "evaporation_rate_percent",
-      v.evaporation_pct_per_hour,
-      text("brew.report.pct_per_hour"),
-      true,
-    ],
+    ["evaporation_rate_volume", v.evaporation_l_per_hour, "l_per_hour", true],
+    ["evaporation_rate_percent", v.evaporation_pct_per_hour, "pct_per_hour", true],
   ] as const;
 });
 function lidLabel(open: boolean | null) {

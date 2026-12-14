@@ -453,6 +453,7 @@
       "milling_selected": "Grain selected for milling"
     },
     "report": {
+      "recipe_unavailable": "Could not load the recipe saved with this brew.",
       "evaporation_mismatch": "Boil volume imbalance",
       "measurement_time": "Recorded at",
       "relative_time": "Elapsed time (min:sec)",

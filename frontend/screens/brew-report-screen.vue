@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { callBreweryWS } from "../websocket/home-assistant";
 import { journalDisplay } from "./brew-display";
 import BrewJournal from "./brew-journal.vue";
@@ -24,7 +24,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const { snapshot, loading, failure, mismatch, refresh } = useBrewReport(hass, props.batchId);
+const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(hass, props.batchId);
 const readError = computed(
   () =>
     failure.value ??
@@ -43,11 +43,15 @@ const display = computed(() =>
     : undefined,
 );
 const recipe = shallowRef<{ name: string; style?: string }>();
+const recipeFailure = ref(false);
+const recipeRetry = ref(0);
 watch(
-  () => hass.value?.connection,
-  async (_, __, onCleanup) => {
+  [live, () => hass.value?.connection, () => Boolean(hass.value), recipeRetry],
+  async ([connected], _, onCleanup) => {
     const client = hass.value;
-    if (!client) return;
+    recipeFailure.value = false;
+    recipe.value = undefined;
+    if (!client || !connected) return;
     let disposed = false;
     onCleanup(() => {
       disposed = true;
@@ -57,16 +61,19 @@ watch(
         type: "brewery/batches/get",
         batch_id: props.batchId,
       });
-      const brew = result.batch.brew;
-      if (!disposed && "recipe" in brew) {
-        const { name, style } = brew.recipe.beerjson;
-        recipe.value = { name, style: style?.name };
+      if (disposed) return;
+      const { id, brew } = result.batch;
+      if (id !== props.batchId || !("recipe" in brew)) {
+        recipeFailure.value = true;
+        return;
       }
+      const { name, style } = brew.recipe.beerjson;
+      recipe.value = { name, style: style?.name };
     } catch {
-      // The report remains usable when its optional recipe metadata is unavailable.
+      if (!disposed) recipeFailure.value = true;
     }
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 const duration = computed(() => {
   if (!snapshot.value || !display.value) return "—";
@@ -106,6 +113,12 @@ const duration = computed(() => {
             · {{ i18n.t("brew.report.partial") }}
           </template>
         </div>
+        <ha-alert v-if="recipeFailure" alert-type="error" role="status">
+          {{ i18n.t("brew.report.recipe_unavailable") }}
+          <ha-button appearance="plain" @click="recipeRetry++">{{
+            i18n.t("ui.actions.retry")
+          }}</ha-button>
+        </ha-alert>
       </header>
       <ReportSummary :report="snapshot.report" :duration="duration" />
       <ReportCompleteness :report="snapshot.report" />

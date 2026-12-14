@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createBreweryLocalization } from "../../localization";
-import { journalDisplay, type JournalEntry, type JournalStage } from "../brew-display";
+import type { JournalEntry, JournalStage } from "../brew-display";
 import {
-  chemistryEventLabel,
   chemistryEvents,
   chemistryLine,
   chemistryObservations,
@@ -201,26 +199,6 @@ describe("final gravity annotation", () => {
       expect(ogTarget(observations, null, measured, "sg")).toEqual([]);
     },
   );
-
-  it.each([
-    ["en", "Water top-up", "2 L"],
-    ["ru", "Долив воды", "2 л"],
-  ])("labels water changes in %s with their actual facts", async (language, label, volume) => {
-    const { state, setLocale } = createBreweryLocalization();
-    await setLocale(language);
-    const display = journalDisplay(
-      state.get(),
-      {
-        language,
-        callWS: async () => {
-          throw new Error("Unexpected WebSocket call");
-        },
-      },
-      "UTC",
-    );
-    const annotation = chemistryEventLabel(topUp, display);
-    expect(annotation).toBe(`${label} · ${volume} · 20 °C`);
-  });
 });
 
 it("bounds the mash pH target by the elapsed portion of the actual mash", () => {

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import ReportChart from "../../charts/report-chart.vue";
-import { createQuantityFormatter } from "../../quantity-format";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay, type JournalEntry } from "../brew-display";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
@@ -12,9 +11,6 @@ import { useReportFormat } from "./report-format";
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { hass } = useRecipeScreenUi();
 const { i18n, value } = useReportFormat();
-const format = computed(() =>
-  createQuantityFormatter(i18n.value, hass.value!.language, hass.value!.locale?.number_format),
-);
 const display = computed(() => journalDisplay(i18n.value, hass.value!, props.state.time_zone));
 const entries = computed(
   () =>
@@ -69,13 +65,13 @@ function context(row: JournalEntry | undefined) {
 }
 
 function factor(amount: number) {
-  return format.value.quantity({ value: amount, unit: "1" }, "source");
+  return value(amount, "wcf");
 }
 
 function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
   const { number, hydrometer, sample, coordinates } = row;
   return [
-    `#${factor(number)} · ${context(hydrometer)}`,
+    `#${value(number, "count")} · ${context(hydrometer)}`,
     `${i18n.value.t("brew.report.metrology.hydrometer")} · ${value(sample.hydrometer_plato, "plato")}`,
     `${i18n.value.t("brew.report.metrology.corrected_optical")} · ${value(coordinates.refractometer, "plato")}`,
     value(coordinates.y, "plato", true),
@@ -98,7 +94,7 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
         <dt>{{ i18n.t("brew.report.metrology.range") }}</dt>
         <dd>{{ factor(group.minimum) }}–{{ factor(group.maximum) }}</dd>
         <dt>{{ i18n.t("brew.report.metrology.count") }}</dt>
-        <dd>{{ factor(group.count) }}</dd>
+        <dd>{{ value(group.count, "count") }}</dd>
       </dl>
       <ReportChart
         v-if="rows.length"
@@ -106,6 +102,7 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
         :point-details="rows.map(pointDetails)"
         :show-values="false"
         symmetric-y
+        y-unit="plato"
         mode="scatter"
         :locale="hass!.language"
         :number-format="hass?.locale?.number_format"
@@ -138,7 +135,7 @@ function pointDetails(row: (typeof groups.value)[number]["rows"][number]) {
             </thead>
             <tbody>
               <tr v-for="row in rows" :key="row.sample.hydrometer_entry_id">
-                <th scope="row">#{{ factor(row.number) }}</th>
+                <th scope="row">#{{ value(row.number, "count") }}</th>
                 <td>
                   {{ value(row.sample.hydrometer_plato, "plato") }}
                   <div class="hint">

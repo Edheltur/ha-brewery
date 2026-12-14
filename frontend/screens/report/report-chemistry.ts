@@ -1,6 +1,6 @@
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { ChartPoint } from "../../charts/pchip";
-import type { JournalEntry, JournalStage, journalDisplay } from "../brew-display";
+import type { JournalEntry, JournalStage } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
 import { relativeSeconds } from "./report-timeline";
 
@@ -91,14 +91,6 @@ export function ogTarget(
       row.entry.checkpoint === "end",
   );
   return point?.observation.density ? [{ x: point.x, y: expected[scale], label: "OG" }] : [];
-}
-
-export function chemistryEventLabel(
-  row: JournalEntry,
-  display: Pick<ReturnType<typeof journalDisplay>, "label" | "facts">,
-) {
-  const facts = display.facts(row).filter(Boolean);
-  return [display.label(row), ...facts].filter(Boolean).join(" · ");
 }
 
 export function mashPhBand(

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useSlots, useTemplateRef, watch, watchEffect } from "vue";
 import type { ApexOptions } from "apexcharts";
-import { createRegionalNumberFormatter } from "../quantity-format";
+import { createRegionalNumberFormatter, reportNumberOptions } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
 type Annotation = Readonly<{ value: number; label?: string; color?: string; marker?: boolean }>;
@@ -17,6 +17,7 @@ const props = withDefaults(
     title: string;
     xLabel: string;
     yLabel: string;
+    yUnit?: string;
     valuesLabel: string;
     unavailableLabel: string;
     color?: string;
@@ -64,6 +65,11 @@ const chartOptions = computed(() => {
   const foreground = "var(--primary-text-color, currentColor)";
   const axisLabel = axisNumbers.value.format;
   const timeAxis = props.timeAxis;
+  const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
+  const yLabels = yPrecision
+    ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision).format
+    : axisLabel;
+  const yStep = yPrecision ? 10 ** -yPrecision.maximumFractionDigits : undefined;
   const annotationLabel = ({ label }: { label?: string }) =>
     label === undefined
       ? undefined
@@ -86,7 +92,7 @@ const chartOptions = computed(() => {
   const scatterMin = Math.min(...scatterRange);
   const scatterMax = Math.max(...scatterRange);
   const padding = Math.max((scatterMax - scatterMin) * 0.05, Math.abs(scatterMin) * 0.001, 0.001);
-  const symmetricLimit = Math.max(0.01, Math.abs(actualMin), Math.abs(actualMax)) * 1.05;
+  const symmetricLimit = Math.max(yStep ?? 0.01, Math.abs(actualMin), Math.abs(actualMax)) * 1.05;
   const details = props.pointDetails;
   const markers = props.xAnnotations?.filter((mark) => mark.marker) ?? [];
   const detailOffset = mode === "pchip" || band ? 1 : 0;
@@ -169,7 +175,7 @@ const chartOptions = computed(() => {
       min: min < actualMin ? min : undefined,
       max: max > actualMax ? max : undefined,
       title: { text: props.yLabel },
-      labels: { formatter: axisLabel },
+      labels: { formatter: (tick) => yLabels(tick === 0 ? 0 : tick) },
       ...(props.symmetricY
         ? { min: -symmetricLimit, max: symmetricLimit, forceNiceScale: false }
         : scatterRange.length
@@ -215,6 +221,21 @@ const chartOptions = computed(() => {
       shape: band ? ["circle", "circle", "diamond"] : ["circle", "diamond"],
     };
     options.stroke = { ...options.stroke, width: band ? [0, 2, 0] : [2, 0] };
+  }
+  if (yStep !== undefined && Number.isFinite(min) && Number.isFinite(max)) {
+    const axis = options.yaxis;
+    if (axis && !Array.isArray(axis)) {
+      const lower = typeof axis.min === "number" ? axis.min : min;
+      const upper = typeof axis.max === "number" ? axis.max : max;
+      const desired = Math.max(yStep, (upper - lower) / 5);
+      const magnitude = 10 ** Math.floor(Math.log10(desired));
+      const interval =
+        magnitude * ([1, 2, 5].find((factor) => factor * magnitude >= desired) ?? 10);
+      // Align bounds to the label step without changing the observation coordinates.
+      axis.stepSize = interval;
+      axis.min = Math.floor(lower / interval) * interval;
+      axis.max = Math.max(axis.min + interval, Math.ceil(upper / interval) * interval);
+    }
   }
   return options;
 });
