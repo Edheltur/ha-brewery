@@ -2190,6 +2190,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             instruments=(
                 "hydrometer_sg_20c",
                 "stevenson_reeves_s1500",
+                "as3_0_25",
                 "refractometer_brix_atc_32",
                 "ph818",
             ),
@@ -2253,6 +2254,23 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             for item in state["commands"]
             if item["name"] == "measure_end_sample"
         ]
+
+        def reading_units(form: dict) -> list[str]:
+            fields = {field["name"]: field for field in form["schema"]}
+            hydrometers = {
+                item["value"]: item["field"]["selector"]["number"][
+                    "unit_of_measurement"
+                ]
+                for item in fields["hydrometer"]["alternatives"]
+            }
+            return [
+                hydrometers["as3_0_25"],
+                hydrometers["hydrometer_sg_20c"],
+                fields["refractometer"]["selector"]["number"]["unit_of_measurement"],
+                fields["ph"]["selector"]["number"]["unit_of_measurement"],
+            ]
+
+        self.assertEqual(reading_units(offered), ["%", "sg", "brix", "pH"])
         self.assertEqual(offered["data"], {})
         self.assertEqual(offered["rows"], [["hydrometer", "hydrometer_temperature"]])
         self.assertNotIn(
@@ -2299,7 +2317,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             **edit,
             values={
                 **hydro,
-                "hydrometer_instrument": "as3_0_25",
+                "hydrometer_instrument": "as2_0_10",
                 "hydrometer_temperature": 20,
                 "ph": 5.4,
             },
@@ -2340,7 +2358,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             expected_revision=revision,
             values={
                 **hydro,
-                "hydrometer_instrument": "as3_0_25",
+                "hydrometer_instrument": "as2_0_10",
                 "hydrometer_temperature": 20,
                 "ph": 5.4,
             },
@@ -2552,6 +2570,28 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if row["entry"]["occurred_at"] == historical["occurred_at"]
         ]
         self.assertEqual(added["hydrometer"]["value"], {"unit": "sg", "value": 1.05})
+
+        revision = retried["revision"]
+        mixed = await record(
+            "measure_sample",
+            hydrometer_instrument="as3_0_25",
+            hydrometer=12.345,
+            hydrometer_temperature=20,
+            refractometer=13.987,
+            ph=5.4,
+        )
+        reopened = (await command("get"))["result"]
+        row = sample_entries(reopened)[-1]
+        self.assertEqual(row["entry"], sample_entries(mixed)[-1]["entry"])
+        self.assertEqual(reading_units(row["form"]), ["%", "sg", "brix", "pH"])
+        self.assertEqual(row["form"]["data"]["hydrometer"], 12.345)
+        self.assertEqual(row["form"]["data"]["refractometer"], 13.987)
+        self.assertEqual(
+            row["entry"]["hydrometer"]["value"], {"value": 12.345, "unit": "brix"}
+        )
+        self.assertEqual(
+            row["entry"]["refractometer"]["value"], {"value": 13.987, "unit": "brix"}
+        )
 
     async def test_empty_instrument_set_disables_sample_but_keeps_exit_warning(
         self,

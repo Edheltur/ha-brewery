@@ -1,3 +1,4 @@
+import { visibleFields } from "../forms/form-values";
 import type { BreweryLocalization } from "../localization";
 import {
   createQuantityFormatter,
@@ -357,6 +358,25 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
+  function sourceReading(
+    row: JournalEntry,
+    value: Quantity,
+    kind?: "hydrometer" | "refractometer" | "ph",
+  ) {
+    if (value.unit !== "brix") return display.quantity(value);
+    // Standalone historical readings have no instrument principle in the entry.
+    // Their edit form already resolves the scale from the pinned profile.
+    const selector =
+      kind === undefined
+        ? visibleFields(row.form.schema, row.form.data).find(({ name }) => name === "value")
+            ?.selector
+        : undefined;
+    const percent =
+      kind === "hydrometer" ||
+      (selector && "number" in selector && selector.number.unit_of_measurement === "%");
+    return display.quantity(percent ? { ...value, unit: "%" } : value);
+  }
+
   function facts(
     row: JournalEntry,
     { includeDensity = true, includePh = true, includeNormalized = true, compact = false } = {},
@@ -381,23 +401,24 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
       case "sample":
         return [
           ...[
-            ...(includeDensity ? [entry.hydrometer, entry.refractometer] : []),
-            ...(includePh ? [entry.ph] : []),
-          ].flatMap((reading) =>
-            reading
+            ...(includeDensity ? (["hydrometer", "refractometer"] as const) : []),
+            ...(includePh ? (["ph"] as const) : []),
+          ].flatMap((kind) => {
+            const reading = entry[kind];
+            return reading
               ? [
                   t(`instruments.${reading.instrument}.title`),
-                  quantity(reading.value),
+                  sourceReading(row, reading.value, kind),
                   "temperature" in reading ? quantity(reading.temperature) : undefined,
                 ]
-              : [],
-          ),
+              : [];
+          }),
           ...(includeDensity ? densityFacts() : []),
         ];
       case "measurement":
         if ("volume" in entry.value) return volume(entry.value);
         return [
-          quantity(entry.value),
+          entry.metric === "density" ? sourceReading(row, entry.value) : quantity(entry.value),
           "temperature" in entry ? quantity(entry.temperature) : undefined,
           "instrument" in entry ? t(`instruments.${entry.instrument}.title`) : undefined,
           ...(includeDensity ? densityFacts() : []),
@@ -449,5 +470,5 @@ export function journalDisplay(i18n: BreweryLocalization, hass: HomeAssistant, z
       .join(" · ");
   }
 
-  return { ...display, label, facts, icon, clockTime, summary, description };
+  return { ...display, label, facts, sourceReading, icon, clockTime, summary, description };
 }

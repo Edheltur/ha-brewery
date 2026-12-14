@@ -67,6 +67,28 @@ def _temperature_selector(profile: InstrumentProfile) -> Number:
     return selector
 
 
+def _reading_selector(profile: InstrumentProfile | PhInstrumentProfile) -> Number:
+    unit = profile["unit"]
+    selector: Number = {
+        "mode": "box",
+        "step": "any",
+        "min": profile["reading"]["minimum"],
+        "max": profile["reading"]["maximum"],
+        "unit_of_measurement": unit,
+    }
+    if (
+        unit == "brix"
+        and profile["metric"] == "density"
+        and profile["principle"] == "hydrometer"
+    ):
+        # The stored Brix code represents a mass fraction on this instrument.
+        selector["unit_of_measurement"] = "%"
+    else:
+        group = "acidity" if profile["metric"] == "ph" else "recipe_target"
+        selector["unit_label_key"] = f"units.{group}.{unit}"
+    return selector
+
+
 def density_form(
     profiles: Iterable[InstrumentProfile],
     *,
@@ -90,16 +112,7 @@ def density_form(
                         else "brew.journal.fields.value",
                         "helper_key": f"instruments.{profile['name']}.description",
                         "required": True,
-                        "selector": {
-                            "number": {
-                                "mode": "box",
-                                "step": "any",
-                                "min": profile["reading"]["minimum"],
-                                "max": profile["reading"]["maximum"],
-                                "unit_of_measurement": profile["unit"],
-                                "unit_label_key": f"units.recipe_target.{profile['unit']}",
-                            }
-                        },
+                        "selector": {"number": _reading_selector(profile)},
                     },
                 }
                 for profile in choices
@@ -222,24 +235,12 @@ def sample_form(
             fields[temperature] = []
             form.setdefault("rows", []).append([kind, temperature])
         for profile in choices:
-            unit = profile["unit"]
             fields[kind].append(
                 {
                     "name": kind,
                     "label_key": f"instruments.{profile['name']}.title",
                     "helper_key": f"instruments.{profile['name']}.description",
-                    "selector": {
-                        "number": {
-                            "mode": "box",
-                            "step": "any",
-                            "unit_of_measurement": unit,
-                            "unit_label_key": f"units.acidity.{unit}"
-                            if kind == "ph"
-                            else f"units.recipe_target.{unit}",
-                            "min": profile["reading"]["minimum"],
-                            "max": profile["reading"]["maximum"],
-                        }
-                    },
+                    "selector": {"number": _reading_selector(profile)},
                 }
             )
             if kind == "hydrometer" and profile["metric"] == "density":
