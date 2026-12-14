@@ -123,15 +123,19 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
         else if (!session && (!connection || connection.connected)) void start();
       };
 
-      connection?.addEventListener("ready", start);
+      function ready() {
+        if (!session) void start();
+      }
+
+      connection?.addEventListener("ready", ready);
       connection?.addEventListener("disconnected", disconnected);
       onCleanup(() => {
-        connection?.removeEventListener("ready", start);
+        connection?.removeEventListener("ready", ready);
         connection?.removeEventListener("disconnected", disconnected);
         stop();
         refresh = () => {};
       });
-      if (!connection || connection.connected) void start();
+      if (!connection || connection.connected) ready();
       else disconnected();
     },
     { flush: "sync" },

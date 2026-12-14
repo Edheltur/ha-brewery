@@ -451,6 +451,8 @@ it("catches up catalog events, retries with the focused row intact and ignores t
 
   await vi.waitFor(() => expect(listeners).toHaveLength(1));
   expect(callWS).not.toHaveBeenCalled();
+  connection.dispatchEvent(new Event("ready"));
+  expect(subscribeMessage).toHaveBeenCalledTimes(1);
   publish();
   connect.resolve(close);
   await vi.waitFor(() => expect(batches).toHaveBeenCalledTimes(1));
