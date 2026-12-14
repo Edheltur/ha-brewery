@@ -89,6 +89,9 @@ STORAGE = HassKey["BreweryStorage"]("brewery_storage")
 _SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "websocket.json"
 _LOGGER = logging.getLogger(__name__)
 _ACTIVE_BREWS_SIGNAL = "brewery_active_brews_changed"
+_ACTIVE_BREWS_READS = HassKey["dict[BreweryStorage, asyncio.Task[ActiveBrewEvent]]"](
+    "brewery_active_brews_reads"
+)
 
 
 @cache
@@ -618,7 +621,7 @@ async def _async_planning(
         )
         return
     if msg["type"] == "brewery/batches/start":
-        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+        _notify_active_brews(hass)
     connection.send_result(msg["id"], result)
 
 
@@ -652,6 +655,38 @@ async def _async_preparation(
 
 
 @callback
+def _notify_active_brews(hass: HomeAssistant) -> None:
+    reads = hass.data.get(_ACTIVE_BREWS_READS)
+    if reads is not None:
+        reads.clear()
+    async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+
+
+async def _read_active_brews(
+    hass: HomeAssistant, storage: BreweryStorage
+) -> ActiveBrewEvent:
+    reads = hass.data.setdefault(_ACTIVE_BREWS_READS, {})
+
+    async def read() -> ActiveBrewEvent:
+        try:
+            brews = await storage.async_run(
+                lambda store: active_brews(store, _loader())
+            )
+            return {"brews": brews}
+        except Exception:
+            _LOGGER.exception("Could not read active brews")
+            return {"brews": None}
+        finally:
+            if reads.get(storage) is asyncio.current_task():
+                reads.pop(storage)
+
+    task = reads.get(storage)
+    if task is None:
+        task = reads[storage] = hass.async_create_task(read(), eager_start=False)
+    return await asyncio.shield(task)
+
+
+@callback
 def _async_subscribe_active(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -672,15 +707,7 @@ def _async_subscribe_active(
         try:
             while dirty and not closed:
                 dirty = False
-                event: ActiveBrewEvent
-                try:
-                    brews = await storage.async_run(
-                        lambda store: active_brews(store, _loader())
-                    )
-                    event = {"brews": brews}
-                except Exception:
-                    _LOGGER.exception("Could not read active brews")
-                    event = {"brews": None}
+                event = await _read_active_brews(hass, storage)
                 if not dirty and not closed:
                     connection.send_event(msg_id, event)
         finally:
@@ -722,7 +749,7 @@ def _notify_brew_commit(
         "completed",
         "cancelled",
     }:
-        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+        _notify_active_brews(hass)
 
 
 def _brew_input_placeholders(

@@ -43,12 +43,35 @@ class DocumentStore:
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+        self._read_revisions: dict[tuple[str, str], int] | None = None
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Run one command, including its reads, within a write transaction."""
         with _write_transaction(self._connection):
+            self._read_revisions = {}
+            try:
+                yield
+            finally:
+                self._read_revisions = None
+
+    @contextmanager
+    def read_transaction(self) -> Iterator[None]:
+        """Read a consistent snapshot without reserving the writer."""
+        with _transaction(self._connection, "BEGIN"):
             yield
+
+    def _require_revision(
+        self, document_type: str, document_id: str, expected_revision: int
+    ) -> dict[tuple[str, str], int]:
+        revisions = self._read_revisions
+        if revisions is None:
+            raise RuntimeError("Changing a document requires a write transaction")
+        if revisions.get((document_type, document_id)) != expected_revision:
+            current = self.read(document_type, document_id)
+            if current is None or current.revision != expected_revision:
+                raise RevisionConflictError(expected_revision, current)
+        return revisions
 
     def update(
         self,
@@ -58,43 +81,57 @@ class DocumentStore:
         *,
         expected_revision: int,
     ) -> StoredDocument[dict[str, object]]:
-        """Stage a replacement and revision increment in the command transaction."""
-        if not self._connection.in_transaction:
-            raise RuntimeError("Updating a document requires a write transaction")
-
-        current = self.read(document_type, document_id)
-        if current is None or current.revision != expected_revision:
-            raise RevisionConflictError(expected_revision, current)
-
+        """Stage a replacement and return a detached snapshot of the stored JSON."""
+        revisions = self._require_revision(
+            document_type, document_id, expected_revision
+        )
         encoded = strict_json.dumps(dict(payload))
-        document = _decode_document(encoded, current.revision + 1)
+        document = _decode_document(encoded, expected_revision + 1)
+        self._write_replacement(document_type, document_id, encoded, document.revision)
+        revisions[(document_type, document_id)] = document.revision
+        return document
+
+    def replace(
+        self,
+        document_type: str,
+        document_id: str,
+        payload: Mapping[str, object],
+        *,
+        expected_revision: int,
+    ) -> int:
+        """Stage a replacement and return its revision."""
+        revisions = self._require_revision(
+            document_type, document_id, expected_revision
+        )
+        encoded = strict_json.dumps(dict(payload))
+        revision = expected_revision + 1
+        self._write_replacement(document_type, document_id, encoded, revision)
+        revisions[(document_type, document_id)] = revision
+        return revision
+
+    def _write_replacement(
+        self, document_type: str, document_id: str, encoded: str, revision: int
+    ) -> None:
         self._connection.execute(
             """
             UPDATE documents SET payload = ?, revision = ?
             WHERE document_type = ? AND document_id = ?
             """,
-            (
-                encoded,
-                document.revision,
-                document_type,
-                document_id,
-            ),
+            (encoded, revision, document_type, document_id),
         )
-        return document
 
     def delete(
         self, document_type: str, document_id: str, *, expected_revision: int
     ) -> None:
         """Delete a document at the expected revision in the command transaction."""
-        if not self._connection.in_transaction:
-            raise RuntimeError("Deleting a document requires a write transaction")
-        current = self.read(document_type, document_id)
-        if current is None or current.revision != expected_revision:
-            raise RevisionConflictError(expected_revision, current)
+        revisions = self._require_revision(
+            document_type, document_id, expected_revision
+        )
         self._connection.execute(
             "DELETE FROM documents WHERE document_type = ? AND document_id = ?",
             (document_type, document_id),
         )
+        revisions.pop((document_type, document_id), None)
 
     def insert(
         self, document_type: str, document_id: str, payload: Mapping[str, object]
@@ -126,7 +163,10 @@ class DocumentStore:
         if row is None:
             return None
 
-        return _decode_document(row[0], row[1], parse_float=parse_float)
+        document = _decode_document(row[0], row[1], parse_float=parse_float)
+        if self._read_revisions is not None:
+            self._read_revisions[(document_type, document_id)] = document.revision
+        return document
 
     def list_documents(
         self,
@@ -137,15 +177,19 @@ class DocumentStore:
         """Read the documents of one type ordered by document ID."""
         rows = self._connection.execute(
             """
-            SELECT payload, revision FROM documents
+            SELECT payload, revision, document_id FROM documents
             WHERE document_type = ? ORDER BY document_id
             """,
             (document_type,),
         )
-        return [
+        documents = [
             _decode_document(payload, revision, parse_float=parse_float)
-            for payload, revision in rows
+            for payload, revision, _ in rows
         ]
+        if self._read_revisions is not None:
+            for _, revision, document_id in rows:
+                self._read_revisions[(document_type, document_id)] = revision
+        return documents
 
 
 def _decode_document(
@@ -244,7 +288,13 @@ def _backup_before_migration(path: Path, version: int) -> None:
 
 @contextmanager
 def _write_transaction(connection: sqlite3.Connection) -> Iterator[None]:
-    connection.execute("BEGIN IMMEDIATE")
+    with _transaction(connection, "BEGIN IMMEDIATE"):
+        yield
+
+
+@contextmanager
+def _transaction(connection: sqlite3.Connection, begin: str) -> Iterator[None]:
+    connection.execute(begin)
     try:
         yield
         connection.execute("COMMIT")

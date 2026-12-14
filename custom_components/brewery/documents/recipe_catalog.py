@@ -87,13 +87,13 @@ class RecipeCatalog:
                 recipe
             ):
                 self._invalidate_milling_choices(recipe_id)
-            updated = self._store.update(
+            revision = self._store.replace(
                 _RECIPE,
                 recipe_id,
                 recipe,
                 expected_revision=expected_revision,
             )
-        return StoredDocument(recipe, updated.revision)
+        return StoredDocument(recipe, revision)
 
     def set_water_targets(
         self, recipe_id: str, values: dict[str, object], *, expected_revision: int
@@ -115,10 +115,10 @@ class RecipeCatalog:
                     raise DocumentValidationError(
                         f"$.target_ions.values.{ion}", "Expected a finite concentration"
                     )
-            updated = self._store.update(
+            revision = self._store.replace(
                 _RECIPE, recipe_id, recipe, expected_revision=expected_revision
             )
-        return StoredDocument(recipe, updated.revision)
+        return StoredDocument(recipe, revision)
 
     def delete(self, recipe_id: str, *, expected_revision: int) -> None:
         """Delete a recipe only when no planned brew links to it."""
@@ -155,8 +155,11 @@ class RecipeCatalog:
             if clarifications is not None and "milling_indices" in clarifications:
                 del clarifications["milling_indices"]
                 clarifications["milling_selection_outdated"] = True
-                self._store.update(
-                    "batch", batch["id"], batch, expected_revision=document.revision
+                self._store.replace(
+                    "batch",
+                    batch["id"],
+                    self._loader.batch_payload(batch),
+                    expected_revision=document.revision,
                 )
 
     def _decode(

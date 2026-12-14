@@ -2,7 +2,7 @@
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -146,6 +146,55 @@ class TestDocumentStore(TestCase):
                 store.update("recipe", "missing", {}, expected_revision=1)
             self.assertIsNone(error.exception.current)
             self.assertIsNone(store.read("recipe", "missing"))
+
+    def test_replace_checks_stored_revision_before_encoding(self) -> None:
+        with open_document_store(self.path) as store:
+            store.insert("recipe", "id", {"name": "Original"})
+            with store.transaction():
+                store.read("recipe", "id")
+                self.assertEqual(
+                    store.replace(
+                        "recipe", "id", {"name": "Changed"}, expected_revision=1
+                    ),
+                    2,
+                )
+                for document_id, current in (
+                    ("id", StoredDocument({"name": "Changed"}, 2)),
+                    ("missing", None),
+                ):
+                    with self.subTest(document_id=document_id):
+                        with self.assertRaises(RevisionConflictError) as error:
+                            store.replace(
+                                "recipe",
+                                document_id,
+                                {"invalid": float("nan")},
+                                expected_revision=1,
+                            )
+                        self.assertEqual(error.exception.current, current)
+
+    def test_read_transaction_keeps_snapshot_and_allows_writer_to_begin(self) -> None:
+        with (
+            open_document_store(self.path) as reader,
+            open_document_store(self.path) as writer,
+        ):
+            reader.insert("batch", "id", {"recipe_id": "recipe"})
+            reader.insert("recipe", "recipe", {"name": "Old"})
+            with ExitStack() as pending_write, reader.read_transaction():
+                batch = reader.read("batch", "id")
+                assert batch is not None
+                recipe_id = batch.payload["recipe_id"]
+                assert isinstance(recipe_id, str)
+                pending_write.enter_context(writer.transaction())
+                writer.replace(
+                    "recipe", recipe_id, {"name": "New"}, expected_revision=1
+                )
+                self.assertEqual(
+                    reader.read("recipe", recipe_id),
+                    StoredDocument({"name": "Old"}, 1),
+                )
+            self.assertEqual(
+                reader.read("recipe", "recipe"), StoredDocument({"name": "New"}, 2)
+            )
 
     def test_insert_cannot_replace_existing_document(self) -> None:
         with open_document_store(self.path) as store:

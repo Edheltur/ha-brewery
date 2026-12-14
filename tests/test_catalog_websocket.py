@@ -24,6 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import slugify
 
 from custom_components import brewery
+from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
@@ -2900,6 +2901,52 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 [new_brew["batch"]["id"]],
             )
         tablet.async_handle_close()
+
+    async def test_active_subscribers_share_reads_and_refresh_on_membership_changes(
+        self,
+    ) -> None:
+        phone, phone_replies = self.client, self.replies
+        tablet = self._connect(admin=False)
+        tablet_replies = self.replies
+        desktop = self._connect(admin=False)
+        desktop_replies = self.replies
+        self.client, self.replies = phone, phone_replies
+
+        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
+            message = await asyncio.wait_for(queue.get(), 5)
+            return message if isinstance(message, dict) else json.loads(message)
+
+        with patch(
+            "custom_components.brewery.adapters.websocket.active_brews",
+            wraps=active_brews,
+        ) as read:
+            for client in (tablet, desktop):
+                client.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
+            for queue in (tablet_replies, desktop_replies):
+                self.assertTrue((await receive(queue))["success"])
+                self.assertEqual((await receive(queue))["event"]["brews"], [])
+            self.assertEqual(read.call_count, 1)
+
+            started = await self._start_brew_for_ws()
+            batch_id = started["batch"]["id"]
+            for queue in (tablet_replies, desktop_replies):
+                [row] = (await receive(queue))["event"]["brews"]
+                self.assertEqual(row["batch_id"], batch_id)
+            self.assertEqual(read.call_count, 2)
+
+            tablet.async_handle_close()
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action="cancel_brew",
+                expected_revision=started["revision"],
+            )
+            self.assertEqual(reply["result"]["outcome"], "applied")
+            self.assertEqual((await receive(desktop_replies))["event"]["brews"], [])
+            self.assertTrue(tablet_replies.empty())
+            self.assertEqual(read.call_count, 3)
+        desktop.async_handle_close()
 
     async def test_active_subscription_rechecks_an_overtaken_initial_read(self) -> None:
         phone, phone_replies = self.client, self.replies

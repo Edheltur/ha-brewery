@@ -43,7 +43,7 @@ def selected_preparation(
     store: DocumentStore, loader: DocumentLoader, msg: dict[str, Any]
 ) -> list[PreparationSuggestion]:
     """Read the exact batch and recipe revisions the sender saw."""
-    with store.transaction():
+    with store.read_transaction():
         document = BatchPlanning(store, loader).read(msg["batch_id"])
         if document is None:
             raise BatchNotFoundError(msg["batch_id"])
@@ -63,16 +63,16 @@ def selected_preparation(
                 msg["expected_recipe_revision"],
                 StoredDocument(dict(recipe.payload), recipe.revision),
             )
-        tasks = [
-            task
-            for task in preparation_tasks(batch, recipe.payload)
-            if task.kind in msg["selected"]
-        ]
-        if len(tasks) != len(msg["selected"]):
-            raise RevisionConflictError(
-                msg["expected_revision"], StoredDocument(dict(batch), document.revision)
-            )
-        return tasks
+    tasks = [
+        task
+        for task in preparation_tasks(batch, recipe.payload)
+        if task.kind in msg["selected"]
+    ]
+    if len(tasks) != len(msg["selected"]):
+        raise RevisionConflictError(
+            msg["expected_revision"], StoredDocument(dict(batch), document.revision)
+        )
+    return tasks
 
 
 @cache
