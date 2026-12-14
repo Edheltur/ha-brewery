@@ -24,6 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import slugify
 
 from custom_components import brewery
+from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
@@ -1905,6 +1906,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 confirmation=preview["confirmation"],
             )
         )["result"]
+        accepted_export = await export("batches", batch_id=batch_id)
+        [water] = accepted_export["ingredients"]["water_additions"]
+        self.assertIn("chloride", water)
         started = (
             await batch_command(
                 "start",
@@ -1956,6 +1960,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         report = (await self._command("report", namespace="brews", batch_id=batch_id))[
             "result"
         ]
+        self.assertEqual(report["volumes"]["evaporation_balance_l"], 3)
         kettle = report["extract"]["boil_end"]
         fermenters = report["extract"]["fermenters_estimate"]
         self.assertEqual(kettle["density"]["sg"], 1.054)
@@ -1963,6 +1968,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertGreater(kettle["mass_kg"], fermenters["mass_kg"])
         completed = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — completed brew", completed["notes"])
+        self.assertIn("Evaporation balance: 3 L.", completed["notes"])
         self.assertIn(
             "Recorded pre-boil gravity before heating: 1.052 SG.", completed["notes"]
         )
@@ -1974,6 +1980,11 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         invalid = await batch_command("create_recipe", name="   ")
         self.assertEqual(invalid["error"]["code"], "invalid_recipe_name")
+        self.assertEqual((await self._command("list"))["result"], [original])
+
+        with self._failed_commit():
+            failed = await batch_command("create_recipe", name="Should roll back")
+        self.assertFalse(failed["success"])
         self.assertEqual((await self._command("list"))["result"], [original])
 
         result = (await batch_command("create_recipe", name="  Уточнённый  "))["result"]
@@ -1992,6 +2003,41 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         origin = (await self._command("get", recipe_id=recipe_id))["result"]
         self.assertEqual(origin["recipe"], original["recipe"])
         self.assertEqual(origin["revision"], original["revision"])
+
+    async def test_export_preserves_corrupt_document_diagnostics(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2090-01-01T10:00:00Z")
+        storage = self.hass.data[STORAGE]
+
+        def damage(store: DocumentStore, kind: str, document_id: str) -> None:
+            current = store.read(kind, document_id)
+            assert current is not None
+            field = "beerjson" if kind == "recipe" else "brew"
+            with store.transaction():
+                store.replace(
+                    kind,
+                    document_id,
+                    {**current.payload, field: None},
+                    expected_revision=current.revision,
+                )
+
+        await storage.async_run(lambda store: damage(store, "recipe", recipe_id))
+        for namespace, fields in (
+            ("recipes", {"recipe_id": recipe_id}),
+            ("batches", {"batch_id": batch_id}),
+        ):
+            with self.subTest(namespace=namespace):
+                reply = await self._command("export", namespace=namespace, **fields)
+                self.assertEqual(reply["error"]["code"], "export_failed")
+
+        await storage.async_run(lambda store: damage(store, "batch", batch_id))
+        for command, fields in (("export", {}), ("create_recipe", {"name": "Copy"})):
+            with self.subTest(command=command):
+                reply = await self._batch_command(command, batch_id=batch_id, **fields)
+                self.assertEqual(reply["error"]["code"], "invalid_document")
+                self.assertEqual(
+                    reply["error"]["translation_placeholders"]["path"], "$.brew"
+                )
 
     async def test_cancelled_batch_exports_plan_and_rejects_recipe_creation(
         self,
@@ -2910,6 +2956,52 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 [new_brew["batch"]["id"]],
             )
         tablet.async_handle_close()
+
+    async def test_active_subscribers_share_reads_and_refresh_on_membership_changes(
+        self,
+    ) -> None:
+        phone, phone_replies = self.client, self.replies
+        tablet = self._connect(admin=False)
+        tablet_replies = self.replies
+        desktop = self._connect(admin=False)
+        desktop_replies = self.replies
+        self.client, self.replies = phone, phone_replies
+
+        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
+            message = await asyncio.wait_for(queue.get(), 5)
+            return message if isinstance(message, dict) else json.loads(message)
+
+        with patch(
+            "custom_components.brewery.adapters.websocket.active_brews",
+            wraps=active_brews,
+        ) as read:
+            for client in (tablet, desktop):
+                client.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
+            for queue in (tablet_replies, desktop_replies):
+                self.assertTrue((await receive(queue))["success"])
+                self.assertEqual((await receive(queue))["event"]["brews"], [])
+            self.assertEqual(read.call_count, 1)
+
+            started = await self._start_brew_for_ws()
+            batch_id = started["batch"]["id"]
+            for queue in (tablet_replies, desktop_replies):
+                [row] = (await receive(queue))["event"]["brews"]
+                self.assertEqual(row["batch_id"], batch_id)
+            self.assertEqual(read.call_count, 2)
+
+            tablet.async_handle_close()
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action="cancel_brew",
+                expected_revision=started["revision"],
+            )
+            self.assertEqual(reply["result"]["outcome"], "applied")
+            self.assertEqual((await receive(desktop_replies))["event"]["brews"], [])
+            self.assertTrue(tablet_replies.empty())
+            self.assertEqual(read.call_count, 3)
+        desktop.async_handle_close()
 
     async def test_active_subscription_rechecks_an_overtaken_initial_read(self) -> None:
         phone, phone_replies = self.client, self.replies

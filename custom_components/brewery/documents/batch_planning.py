@@ -222,7 +222,7 @@ class BatchPlanning:
         expected_revision: int | None = None,
     ) -> ScalingPreview:
         """Calculate linked volumes and ingredients from a consistent read."""
-        with self._store.transaction():
+        with self._store.read_transaction():
             if batch_id is not None:
                 if expected_revision is None:
                     raise ValueError("A batch preview requires a batch revision")
@@ -230,23 +230,21 @@ class BatchPlanning:
                 if brew["recipe_id"] != recipe_id:
                     raise ValueError("Batch refers to a different recipe")
             document = self._recipe_document(recipe_id, expected_recipe_revision)
-            original = document.payload
-            scale = 1.0
-            volumes: tuple[float | None, float | None] | None = None
-            if restore:
-                mash, sparge, _ = water_volume_defaults(original)
-                if enabled:
-                    validate_scaled_water_volumes(original, 1, mash or 0, sparge or 0)
-                volumes = (mash, sparge)
-            elif enabled:
-                if anchor is None or volume is None:
-                    raise RecipeScalingError("Scaling requires a water volume")
-                mash, sparge, scale = scale_water_volumes(original, anchor, volume)
-                volumes = (mash, sparge)
-            effective = scale_recipe(original, scale) if enabled else original
-            return ScalingPreview(
-                original, effective, document.revision, scale, volumes
-            )
+        original = document.payload
+        scale = 1.0
+        volumes: tuple[float | None, float | None] | None = None
+        if restore:
+            mash, sparge, _ = water_volume_defaults(original)
+            if enabled:
+                validate_scaled_water_volumes(original, 1, mash or 0, sparge or 0)
+            volumes = (mash, sparge)
+        elif enabled:
+            if anchor is None or volume is None:
+                raise RecipeScalingError("Scaling requires a water volume")
+            mash, sparge, scale = scale_water_volumes(original, anchor, volume)
+            volumes = (mash, sparge)
+        effective = scale_recipe(original, scale) if enabled else original
+        return ScalingPreview(original, effective, document.revision, scale, volumes)
 
     def create(
         self,
@@ -392,7 +390,11 @@ class BatchPlanning:
         brew = batch["brew"]
         if "recipe" in brew:
             return brew["recipe"]
-        original = self._recipe(brew["recipe_id"])
+        return self.effective_recipe(batch, self._recipe(brew["recipe_id"]))
+
+    @staticmethod
+    def effective_recipe(batch: Batch, original: Recipe) -> Recipe:
+        """Apply the planned scale to the catalog recipe already read for this batch."""
         scale = batch.get("recipe_scale", 1)
         return original if scale == 1 else scale_recipe(original, scale)
 
@@ -527,7 +529,9 @@ class BatchPlanning:
             return True
         return False
 
-    def water_plan_status(self, batch: Batch) -> WaterPlanStatus:
+    def water_plan_status(
+        self, batch: Batch, *, original: Recipe | None = None
+    ) -> WaterPlanStatus:
         """Evaluate readiness using the live recipe or the brew's snapshot."""
         plan = batch.get("water_plan", {})
         if "recipe" in batch["brew"]:
@@ -540,15 +544,20 @@ class BatchPlanning:
             volumes = _volumes(plan)
         except WaterVolumesRequiredError:
             return WaterPlanStatus.VOLUMES_REQUIRED
-        return self._water_plan_status(self.original_recipe(batch), plan, volumes)
+        if original is None:
+            original = self.original_recipe(batch)
+        return self._water_plan_status(original, plan, volumes)
 
-    def calculated_water_profiles(self, batch: Batch) -> CalculatedProfilesMgL | None:
+    def calculated_water_profiles(
+        self, batch: Batch, *, original: Recipe | None = None
+    ) -> CalculatedProfilesMgL | None:
         """Read the current or pinned profiles for recipe export."""
         plan = batch.get("water_plan", {})
         profiles = plan.get("calculated_profiles_mg_l")
         if (
             profiles is None
-            or self.water_plan_status(batch) != WaterPlanStatus.ACCEPTED
+            or self.water_plan_status(batch, original=original)
+            != WaterPlanStatus.ACCEPTED
         ):
             return None
         return profiles
@@ -588,7 +597,7 @@ class BatchPlanning:
         expected_revision: int | None = None,
     ) -> WaterPlanPreview:
         """Calculate using tentative volumes, before the batch is written."""
-        with self._store.transaction():
+        with self._store.read_transaction():
             if (batch_id is None) != (expected_revision is None):
                 raise ValueError("A batch preview requires both batch ID and revision")
             if batch_id is not None and expected_revision is not None:
@@ -596,23 +605,24 @@ class BatchPlanning:
                 if brew["recipe_id"] != recipe_id:
                     raise ValueError("Batch refers to a different recipe")
             recipe = self._current_recipe(recipe_id, expected_recipe_revision)
-            plan = _water_plan(*volumes)
-            preview, _ = self._calculate_water_plan(plan, recipe, batch_id, calculation)
-            return preview
+        plan = _water_plan(*volumes)
+        preview, _ = self._calculate_water_plan(plan, recipe, batch_id, calculation)
+        return preview
 
     def preview_water_plan(
         self, batch_id: str, calculation: WaterCalculation, *, expected_revision: int
     ) -> WaterPlanPreview:
         """Calculate a preview from a consistent view of the planned batch."""
-        with self._store.transaction():
+        with self._store.read_transaction():
             batch, _ = self._planned(batch_id, expected_revision)
-            preview, _ = self._calculate_water_plan(
-                batch.get("water_plan", {}),
-                self.original_recipe(batch),
-                batch_id,
-                calculation,
-            )
-            return preview
+            recipe = self.original_recipe(batch)
+        preview, _ = self._calculate_water_plan(
+            batch.get("water_plan", {}),
+            recipe,
+            batch_id,
+            calculation,
+        )
+        return preview
 
     def accept_water_plan(
         self,
@@ -762,7 +772,7 @@ class BatchPlanning:
 
     def _update(self, batch: Batch, expected_revision: int) -> StoredDocument[Batch]:
         batch = self._loader.batch_payload(batch)
-        updated = self._store.update(
+        revision = self._store.replace(
             _BATCH, batch["id"], batch, expected_revision=expected_revision
         )
-        return StoredDocument(batch, updated.revision)
+        return StoredDocument(batch, revision)

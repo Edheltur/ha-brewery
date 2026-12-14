@@ -626,6 +626,20 @@ class BeerJsonExportTest(TestCase):
         )
         self.assertEqual(recipe, original)
 
+    def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
+        source = self.loader.recipe_payload(_example("recipe"))
+        first = export_recipe(source, loader=self.loader)
+        second = export_recipe(source, loader=self.loader)
+        first_size = first.document["beerjson"]["recipes"][0]["batch_size"]
+        second_size = second.document["beerjson"]["recipes"][0]["batch_size"]
+        source_size = source["beerjson"]["batch_size"]
+        original_volume = source_size["value"]
+        first_size["value"] = original_volume + 1
+        self.assertEqual(source_size["value"], original_volume)
+        source_size["value"] = original_volume + 2
+        self.assertEqual(second_size["value"], original_volume)
+        self.assertEqual(first_size["value"], original_volume + 1)
+
     def test_export_version_and_ibu_are_present_in_the_serialized_document(
         self,
     ) -> None:

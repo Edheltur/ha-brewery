@@ -2,6 +2,7 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
@@ -35,7 +36,8 @@ from ..domain.efsm.transfer import TransferHandler
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
+    from contextlib import AbstractContextManager
 
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
@@ -66,6 +68,8 @@ class BrewJournal:
         self._store = store
         self._loader = loader
         self._prepare_result = prepare_result
+        self._command_input: tuple[str, StoredDocument[Batch]] | None = None
+        self._input_used = False
         self._handlers: dict[
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ] = {
@@ -108,6 +112,23 @@ class BrewJournal:
         batch = self._loader.batch_payload(current.payload)
         self._started_brew(batch)
         return StoredDocument(batch, current.revision)
+
+    @contextmanager
+    def command_input(self, batch_id: str) -> Iterator[StoredDocument[Batch]]:
+        """Read the input used for both command preparation and mutation."""
+        with self._store.transaction():
+            current = self.read(batch_id)
+            self._command_input = (batch_id, current)
+            self._input_used = False
+            try:
+                yield current
+            finally:
+                self._command_input = None
+
+    def _command_transaction(self) -> AbstractContextManager[None]:
+        return (
+            self._store.transaction() if self._command_input is None else nullcontext()
+        )
 
     def commands(
         self, batch: Batch, *, observed_at: datetime
@@ -181,7 +202,7 @@ class BrewJournal:
         confirm_skips: bool = False,
     ) -> StoredDocument[Batch]:
         """Accept one command at the expected revision and persist its result."""
-        with self._store.transaction():
+        with self._command_transaction():
             batch, brew = self._read_for_update(batch_id, expected_revision)
 
             state = restore_stage(brew)
@@ -381,7 +402,7 @@ class BrewJournal:
         observed_at: datetime,
         change: Callable[[Batch, StartedBrew, list[Mapping[str, object]]], None],
     ) -> StoredDocument[Batch]:
-        with self._store.transaction():
+        with self._command_transaction():
             batch, brew = self._read_for_update(batch_id, expected_revision)
             journal: list[Mapping[str, object]] = list(brew["journal"])
             change(batch, brew, journal)
@@ -426,6 +447,13 @@ class BrewJournal:
     def _read_for_update(
         self, batch_id: str, expected_revision: int
     ) -> tuple[Batch, StartedBrew]:
+        if self._command_input is not None:
+            input_id, checked = self._command_input
+            if self._input_used:
+                raise RuntimeError("The prepared journal command has already run")
+            self._input_used = True
+            if (input_id, checked.revision) == (batch_id, expected_revision):
+                return checked.payload, self._started_brew(checked.payload)
         current = self._store.read(_BATCH, batch_id)
         if current is None or current.revision != expected_revision:
             raise RevisionConflictError(expected_revision, current)
@@ -446,10 +474,10 @@ class BrewJournal:
         )
         if preserve_transitions:
             self._validate_accepted_exits(updated, self._started_brew(updated))
-        stored = self._store.update(
+        revision = self._store.replace(
             _BATCH, batch["id"], updated, expected_revision=expected_revision
         )
-        document = StoredDocument(updated, stored.revision)
+        document = StoredDocument(updated, revision)
         if self._prepare_result is not None:
             self._prepare_result(document)
         return document

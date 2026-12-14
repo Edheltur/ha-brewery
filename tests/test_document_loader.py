@@ -1,4 +1,5 @@
 import json
+import math
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -57,6 +58,45 @@ class DocumentLoaderTest(unittest.TestCase):
         duration = mash["mash_steps"][0]["step_time"]["value"]
         self.assertIs(type(duration), int)
         self.assertEqual(duration, 60)
+
+    def test_in_memory_beerjson_matches_text_normalization_and_error_path(self) -> None:
+        step = {
+            "name": "Mash \ud83c\udf7a",
+            "type": "temperature",
+            "step_temperature": {"unit": "C", "value": 65.0},
+            "step_time": {"unit": "min", "value": 1.2345678901234568e30},
+        }
+        mash = {"name": "Mash", "grain_temperature": {"unit": "C", "value": 20.0}}
+        document = {
+            "beerjson": {"version": 3.0, "mashes": [{**mash, "mash_steps": (step,)}]}
+        }
+        prepared = self.loader.beerjson_payload(document)
+        self.assertEqual(prepared, self.loader.beerjson(json.dumps(document)))
+        [result] = prepared["beerjson"]["mashes"][0]["mash_steps"]
+        self.assertEqual(result["step_time"]["value"], 1234567890123456800000000000000)
+        self.assertIsInstance(result["step_time"]["value"], int)
+        step["step_time"]["value"] = 60.5
+        with self.assertRaises(DocumentValidationError) as text_error:
+            self.loader.beerjson(json.dumps(document))
+        with self.assertRaises(DocumentValidationError) as value_error:
+            self.loader.beerjson_payload(document)
+        self.assertEqual(value_error.exception.path, text_error.exception.path)
+
+    def test_in_memory_beerjson_rejects_non_json_values_before_schema_validation(
+        self,
+    ) -> None:
+        for value in (math.nan, math.inf, -math.inf):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "Out of range"),
+            ):
+                self.loader.beerjson_payload({"beerjson": {"version": value}})
+        with self.assertRaisesRegex(TypeError, "keys must be strings"):
+            self.loader.beerjson_payload({"beerjson": {1: "not a member"}})
+        with self.assertRaisesRegex(ValueError, "non-finite number"):
+            self.loader.beerjson('{"beerjson":{"version":1e999}}')
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            self.loader.beerjson('{"beerjson":{"version":3.0,"version":2.06}}')
 
     def test_exact_integer_in_nested_journal(self) -> None:
         brew = self.brew_example

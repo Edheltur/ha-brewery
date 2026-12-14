@@ -206,10 +206,17 @@ def active_brews(store: DocumentStore, loader: DocumentLoader) -> list[ActiveBre
 
 def _list(store: DocumentStore, planning: BatchPlanning) -> list[BatchListEntry]:
     entries: list[BatchListEntry] = []
-    with store.transaction():
+    recipes: dict[str, Recipe] = {}
+    with store.read_transaction():
         for batch in planning.list():
             brew = batch["brew"]
-            recipe = planning.original_recipe(batch)
+            if "recipe_id" in brew:
+                recipe_id = brew["recipe_id"]
+                if recipe_id not in recipes:
+                    recipes[recipe_id] = planning.original_recipe(batch)
+                recipe = recipes[recipe_id]
+            else:
+                recipe = brew["recipe"]
             entries.append(
                 {
                     "batch_id": batch["id"],
@@ -240,84 +247,85 @@ def _get(
     batch_id: str,
     time_zone: str,
 ) -> BatchPlanningResult:
-    with store.transaction():
+    with store.read_transaction():
         if (document := planning.read(batch_id)) is None:
             raise BatchNotFoundError(batch_id)
         batch = document.payload
-        result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
-        if is_completed_brew(batch):
-            result["completed_brew"] = True
         brew = batch["brew"]
+        recipe = None
         if "recipe_id" in brew:
             recipe = RecipeCatalog(store, loader).read(brew["recipe_id"])
             if recipe is None:
                 raise RecipeNotFoundError(brew["recipe_id"])
-            plan = batch.get("water_plan", {})
-            mash = plan.get("mash_water_volume")
-            sparge = plan.get("sparge_water_volume")
-            reserve = plan.get("sparge_water_reserve_volume")
-            planned_at = _parse_planned_at(brew["planned_at"]).astimezone(
-                ZoneInfo(time_zone)
-            )
-            result["recipe_name"] = recipe.payload["beerjson"]["name"]
-            result["recipe_revision"] = recipe.revision
-            result["author_mash_ph"] = _author_mash_ph(recipe.payload)
-            result["water_targets"] = recipe_targets_mg_l(recipe.payload)
-            try:
-                original_mash, original_sparge, _ = water_volume_defaults(
-                    recipe.payload
-                )
-            except ValueError, OverflowError:
-                original_mash = original_sparge = None
-            result["original_water_volumes"] = {
-                "mash": original_mash,
-                "sparge": original_sparge,
-            }
-            result["scaling_outdated"] = planning.scaling_outdated(
+
+    result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
+    if is_completed_brew(batch):
+        result["completed_brew"] = True
+    if recipe is not None:
+        plan = batch.get("water_plan", {})
+        mash = plan.get("mash_water_volume")
+        sparge = plan.get("sparge_water_volume")
+        reserve = plan.get("sparge_water_reserve_volume")
+        planned_at = _parse_planned_at(brew["planned_at"]).astimezone(
+            ZoneInfo(time_zone)
+        )
+        result["recipe_name"] = recipe.payload["beerjson"]["name"]
+        result["recipe_revision"] = recipe.revision
+        result["author_mash_ph"] = _author_mash_ph(recipe.payload)
+        result["water_targets"] = recipe_targets_mg_l(recipe.payload)
+        try:
+            original_mash, original_sparge, _ = water_volume_defaults(recipe.payload)
+        except ValueError, OverflowError:
+            original_mash = original_sparge = None
+        result["original_water_volumes"] = {
+            "mash": original_mash,
+            "sparge": original_sparge,
+        }
+        result["scaling_outdated"] = planning.scaling_outdated(batch, recipe.payload)
+        if not result["scaling_outdated"]:
+            result["effective_recipe"] = planning.effective_recipe(
                 batch, recipe.payload
             )
-            if not result["scaling_outdated"]:
-                result["effective_recipe"] = planning.recipe(batch)
-            result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
-            rows: list[PreparationTask] = []
-            for task in preparation_tasks(batch, recipe.payload):
-                row: PreparationTask = {
-                    "kind": task.kind,
-                    "recipe_name": task.recipe_name,
-                }
-                if task.due_date is not None:
-                    row["due_date"] = task.due_date
-                if task.water_l is not None:
-                    row["water_l"] = task.water_l
-                rows.append(row)
-            result["preparation_tasks"] = rows
-            result["water_plan_status"] = planning.water_plan_status(batch).value
-            result["start_form"] = {
-                "schema": [
-                    instrument_field(
-                        instrument_profiles(loader).values(), multiple=True
-                    )
-                ],
-                "data": {"instruments": []},
+        result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
+        rows: list[PreparationTask] = []
+        for task in preparation_tasks(batch, recipe.payload):
+            row: PreparationTask = {
+                "kind": task.kind,
+                "recipe_name": task.recipe_name,
             }
-            result["edit_form"] = _form(
-                (
-                    TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C)
-                    if mash is not None
-                    else None,
-                    TemperedVolume(sparge).liters_at(REFERENCE_TEMPERATURE_C)
-                    if sparge is not None
-                    else None,
-                    TemperedVolume(reserve).liters_at(REFERENCE_TEMPERATURE_C)
-                    if reserve is not None
-                    else None,
-                ),
-                planned_at.isoformat(timespec="seconds")[:19],
-                scaling_available=_scalable(original_mash, original_sparge),
-                scaling_enabled=batch.get("recipe_scale", 1) != 1,
-                clarifications=batch.get("clarifications"),
-            )
-        return result
+            if task.due_date is not None:
+                row["due_date"] = task.due_date
+            if task.water_l is not None:
+                row["water_l"] = task.water_l
+            rows.append(row)
+        result["preparation_tasks"] = rows
+        result["water_plan_status"] = planning.water_plan_status(
+            batch, original=recipe.payload
+        ).value
+        result["start_form"] = {
+            "schema": [
+                instrument_field(instrument_profiles(loader).values(), multiple=True)
+            ],
+            "data": {"instruments": []},
+        }
+        result["edit_form"] = _form(
+            (
+                TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C)
+                if mash is not None
+                else None,
+                TemperedVolume(sparge).liters_at(REFERENCE_TEMPERATURE_C)
+                if sparge is not None
+                else None,
+                TemperedVolume(reserve).liters_at(REFERENCE_TEMPERATURE_C)
+                if reserve is not None
+                else None,
+            ),
+            planned_at.isoformat(timespec="seconds")[:19],
+            scaling_available=_scalable(original_mash, original_sparge),
+            scaling_enabled=batch.get("recipe_scale", 1) != 1,
+            clarifications=batch.get("clarifications"),
+        )
+    return result
 
 
 def _number(value: object) -> float:

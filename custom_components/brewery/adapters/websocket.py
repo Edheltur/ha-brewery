@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
+    from ..models.generated.batch import Batch
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
@@ -89,6 +90,9 @@ STORAGE = HassKey["BreweryStorage"]("brewery_storage")
 _SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "websocket.json"
 _LOGGER = logging.getLogger(__name__)
 _ACTIVE_BREWS_SIGNAL = "brewery_active_brews_changed"
+_ACTIVE_BREWS_READS = HassKey["dict[BreweryStorage, asyncio.Task[ActiveBrewEvent]]"](
+    "brewery_active_brews_reads"
+)
 
 
 @cache
@@ -449,50 +453,68 @@ class RecipeScaleOutdatedError(ValueError):
     """The saved batch volumes and recipe scale no longer agree."""
 
 
+def _read_export_batch(planning: BatchPlanning, batch_id: str) -> Batch:
+    source = planning.read(batch_id)
+    if source is None:
+        raise BatchNotFoundError(batch_id)
+    return source.payload
+
+
 def _export_command(
     store: DocumentStore, msg: dict[str, Any]
 ) -> BeerJsonExport | RecipeResult:
     loader = _loader()
     catalog = _catalog(store)
-    name = None
-    with store.transaction():
-        if msg["type"] == "brewery/recipes/export":
-            source = catalog.read(msg["recipe_id"])
-            if source is None:
-                raise RecipeNotFoundError(msg["recipe_id"])
-            exported = export_recipe(source.payload, loader=loader)
-        else:
-            planning = BatchPlanning(store, loader)
-            source_batch = planning.read(msg["batch_id"])
-            if source_batch is None:
-                raise BatchNotFoundError(msg["batch_id"])
-            batch = source_batch.payload
-            if msg["type"] == "brewery/batches/create_recipe":
-                if not is_completed_brew(batch):
-                    raise BrewNotCompletedError
-                name = cast("str", msg["name"]).strip()
-                if not name:
-                    raise InvalidRecipeNameError
-            planned = "recipe_id" in batch["brew"]
-            if planned and planning.scaling_outdated(
-                batch, planning.original_recipe(batch)
-            ):
-                raise RecipeScaleOutdatedError
+    planning = BatchPlanning(store, loader)
+    command = msg["type"]
+
+    if command == "brewery/batches/create_recipe":
+        with store.transaction():
+            batch = _read_export_batch(planning, msg["batch_id"])
+            if not is_completed_brew(batch):
+                raise BrewNotCompletedError
+            name = cast("str", msg["name"]).strip()
+            if not name:
+                raise InvalidRecipeNameError
             exported = export_batch(
-                batch,
-                planning.recipe(batch) if planned else None,
-                profiles=planning.calculated_water_profiles(batch) if planned else None,
-                observed_at=datetime.now(UTC),
-                loader=loader,
+                batch, None, profiles=None, observed_at=datetime.now(UTC), loader=loader
             )
-        recipe = exported.document["beerjson"]["recipes"][0]
-        if name is not None:
+            recipe = exported.document["beerjson"]["recipes"][0]
             return _recipe_result(
                 catalog.insert_new(
                     {**recipe, "name": name}, target_ions=exported.target_ions
                 )
             )
-        return {"name": recipe["name"], "document": dumps(exported.document)}
+
+    if command == "brewery/recipes/export":
+        with store.read_transaction():
+            source = catalog.read(msg["recipe_id"])
+            if source is None:
+                raise RecipeNotFoundError(msg["recipe_id"])
+        exported = export_recipe(source.payload, loader=loader)
+    else:
+        with store.read_transaction():
+            batch = _read_export_batch(planning, msg["batch_id"])
+            original = (
+                planning.original_recipe(batch)
+                if "recipe_id" in batch["brew"]
+                else None
+            )
+        effective = profiles = None
+        if original is not None:
+            if planning.scaling_outdated(batch, original):
+                raise RecipeScaleOutdatedError
+            effective = planning.effective_recipe(batch, original)
+            profiles = planning.calculated_water_profiles(batch, original=original)
+        exported = export_batch(
+            batch,
+            effective,
+            profiles=profiles,
+            observed_at=datetime.now(UTC),
+            loader=loader,
+        )
+    recipe = exported.document["beerjson"]["recipes"][0]
+    return {"name": recipe["name"], "document": dumps(exported.document)}
 
 
 @websocket_api.async_response
@@ -618,7 +640,7 @@ async def _async_planning(
         )
         return
     if msg["type"] == "brewery/batches/start":
-        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+        _notify_active_brews(hass)
     connection.send_result(msg["id"], result)
 
 
@@ -652,6 +674,38 @@ async def _async_preparation(
 
 
 @callback
+def _notify_active_brews(hass: HomeAssistant) -> None:
+    reads = hass.data.get(_ACTIVE_BREWS_READS)
+    if reads is not None:
+        reads.clear()
+    async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+
+
+async def _read_active_brews(
+    hass: HomeAssistant, storage: BreweryStorage
+) -> ActiveBrewEvent:
+    reads = hass.data.setdefault(_ACTIVE_BREWS_READS, {})
+
+    async def read() -> ActiveBrewEvent:
+        try:
+            brews = await storage.async_run(
+                lambda store: active_brews(store, _loader())
+            )
+            return {"brews": brews}
+        except Exception:
+            _LOGGER.exception("Could not read active brews")
+            return {"brews": None}
+        finally:
+            if reads.get(storage) is asyncio.current_task():
+                reads.pop(storage)
+
+    task = reads.get(storage)
+    if task is None:
+        task = reads[storage] = hass.async_create_task(read(), eager_start=False)
+    return await asyncio.shield(task)
+
+
+@callback
 def _async_subscribe_active(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -672,15 +726,7 @@ def _async_subscribe_active(
         try:
             while dirty and not closed:
                 dirty = False
-                event: ActiveBrewEvent
-                try:
-                    brews = await storage.async_run(
-                        lambda store: active_brews(store, _loader())
-                    )
-                    event = {"brews": brews}
-                except Exception:
-                    _LOGGER.exception("Could not read active brews")
-                    event = {"brews": None}
+                event = await _read_active_brews(hass, storage)
                 if not dirty and not closed:
                     connection.send_event(msg_id, event)
         finally:
@@ -722,7 +768,7 @@ def _notify_brew_commit(
         "completed",
         "cancelled",
     }:
-        async_dispatcher_send(hass, _ACTIVE_BREWS_SIGNAL)
+        _notify_active_brews(hass)
 
 
 def _brew_input_placeholders(

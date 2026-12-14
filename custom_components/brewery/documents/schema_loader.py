@@ -310,6 +310,14 @@ class DocumentLoader:
             "BeerJsonDocument", self._load(document, "vendor/beerjson/json/beer.json")
         )
 
+    def beerjson_payload(self, document: object) -> BeerJsonDocument:
+        """Validate a BeerJSON value assembled for interchange."""
+        payload = strict_json.prepare_value(document, parse_integral_float=parse_number)
+        return cast(
+            "BeerJsonDocument",
+            self._validate_and_normalize(payload, "vendor/beerjson/json/beer.json"),
+        )
+
     def recipe(self, document: str) -> Recipe:
         """Read a brewery recipe document."""
         return cast("Recipe", self._load(document, "recipe.json"))

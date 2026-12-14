@@ -42,6 +42,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
 )
 from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
 from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
     RevisionConflictError,
     open_document_store,
 )
@@ -839,6 +840,88 @@ class BatchPlanningTest(unittest.TestCase):
                 "mash_ph_target": {"lower": 5.2, "upper": 5.6},
             },
         )
+
+    def test_reimport_reuses_archive_revisions_and_rolls_back_all_batches(self) -> None:
+        record = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = record.payload["id"]
+        other_recipe = self.catalog.import_new(self._beerjson(), 0)
+
+        def create(recipe: str, revision: int):
+            return self.planning.create(
+                recipe,
+                _PLANNED_AT,
+                expected_recipe_revision=revision,
+                clarifications={"milling_indices": [0]},
+                **_VOLUMES,
+            )
+
+        first, second, already_started = (
+            create(recipe_id, record.revision) for _ in range(3)
+        )
+        # Advance only one plan's revision before reimport.
+        second = self.planning.reschedule(
+            second.payload["id"],
+            "2026-12-06T10:00:00+05:00",
+            expected_revision=second.revision,
+        )
+        other = create(other_recipe.payload["id"], other_recipe.revision)
+        started = self.planning.start(
+            already_started.payload["id"],
+            expected_revision=already_started.revision,
+            expected_recipe_revision=record.revision,
+        )
+        source = json.loads(self._beerjson())
+        source["beerjson"]["recipes"][0]["ingredients"]["fermentable_additions"][0][
+            "amount"
+        ]["value"] += 1
+        raw = json.dumps(source)
+        snapshots = (first, second, other, started)
+
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            store = DocumentStore(connection)
+            catalog = RecipeCatalog(store, self.loader)
+            connection.execute(
+                """
+                CREATE TEMP TRIGGER fail_recipe_update BEFORE UPDATE ON documents
+                WHEN OLD.document_type = 'recipe'
+                BEGIN SELECT RAISE(ABORT, 'reimport interrupted'); END
+                """
+            )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "reimport interrupted"):
+                catalog.reimport(recipe_id, raw, 0, expected_revision=record.revision)
+            self.assertEqual(self.catalog.read(recipe_id), record)
+            for original in snapshots:
+                self.assertEqual(self.planning.read(original.payload["id"]), original)
+
+            connection.execute("DROP TRIGGER fail_recipe_update")
+            statements: list[str] = []
+            connection.set_trace_callback(statements.append)
+            result = catalog.reimport(
+                recipe_id, raw, 0, expected_revision=record.revision
+            )
+
+        batch_reads = [
+            sql
+            for sql in statements
+            if sql.lstrip().startswith("SELECT payload")
+            and "document_type = 'batch'" in sql
+        ]
+        [archive_read] = batch_reads
+        self.assertIn("ORDER BY document_id", archive_read)
+        self.assertEqual(result.revision, record.revision + 1)
+        for original in (first, second):
+            updated = self.planning.read(original.payload["id"])
+            assert updated is not None
+            self.assertEqual(updated.revision, original.revision + 1)
+            self.assertNotIn("milling_indices", updated.payload["clarifications"])
+            self.assertTrue(
+                updated.payload["clarifications"]["milling_selection_outdated"]
+            )
+            self.assertEqual(
+                updated.payload["water_plan"], original.payload["water_plan"]
+            )
+        for untouched in (other, started):
+            self.assertEqual(self.planning.read(untouched.payload["id"]), untouched)
 
     def test_milling_save_checks_each_revision_and_preserves_accepted_water(
         self,

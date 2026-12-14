@@ -48,28 +48,28 @@ def run_brew_command(
 
     journal = BrewJournal(store, loader, {}, prepare_result=prepare_result)
     batch_id = msg["batch_id"]
-    current = journal.read(batch_id)
-    now = datetime.now(UTC)
     command = msg["type"].rsplit("/", 1)[-1]
 
-    if command in {"get", "subscribe"}:
-        return project(journal, current, now, zone)
-    if command == "report":
-        return report_result(current, now)
-    if command == "historical_actions":
+    if command in {"get", "subscribe", "report", "historical_actions"}:
+        current = journal.read(batch_id)
+        now = datetime.now(UTC)
+        if command in {"get", "subscribe"}:
+            return project(journal, current, now, zone)
+        if command == "report":
+            return report_result(current, now)
         return historical_view(
             journal, current, msg["stage"], _instant(msg["occurred_at"]), now, zone
         )
 
-    revision = msg["expected_revision"]
-    if current.revision != revision:
-        return {
-            "outcome": "revision_conflict",
-            "state": project(journal, current, now, zone),
-        }
-
     try:
-        _mutate(journal, current, msg, now, zone)
+        with journal.command_input(batch_id) as current:
+            now = datetime.now(UTC)
+            if current.revision != msg["expected_revision"]:
+                return {
+                    "outcome": "revision_conflict",
+                    "state": project(journal, current, now, zone),
+                }
+            _mutate(journal, current, msg, now, zone)
     except RevisionConflictError:
         current = journal.read(batch_id)
         return {
