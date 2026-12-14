@@ -6508,7 +6508,10 @@ it("retries the pinned recipe independently and discards late recipes across nav
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report")).toHaveLength(2);
 
   hass.value = undefined;
-  await vi.waitFor(() => expect(root.querySelector(".report")).toBeNull());
+  await vi.waitFor(() =>
+    expect(root.querySelector(".report-status")?.textContent).toContain("out of date"),
+  );
+  expect(header()).toContain("Pinned B");
   hass.value = client;
   await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b", "b"]));
   pending[3].resolve(reply("b", "Pinned B", "Porter"));

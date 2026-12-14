@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useSlots, useTemplateRef, watch, watchEffect } from "vue";
+import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
+import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
 import { createRegionalNumberFormatter, reportNumberOptions } from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
@@ -24,7 +25,6 @@ const props = withDefaults(
     xMin?: number;
     timeAxis?: boolean;
     symmetricY?: boolean;
-    inPlace?: boolean;
     pointDetails?: readonly (string | undefined)[];
 
     xMax?: number;
@@ -40,7 +40,7 @@ const props = withDefaults(
 const host = useTemplateRef<HTMLDivElement>("host");
 const failed = ref(false);
 const hasPlotFooter = Boolean(useSlots()["plot-footer"]);
-const plotBounds = ref<{ left: number; width: number }>();
+const plotBounds = ref<{ left: number; width: number; containerWidth: number }>();
 const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
@@ -53,10 +53,45 @@ const annotationGroups = computed(() => [
   { axis: props.yLabel, marks: props.yAnnotations ?? [] },
 ]);
 
-const chartOptions = computed(() => {
+const structure = computed(() => {
+  const marker = props.xAnnotations?.some((annotation) => annotation.marker);
+  if (!samples.value.length && !props.band && !marker) return undefined;
+  // Apex merges x-axis options and ignores undefined bounds on updates.
+  return JSON.stringify([
+    props.mode,
+    Boolean(props.band),
+    Boolean(marker),
+    props.xMin !== undefined,
+    props.xMax !== undefined,
+  ]);
+});
+
+const chartModel = computed<{ signature: string; options: ApexOptions } | undefined>((previous) => {
   const band = props.band;
-  if (!samples.value.length && !band && !props.xAnnotations?.some(({ marker }) => marker))
-    return undefined;
+  if (!structure.value) return undefined;
+  // Include the inputs captured by formatter and tooltip functions.
+  const signature = JSON.stringify([
+    structure.value,
+    props.points,
+    props.locale,
+    props.numberFormat,
+    props.dark,
+    props.title,
+    props.xLabel,
+    props.yLabel,
+    props.yUnit,
+    props.color,
+    props.xMin,
+    props.xMax,
+    props.timeAxis,
+    props.symmetricY,
+    props.pointDetails,
+    props.xAnnotations,
+    props.yAnnotations,
+    band,
+    props.pointAnnotations,
+  ]);
+  if (previous?.signature === signature) return previous;
 
   const mode = props.mode;
   const name = props.title;
@@ -183,24 +218,27 @@ const chartOptions = computed(() => {
           : {}),
     },
     annotations: {
-      xaxis: props.xAnnotations
-        ?.filter((mark) => !mark.marker)
-        .map((mark) => ({
-          x: mark.value,
+      xaxis:
+        props.xAnnotations
+          ?.filter((mark) => !mark.marker)
+          .map((mark) => ({
+            x: mark.value,
+            borderColor: mark.color ?? foreground,
+          })) ?? [],
+      yaxis:
+        props.yAnnotations?.map((mark) => ({
+          y: mark.value,
+          strokeDashArray: 4,
           borderColor: mark.color ?? foreground,
-        })),
-      yaxis: props.yAnnotations?.map((mark) => ({
-        y: mark.value,
-        strokeDashArray: 4,
-        borderColor: mark.color ?? foreground,
-        label: annotationLabel(mark),
-      })),
-      points: props.pointAnnotations?.map((mark) => ({
-        x: mark.x,
-        y: mark.y,
-        label: annotationLabel(mark),
-        marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
-      })),
+          label: annotationLabel(mark),
+        })) ?? [],
+      points:
+        props.pointAnnotations?.map((mark) => ({
+          x: mark.x,
+          y: mark.y,
+          label: annotationLabel(mark),
+          marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
+        })) ?? [],
     },
   };
 
@@ -237,96 +275,104 @@ const chartOptions = computed(() => {
       axis.max = Math.max(axis.min + interval, Math.ceil(upper / interval) * interval);
     }
   }
-  return options;
+  return { signature, options };
 });
 
-watchEffect(
-  (onCleanup) => {
+watch(
+  [host, structure],
+  ([container, kind], _, onCleanup) => {
     failed.value = false;
-    plotBounds.value = undefined;
-    const container = host.value;
-    // In-place charts subscribe to their options after mounting.
-    const options = props.inPlace ? undefined : chartOptions.value;
-    if (!container || (!options && !props.inPlace)) return;
+    if (!container || !kind) {
+      plotBounds.value = undefined;
+      return;
+    }
     const mount = container.ownerDocument.createElement("div");
     container.append(mount);
     let disposed = false;
-    let destroy: (() => void) | undefined;
+    let running = false;
+    let chart: ApexCharts | undefined;
+    let drawn: typeof chartModel.value;
     let mutations: MutationObserver | undefined;
     let resize: ResizeObserver | undefined;
-    let stopUpdates: (() => void) | undefined;
+
     function alignFooter() {
-      if (disposed) return;
-      // The horizontal grid line spans the real numeric plot, not the card.
+      if (disposed || !hasPlotFooter) return;
       const grid = Array.from(mount.querySelectorAll(".apexcharts-gridline"), (line) =>
         line.getBoundingClientRect(),
       ).find(({ width }) => width > 0);
-      plotBounds.value = grid
-        ? { left: grid.left - container!.getBoundingClientRect().left, width: grid.width }
-        : undefined;
+      const { left: containerLeft, width: containerWidth } = container!.getBoundingClientRect();
+      if (!grid) {
+        // Keep the last alignment across redraws at the same width. At a new
+        // width the unaligned footer can use the container until the grid returns.
+        if (plotBounds.value?.containerWidth !== containerWidth) plotBounds.value = undefined;
+        return;
+      }
+      const left = grid.left - containerLeft;
+      const previous = plotBounds.value;
+      if (
+        previous?.left !== left ||
+        previous.width !== grid.width ||
+        previous.containerWidth !== containerWidth
+      ) {
+        plotBounds.value = { left, width: grid.width, containerWidth };
+      }
     }
+
+    function destroy() {
+      chart?.destroy();
+      chart = undefined;
+    }
+
+    async function draw() {
+      if (disposed || running) return;
+      running = true;
+      try {
+        while (!disposed && structure.value === kind) {
+          const next = chartModel.value;
+          if (!next || next === drawn) break;
+          drawn = next;
+          try {
+            if (chart) {
+              await chart.updateOptions(next.options, false, false, false);
+            } else {
+              const { default: Apex } = await import("./apex");
+              if (disposed || structure.value !== kind) break;
+              if (next !== chartModel.value) continue;
+              chart = new Apex(mount, next.options);
+              await chart.render();
+            }
+            if (!disposed) {
+              failed.value = false;
+              alignFooter();
+            }
+          } catch {
+            destroy();
+            if (!disposed) failed.value = true;
+          }
+        }
+      } finally {
+        running = false;
+        if (disposed) destroy();
+      }
+    }
+
+    if (hasPlotFooter) {
+      // Apex redraws asynchronously on resize; the final SVG grid defines the footer width.
+      mutations = new MutationObserver(alignFooter);
+      mutations.observe(mount, { childList: true, subtree: true, attributes: true });
+      resize = new ResizeObserver(alignFooter);
+      resize.observe(container);
+    }
+    const stopUpdates = watch(chartModel, draw, { flush: "post" });
     onCleanup(() => {
       disposed = true;
+      stopUpdates();
       mutations?.disconnect();
       resize?.disconnect();
-      stopUpdates?.();
-      destroy?.();
+      if (!running) destroy();
       mount.remove();
     });
-
-    void import("./apex")
-      .then(async ({ default: ApexCharts }) => {
-        if (disposed) return;
-        const initial = options ?? chartOptions.value;
-        if (!initial) return;
-        const chart = new ApexCharts(mount, initial);
-        try {
-          await chart.render();
-        } catch (error) {
-          chart.destroy();
-          throw error;
-        }
-        if (disposed) chart.destroy();
-        else {
-          destroy = () => chart.destroy();
-          if (props.inPlace) {
-            let drawn = initial;
-            let updating = false;
-            async function update() {
-              if (updating || disposed) return;
-              updating = true;
-              try {
-                for (
-                  let next = chartOptions.value;
-                  next && next !== drawn && !disposed;
-                  next = chartOptions.value
-                ) {
-                  await chart.updateOptions(next, false, false, false);
-                  drawn = next;
-                }
-                if (!disposed) failed.value = false;
-              } catch {
-                if (!disposed) failed.value = true;
-              } finally {
-                updating = false;
-              }
-            }
-            stopUpdates = watch(chartOptions, update);
-            void update();
-          }
-          if (hasPlotFooter) {
-            alignFooter();
-            // Apex redraws asynchronously on resize; observe its new SVG geometry.
-            mutations = new MutationObserver(alignFooter);
-            mutations.observe(mount, { childList: true, subtree: true, attributes: true });
-            resize = new ResizeObserver(alignFooter);
-            resize.observe(container);
-          }
-        }
-      })
-      .catch(() => {
-        if (!disposed) failed.value = true;
-      });
+    void draw();
   },
   { flush: "post" },
 );
@@ -335,20 +381,17 @@ watchEffect(
 <template>
   <figure class="report-chart">
     <figcaption>{{ title }} · {{ yLabel }}</figcaption>
+    <div v-if="structure" class="chart-area">
+      <div ref="host" class="plot" aria-hidden="true"></div>
+      <p v-if="failed" class="chart-error" role="status">{{ unavailableLabel }}</p>
+    </div>
     <div
-      v-if="samples.length || band || xAnnotations?.some(({ marker }) => marker)"
-      ref="host"
-      class="plot"
-      aria-hidden="true"
-    ></div>
-    <div
-      v-if="plotBounds && hasPlotFooter"
+      v-if="hasPlotFooter"
       class="plot-footer"
-      :style="{ marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
+      :style="plotBounds && { marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
     >
       <slot name="plot-footer" />
     </div>
-    <p v-if="failed" role="status">{{ unavailableLabel }}</p>
     <details v-if="samples.length && showValues">
       <summary>{{ valuesLabel }}</summary>
       <table>
@@ -385,7 +428,18 @@ watchEffect(
   margin: 0;
   min-inline-size: 0;
 }
+.chart-area {
+  position: relative;
+}
+.chart-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
 .plot {
+  block-size: 224px;
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
 }

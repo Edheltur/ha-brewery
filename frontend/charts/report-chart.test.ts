@@ -185,7 +185,7 @@ it("passes independent scatter observations and the applied reference to ApexCha
 it("cleans up a replaced pending render without replacing the new chart", async () => {
   const card = await ready();
   const old = card.chart();
-  card.change(18.25);
+  card.change(18.25, { mode: "pchip" });
   await flush();
   card.chart(1).rendering.resolve();
   await flush();
@@ -212,7 +212,7 @@ it("cleans up when a render settles after unmount", async () => {
 it("ignores an obsolete render failure after a newer chart succeeds", async () => {
   const card = await ready();
   const old = card.chart();
-  card.change(20.25);
+  card.change(20.25, { mode: "scatter" });
   await flush();
   card.chart(1).rendering.resolve();
   await flush();
@@ -324,7 +324,7 @@ it("mounts the mash band without inventing pH samples", async () => {
 });
 
 it("updates the existing density plot with the new scale and tooltip data", async () => {
-  const card = await ready({ inPlace: true, pointDetails: ["12.5 °P"] });
+  const card = await ready({ pointDetails: ["12.5 °P"] });
   const chart = card.chart();
   chart.rendering.resolve();
   await flush();
@@ -356,6 +356,55 @@ it("updates the existing density plot with the new scale and tooltip data", asyn
   expect(card.chart(1)).toBeUndefined();
   expect(chart.destroy).not.toHaveBeenCalled();
   expect(card.measurements()).toEqual(["1", "12.5"]);
+});
+
+it("serializes data changes during render and update, skipping equal inputs", async () => {
+  const card = await ready();
+  const chart = card.chart();
+  card.change(18);
+  await flush();
+  expect(chart.updateOptions).not.toHaveBeenCalled();
+  const firstUpdate = Promise.withResolvers<Chart>();
+  chart.updateOptions.mockReturnValueOnce(firstUpdate.promise);
+  chart.rendering.resolve();
+  await flush();
+  expect(chart.updateOptions).toHaveBeenCalledTimes(1);
+  card.change(19);
+  await flush();
+  card.change(20);
+  await flush();
+  expect(chart.updateOptions).toHaveBeenCalledTimes(1);
+  firstUpdate.resolve(chart);
+  await flush();
+  expect(chart.updateOptions).toHaveBeenCalledTimes(2);
+  expect(chart.updateOptions.mock.lastCall?.[0].series).toEqual([
+    { name: "Cooling", data: [{ x: 1, y: 20 }] },
+  ]);
+  card.change(20);
+  await flush();
+  expect(chart.updateOptions).toHaveBeenCalledTimes(2);
+  expect(card.chart(1)).toBeUndefined();
+});
+
+it("keeps the footer and values during a failed update and recovers on new input", async () => {
+  const card = await ready({}, true);
+  const old = card.chart();
+  old.rendering.resolve();
+  await flush();
+  const footer = card.root.querySelector(".plot-footer");
+  old.updateOptions.mockRejectedValueOnce(new Error("Update failed"));
+  card.change(18);
+  await flush();
+  expect(old.destroy).toHaveBeenCalledTimes(1);
+  expect(card.failure()).toBe("Chart unavailable");
+  expect(card.measurements()).toEqual(["1", "18"]);
+  expect(card.root.querySelector(".plot-footer")).toBe(footer);
+  card.change(19);
+  await flush();
+  card.chart(1).rendering.resolve();
+  await flush();
+  expect(card.failure()).toBeUndefined();
+  expect(card.visibleChart()).toBe("19");
 });
 
 it("centres instrument disagreement on zero without rounding observations", async () => {

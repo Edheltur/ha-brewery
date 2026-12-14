@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../localization";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
@@ -30,7 +30,7 @@ const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(ha
 const readError = computed(
   () =>
     failure.value ??
-    (!loading.value && !snapshot.value
+    (!loading.value && (!snapshot.value || !live.value || mismatch.value)
       ? {
           message: i18n.value.t(
             mismatch.value ? "brew.report.revision_mismatch" : "brew.messages.disconnected",
@@ -39,6 +39,11 @@ const readError = computed(
         }
       : undefined),
 );
+const reportStatus = useTemplateRef<HTMLElement>("reportStatus");
+function retryReport() {
+  reportStatus.value?.focus({ preventScroll: true });
+  refresh();
+}
 const display = computed(() =>
   snapshot.value
     ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
@@ -52,11 +57,10 @@ const styleName = computed(() => {
 const recipeFailure = ref(false);
 const recipeRetry = ref(0);
 watch(
-  [live, () => hass.value?.connection, () => Boolean(hass.value), recipeRetry],
+  [live, recipeRetry],
   async ([connected], _, onCleanup) => {
     const client = hass.value;
     recipeFailure.value = false;
-    recipe.value = undefined;
     if (!client || !connected) return;
     let disposed = false;
     onCleanup(() => {
@@ -99,8 +103,9 @@ const duration = computed(() => {
     :title="i18n.t('brew.report.title')"
     :can-back="canBack"
     :back-label="i18n.t('brew.actions.back')"
-    :pending="loading"
-    :failure="readError"
+    :pending="loading && !snapshot"
+    :failure="snapshot ? undefined : readError"
+    :retain-content="Boolean(snapshot)"
     :requires="['expansion']"
     @back="emit('back')"
   >
@@ -121,7 +126,13 @@ const duration = computed(() => {
             · {{ i18n.t("brew.report.partial") }}
           </template>
         </div>
-        <ha-alert v-if="recipeFailure" alert-type="error" role="status">
+        <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
+          <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
+          <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>
+          <span v-if="loading">{{ i18n.t("brew.report.snapshot_updating") }}</span>
+          <span v-else-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
+        </div>
+        <ha-alert v-if="recipeFailure && !recipe" alert-type="error" role="status">
           {{ i18n.t("brew.report.recipe_unavailable") }}
           <ha-button appearance="plain" @click="recipeRetry++">{{
             i18n.t("ui.actions.retry")
@@ -151,12 +162,28 @@ const duration = computed(() => {
       </footer>
     </article>
     <template #after-status>
-      <ha-button v-if="readError" @click="refresh">{{ i18n.t("ui.actions.retry") }}</ha-button>
+      <ha-alert v-if="snapshot && readError" alert-type="error" role="alert">
+        {{ readError.message ?? i18n.t("ui.catalog.request_failed") }}
+        <code v-if="!readError.message && readError.path !== undefined">{{ readError.path }}</code>
+      </ha-alert>
+      <ha-button v-if="readError && !loading" @click="retryReport">{{
+        i18n.t("ui.actions.retry")
+      }}</ha-button>
     </template>
   </RecipeScreen>
 </template>
 
 <style scoped>
+.report-status {
+  display: grid;
+  font-size: 0.875em;
+}
+.report-status > span {
+  grid-area: 1 / 1;
+}
+.report-status > [aria-hidden] {
+  visibility: hidden;
+}
 .report header {
   color: var(--secondary-text-color);
 }

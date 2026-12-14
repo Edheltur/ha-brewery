@@ -1,0 +1,743 @@
+import { createApp, h, shallowRef } from "vue";
+import Apex from "../charts/apex";
+import { samplePchip, type ChartPoint } from "../charts/pchip";
+import Card from "../brewery-card.vue";
+import BrewCooling from "../screens/brew-cooling.vue";
+import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
+import { createCardNavigation } from "../card-navigation";
+import type { BrewReport } from "../screens/use-brew-report";
+import type { HomeAssistant } from "../websocket/home-assistant";
+import type { BrewState } from "../websocket/models.jsonschema";
+import { fact, fullReport, fullReportState } from "./brew-report";
+
+const result = document.querySelector<HTMLElement>("#result")!;
+const settings = new URLSearchParams(location.search);
+const language = settings.get("lang") ?? "en";
+const width = Number(settings.get("width") ?? 360);
+document.documentElement.lang = language;
+document.documentElement.style.fontSize = settings.has("large") ? "200%" : "";
+const card = document.querySelector<HTMLElement>("#card")!;
+card.style.width = width + "px";
+card.style.maxWidth = "100%";
+const root = card.attachShadow({ mode: "open" });
+const metrics: unknown[] = [];
+const operations = { render: 0, updateOptions: 0, destroy: 0 };
+type Series = { type?: string; data: ChartPoint[] }[];
+const rendered = new WeakMap<Element, { chart: Apex; series: Series; updates: number }>();
+let rejectUpdate: Element | undefined;
+for (const name of ["render", "updateOptions", "destroy"] as const) {
+  const original = Apex.prototype[name];
+  Apex.prototype[name] = function (this: Apex, ...args: unknown[]) {
+    operations[name]++;
+    if (name === "destroy") return Reflect.apply(original, this, args);
+    const { el, w } = this as unknown as { el: HTMLElement; w: { config: { series: Series } } };
+    const figure = el.closest(".report-chart")!;
+    if (name === "updateOptions" && figure === rejectUpdate) {
+      rejectUpdate = undefined;
+      return Promise.reject(new Error("Fixture chart update failure"));
+    }
+    return Promise.resolve(Reflect.apply(original, this, args)).then((result) => {
+      const previous = rendered.get(figure);
+      rendered.set(figure, {
+        chart: this,
+        series: structuredClone(w.config.series.map(({ type, data }) => ({ type, data }))),
+        updates: name === "updateOptions" ? (previous?.updates ?? 0) + 1 : 0,
+      });
+      return result;
+    });
+  };
+}
+
+function reportPair(revised = false) {
+  const report = structuredClone(fullReport());
+  const state = structuredClone(fullReportState());
+  const hydrometer = revised ? 13 : 12.4;
+  const optical = revised ? 14.04 : 13.02;
+  const observedWcf = optical / hydrometer;
+  state.mash_ph_target = { lower: 5.2, upper: 5.6 };
+  report.density.unshift(
+    {
+      stage: "mashing",
+      occurred_at: report.ph[0]!.occurred_at,
+      density: { plato: revised ? 10.1 : 10, sg: revised ? 1.041 : 1.04 },
+    },
+    {
+      stage: "boil",
+      occurred_at: report.boil_conditions[1]!.occurred_at,
+      density: { plato: 11, sg: 1.044 },
+    },
+  );
+  for (const [index, reading] of report.density.slice(0, 2).entries()) {
+    state.journal[index]!.entries.push(
+      fact({
+        id: "sg-" + index,
+        type: "measurement",
+        metric: "density",
+        stage: reading.stage,
+        occurred_at: reading.occurred_at,
+        instrument: "hydrometer",
+        temperature: { value: 20, unit: "C" },
+        value: { value: reading.density!.sg, unit: "sg" },
+      }),
+    );
+  }
+  report.ph[0]!.ph = revised ? 5.4 : 5.3;
+  report.boil_conditions[1]!.power_w = revised ? 1700 : 1800;
+  report.cooling[1]!.temperature_c = revised ? 41.5 : 42.5;
+  report.density[2]!.density = { plato: hydrometer, sg: revised ? 1.053 : 1.05 };
+  const group = report.wcf[0]!;
+  Object.assign(group, {
+    average: observedWcf,
+    minimum: observedWcf,
+    maximum: observedWcf,
+    delta: observedWcf - group.applied_wcf,
+  });
+  Object.assign(group.samples[0]!, {
+    hydrometer_plato: hydrometer,
+    refractometer_brix_before_wcf: optical,
+    wcf: observedWcf,
+  });
+  const phEntry = state.journal[0]!.entries[0]!.entry;
+  const hydroEntry = state.journal[2]!.entries[0]!.entry;
+  const opticalEntry = state.journal[2]!.entries[1]!.entry;
+  check(phEntry.type === "measurement" && phEntry.metric === "ph", "Missing pH fixture");
+  check(
+    hydroEntry.type === "measurement" && hydroEntry.metric === "density",
+    "Missing hydrometer fixture",
+  );
+  check(
+    opticalEntry.type === "measurement" && opticalEntry.metric === "density",
+    "Missing optical fixture",
+  );
+  phEntry.value.value = report.ph[0]!.ph;
+  hydroEntry.value.value = report.density[2]!.density.sg;
+  opticalEntry.value.value = optical;
+  state.journal[1]!.entries[1] = fact(report.boil_conditions[1]!);
+  for (const [index, reading] of report.cooling.entries()) {
+    state.journal[2]!.entries.push(
+      fact({
+        id: "temperature-" + index,
+        type: "measurement",
+        metric: "temperature",
+        stage: "cooling",
+        occurred_at: reading.occurred_at,
+        value: { value: reading.temperature_c, unit: "C" },
+      }),
+    );
+  }
+  state.cooling = report.cooling;
+  if (revised) {
+    report.revision = state.revision = 2;
+    report.stage = state.stage = "completed";
+    report.stages[2]!.finished = true;
+    const transferStart = state.observed_at;
+    report.stages.push({
+      stage: "transfer",
+      entered_at: transferStart,
+      elapsed_seconds: 60,
+      finished: true,
+      planned_seconds: null,
+      delta_seconds: null,
+    });
+    state.journal.push({
+      stage: "transfer",
+      entered_at: transferStart,
+      duration_seconds: 60,
+      entries: [],
+    });
+    report.elapsed_seconds += 60;
+    state.stage_started_at = state.observed_at = report.observed_at = "2026-12-14T10:02:30Z";
+    state.time_zone = "Asia/Yekaterinburg";
+  }
+  return { state, report };
+}
+
+function point(x: number, y: number): ChartPoint {
+  return { x, y };
+}
+
+function expectPoints(actual: ChartPoint[] | undefined, expected: ChartPoint[], label: string) {
+  check(
+    actual?.length === expected.length &&
+      expected.every(({ x, y }, index) => {
+        const value = actual[index]!;
+        return (
+          Math.abs(value.x - x) < 1e-10 &&
+          (y === null ? value.y === null : value.y !== null && Math.abs(value.y - y) < 1e-10)
+        );
+      }),
+    label + " coordinates: " + JSON.stringify(actual),
+  );
+}
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+function frame() {
+  return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+async function until(test: () => unknown, message: string) {
+  const deadline = performance.now() + 4000;
+  while (!test()) {
+    check(performance.now() < deadline, message);
+    await frame();
+  }
+}
+
+async function run() {
+  const haModule = settings.get("ha");
+  const tags = ["ha-expansion-panel", "ha-button", "ha-alert", "ha-spinner"];
+  if (haModule) {
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = haModule;
+    const loaded = Promise.withResolvers<void>();
+    script.onload = () => loaded.resolve();
+    script.onerror = () => loaded.reject(new Error("Could not load HA components"));
+    document.head.append(script);
+    await loaded.promise;
+    await until(() => tags.every((tag) => customElements.get(tag)), "HA elements did not load");
+  } else {
+    for (const tag of tags) customElements.define(tag, class extends HTMLElement {});
+  }
+  for (const style of document.querySelectorAll(
+    'style[data-vite-dev-id], link[rel="stylesheet"]',
+  )) {
+    const copy = style.cloneNode(true);
+    if (copy instanceof HTMLLinkElement) {
+      const loaded = Promise.withResolvers<void>();
+      copy.onload = () => loaded.resolve();
+      copy.onerror = () => loaded.reject(new Error("Could not load stylesheet"));
+      root.append(copy);
+      await loaded.promise;
+    } else {
+      root.append(copy);
+    }
+  }
+
+  const batchA = "batch-1";
+  const batchB = "batch-2";
+  const { state: baseState, report: baseReport } = reportPair();
+  const { state: revisedState, report: newer } = reportPair(true);
+  let state = baseState;
+  let ws = 0;
+  const subscribers = new Set<(state: BrewState) => void>();
+  const reports: ReturnType<typeof Promise.withResolvers<BrewReport>>[] = [];
+  const recipes: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    async subscribeMessage(receive: (value: BrewState) => void, request: { batch_id: string }) {
+      ws++;
+      subscribers.add(receive);
+      receive(
+        request.batch_id === batchA
+          ? state
+          : {
+              ...revisedState,
+              revision: state.revision,
+              batch_id: request.batch_id,
+              stage: "completed",
+              journal: [],
+              cooling: [],
+              mash_ph_target: undefined,
+            },
+      );
+      return async () => {
+        ws++;
+        subscribers.delete(receive);
+      };
+    },
+  });
+  const callWS = (request: { type: string }) => {
+    ws++;
+    if (request.type === "brewery/brews/report") {
+      const pending = Promise.withResolvers<BrewReport>();
+      reports.push(pending);
+      return pending.promise;
+    }
+    check(request.type === "brewery/batches/get", "Unexpected request " + request.type);
+    const pending = Promise.withResolvers<unknown>();
+    recipes.push(pending);
+    return pending.promise;
+  };
+  const client = {
+    language,
+    connection: connection as unknown as HomeAssistant["connection"],
+    callWS: callWS as HomeAssistant["callWS"],
+  };
+  const hass = shallowRef<HomeAssistant>(client);
+  const navigation = createCardNavigation();
+  navigation.push({ name: "report", batchId: batchA });
+  const app = createApp(() => h(Card, { hass: hass.value, navigation, back: navigation.back }));
+  app.mount(root.appendChild(document.createElement("div")));
+
+  function publish(revision: number, snapshot = revisedState) {
+    state = { ...snapshot, revision };
+    for (const receive of subscribers) receive(state);
+  }
+  function boilRevision(revision: number, power: number) {
+    const report = structuredClone(newer);
+    const state = structuredClone(revisedState);
+    state.revision = report.revision = revision;
+    report.boil_conditions[1]!.power_w = power;
+    state.journal[1]!.entries[1] = fact(report.boil_conditions[1]!);
+    return { state, report };
+  }
+  function pinned(id: string, name: string) {
+    return { batch: { id, brew: { recipe: { beerjson: { name } } } } };
+  }
+  const get = <T extends Element = HTMLElement>(selector: string) =>
+    root.querySelector<T>(selector)!;
+  const chartCount = () => root.querySelectorAll(".plot .apexcharts-svg").length;
+  const heading = () => get(".report header h3")?.textContent;
+  const status = () => {
+    const label = get(".report-status > span:not([aria-hidden])");
+    return label?.checkVisibility({ visibilityProperty: true }) ? label.textContent : undefined;
+  };
+  const stale = language === "ru" ? "Отчёт устарел." : "Report is out of date.";
+  const updating = language === "ru" ? "Отчёт обновляется." : "Updating report.";
+  const reportRequests = (count: number) =>
+    until(() => reports.length === count, "Expected " + count + " report requests");
+
+  await reportRequests(1);
+  recipes[0]!.resolve(pinned(batchA, "Pinned A"));
+  reports[0]!.resolve(baseReport);
+  await until(
+    () => chartCount() === 5 && heading() === "Pinned A",
+    "Expected all five real charts",
+  );
+  await until(() => get(".plot-footer").style.width, "Lid footer did not align");
+  const report = get(".report");
+  const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
+  sg.click();
+  const figures = [...report.querySelectorAll("figure.report-chart")];
+  const facts = figures.map((figure) => figure.closest("section")!.querySelector("details")!);
+  check(facts.every(Boolean), "Missing observation tables");
+  for (const table of facts) table.querySelector("summary")!.click();
+  const details = facts[0]!;
+  check(
+    facts.every((table) => table.open),
+    "Observation tables did not open",
+  );
+  const expansion = get("ha-expansion-panel");
+  const haHeader = expansion.shadowRoot?.querySelector<HTMLElement>("#summary");
+  if (haModule) {
+    check(haHeader, "HA expansion header was not rendered");
+    haHeader.click();
+    await until(() => expansion.hasAttribute("expanded"), "HA expansion did not open");
+  }
+  if (!haModule) sg.tabIndex = 0;
+  sg.focus();
+  scrollTo(0, sg.getBoundingClientRect().top + scrollY - 100);
+  await frame();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+
+  const tracked = [
+    ...root.querySelectorAll<HTMLElement>(
+      ".report header, .report > section, .plot, .plot-footer, .report footer",
+    ),
+  ];
+  const geometry = () =>
+    tracked.flatMap((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+  const baseline = geometry();
+  const baselineScroll = scrollY;
+  const time = () => get(".report header time").textContent;
+  const originalTime = time();
+  check(report.scrollWidth <= report.clientWidth, "Report content overflows horizontally");
+  const footer = get(".plot-footer");
+  const grid = () =>
+    [...footer.parentElement!.querySelectorAll(".apexcharts-gridline")]
+      .map((line) => line.getBoundingClientRect())
+      .find(({ width }) => width > 0);
+  const footerAligned = () => {
+    const bounds = grid();
+    const actual = footer.getBoundingClientRect();
+    return (
+      bounds && Math.abs(actual.left - bounds.left) < 1 && Math.abs(actual.width - bounds.width) < 1
+    );
+  };
+  check(footerAligned(), "Lid band does not track the plot grid");
+  const firstCounts = { ...operations };
+  const firstWs = ws;
+  const context = () =>
+    get(".report") === report &&
+    facts.every((table) => table.open) &&
+    (!haModule || expansion.hasAttribute("expanded")) &&
+    sg.getAttribute("aria-pressed") === "true" &&
+    root.activeElement === sg &&
+    scrollY === baselineScroll;
+  const maxShift = () =>
+    Math.max(...geometry().map((pixel, index) => Math.abs(pixel - baseline[index]!)));
+
+  let shift = 0;
+  for (let index = 0; index < 100; index++) {
+    hass.value = { ...client, states: { "sensor.unrelated": { state: String(index) } } };
+    await frame();
+    shift = Math.max(shift, maxShift());
+  }
+  const delta = {
+    render: operations.render - firstCounts.render,
+    updateOptions: operations.updateOptions - firstCounts.updateOptions,
+    destroy: operations.destroy - firstCounts.destroy,
+    ws: ws - firstWs,
+    px: shift,
+  };
+  metrics.push({
+    language,
+    width,
+    text: document.documentElement.style.fontSize || "100%",
+    ha: Boolean(haModule),
+    charts: chartCount(),
+    ...delta,
+  });
+  check(
+    Object.values(delta).every((count) => count === 0) && context(),
+    "Background hass changed report",
+  );
+
+  // Read the accessible values from the actual sections, including cooling's definition list.
+  function expectFacts(revised: boolean) {
+    const numeric = (element: Element) =>
+      Number(
+        element
+          .firstChild!.textContent!.trim()
+          .replace(/[\s\u2212]/g, (char) => (char === "−" ? "-" : ""))
+          .replaceAll(",", language === "ru" ? "." : "")
+          .match(/^[+-]?\d+(?:\.\d+)?/)?.[0],
+      );
+    const values = (index: number, selector: string) =>
+      [...facts[index]!.querySelectorAll(selector)].map((cell) => {
+        check(cell.checkVisibility({ visibilityProperty: true }), "Observation value is hidden");
+        return numeric(cell);
+      });
+    const actual = [
+      values(0, "td.reading"),
+      values(1, "td.reading"),
+      values(2, "tbody td:nth-child(2)"),
+      values(3, "dd"),
+      values(4, "tbody td"),
+    ];
+    const expected = revised
+      ? [[5.4], [1.041, 1.044, 1.053], [2500, 1700], [95, 41.5], [13, 14, 1.08, 0.5]]
+      : [[5.3], [1.04, 1.044, 1.05], [2500, 1800], [95, 42.5], [12.4, 13, 1.05, 0.1]];
+    check(
+      JSON.stringify(actual) === JSON.stringify(expected),
+      "Wrong observation values: " + JSON.stringify(actual),
+    );
+  }
+  function expectPlots(revised: boolean) {
+    const [ph, density, boil, cooling, pairs] = figures.map(
+      (figure) => rendered.get(figure)!.series,
+    );
+    expectPoints(ph![1]!.data, [point(10, revised ? 5.4 : 5.3)], "pH");
+    expectPoints(
+      density![0]!.data,
+      [point(10, revised ? 1.041 : 1.04), point(3600, 1.044), point(5460, revised ? 1.053 : 1.05)],
+      "SG",
+    );
+    const power = revised ? 1700 : 1800;
+    expectPoints(boil![0]!.data, [point(0, 2500), point(1800, power), point(3600, power)], "Power");
+    const temperatures = [point(0, 95), point(60, revised ? 41.5 : 42.5)];
+    expectPoints(cooling![0]!.data, temperatures, "Cooling line");
+    expectPoints(cooling![1]!.data, temperatures, "Cooling markers");
+    expectPoints(
+      pairs![0]!.data,
+      [revised ? point(13.25, 0.5) : point((12.4 + 13.02 / 1.04) / 2, 13.02 / 1.04 - 12.4)],
+      "WCF pair",
+    );
+  }
+  await until(
+    () => figures.every((figure) => rendered.has(figure)),
+    "Plots did not finish their initial render",
+  );
+  expectPlots(false);
+  expectFacts(false);
+
+  publish(2);
+  await reportRequests(2);
+  await frame();
+  check(
+    status()?.startsWith(updating) && context() && maxShift() === 0,
+    "Deferred revision lost report context",
+  );
+  check(time() === originalTime, "Deferred revision mixed new state with an old report");
+  expectPlots(false);
+  expectFacts(false);
+  const oldPlots = figures.map((figure) => rendered.get(figure)!);
+  reports[1]!.resolve(newer);
+  await until(
+    () =>
+      figures.every((figure, index) => rendered.get(figure)!.updates > oldPlots[index]!.updates),
+    "Revision did not finish updating each plot",
+  );
+  check(
+    figures.every((figure, index) => rendered.get(figure)!.chart === oldPlots[index]!.chart),
+    "Revision recreated charts",
+  );
+  check(
+    root.activeElement === sg &&
+      facts[0]!.open &&
+      (!haModule || expansion.hasAttribute("expanded")) &&
+      get(".report") === report,
+    "Revision lost report DOM",
+  );
+  check(sg.getAttribute("aria-pressed") === "true" && !status(), "Revision did not retain SG");
+  check(time() !== originalTime, "Associated state was not installed with the new report");
+  expectPlots(true);
+  expectFacts(true);
+  const settledScroll = scrollY;
+  await frame();
+  const settledGeometry = geometry();
+
+  // An old request cannot win after disconnect, reconnect, failure and a direct retry.
+  const delayed = boilRevision(3, 1675);
+  publish(3, delayed.state);
+  await reportRequests(3);
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  await frame();
+  check(
+    status()?.startsWith(stale) && heading() === "Pinned A" && get(".report") === report,
+    "Disconnect hid the agreed snapshot",
+  );
+  state = { ...revisedState, revision: 4 };
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  await reportRequests(4);
+  reports[2]!.resolve(delayed.report);
+  reports[3]!.reject(new Error("Fixture transport failure"));
+  await until(() => get('ha-alert[role="alert"]'), "Expected visible report error");
+  check(
+    root.activeElement === sg && details.open && scrollY === settledScroll,
+    "Failed refresh lost context",
+  );
+  check(
+    geometry().every((value, index) => value === settledGeometry[index]),
+    "Failed refresh moved report sections",
+  );
+  check(
+    status()?.startsWith(stale) && heading() === "Pinned A" && get(".report") === report,
+    "Failed refresh lost the visible stale snapshot",
+  );
+  expectPlots(true);
+  expectFacts(true);
+  const retry = get("ha-alert[role=alert] + ha-button");
+  retry.click();
+  await reportRequests(5);
+  reports[4]!.resolve({ ...newer, revision: 4 });
+  recipes[1]!.resolve(pinned(batchA, "Pinned A"));
+  await until(() => !status(), "Retry failed");
+  check(
+    get(".report") === report && details.open && sg.getAttribute("aria-pressed") === "true",
+    "Retry replaced report",
+  );
+  const renderedBounds = () => get(".plot-footer").getBoundingClientRect().width;
+  const previousWidth = renderedBounds();
+  card.style.width = width - 30 + "px";
+  await until(
+    () => renderedBounds() !== previousWidth && footerAligned(),
+    "Footer did not realign on resize",
+  );
+  const beforeTheme = operations.updateOptions;
+  hass.value = { ...client, language: language === "en" ? "ru" : "en", themes: { darkMode: true } };
+  await until(
+    () => operations.updateOptions >= beforeTheme + 5,
+    "Theme/locale did not update all plots",
+  );
+
+  // The analytical read can observe a revision before the subscription does.
+  publish(5);
+  await reportRequests(6);
+  reports[5]!.resolve({ ...newer, revision: 6 });
+  await until(() => get('ha-alert[role="alert"]'), "Expected visible revision mismatch");
+  check(get(".report") === report && details.open, "Mismatched revision replaced the snapshot");
+  state = { ...state, revision: 6 };
+  get("ha-alert[role=alert] + ha-button").click();
+  await reportRequests(7);
+  reports[6]!.resolve({ ...newer, revision: 6 });
+  await until(() => !status(), "Mismatch retry did not read fresh state");
+
+  publish(7);
+  await reportRequests(8);
+  connection.dispatchEvent(new Event("ready"));
+  await reportRequests(9);
+  navigation.push({ name: "report", batchId: batchB });
+  await reportRequests(10);
+  check(!get(".report"), "Another batch inherited the old report");
+  const pendingRecipeB = recipes.at(-1)!;
+  const lateRecipeA = recipes.at(-2)!;
+  pendingRecipeB.resolve(pinned(batchB, "Pinned B"));
+  reports[9]!.resolve({
+    ...newer,
+    batch_id: batchB,
+    revision: 7,
+    ph: [],
+    density: [],
+    cooling: [],
+    boil_conditions: [],
+    wcf: [],
+  });
+  await until(
+    () => heading() === "Pinned B" && chartCount() === 0,
+    "Empty second report did not load",
+  );
+  lateRecipeA.resolve(pinned(batchA, "Late A"));
+  reports[7]!.resolve({ ...newer, revision: 7 });
+  reports[8]!.resolve({ ...newer, revision: 7 });
+  await frame();
+  check(heading() === "Pinned B" && chartCount() === 0, "Late response leaked into another batch");
+
+  app.unmount();
+  const active = shallowRef(baseState);
+  const coolingApp = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass.value);
+      return () => h(BrewCooling, { state: active.value });
+    },
+  });
+  coolingApp.mount(root.appendChild(document.createElement("div")));
+  await until(() => chartCount() === 1, "Active cooling plot is missing");
+  const beforeCooling = { ...operations };
+  const activeReading = { occurred_at: baseState.observed_at, temperature_c: 39 };
+  const cooled = structuredClone(baseState);
+  cooled.revision = 2;
+  cooled.cooling!.push(activeReading);
+  cooled.journal.at(-1)!.entries.push(
+    fact({
+      id: "temperature-2",
+      type: "measurement",
+      metric: "temperature",
+      stage: "cooling",
+      occurred_at: activeReading.occurred_at,
+      value: { value: activeReading.temperature_c, unit: "C" },
+    }),
+  );
+  active.value = cooled;
+  const activeFigure = get("figure.report-chart");
+  await until(
+    () => (rendered.get(activeFigure)?.updates ?? 0) > 0,
+    "Active cooling did not finish updating",
+  );
+  check(
+    operations.render === beforeCooling.render && operations.destroy === beforeCooling.destroy,
+    "Active cooling recreated its plot",
+  );
+  const actualCooling = rendered.get(activeFigure)!.series;
+  const measured = [point(0, 95), point(60, 42.5), point(90, 39)];
+  expectPoints(actualCooling[1]!.data, measured, "Active cooling markers");
+  const curve = actualCooling[0]!.data;
+  expectPoints(curve, samplePchip(measured), "Active cooling PCHIP");
+  check(
+    curve.length > measured.length && Math.abs(curve[6]!.y! - 68.75) > 0.1,
+    "Cooling curve stayed linear",
+  );
+  get<HTMLDetailsElement>("figure details").open = true;
+  check(
+    [...activeFigure.querySelectorAll("tbody td")]
+      .map((cell) => Number(cell.textContent?.replace(",", ".")))
+      .join() === "0,95,60,42.5,90,39",
+    "Active cooling table contains interpolated or missing values",
+  );
+  coolingApp.unmount();
+
+  card.style.maxWidth = "none";
+  card.style.width = "640px";
+  state = baseState;
+  const freshRead = reports.length;
+  navigation.push({ name: "report", batchId: batchA });
+  const boilApp = createApp(() => h(Card, { hass: hass.value, navigation, back: navigation.back }));
+  boilApp.mount(root.appendChild(document.createElement("div")));
+  await reportRequests(freshRead + 1);
+  recipes.at(-1)!.resolve(pinned(batchA, "Pinned A"));
+  reports[freshRead]!.resolve(baseReport);
+  const band = () => get(".plot-footer");
+  const boilFigure = () => band()?.parentElement;
+  const aligned = () => {
+    const grid = [...(boilFigure()?.querySelectorAll(".apexcharts-gridline") ?? [])]
+      .map((line) => line.getBoundingClientRect())
+      .find(({ width }) => width > 0);
+    const box = band()?.getBoundingClientRect();
+    return (
+      grid && box && Math.abs(box.left - grid.left) < 1 && Math.abs(box.width - grid.width) < 1
+    );
+  };
+  await until(aligned, "Wide lid band did not align");
+  const boilSection = band().closest("section")!;
+  const boilDetails = boilSection.querySelector("details")!;
+  boilDetails.open = true;
+  const tableRegion = boilDetails.querySelector<HTMLElement>(".table-region")!;
+  const table = boilDetails.querySelector("table")!;
+  const fits = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    return box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+  };
+  const tableFits = () =>
+    fits(tableRegion) && (fits(table) || getComputedStyle(tableRegion).overflowX === "auto");
+  const figure = boilFigure()!;
+  const wide = band().getBoundingClientRect();
+  check(wide.width > 320, "The original lid band must exceed the narrow card width");
+  rejectUpdate = figure;
+  publish(2);
+  await reportRequests(freshRead + 2);
+  reports[freshRead + 1]!.resolve(newer);
+  await until(
+    () =>
+      figure.querySelector(".chart-error")?.checkVisibility() &&
+      !figure.querySelector(".apexcharts-gridline"),
+    "Expected the failed chart to lose its grid",
+  );
+  check(
+    band().getBoundingClientRect().width === wide.width &&
+      band().getBoundingClientRect().left === wide.left,
+    "The lid band moved on failure at the same width",
+  );
+  const failedChart = rendered.get(figure)!.chart;
+  card.style.width = "320px";
+  await until(
+    () => fits(band()) && tableFits(),
+    "The lid band or table overflowed after narrowing without a grid",
+  );
+  check(
+    !figure.querySelector(".apexcharts-gridline") && rendered.get(figure)!.chart === failedChart,
+    "Resize retried a failed chart with unchanged data",
+  );
+  const recovered = boilRevision(3, 1600);
+  publish(3, recovered.state);
+  await reportRequests(freshRead + 3);
+  reports[freshRead + 2]!.resolve(recovered.report);
+  await until(
+    () =>
+      rendered.get(figure)!.chart !== failedChart &&
+      !figure.querySelector(".chart-error") &&
+      aligned(),
+    "Recovery did not realign the narrow lid band",
+  );
+  check(fits(band()) && tableFits() && boilDetails.open, "Recovered lid band or table overflows");
+  boilApp.unmount();
+  metrics.push({
+    changedSeries: 5,
+    delayedRevision: "pass",
+    reconnect: "pass",
+    retry: "pass",
+    switchBatch: "pass",
+    cooling: "pass",
+    resize: "pass",
+    failedFooterResize: "pass",
+  });
+}
+
+void run().then(
+  () => {
+    result.dataset.status = "pass";
+    result.textContent = JSON.stringify(metrics);
+  },
+  (error: unknown) => {
+    result.dataset.status = "fail";
+    result.textContent =
+      JSON.stringify(metrics) + "\n" + String(error instanceof Error ? error.stack : error);
+  },
+);

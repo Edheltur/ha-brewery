@@ -489,6 +489,8 @@
       "extract": "Efficiency",
       "partial": "Interim report",
       "batch_details": "Batch details",
+      "snapshot_updating": "Updating report. Showing the last loaded data.",
+      "snapshot_stale": "Report is out of date. Showing the last loaded data.",
       "revision_mismatch": "The brew changed while the report was loading. Reload to read the current revision.",
       "metric": "Metric",
       "plan": "Plan",
