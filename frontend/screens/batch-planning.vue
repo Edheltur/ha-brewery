@@ -609,7 +609,7 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
   try {
     await action(client);
   } catch (error) {
-    if (disposed || (loading && epoch !== connectionEpoch)) return;
+    if (disposed || epoch !== connectionEpoch) return;
     const errorCode = wsErrorCode(error);
     if (id && errorCode === "batch_not_found") {
       leaveAfterMissing();

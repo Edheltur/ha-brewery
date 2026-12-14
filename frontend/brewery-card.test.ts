@@ -589,8 +589,8 @@ it("keeps a live single-recipe import locked when remounting the same element", 
   );
 });
 
-it.each(["success", "missing"] as const)(
-  "reads a saved batch once on an already-connected replacement after late %s on the old connection",
+it.each(["success", "missing", "manual retry"] as const)(
+  "reads a saved batch once on an already-connected replacement after %s on the old connection",
   async (scenario) => {
     const planned_at = "2026-12-09T14:00:00Z";
     const planned = {
@@ -610,6 +610,7 @@ it.each(["success", "missing"] as const)(
     const old = Promise.withResolvers<unknown>();
     const fresh = Promise.withResolvers<unknown>();
     const getA = vi.fn(() => old.promise);
+    if (scenario === "manual retry") getA.mockRejectedValueOnce({ code: "planning_unavailable" });
     const getB = vi.fn(() => fresh.promise);
     const client = (read: typeof getA) => ({
       language: "en",
@@ -636,6 +637,15 @@ it.each(["success", "missing"] as const)(
     await vi.waitFor(() => expect(row()).toBeTruthy());
     row()!.click();
     await vi.waitFor(() => expect(getA).toHaveBeenCalledOnce());
+    if (scenario === "manual retry") {
+      const retry = () =>
+        [...root.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Retry",
+        );
+      await vi.waitFor(() => expect(retry()).toBeTruthy());
+      retry()!.click();
+      await vi.waitFor(() => expect(getA).toHaveBeenCalledTimes(2));
+    }
     card.hass = client(getB);
     await nextTick();
     if (scenario === "success") old.resolve({ ...batch, recipe_name: "Stale plan" });
@@ -643,7 +653,7 @@ it.each(["success", "missing"] as const)(
     await vi.waitFor(() => expect(getB).toHaveBeenCalledOnce());
     expect(root.textContent).not.toContain("Stale plan");
     expect(row()).toBeNull();
-    if (scenario === "success") {
+    if (scenario !== "missing") {
       fresh.resolve(batch);
       await vi.waitFor(() => {
         expect(root.querySelector("h2")?.textContent).toBe("Fresh plan");
