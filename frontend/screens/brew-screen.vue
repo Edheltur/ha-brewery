@@ -54,6 +54,16 @@ watch(
   { immediate: true },
 );
 
+async function readSnapshot() {
+  if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
+  const snapshot = await callBreweryWS(hass.value, {
+    type: "brewery/brews/get",
+    batch_id: props.batchId,
+  });
+  accept(snapshot);
+  return snapshot;
+}
+
 async function mutate(request: BrewRequest) {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
   const result = await callBreweryWS(hass.value, request);
@@ -89,6 +99,7 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :elapsed="elapsed"
         :mutate="mutate"
+        :read-snapshot="readSnapshot"
       />
       <BrewControls
         v-else

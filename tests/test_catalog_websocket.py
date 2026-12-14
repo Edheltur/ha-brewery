@@ -2015,6 +2015,48 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         [note] = historical["result"]["actions"]
         self.assertEqual(note["name"], "add_note")
 
+    async def test_note_after_cancellation_does_not_extend_brew_duration(self) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+
+        async def command(name, **values):
+            response = await self._command(
+                name, namespace="brews", batch_id=batch_id, **values
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        state = (
+            await command(
+                "execute", action="cancel_brew", expected_revision=started["revision"]
+            )
+        )["state"]
+        before = await command("report")
+        ended = datetime.fromisoformat(state["stage_started_at"])
+        later = ended + timedelta(hours=3)
+        with patch(
+            "custom_components.brewery.adapters.brew_commands.datetime", wraps=datetime
+        ) as clock:
+            clock.now.return_value = later
+            fresh = await command("get")
+            result = await command(
+                "add_historical",
+                stage="cancelled",
+                action="add_note",
+                occurred_at=fresh["observed_at"],
+                expected_revision=state["revision"],
+                values={"text": "Inspected the fermenter after cancellation"},
+            )
+            after = await command("report")
+
+        note = result["state"]["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(result["outcome"], "applied")
+        self.assertEqual(datetime.fromisoformat(note["occurred_at"]), later)
+        self.assertEqual(result["state"]["stage_started_at"], state["stage_started_at"])
+        self.assertEqual(after["elapsed_seconds"], before["elapsed_seconds"])
+        self.assertEqual(after["stages"], before["stages"])
+        self.assertEqual(after["revision"], before["revision"] + 1)
+
     async def test_sample_form_writes_and_extends_one_atomic_fact(self) -> None:
         recipe = {
             name: value for name, value in self.original.items() if name != "mash"

@@ -17,6 +17,7 @@ const props = defineProps<{
   elapsed?: number;
   mutate?: (request: BrewRequest) => Promise<BrewMutation>;
   readOnly?: boolean;
+  readSnapshot?: () => Promise<BrewState>;
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 const editorHass = computed<typeof hass.value>((previous) => hass.value ?? previous);
@@ -36,6 +37,8 @@ type Draft = Anchor &
   );
 const draft = shallowRef<Draft>();
 const pending = ref(false);
+const noteStage = ref<string>();
+let opener: HTMLElement | undefined;
 const confirming = ref(false);
 const stale = computed(() => draft.value && draft.value.revision !== props.state.revision);
 const blocked = computed(() => pending.value || confirming.value || Boolean(draft.value));
@@ -72,7 +75,9 @@ function opening(stage: JournalStage) {
   return { stage: stage.stage, revision: props.state.revision, zone: props.state.time_zone };
 }
 
-function show(next: Draft) {
+function show(next: Draft, trigger: EventTarget | null) {
+  opener = trigger instanceof HTMLElement ? trigger : undefined;
+  noteStage.value = undefined;
   failure.value = undefined;
   timeError.value = undefined;
   expanded.value[next.stage] = true;
@@ -87,28 +92,55 @@ function setEditor(element: unknown) {
   if (element instanceof HTMLElement) editor.value = element;
 }
 
-function edit(stage: JournalStage, row: JournalEntry, index: number) {
+function edit(stage: JournalStage, row: JournalEntry, index: number, event: MouseEvent) {
   if (blocked.value || !props.live || !canEdit.value) return;
-  show({ ...opening(stage), kind: "edit", row, index });
+  show({ ...opening(stage), kind: "edit", row, index }, event.currentTarget);
 }
 
-function startNote(stage: JournalStage) {
-  if (blocked.value || !props.live || !canEdit.value || stage.duration_seconds !== null) return;
-  show({
-    ...opening(stage),
-    kind: "note",
-    occurredAt: props.state.observed_at,
-    form: {
-      schema: [
-        {
-          name: "text",
-          label_key: "brew.journal.fields.text",
-          required: true,
-          selector: { text: { multiline: true } },
+function startNote(stage: JournalStage, event: MouseEvent) {
+  const readSnapshot = props.readSnapshot;
+  if (
+    !readSnapshot ||
+    blocked.value ||
+    !props.live ||
+    !canEdit.value ||
+    stage.duration_seconds !== null
+  )
+    return;
+  const anchor = opening(stage);
+  const trigger = event.currentTarget;
+  noteStage.value = anchor.stage;
+  void run(async () => {
+    const snapshot = await readSnapshot();
+    if (dialog.signal.aborted || !props.live || !canEdit.value) return;
+    if (
+      snapshot.batch_id !== props.state.batch_id ||
+      snapshot.stage !== anchor.stage ||
+      snapshot.revision !== anchor.revision ||
+      props.state.revision !== anchor.revision
+    ) {
+      failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+      return;
+    }
+    show(
+      {
+        ...anchor,
+        kind: "note",
+        occurredAt: snapshot.observed_at,
+        form: {
+          schema: [
+            {
+              name: "text",
+              label_key: "brew.journal.fields.text",
+              required: true,
+              selector: { text: { multiline: true } },
+            },
+          ],
+          data: {},
         },
-      ],
-      data: {},
-    },
+      },
+      trigger,
+    );
   });
 }
 
@@ -125,6 +157,9 @@ function cancel() {
   draft.value = undefined;
   timeError.value = undefined;
   failure.value = undefined;
+  const trigger = opener;
+  opener = undefined;
+  if (trigger) void nextTick(() => restoreDeletionFocus(trigger, () => !blocked.value));
 }
 
 function localTime(
@@ -149,14 +184,16 @@ async function run(operation: () => Promise<void>) {
   }
 }
 
-function commit(request: BrewRequest) {
+async function commit(request: BrewRequest) {
   const mutate = props.mutate;
   if (!mutate) return;
-  return run(async () => {
+  let applied = false;
+  await run(async () => {
     const result = await mutate(request);
-    if (result.outcome === "applied") cancel();
-    else failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+    applied = result.outcome === "applied";
+    if (!applied) failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
   });
+  if (applied) cancel();
 }
 
 function base(current: Anchor) {
@@ -222,7 +259,8 @@ function remove(event: MouseEvent) {
   )
     return;
   const trigger = event.currentTarget;
-  const focusTrigger = () => restoreDeletionFocus(trigger, () => draft.value === current);
+  const focusTrigger = () =>
+    nextTick(() => restoreDeletionFocus(trigger, () => draft.value === current));
   confirming.value = true;
   confirmDeletion(trigger, {
     title: i18n.value.t("brew.journal.actions.delete_entry") ?? "",
@@ -237,7 +275,7 @@ function remove(event: MouseEvent) {
         type: "brewery/brews/delete_entry",
         ...base(current),
         entry_id: current.row.entry.id,
-      })?.then(() => focusTrigger());
+      }).then(focusTrigger);
     },
     closed: (accepted) => {
       confirming.value = false;
@@ -307,7 +345,7 @@ function rows(stage: JournalStage) {
               :path="pencilPath"
               :label="`${i18n.t('brew.journal.actions.edit_entry')} · ${display.clockTime(row.entry.occurred_at)} · ${display.label(row)}`"
               :disabled="blocked || !live"
-              @click="edit(stage, row, position)"
+              @click="edit(stage, row, position, $event)"
             />
           </div>
           <div
@@ -361,16 +399,17 @@ function rows(stage: JournalStage) {
         />
       </div>
       <ha-button
-        v-else-if="canEdit && stage.duration_seconds === null"
+        v-if="canEdit && readSnapshot && stage.duration_seconds === null"
+        v-show="draft?.kind !== 'note' || draft.stage !== stage.stage"
         appearance="plain"
         :disabled="blocked || !live"
-        @click="startNote(stage)"
+        @click="startNote(stage, $event)"
       >
         <ha-icon slot="start" icon="mdi:note-text" aria-hidden="true" />
         {{ display.command(stage.stage, "add_note") }}
       </ha-button>
       <ha-alert
-        v-if="draft?.stage === stage.stage && ((failure && !fieldFailure) || stale)"
+        v-if="(draft?.stage ?? noteStage) === stage.stage && ((failure && !fieldFailure) || stale)"
         alert-type="error"
         role="alert"
       >
