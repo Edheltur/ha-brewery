@@ -242,8 +242,9 @@ def _volumes(
     mash = _liters(actual_mash_water(brew))
     end_reading = current_end_volume(brew, "boil", invalidated_by="top_up_water_added")
     end_l, end_order = end_reading if end_reading is not None else (None, None)
-    start_order = start.volume_order
+    start_volume, start_order = start.latest_volume or (None, None)
     sparge_values, top_up_values, top_up_before_start, interval_top_ups = [], [], [], []
+    top_up_before_pair = []
     other_withdrawal = False
     for time, index, entry in journal_order(brew):
         order = (time, index)
@@ -262,6 +263,8 @@ def _volumes(
             sparge_values.append(liters)
         elif entry["stage"] == "boil":
             top_up_values.append(liters)
+            if start.volume_order is not None and order < start.volume_order:
+                top_up_before_pair.append(liters)
             if start_order is not None and order < start_order:
                 top_up_before_start.append(liters)
             elif in_interval:
@@ -269,17 +272,19 @@ def _volumes(
     sparge = _water_sum(sparge_values)
     top_up = _water_sum(top_up_values)
     # A recorded total can use a zero sparge plan when no sparge was applicable.
-    pre_boil_water = (
-        mash + fsum(sparge_values) + fsum(top_up_before_start)
+    base_water = (
+        mash + fsum(sparge_values)
         if mash is not None and (sparge is not None or no_sparge_planned)
         else None
     )
-    water = (
-        mash + fsum(sparge_values) + fsum(top_up_values)
-        if pre_boil_water is not None and mash is not None
-        else None
+    pre_boil_water = (
+        base_water + fsum(top_up_before_start) if base_water is not None else None
     )
-    start_l = _liters(start.volume)
+    paired_water = (
+        base_water + fsum(top_up_before_pair) if base_water is not None else None
+    )
+    water = base_water + fsum(top_up_values) if base_water is not None else None
+    start_l = _liters(start_volume)
     transferred = transferred_volume_l(brew)
     residual = current_residual_l(brew)
     recipe = brew["recipe"]["beerjson"]
@@ -325,7 +330,7 @@ def _volumes(
         evaporation_balance_l=evaporation,
         evaporation_l_per_hour=evaporation_rate,
         evaporation_pct_per_hour=_ratio(evaporation_rate, start_l, 100),
-    ), pre_boil_water
+    ), paired_water
 
 
 def _sum_known(values: list[float | None]) -> float | None:
@@ -458,23 +463,24 @@ def _extract_balance(
     og = transfer_gravity(brew)
     final_density = _density(og.sg) if og is not None else None
 
+    early_volume = _liters(start.volume)
     early_mass = _measurement_mass(
-        volumes.boil_start_l, early_density if start.paired else None
+        early_volume, early_density if start.paired else None
     )
     kettle_mass = _measurement_mass(
         _liters(end.volume), kettle_density if end.paired else None
     )
     transfer_mass = _measurement_mass(volumes.transferred_l, final_density)
     wort_water_kg = None
-    if volumes.boil_start_l == 0:
+    if early_volume == 0:
         wort_water_kg = 0.0
     elif (
         early_mass is not None
         and early_density is not None
-        and volumes.boil_start_l is not None
+        and early_volume is not None
     ):
         wort_water_kg = (
-            volumes.boil_start_l * early_density.sg * WATER_DENSITY_AT_20_C - early_mass
+            early_volume * early_density.sg * WATER_DENSITY_AT_20_C - early_mass
         )
     water_loss_kg = _difference(
         pre_boil_water * WATER_DENSITY_AT_20_C if pre_boil_water is not None else None,
@@ -529,7 +535,7 @@ def calculate_brew_report(
     start, end = boil_checkpoint(brew, "start"), boil_checkpoint(brew, "end")
     potential = _recipe_extract(brew, start, end)
     sparge = batch.get("water_plan", {}).get("sparge_water_volume")
-    volumes, pre_boil_water = _volumes(
+    volumes, paired_water = _volumes(
         brew,
         start,
         potential.grain_kg,
@@ -537,7 +543,7 @@ def calculate_brew_report(
     )
     ph, densities, additions, boiling = _observations(brew)
     cooling = cooling_history(brew, observed_at=observed_at)
-    extract = _extract_balance(brew, start, end, volumes, pre_boil_water, potential)
+    extract = _extract_balance(brew, start, end, volumes, paired_water, potential)
     wcf = wort_correction_factors(brew)
     average_cooling_rate = cooling_rate(cooling)
     clarifications = batch.get("clarifications", {})

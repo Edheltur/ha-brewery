@@ -379,9 +379,20 @@ class BeerJsonExportTest(TestCase):
         journal.insert(-1, sample(160, hydrometer=hydrometer(1.063, 21)))
         self.assertEqual(output()["original_gravity"], target)
         journal.pop(-2)
-        second_transfer["stage"] = "cooling"
+        earlier_withdrawal = _entry(
+            120, "boil", "transfer", id="earlier_withdrawal", volume=_volume(3, 20)
+        )
+        journal.insert(-1, earlier_withdrawal)
+        exported = output()
+        self.assertEqual(exported["original_gravity"], _quantity(1.057, "sg"))
+        self.assertAlmostEqual(exported["batch_size"]["value"], 28)
+
+        # A non-fermenter withdrawal inside the session breaks the common estimate.
+        earlier_withdrawal["occurred_at"] = second_transfer["occurred_at"]
+        journal.remove(earlier_withdrawal)
+        journal.insert(journal.index(second_transfer), earlier_withdrawal)
         self.assertEqual(output()["original_gravity"], target)
-        second_transfer["stage"] = "transfer"
+        journal.remove(earlier_withdrawal)
 
         # At equal observation times, dilution before the second transfer breaks the shared OG.
         dilution = _entry(

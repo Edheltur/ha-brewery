@@ -10,6 +10,7 @@ from custom_components.brewery.domain.density import (
     density_profiles,
     normalize_density,
 )
+from custom_components.brewery.domain.efsm.transfer import transfers
 from custom_components.brewery.domain.samples import reference_density
 from custom_components.brewery.domain.tempered_volumes import TemperedVolume
 
@@ -88,6 +89,7 @@ class BoilCheckpoint:
     paired: bool
     order: tuple[datetime, int] | None
     volume_order: tuple[datetime, int] | None
+    latest_volume: tuple[TemperedVolume, tuple[datetime, int]] | None
 
 
 def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
@@ -168,6 +170,7 @@ def boil_checkpoint(
                 if result is not None
                 else volume_order,
                 volume_order,
+                volume_fact,
             )
     return BoilCheckpoint(
         volume_fact[0] if volume_fact is not None else None,
@@ -177,6 +180,7 @@ def boil_checkpoint(
         if volume_fact is not None
         else (density_fact[1] if density_fact is not None else None),
         volume_fact[1] if volume_fact is not None else None,
+        volume_fact,
     )
 
 
@@ -206,8 +210,9 @@ def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
     """Read the last transfer density attempt for a single or established homogeneous transfer."""
     profiles = density_profiles(brew["instruments"])
     ordered = [entry for _, _, entry in journal_order(brew)]
+    target_ids = {entry["id"] for entry in transfers(brew)}
     transfer_indices = [
-        index for index, entry in enumerate(ordered) if entry["type"] == "transfer"
+        index for index, entry in enumerate(ordered) if entry["id"] in target_ids
     ]
     for index in range(len(ordered) - 1, -1, -1):
         entry = ordered[index]
@@ -242,7 +247,7 @@ def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
                     "top_up_water_added",
                     "sparge_water_added",
                 }
-                or (event["type"] == "transfer" and event["stage"] != "transfer")
+                or (event["type"] == "transfer" and event["id"] not in target_ids)
                 for event in ordered[transition_index + 1 : last + 1]
             ):
                 return None
