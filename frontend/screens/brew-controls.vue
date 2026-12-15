@@ -145,14 +145,6 @@ const draft = shallowRef<{
   action: BrewAction;
   transfer?: { id: string; label: string };
 }>();
-const draftPh = shallowRef<number>();
-watch(
-  draft,
-  () => {
-    draftPh.value = undefined;
-  },
-  { flush: "sync" },
-);
 const latestMashPh = computed(() => {
   const mash = props.state.journal.findLast(({ stage }) => stage === "mashing");
   for (const { entry } of [...(mash?.entries ?? [])].reverse()) {
@@ -678,7 +670,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         {{ display.command(draft.stage, draft.action.name) }}
         <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
       </h4>
-      <BrewFormContext v-slot="{ hass }">
+      <BrewFormContext retain-on-disconnect v-slot="{ hass }">
         <BreweryForm
           :definition="draft.action.form"
           :hass="hass"
@@ -689,32 +681,15 @@ function toggleOperation(row: (typeof operations.value)[number]) {
               ? { [failure.path]: failure.fieldMessageKey }
               : undefined
           "
-          @change="
-            (_, values) => {
-              failure = undefined;
-              draftPh = typeof values.ph === 'number' ? values.ph : undefined;
-            }
-          "
+          @change="failure = undefined"
+          @number-text-change="failure = undefined"
           :confirm-disabled="!admin || !live || draft.revision !== state.revision"
           @confirm="submitDraft"
           @cancel="
             draft = undefined;
             failure = undefined;
           "
-        >
-          <template #before-field="{ fieldName }">
-            <small
-              v-if="
-                fieldName === 'ph' &&
-                draft.stage === 'mashing' &&
-                draftPh !== undefined &&
-                state.mash_ph_target
-              "
-            >
-              {{ phStatus(draftPh) }}
-            </small>
-          </template>
-        </BreweryForm>
+        />
       </BrewFormContext>
       <p v-if="draft.revision !== state.revision" role="status">
         {{ i18n.t("brew.messages.revision_conflict") }}

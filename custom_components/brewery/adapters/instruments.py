@@ -89,6 +89,27 @@ def _reading_selector(profile: InstrumentProfile | PhInstrumentProfile) -> Numbe
     return selector
 
 
+def _reading_field(
+    profile: InstrumentProfile | PhInstrumentProfile,
+    name: str,
+    *,
+    label_key: str | None = None,
+    required: bool = False,
+) -> FormField:
+    key = f"instruments.{profile['name']}"
+    field: FormField = {
+        "name": name,
+        "label_key": label_key or f"{key}.title",
+        "helper_key": f"{key}.description",
+        "selector": {"number": _reading_selector(profile)},
+    }
+    if required:
+        field["required"] = True
+    if profile["name"] in {"hydrometer_sg_20c", "stevenson_reeves_s1500"}:
+        field["notice_key"] = f"{key}.notice"
+    return field
+
+
 def density_form(
     profiles: Iterable[InstrumentProfile],
     *,
@@ -105,15 +126,14 @@ def density_form(
             "alternatives": [
                 {
                     "value": profile["name"],
-                    "field": {
-                        "name": "value",
-                        "label_key": f"instruments.{profile['name']}.title"
-                        if len(choices) == 1
-                        else "brew.journal.fields.value",
-                        "helper_key": f"instruments.{profile['name']}.description",
-                        "required": True,
-                        "selector": {"number": _reading_selector(profile)},
-                    },
+                    "field": _reading_field(
+                        profile,
+                        "value",
+                        label_key="brew.journal.fields.value"
+                        if len(choices) > 1
+                        else None,
+                        required=True,
+                    ),
                 }
                 for profile in choices
             ],
@@ -235,14 +255,7 @@ def sample_form(
             fields[temperature] = []
             form.setdefault("rows", []).append([kind, temperature])
         for profile in choices:
-            fields[kind].append(
-                {
-                    "name": kind,
-                    "label_key": f"instruments.{profile['name']}.title",
-                    "helper_key": f"instruments.{profile['name']}.description",
-                    "selector": {"number": _reading_selector(profile)},
-                }
-            )
+            fields[kind].append(_reading_field(profile, kind))
             if kind == "hydrometer" and profile["metric"] == "density":
                 fields[temperature].append(
                     {

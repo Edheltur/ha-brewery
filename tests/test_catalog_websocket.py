@@ -2431,6 +2431,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [field["name"] for field in start_volume["schema"]],
             ["value", "temperature"],
         )
+        self.assertEqual(
+            start_volume["schema"][0]["label_key"], "brew.journal.fields.volume"
+        )
         for action in ("finish_lautering", "start_boil"):
             state = (await execute(action))["result"]["state"]
             revision = state["revision"]
@@ -2444,6 +2447,21 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             for item in state["commands"]
             if item["name"] == "measure_end_sample"
         ]
+
+        hydrometer = next(
+            field for field in offered["schema"] if field["name"] == "hydrometer"
+        )
+        self.assertEqual(
+            {
+                option["value"]: option["field"].get("notice_key")
+                for option in hydrometer["alternatives"]
+            },
+            {
+                "hydrometer_sg_20c": "instruments.hydrometer_sg_20c.notice",
+                "stevenson_reeves_s1500": "instruments.stevenson_reeves_s1500.notice",
+                "as3_0_25": None,
+            },
+        )
 
         def reading_units(form: dict) -> list[tuple[str, str]]:
             def scale(field: dict) -> tuple[str, str]:
@@ -4069,6 +4087,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             ],
             [("temperature", True), ("value", False)],
         )
+        volume_field = start_volume["form"]["schema"][1]
+        self.assertEqual(volume_field["label_key"], "brew.journal.fields.volume")
         self.assertEqual(start_volume["form"]["data"]["temperature"], 100)
         state = await execute("observe_wort", value=0, temperature=100)
         revision = state["revision"]

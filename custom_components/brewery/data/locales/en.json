@@ -18,11 +18,13 @@
     },
     "hydrometer_sg_20c": {
       "title": "Vinoferm 013.007.0",
-      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F). Use with samples up to 40 °C. The instrument and sample temperatures must differ by no more than 15 °C."
+      "description": "Read at the bottom of the meniscus.",
+      "notice": "SG is available for a sample at 20 °C (68 °F). Use with samples up to 40 °C. The instrument and sample temperatures must differ by no more than 15 °C."
     },
     "stevenson_reeves_s1500": {
       "title": "Stevenson Reeves S1500",
-      "description": "Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F)."
+      "description": "Read at the bottom of the meniscus.",
+      "notice": "SG is available for a sample at 20 °C (68 °F)."
     },
     "kegland_kl25072": {
       "title": "KegLand Saber KL25072",
@@ -1209,6 +1211,7 @@
       }
     },
     "form": {
+      "field_information": "About {field}",
       "vienna_malt": "Vienna malt",
       "munich_malt": "Munich malt",
       "rye_malt": "Rye malt",
