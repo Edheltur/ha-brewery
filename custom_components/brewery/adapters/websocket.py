@@ -61,6 +61,7 @@ from ..domain.storage.sqlite import RevisionConflictError, StorageFormatError
 from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
 from .catalog_events import CATALOG_SIGNAL
+from .fermentation import async_transfer_flow
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
@@ -904,6 +905,42 @@ async def _async_brew(
 _admin_brew = websocket_api.require_admin(_async_brew)
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _async_fermentation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    storage = hass.data.get(STORAGE)
+    if storage is None:
+        _send_error(
+            connection, msg["id"], "brew_unavailable", "Brew storage is unavailable"
+        )
+        return
+    try:
+        result = await async_transfer_flow(
+            hass,
+            storage,
+            _loader(),
+            connection.user.id,
+            msg["batch_id"],
+            msg["entry_id"],
+            action=msg["action"],
+        )
+    except ValueError as error:
+        _send_error(connection, msg["id"], "invalid_brew_input", str(error))
+        return
+    state = await storage.async_run(
+        lambda store: run_brew_command(
+            store,
+            _loader(),
+            {"type": "brewery/brews/get", "batch_id": msg["batch_id"]},
+            ZoneInfo(hass.config.time_zone),
+        )
+    )
+    _notify_brew_commit(hass, _brew_signal(msg["batch_id"]), msg["type"], state)
+    connection.send_result(msg["id"], result)
+
+
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
     calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
@@ -1055,6 +1092,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/start": _admin_planning,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
+        "brewery/brews/fermentation": _async_fermentation,
         "brewery/brews/subscribe": _async_brew,
         "brewery/brews/subscribe_active": _async_subscribe_active,
         "brewery/brews/historical_actions": _async_brew,

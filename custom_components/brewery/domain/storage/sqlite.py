@@ -418,7 +418,7 @@ def _initialize(connection: sqlite3.Connection) -> None:
     )
 
 
-_FIRST_SUPPORTED_VERSION = 8
+_FIRST_SUPPORTED_VERSION = 9
 
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,

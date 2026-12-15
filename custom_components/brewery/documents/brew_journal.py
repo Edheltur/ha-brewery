@@ -32,7 +32,7 @@ from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
-from ..domain.efsm.transfer import TransferHandler
+from ..domain.efsm.transfer import TransferHandler, transfers
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch
-    from ..models.generated.brew import StartedBrew
+    from ..models.generated.brew import StartedBrew, Transfer
     from .schema_loader import DocumentLoader
 
 _BATCH = "batch"
@@ -113,6 +113,52 @@ class BrewJournal:
         batch = self._loader.batch_payload(current.payload)
         self._started_brew(batch)
         return StoredDocument(batch, current.revision)
+
+    def fermentation_target(
+        self,
+        batch_id: str,
+        transfer_id: str,
+        *,
+        confirmed: tuple[str, str, float | None] | None = None,
+        reserve: bool = True,
+    ) -> tuple[StartedBrew, Transfer]:
+        """Reserve a stable identity or record the confirmed native flow result."""
+        with self._store.transaction():
+            document = self.read(batch_id)
+            batch = document.payload
+            brew = self._started_brew(batch)
+            transfer = next(
+                (row for row in transfers(brew) if row["id"] == transfer_id), None
+            )
+            if transfer is None or not transfer.get("name"):
+                raise ValueError("A named transfer is required")
+            if (
+                "fermentation_device_id" in transfer
+                or "fermentation_entry_id" in transfer
+            ):
+                return brew, transfer
+            identity = transfer.get("fermentation_batch_id")
+            if confirmed is None and (identity is not None or not reserve):
+                return brew, transfer
+            if confirmed is not None and confirmed[0] != identity:
+                raise ValueError("Fermentation identity changed")
+            updated = transfer.copy()
+            if confirmed is None:
+                updated["fermentation_batch_id"] = str(uuid4())
+            else:
+                _, entry_id, initial_start = confirmed
+                updated["fermentation_entry_id"] = entry_id
+                updated["fermentation_initial_start"] = initial_start
+            self._save(
+                batch,
+                brew,
+                [
+                    updated if entry["id"] == transfer_id else entry
+                    for entry in brew["journal"]
+                ],
+                document.revision,
+            )
+            return brew, updated
 
     @contextmanager
     def command_input(self, batch_id: str) -> Iterator[StoredDocument[Batch]]:

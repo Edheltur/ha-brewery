@@ -36,6 +36,7 @@ function fieldError(
 
   if ("boolean" in selector) return typeof value === "boolean" ? undefined : "invalid";
   if (typeof value !== "string") return "invalid";
+  if ("text" in selector && field.required && !value.trim()) return "required";
   if ("date" in selector || "datetime" in selector) {
     const dateTime = "datetime" in selector;
     const pattern = dateTime

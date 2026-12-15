@@ -31,6 +31,13 @@ if TYPE_CHECKING:
     )
 
 
+def transfer_name(value: object) -> str:
+    """Normalize a user-supplied transfer name."""
+    if not isinstance(value, str) or not (name := value.strip()):
+        raise ValueError("A transfer name is required")
+    return name
+
+
 def transfer_pair(entry: Transfer) -> TemperedVolumeType | None:
     """Return a complete pair without filling in missing readings."""
     if "volume" in entry:
@@ -219,10 +226,20 @@ class TransferHandler:
         if "recipe_id" in brew:
             raise ValueError("Expected a started brew")
         if kind == "wort_transfer":
-            if payload.keys() - {"measured_volume", "temperature", "yeast_index"}:
+            if payload.keys() - {
+                "name",
+                "measured_volume",
+                "temperature",
+                "yeast_index",
+            }:
                 raise ValueError("Unexpected transfer payload fields")
             entered = yeast_fields(brew, payload.get("yeast_index"), occurred_at)
-            return {"type": "transfer", **payload, **entered}
+            return {
+                "type": "transfer",
+                **payload,
+                **entered,
+                "name": transfer_name(payload.get("name")),
+            }
         if kind == "transfer_yeast":
             if payload.keys() != {"entry_id", "yeast_index"}:
                 raise ValueError("Expected a transfer and a yeast choice")

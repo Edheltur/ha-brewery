@@ -351,6 +351,7 @@ export function journalDisplay(
     const { entry } = row;
     const t = i18n.translateDynamic;
     if (entry.type === "transition") return display.stage(entry.to);
+    if (entry.type === "transfer" && entry.name) return entry.name;
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
     if (entry.type === "measurement")
       return [

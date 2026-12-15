@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fermentationStatus, useFermentations } from "./fermentation-data";
 import { onActivated, onDeactivated, ref, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -56,6 +57,9 @@ watch(
   { flush: "post" },
 );
 
+const fermentationData = useFermentations(() =>
+  batches.value.flatMap((batch) => batch.transfers ?? []),
+);
 type Batch = Commands["brewery/batches/list"]["result"][number];
 
 function batchStatus(batch: Batch) {
@@ -65,6 +69,30 @@ function batchStatus(batch: Batch) {
   const key = `process.stages.${stage}.title`;
   const label = i18n.value.translateDynamic(key);
   return label === key ? stage : (label ?? stage);
+}
+
+function fermentationLine(batch: Batch) {
+  const transfers = batch.transfers ?? [];
+  const statuses = transfers.map((link) =>
+    fermentationStatus(fermentationData.value, link, Date.now() / 1000),
+  );
+  const t = i18n.value.t;
+  if (statuses.length === 1) {
+    const [value] = statuses;
+    if (value) {
+      const status = t(`brew.fermentation.${value.status}`);
+      return value.duration == null
+        ? status
+        : `${status} · ${new Intl.NumberFormat(hass.value?.language, {
+            maximumFractionDigits: 2,
+          }).format(value.duration / 86400)} ${t("brew.fermentation.days")}`;
+    }
+  }
+  const counts = new Map<(typeof statuses)[number]["status"], number>();
+  for (const { status } of statuses) counts.set(status, (counts.get(status) ?? 0) + 1);
+  return [...counts]
+    .map(([status, count]) => `${t(`brew.fermentation.${status}`)}: ${count}`)
+    .join(" · ");
 }
 
 function batchDate(batch: Batch) {
@@ -118,13 +146,16 @@ function batchDate(batch: Batch) {
           @click="emit('openBatch', batch.recipe_id, batch.batch_id)"
         >
           <span slot="headline">{{ batch.recipe_name }}</span>
-          <span slot="supporting-text">
+          <div slot="supporting-text">
             <time v-if="hass && batchDate(batch)" :datetime="batchDate(batch)">{{
               formatDateTime(batchDate(batch)!, hass)
             }}</time>
             ·
             {{ batchStatus(batch) }}
-          </span>
+            <div v-if="batch.transfers?.length" class="fermentation-line">
+              {{ fermentationLine(batch) }}
+            </div>
+          </div>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
       </ha-list-base>

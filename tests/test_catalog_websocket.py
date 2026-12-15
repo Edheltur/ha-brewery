@@ -2194,9 +2194,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("measure_end_sample", hydrometer=1.054, hydrometer_temperature=20)
         for action in ("finish_boil", "prepare_fermenter", "finish_cooling"):
             await execute(action)
-        await execute("record_transfer", volume=3, temperature=20, yeast_index="0")
+        await execute(
+            "record_transfer", name="Main", volume=3, temperature=20, yeast_index="0"
+        )
         await execute("measure_og_sample", hydrometer=1.057, hydrometer_temperature=20)
-        await execute("record_transfer", volume=4, temperature=20, yeast_index="0")
+        await execute(
+            "record_transfer", name="Main", volume=4, temperature=20, yeast_index="0"
+        )
         active = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — batch plan", active["notes"])
         self.assertEqual(active["batch_size"], planned_export["batch_size"])
@@ -3456,16 +3460,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "finish_brew",
         ):
             values = (
-                {"yeast_index": "0"}
+                {"name": "Main", "yeast_index": "0"}
                 if action == "record_transfer"
                 else {"value": 20, "temperature": 20}
                 if action == "measure_start_volume"
                 else {}
             )
             state = await execute(action, **values)
-            if action == "measure_start_volume":
-                self.assertEqual(state["stage"], stage)
-            if state["stage"] == stage:
+            if action == "record_transfer":
+                await changed("batches")
+                [row] = await list_as_reader("batches")
+                self.assertEqual(row["transfers"][0]["name"], "Main")
+            elif state["stage"] == stage:
                 await unchanged()
             else:
                 stage = state["stage"]
@@ -3691,7 +3697,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 namespace="brews",
                 batch_id=second_id,
                 action=action,
-                values={"yeast_index": "0"} if action == "record_transfer" else {},
+                values={"name": "Main", "yeast_index": "0"}
+                if action == "record_transfer"
+                else {},
                 expected_revision=revision,
                 confirm_skips=True,
             )
@@ -4155,7 +4163,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "record_transfer"
         )
         self.assertEqual(transfer["form"]["data"]["temperature"], 18)
-        state = await execute("record_transfer", volume=7, temperature=18)
+        state = await execute("record_transfer", name="Main", volume=7, temperature=18)
         revision = state["revision"]
         self.assertGreater(state["transferred_l"], 7)
         self.assertIsNone(state["residual_l"])
@@ -4575,7 +4583,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         await execute("prepare_fermenter")
         await execute("finish_cooling")
-        await execute("record_transfer", yeast_index="0")
+        await execute("record_transfer", name="Main", yeast_index="0")
         state = await execute("finish_brew")
         [transition] = [row["entry"] for row in state["journal"][-1]["entries"]]
         completed_at = transition["occurred_at"]
@@ -4753,10 +4761,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(transfer_form["rows"], [["volume", "temperature"]])
 
+        for invalid in ({}, {"name": "  "}):
+            self.assertFalse((await request("record_transfer", **invalid))["success"])
+            self.assertEqual((await command("get"))["result"]["revision"], revision)
+
         state = await execute(
-            "record_transfer", volume=7, temperature=20, yeast_index="0"
+            "record_transfer", name=" Main ", volume=7, temperature=20, yeast_index="0"
         )
         first = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(first["name"], "Main")
         self.assertEqual(state["transferred_l"], 7)
         self.assertEqual(first["yeast_index"], 0)
         self.assertIn("yeast_occurred_at", first)
@@ -4764,7 +4777,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         state = await execute("measure_residual", value=0, temperature=18)
         self.assertEqual(state["residual_l"], 0)
 
-        state = await execute("record_transfer", volume=6)
+        state = await execute("record_transfer", name="Split", volume=6)
         second = state["journal"][-1]["entries"][-1]["entry"]
         self.assertIsNone(state["transferred_l"])
         self.assertIsNone(state["residual_l"])
@@ -4850,6 +4863,33 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertEqual(warning["state"]["revision"], revision)
         state = await execute("finish_brew", confirm=not measured)
         self.assertEqual(state["stage"], "completed")
+        for name in ("  ", "Renamed"):
+            reply = await command(
+                "correct_entry",
+                entry_id=first["id"],
+                expected_revision=revision,
+                values={
+                    "name": name,
+                    "volume": 7,
+                    "temperature": 20,
+                    "yeast_index": "0",
+                },
+            )
+            if name == "Renamed":
+                state = reply["result"]["state"]
+                revision = state["revision"]
+                rows = [
+                    row["entry"]
+                    for group in state["journal"]
+                    for row in group["entries"]
+                ]
+                self.assertEqual(
+                    next(row["name"] for row in rows if row["id"] == first["id"]), name
+                )
+            else:
+                self.assertFalse(reply["success"])
+                self.assertEqual((await command("get"))["result"]["revision"], revision)
+
         report = (await command("report"))["result"]
         self.assertEqual(report["volumes"]["transferred_l"], 13 if measured else None)
 

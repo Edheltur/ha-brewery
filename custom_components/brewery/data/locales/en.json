@@ -433,6 +433,26 @@
     }
   },
   "brew": {
+    "fermentation": {
+      "title": "Fermentation",
+      "create": "Create fermentation",
+      "recover": "Recover link",
+      "next_step": "On the HA integration page, select Add next to the prepared request.",
+      "cancel": "Cancel open form",
+      "created": "Fermentation created",
+      "name_first": "Set a name in the journal",
+      "failed": "Could not open, cancel or recover fermentation",
+      "no_data": "No data",
+      "unlinked": "Not linked",
+      "no_start": "No start set",
+      "waiting": "Waiting to start",
+      "active": "Observing",
+      "ended": "Ended",
+      "extract": "Extract",
+      "final_extract": "Final extract",
+      "delta": "Δ24 h",
+      "days": "d"
+    },
     "preparation": {
       "ready": "Ready: {ready} of {total}",
       "weighing": "Weighing",
@@ -727,6 +747,7 @@
         }
       },
       "fields": {
+        "name": "Transfer name",
         "value_unit": "Reading unit",
         "volume_unit": "Volume unit",
         "temperature_unit": "Temperature unit",

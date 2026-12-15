@@ -6,6 +6,7 @@ from jsonschema import FormatChecker  # type: ignore[import-untyped]
 from typing_extensions import TypedDict
 
 from ..domain.efsm.journal import restore_stage  # noqa: TID252
+from ..domain.efsm.transfer import transfers  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
 from .schema_loader import is_document_name
 
@@ -34,6 +35,16 @@ class PlannedSummary(TypedDict, closed=True):
     status: Literal["planned"]
 
 
+class TransferSummary(TypedDict, closed=True):
+    """Transfer identity and stable external link for catalog display."""
+
+    id: str
+    name: NotRequired[str]
+    fermentation_batch_id: NotRequired[str]
+    fermentation_entry_id: NotRequired[str]
+    fermentation_device_id: NotRequired[str]
+
+
 class StartedSummary(TypedDict, closed=True):
     """A started brew with its pinned recipe name and current stage."""
 
@@ -43,6 +54,7 @@ class StartedSummary(TypedDict, closed=True):
     started_at: str
     stage: str
     recipe_name: str
+    transfers: NotRequired[list[TransferSummary]]
 
 
 type BatchSummary = PlannedSummary | StartedSummary
@@ -67,7 +79,7 @@ def batch_summary(batch: Batch) -> BatchSummary:
             "status": "planned",
         }
     stage = restore_stage(brew).stage
-    return {
+    result: StartedSummary = {
         "recipe_id": brew["recipe"]["id"],
         "planned_at": brew["planned_at"],
         "started_at": brew["started_at"],
@@ -75,6 +87,22 @@ def batch_summary(batch: Batch) -> BatchSummary:
         "status": _started_status(stage),
         "stage": stage,
     }
+    if rows := transfers(brew):
+        keys = {
+            "id",
+            "name",
+            "fermentation_batch_id",
+            "fermentation_entry_id",
+            "fermentation_device_id",
+        }
+        result["transfers"] = [
+            cast(
+                "TransferSummary",
+                {key: value for key, value in row.items() if key in keys},
+            )
+            for row in rows
+        ]
+    return result
 
 
 def _started_status(stage: str) -> Literal["active", "completed", "cancelled"]:
@@ -145,7 +173,8 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
         } if (
             recipe_id
             and is_document_name(stage)
-            and not extra
+            and extra.keys() <= {"transfers"}
+            and _valid_transfers(extra.get("transfers", []))
             and status == _started_status(stage)
             and _DATES.conforms(planned, "date-time")
             and _DATES.conforms(started, "date-time")
@@ -153,3 +182,20 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
             return cast("StartedSummary", summary)
         case _:
             raise StorageFormatError(f"Invalid batch summary for {batch_id!r}")
+
+
+def _valid_transfers(rows: object) -> bool:
+    keys = {
+        "id",
+        "name",
+        "fermentation_batch_id",
+        "fermentation_entry_id",
+        "fermentation_device_id",
+    }
+    return isinstance(rows, list) and all(
+        isinstance(row, dict)
+        and "id" in row
+        and row.keys() <= keys
+        and all(isinstance(value, str) and value for value in row.values())
+        for row in rows
+    )

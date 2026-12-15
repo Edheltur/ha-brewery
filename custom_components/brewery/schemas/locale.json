@@ -298,6 +298,7 @@
     "brew": {
       "type": "object",
       "properties": {
+        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "next_step", "final_extract", "recover"], "maxProperties": 18},
         "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "heating_hint", "incomplete_additions", "milling_selected"], "maxProperties": 20, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
@@ -585,9 +586,10 @@
                 "yeast_occurred_at",
                 "yeast_unpitched",
                 "fermentation_device_id",
-                "text"
+                "text",
+                "name"
               ],
-              "maxProperties": 22
+              "maxProperties": 23
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",
@@ -684,8 +686,8 @@
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["report", "title"],
-      "minProperties": 10,
+      "required": ["report", "title", "fermentation"],
+      "minProperties": 11,
       "additionalProperties": false
     },
     "recipe": {

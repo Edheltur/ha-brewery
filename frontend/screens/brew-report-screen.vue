@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import FermentationAction from "./fermentation-action.vue";
+import FermentationSummary from "./fermentation-summary.vue";
+import { hasFermentation, useFermentations } from "./fermentation-data";
 import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../localization";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -49,6 +52,13 @@ const display = computed(() =>
     ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
     : undefined,
 );
+const transfers = computed(
+  () =>
+    snapshot.value?.state.journal.flatMap(({ entries }) =>
+      entries.flatMap(({ entry }) => (entry.type === "transfer" ? [entry] : [])),
+    ) ?? [],
+);
+const fermentationData = useFermentations(() => transfers.value);
 const recipe = shallowRef<{ name: string; style?: string; bjcp?: RecipeResult["bjcp_style"] }>();
 const styleName = computed(() => {
   const bjcp = recipe.value?.bjcp;
@@ -139,6 +149,23 @@ const duration = computed(() => {
           }}</ha-button>
         </ha-alert>
       </header>
+      <section v-if="transfers.length">
+        <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
+        <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
+          <FermentationSummary
+            :link="link"
+            :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
+            :data="fermentationData"
+            anchor
+          />
+          <FermentationAction
+            v-if="!hasFermentation(link)"
+            :batch-id="batchId"
+            :link="link"
+            :data="fermentationData"
+          />
+        </div>
+      </section>
       <ReportSummary :report="snapshot.report" :duration="duration" />
       <ReportCompleteness :report="snapshot.report" />
       <ReportTiming :report="snapshot.report" :state="snapshot.state" />
@@ -195,7 +222,12 @@ const duration = computed(() => {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: 1rem;
 }
-.report :deep(dl:not(.summary-grid, .pair-values)) {
+.fermentation-row + .fermentation-row {
+  border-block-start: 1px solid var(--divider-color);
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.5rem;
+}
+.report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 0.35rem 0.65rem;

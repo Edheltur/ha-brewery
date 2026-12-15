@@ -735,6 +735,35 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/brews/fermentation": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "entry_id": {"type": "string"},
+                "action": {"type": "string"}
+              },
+              "required": ["batch_id", "entry_id", "action"],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "status": {"enum": ["form", "linked", "unavailable", "unconfirmed"]},
+                "flow_id": {"type": "string"},
+                "request_code": {"type": "string"},
+                "entry_id": {"type": ["string", "null"]},
+                "initial_start": {"type": ["number", "null"]}
+              },
+              "required": ["status"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/brews/report": {
           "type": "object",
           "properties": {
@@ -1446,6 +1475,7 @@
         "brewery/batches/start",
         "brewery/brews/get",
         "brewery/brews/report",
+        "brewery/brews/fermentation",
         "brewery/brews/subscribe",
         "brewery/brews/subscribe_active",
         "brewery/catalog/subscribe",
@@ -1469,6 +1499,19 @@
       "required": ["id", "revision", "name"],
       "additionalProperties": false
     },
+    "TransferSummary": {
+      "title": "TransferSummary",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "fermentation_batch_id": { "type": "string" },
+        "fermentation_entry_id": { "type": "string" },
+        "fermentation_device_id": { "type": "string" }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
     "BatchListEntry": {
       "title": "BatchListEntry",
       "type": "object",
@@ -1480,6 +1523,7 @@
         "revision": { "type": "integer", "minimum": 1 },
         "status": { "enum": ["planned", "active", "completed", "cancelled"] },
         "stage": { "type": "string" },
+        "transfers": {"type": "array", "items": {"$ref": "#/$defs/TransferSummary"}},
         "started_at": { "type": "string", "format": "date-time" }
       },
       "required": ["batch_id", "revision", "recipe_id", "recipe_name", "planned_at", "status"],

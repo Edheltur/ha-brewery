@@ -207,6 +207,14 @@ def observed_density(
 
 
 def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
+    """Read the comparable final transfer gravity for the brew report."""
+    selected = transfer_observation(brew)
+    return selected[0] if selected else None
+
+
+def transfer_observation(
+    brew: StartedBrew,
+) -> tuple[NormalizedDensity, Sample | None] | None:
     """Read the last transfer density attempt for a single or established homogeneous transfer."""
     profiles = density_profiles(brew["instruments"])
     ordered = [entry for _, _, entry in journal_order(brew)]
@@ -251,7 +259,7 @@ def transfer_gravity(brew: StartedBrew) -> NormalizedDensity | None:
                 for event in ordered[transition_index + 1 : last + 1]
             ):
                 return None
-        return result
+        return result, entry if entry["type"] == "sample" else None
     return None
 
 

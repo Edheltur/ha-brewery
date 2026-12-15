@@ -267,6 +267,7 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
         case "measurement":
             return _measurement_form(params, stage)
         case "wort_transfer":
+            form["schema"].append(field("name", {"text": {}}))
             _transfer_readings(form, {"temperature": params["default_temperature"]})
             form["schema"].append(
                 _yeast_selector(
@@ -362,6 +363,10 @@ def _volume_edit_control(
     yeast_choices: list[str] | None,
     zone: ZoneInfo,
 ) -> None:
+    if entry["type"] == "transfer":
+        form["schema"].append(field("name", {"text": {}}, required="name" in entry))
+        if "name" in entry:
+            form["data"]["name"] = cast("str", entry["name"])
     if "yeast_index" in entry:
         _edit_transfer_form(form, entry, yeast_choices or [], zone)
     else:
@@ -547,6 +552,7 @@ def _transfer_action_payload(
                 if value is not None
             },
             "yeast_index": index,
+            "name": values.get("name"),
         }
     if "yeast_index" not in values or values.get("entry_id") not in cast(
         "list[str]", parameters["transfer_ids"]
@@ -637,9 +643,14 @@ def _volume_edit_payload(
     values: Mapping[str, object],
     yeast_choices: list[str] | None,
 ) -> dict[str, object]:
-    if "yeast_index" in entry:
-        return _edit_transfer_payload(values, yeast_choices or [])
-    return {"volume": _tempered(values, "volume")}
+    result: dict[str, object] = (
+        _edit_transfer_payload(values, yeast_choices or [])
+        if "yeast_index" in entry
+        else {"volume": _tempered(values, "volume")}
+    )
+    if entry["type"] == "transfer" and "name" in values:
+        result["name"] = values["name"]
+    return result
 
 
 def edit_payload(
