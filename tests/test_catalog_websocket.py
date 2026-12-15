@@ -4072,6 +4072,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             ],
             [("temperature", True), ("value", False)],
         )
+        volume_field = start_volume["form"]["schema"][1]
+        self.assertEqual(volume_field["label_key"], "brew.journal.fields.volume")
         self.assertEqual(start_volume["form"]["data"]["temperature"], 100)
         state = await execute("observe_wort", value=0, temperature=100)
         revision = state["revision"]
