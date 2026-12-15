@@ -3071,6 +3071,61 @@ it.each([
   else expect(request).toHaveProperty("grain_conditioning", value);
 });
 
+it.each(["2,", "abc"])(
+  "ignores hidden conditioning %s until milling is selected again",
+  async (raw) => {
+    const mass = { value: 5, unit: "kg" };
+    const grain = {
+      options: [{ index: 0, name: "Vienna", mass }],
+      grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+    };
+    const previewGrain = vi.fn((_request: { type: string }) => grain);
+    const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+    const { root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+    const input = () => root.querySelector<HTMLInputElement>(".conditioning input");
+    const milling = () => root.querySelector<HTMLInputElement>(".native-grain-option input")!;
+    const submit = () =>
+      root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+
+    await vi.waitFor(() => expect(input()).toBeTruthy());
+    expect(milling().checked).toBe(true);
+    input()!.value = raw;
+    input()!.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(confirm().disabled).toBe(true);
+    expect(previewGrain).toHaveBeenCalledOnce();
+
+    async function deselect(requestCount: number) {
+      milling().click();
+      await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+      expect(input()).toBeNull();
+      expect(previewGrain).toHaveBeenCalledTimes(requestCount);
+      const request = previewGrain.mock.lastCall![0];
+      expect(request).toHaveProperty("milling_indices", []);
+      expect(request).not.toHaveProperty("grain_conditioning");
+      expect(create).not.toHaveBeenCalled();
+    }
+
+    await deselect(2);
+    milling().click();
+    await nextTick();
+    expect(input()?.value).toBe(raw);
+    expect(input()?.getAttribute("aria-invalid")).toBe("true");
+    expect(confirm().disabled).toBe(true);
+    submit();
+    expect(create).not.toHaveBeenCalled();
+    expect(previewGrain).toHaveBeenCalledTimes(2);
+
+    await deselect(3);
+    confirm().click();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const writes = callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]![0]).toHaveProperty("milling_indices", []);
+    expect(writes[0]![0]).not.toHaveProperty("grain_conditioning");
+  },
+);
+
 it("keeps grain preparation stable during HA updates and submits an explicit empty selection", async () => {
   const vienna = { value: 5, unit: "kg" };
   const pale = { value: 3, unit: "kg" };

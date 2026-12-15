@@ -62,7 +62,9 @@ const checked = computed(() =>
 function payload(): Draft {
   return {
     ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
-    ...(percentage.value !== undefined ? { grain_conditioning: percentage.value } : {}),
+    ...(validPercentage.value && percentage.value !== undefined
+      ? { grain_conditioning: percentage.value }
+      : {}),
   };
 }
 
@@ -88,15 +90,16 @@ watch(
     ready.value = false;
     error.value = false;
     stale.value = false;
+    const invalid = selection.value?.length !== 0 && !validPercentage.value;
     if (props.editing) {
-      if (validPercentage.value) emit("change", payload(), false, []);
+      if (!invalid) emit("change", payload(), false, []);
       else emit("change", payload(), false, [], true);
     }
     if (!client) {
       preview.value = undefined;
       return;
     }
-    if (!validPercentage.value) return;
+    if (invalid) return;
     let active = true;
     onCleanup(() => {
       active = false;
