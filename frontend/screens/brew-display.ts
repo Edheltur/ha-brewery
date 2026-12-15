@@ -405,8 +405,13 @@ export function journalDisplay(
     const { measurement, quantity } = display;
     const sg = density && "sg" in density ? density.sg : undefined;
     // ASBC sucrose polynomial, also used for extract_from_sg in the domain.
+    // Keep the exact water reference point in the display.
     const plato =
-      sg === undefined ? undefined : ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868;
+      sg === undefined
+        ? undefined
+        : sg === 1
+          ? 0
+          : ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868;
     const ph =
       entry.type === "sample"
         ? entry.ph?.value

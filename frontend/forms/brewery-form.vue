@@ -72,6 +72,7 @@ type FormRow = {
   revision: number;
   label?: string;
   helper?: string;
+  notice?: string;
 } & (
   | { control: "number"; unit?: string; inputMode?: "decimal" }
   | { control: "date"; type: "date" | "datetime-local" }
@@ -88,7 +89,8 @@ const rows = computed<FormRow[]>((previous) =>
     const selector = field.selector;
     const label = translateDynamic(field.label_key);
     const helper = field.helper_key ? translateDynamic(field.helper_key) : undefined;
-    const row = { field, locale, revision: fieldRevision, label, helper };
+    const notice = field.notice_key ? translateDynamic(field.notice_key) : undefined;
+    const row = { field, locale, revision: fieldRevision, label, helper, notice };
     if ("number" in selector) {
       const unit = quantityUnitLabel(
         locale,
@@ -329,6 +331,7 @@ function confirm() {
               {{ datetimeTimeZone }}
             </small>
             <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
+            <small v-if="row.notice" class="field-notice">{{ row.notice }}</small>
             <div
               v-if="row.control !== 'number' && errorMessage(row.field.name)"
               class="error"
@@ -393,6 +396,10 @@ function confirm() {
   margin-bottom: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.field-notice {
+  display: block;
+  margin-block-start: 4px;
 }
 .field-info {
   color: var(--secondary-text-color);

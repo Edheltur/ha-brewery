@@ -2448,6 +2448,21 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if item["name"] == "measure_end_sample"
         ]
 
+        hydrometer = next(
+            field for field in offered["schema"] if field["name"] == "hydrometer"
+        )
+        self.assertEqual(
+            {
+                option["value"]: option["field"].get("notice_key")
+                for option in hydrometer["alternatives"]
+            },
+            {
+                "hydrometer_sg_20c": "instruments.hydrometer_sg_20c.notice",
+                "stevenson_reeves_s1500": "instruments.stevenson_reeves_s1500.notice",
+                "as3_0_25": None,
+            },
+        )
+
         def reading_units(form: dict) -> list[tuple[str, str]]:
             def scale(field: dict) -> tuple[str, str]:
                 number = field["selector"]["number"]

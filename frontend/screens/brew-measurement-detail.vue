@@ -22,7 +22,7 @@ const detail = computed(() => props.display.measurementDetail(props.row));
         <dt>{{ reading.instrument ?? "—" }}</dt>
         <dd>
           <span>{{ reading.amount }}</span>
-          <span v-if="reading.temperature"> · {{ reading.temperature }}</span>
+          <span v-if="reading.temperature">{{ reading.temperature }}</span>
         </dd>
       </div>
     </dl>
@@ -36,6 +36,7 @@ const detail = computed(() => props.display.measurementDetail(props.row));
   gap: 4px;
   min-width: 0;
   font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 .results,
 .density {
@@ -55,18 +56,28 @@ const detail = computed(() => props.display.measurementDetail(props.row));
 }
 .readings {
   display: grid;
-  grid-template-columns: fit-content(45%) minmax(0, 1fr);
-  gap: 4px 12px;
+  row-gap: 4px;
   margin: 0;
 }
-.readings > div {
-  display: contents;
+@container (min-width: 34em) {
+  .readings {
+    grid-template-columns: fit-content(45%) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .readings > div {
+    display: contents;
+  }
 }
 .readings dd {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+.readings dd > span {
+  white-space: nowrap;
 }
 dt,
-dd,
 small {
   overflow-wrap: anywhere;
 }

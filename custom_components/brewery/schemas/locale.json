@@ -38,7 +38,12 @@
   "properties": {
     "instruments": {
       "type": "object",
-      "additionalProperties": {"$ref": "#/$defs/described_title"}
+      "additionalProperties": {
+        "$ref": "#/$defs/message_map",
+        "required": ["title", "description"],
+        "maxProperties": 3,
+        "propertyNames": { "enum": ["title", "description", "notice"] }
+      }
     },
     "units": {
       "description": "Подписи единиц для отображения.",
