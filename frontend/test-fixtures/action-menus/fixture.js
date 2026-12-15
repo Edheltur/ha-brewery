@@ -1,0 +1,152 @@
+import "./modules.js";
+import "./card/brewery-card.js";
+const params = new URLSearchParams(location.search);
+const language = params.get("lang") || "en";
+document.documentElement.lang = language;
+document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
+document.body.classList.toggle("dark", params.has("dark"));
+const brew = params.has("brew");
+const date = "2026-10-25T02:00:00Z";
+const recipe = {
+  id: "stout",
+  target_ions: { unit: "mg/l", values: { calcium: 55 } },
+  beerjson: {
+    name: "Dry stout",
+    ingredients: {
+      fermentable_additions: [
+        { name: "Pale malt", type: "grain", amount: { value: 3.8, unit: "kg" } },
+      ],
+    },
+  },
+};
+const process = await fetch("./process.json").then((response) => response.json());
+const locale = await fetch(`./locales/${language}.json`).then((response) => response.json());
+const activeStages = process.stages.filter(({ commands }) => commands?.some(({ to }) => to));
+function snapshot(stage) {
+  const commands = [
+    ...activeStages.find(({ name }) => name === stage).commands,
+    ...process.common_commands,
+  ].map(({ name, type, to }) =>
+    to
+      ? { kind: "transition", name, to, blocking_actions: [] }
+      : {
+          kind: "action",
+          name,
+          action_type: type,
+          form: { schema: [], data: {} },
+          timing: [],
+          hints: [],
+          parameters:
+            name === "add_sparge_water"
+              ? {
+                  volume: {
+                    volume: { value: 2, unit: "l" },
+                    temperature: { value: 80, unit: "C" },
+                  },
+                }
+              : {},
+        },
+  );
+  return {
+    batch_id: "batch-1",
+    revision: 5,
+    stage,
+    stage_started_at: date,
+    started_at: date,
+    observed_at: date,
+    time_zone: "Europe/Riga",
+    sparge: null,
+    transferred_l: null,
+    residual_l: null,
+    journal: [],
+    commands,
+  };
+}
+let state = snapshot("lautering");
+let publish;
+window.fixture = {
+  stages: activeStages.map(({ name }) => name),
+  setStage(stage) {
+    state = { ...snapshot(stage), revision: state.revision + 1 };
+    publish(state);
+  },
+  label(stage, command) {
+    return (
+      locale.process.stages[stage]?.commands?.[command]?.title ??
+      locale.process.common_commands[command]?.title
+    );
+  },
+  transition(stage) {
+    return activeStages.find(({ name }) => name === stage).commands.find(({ to }) => to).name;
+  },
+};
+const calls = [];
+window.calls = calls;
+const connection = Object.assign(new EventTarget(), {
+  connected: true,
+  subscribeMessage: async (cb, msg) => {
+    if (msg.type === "brewery/brews/subscribe") {
+      publish = cb;
+      cb(state);
+    }
+    return () => {};
+  },
+});
+const callWS = async (msg) => {
+  calls.push(msg);
+  switch (msg.type) {
+    case "brewery/recipes/list":
+      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1 }];
+    case "brewery/batches/list":
+      return brew
+        ? [
+            {
+              batch_id: "batch-1",
+              recipe_id: "stout",
+              recipe_name: "Dry stout",
+              planned_at: date,
+              status: "active",
+              revision: 5,
+            },
+          ]
+        : [];
+    case "brewery/batches/get":
+      return { batch: { id: "batch-1", brew: { recipe, started_at: date } }, revision: 5 };
+    case "brewery/brews/get":
+      return state;
+    case "brewery/brews/execute":
+      return new Promise((resolve) => {
+        window.fixture.settle = () => resolve({ outcome: "applied", state });
+      });
+    case "brewery/recipes/get":
+      return { recipe, revision: 1, water: { targets: { calcium: 55 }, author: [], catalog: [] } };
+    case "brewery/recipes/export":
+      return new Promise((resolve, reject) => {
+        window.refuse = () => reject({ code: "unauthorized" });
+        window.accept = () => resolve({ name: "Dry stout", document: "{}" });
+      });
+    case "config/entity_registry/list":
+      return [];
+    default:
+      throw Error(msg.type);
+  }
+};
+const el = document.createElement("brewery-card");
+el.setConfig({});
+el.layout = "panel";
+el.preview = false;
+el.hass = {
+  callWS,
+  connection,
+  language,
+  user: { is_admin: true },
+  config: { time_zone: "Europe/Riga" },
+  themes: { darkMode: params.has("dark") },
+};
+document.querySelector("main").append(el);
+el.addEventListener("show-dialog", async ({ detail }) => {
+  await detail.dialogImport();
+  const dialog = document.createElement(detail.dialogTag);
+  dialog.params = detail.dialogParams;
+  document.body.append(dialog);
+});

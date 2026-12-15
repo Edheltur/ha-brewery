@@ -182,11 +182,17 @@ function mountBrew(initial = coolingState()) {
       subscribers.at(-1)!(next);
     },
     async click(label: string) {
-      const element = [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
-        (button) => button.textContent?.trim() === label,
-      );
+      const element = [
+        ...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item"),
+      ].find((button) => button.textContent?.trim() === label);
       expect(element, label).toBeDefined();
-      element!.click();
+      if (element!.localName === "ha-dropdown-item") {
+        element!.closest("ha-dropdown")!.dispatchEvent(
+          new CustomEvent("wa-select", {
+            detail: { item: { value: element!.getAttribute("value") } },
+          }),
+        );
+      } else element!.click();
       await settle();
     },
   };
@@ -277,7 +283,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(timer()).toBe("0:02");
   expect(view.root.textContent).toContain("Last reading: 90");
 
-  await view.click("Brew log");
+  await view.click("Open log");
   const panel = view.root.querySelector("ha-expansion-panel")!;
   expect(panel.secondary).toBe("1 min 30 sec");
   view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
@@ -333,7 +339,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   await settle();
   // Count report mounts separately from the active cooling chart.
   const beforeReportRenders = chart.render.mock.calls.length;
-  await view.click("Brew report");
+  await view.click("Open report");
   const rendered = () =>
     chart.render.mock.calls
       .slice(beforeReportRenders)
@@ -387,7 +393,7 @@ it.skipIf(baseline)(
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
     const view = mountBrew();
     await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
-    await view.click("Brew log");
+    await view.click("Open log");
     const panel = view.root.querySelector("ha-expansion-panel")!;
     view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
     await settle();
@@ -463,7 +469,7 @@ it.skipIf(baseline).each(["transfer", "completed"])(
     initial.journal[0]!.duration_seconds = 10;
     const view = mountBrew(initial);
     await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
-    await view.click("Brew log");
+    await view.click("Open log");
     const panel = view.root.querySelector("ha-expansion-panel")!;
     expect(panel.secondary).toBe("10 sec");
     const journalUpdates = view.updates["brew-journal"] ?? 0;

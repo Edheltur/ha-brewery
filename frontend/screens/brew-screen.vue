@@ -93,19 +93,9 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :mutate="mutate"
         :refresh="refresh"
-      >
-        <ha-button
-          v-if="live"
-          appearance="plain"
-          :disabled="pending"
-          @click="emit('openReport', 'manual')"
-        >
-          {{ i18n.t("brew.report.title") }}
-        </ha-button>
-        <ha-button appearance="plain" :disabled="pending" @click="emit('openJournal', batchId)">
-          {{ i18n.t("brew.journal.title") }}
-        </ha-button>
-      </BrewControls>
+        @open-report="emit('openReport', 'manual')"
+        @open-journal="emit('openJournal', batchId)"
+      />
     </template>
     <template v-if="!live && !loading">
       <p role="status">{{ i18n.t("brew.messages.disconnected") }}</p>

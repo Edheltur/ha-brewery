@@ -53,7 +53,12 @@ declare module "vue" {
       placement?: "top-end";
       onWaSelect?: (event: CustomEvent<{ item: { value: string } }>) => void;
     }>;
-    "ha-dropdown-item": Element<{ value: string; selected?: boolean; disabled: boolean }>;
+    "ha-dropdown-item": Element<{
+      value: string;
+      selected?: boolean;
+      disabled: boolean;
+      variant?: "danger";
+    }>;
     "ha-expansion-panel": Element<{
       header: string;
       secondary?: string;

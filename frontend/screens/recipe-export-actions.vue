@@ -21,6 +21,7 @@ const editing = ref(false);
 const attempts = props.creation ? useStore(props.creation.state) : undefined;
 const attempt = computed(() => attempts?.value[props.id]);
 const pending = computed(() => downloading.value || attempt.value?.phase === "pending");
+defineExpose({ pending });
 const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
 const failure = shallowRef<CatalogFailure>();
 const createFailure = shallowRef<CatalogFailure>();
@@ -49,7 +50,7 @@ watch(
   { immediate: true },
 );
 
-async function download() {
+async function download(isCurrent: () => boolean = () => true) {
   const client = hass.value;
   if (!client || props.disabled || pending.value) return;
   downloading.value = true;
@@ -59,7 +60,7 @@ async function download() {
     const result = await (props.source === "recipe"
       ? callBreweryWS(client, { type: "brewery/recipes/export", recipe_id: props.id })
       : callBreweryWS(client, { type: "brewery/batches/export", batch_id: props.id }));
-    if (disposed) return;
+    if (disposed || !isCurrent()) return;
     const url = URL.createObjectURL(new Blob([result.document], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
@@ -73,9 +74,11 @@ async function download() {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
   } catch (error) {
-    if (!disposed) {
-      if (wsErrorCode(error) === "recipe_scale_outdated") emit("scaleOutdated", error);
-      else failure.value = await breweryWsError(client, error);
+    if (disposed || !isCurrent()) return;
+    if (wsErrorCode(error) === "recipe_scale_outdated") emit("scaleOutdated", error);
+    else {
+      const localized = await breweryWsError(client, error);
+      if (!disposed && isCurrent()) failure.value = localized;
     }
   } finally {
     downloading.value = false;
@@ -96,29 +99,31 @@ function cancel() {
 </script>
 
 <template>
-  <div class="actions">
-    <ha-button :disabled="disabled || pending" @click="download">
-      {{
-        i18n.t(
-          source === "recipe"
-            ? "ui.export.recipe"
-            : completed
-              ? "ui.export.completed_batch"
-              : "ui.export.batch_plan",
-        )
-      }}
-    </ha-button>
-    <ha-button
-      v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
-      :disabled="disabled || pending"
-      @click="editing = true"
-    >
-      {{ i18n.t("ui.export.create") }}
-    </ha-button>
-    <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
-      {{ i18n.t("ui.export.open_recipe") }}
-    </ha-button>
-  </div>
+  <slot name="actions" :download="download">
+    <div class="actions">
+      <ha-button :disabled="disabled || pending" @click="download()">
+        {{
+          i18n.t(
+            source === "recipe"
+              ? "ui.export.recipe"
+              : completed
+                ? "ui.export.completed_batch"
+                : "ui.export.batch_plan",
+          )
+        }}
+      </ha-button>
+      <ha-button
+        v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
+        :disabled="disabled || pending"
+        @click="editing = true"
+      >
+        {{ i18n.t("ui.export.create") }}
+      </ha-button>
+      <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
+        {{ i18n.t("ui.export.open_recipe") }}
+      </ha-button>
+    </div>
+  </slot>
   <BreweryForm
     v-if="
       formVisible &&

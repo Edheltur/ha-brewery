@@ -151,3 +151,13 @@ export async function restoreDeletionFocus(trigger: HaButtonUpdate, isCurrent: (
   await button?.updateComplete;
   if (available() && !button?.disabled) trigger.focus();
 }
+
+export function actionFocusAvailable(trigger: HTMLElement) {
+  const { activeElement, body } = trigger.ownerDocument;
+  const root = trigger.getRootNode();
+  return (
+    activeElement === body ||
+    activeElement === trigger ||
+    (root instanceof ShadowRoot && root.activeElement === trigger)
+  );
+}

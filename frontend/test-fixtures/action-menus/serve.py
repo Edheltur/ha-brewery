@@ -1,0 +1,74 @@
+"""Serve the action-menu fixture with HA Frontend 20261028.4 components."""
+
+import argparse
+import json
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+_HA_APP = "app.b5128a74bf2d8376.js"
+_COMPONENTS = (
+    29585,
+    13421,
+    50757,
+    35352,
+    6306,
+    80267,
+    73447,
+    52606,
+    95314,
+    40001,
+    86725,
+    28731,
+    81680,
+)
+
+
+def main():
+    """Start the local server with the pinned component factories."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "frontend", type=Path, help="Installed hass_frontend package directory"
+    )
+    parser.add_argument("--port", type=int, default=4182)
+    args = parser.parse_args()
+    fixture = Path(__file__).resolve().parent
+    repo = fixture.parents[2]
+    assets = args.frontend.resolve() / "frontend_latest"
+    source = (assets / _HA_APP).read_text()
+    if "o(54361);" not in source:
+        raise ValueError("Expected Home Assistant Frontend 20261028.4")
+    chunks = sorted(p.name for p in assets.glob("[0-9]*.js"))
+    with TemporaryDirectory(prefix="brew-action-menus-") as directory:
+        root = Path(directory)
+        for name, target in {
+            "fixture.js": fixture / "fixture.js",
+            "index.html": fixture / "index.html",
+            "card": repo / "dist/card",
+            "ha": assets,
+            "static": assets.parent / "static",
+            "process.json": repo / "custom_components/brewery/data/process.json",
+            "locales": repo / "custom_components/brewery/data/locales",
+        }.items():
+            (root / name).symlink_to(target)
+        runtime = source.replace("o(54361);", "export const load=o;")
+        (root / "runtime.js").write_text(
+            runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
+        )
+        (root / "modules.js").write_text(
+            'import {load} from "./runtime.js";\n'
+            f"const chunks = {json.dumps(chunks)};\n"
+            'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name)))) {\n'
+            "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
+            "}\n"
+            f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
+        )
+        with ThreadingHTTPServer(
+            ("127.0.0.1", args.port), partial(SimpleHTTPRequestHandler, directory=root)
+        ) as server:
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
