@@ -1,12 +1,77 @@
 import type { FormDraft } from "./forms/form-values";
 
+export type ScaleIntent = "preview" | "restore";
+type ScalePreview = { intent: ScaleIntent; phase: "pending" | "failed" | "ready" };
+export type GrainInput = {
+  selection?: number[];
+  conditioning?: string;
+  recipeRevision?: number;
+  needsConfirmation?: boolean;
+};
+
 export type PlanningDraft = {
   form?: FormDraft;
   focus?: string;
   anchor?: "mash_water_volume" | "sparge_water_volume";
   restoreVolumes?: boolean;
-  grain?: { selection?: number[]; conditioning?: string };
+  scalePreview?: ScalePreview;
+  grain?: GrainInput;
 };
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function optional(value: unknown, valid: (value: unknown) => boolean) {
+  return value === undefined || valid(value);
+}
+
+const string = (value: unknown) => typeof value === "string";
+const index = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const map = (value: unknown, valid: (item: unknown) => boolean) =>
+  record(value) && Object.values(value).every(valid);
+const edit = (value: unknown) =>
+  value === null ||
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value)) ||
+  (Array.isArray(value) && value.every(string));
+
+function validDraft(value: unknown): value is PlanningDraft {
+  return (
+    record(value) &&
+    optional(
+      value.form,
+      (form) =>
+        record(form) &&
+        optional(form.edits, (edits) => map(edits, edit)) &&
+        optional(form.numbers, (numbers) => map(numbers, string)),
+    ) &&
+    optional(
+      value.grain,
+      (grain) =>
+        record(grain) &&
+        optional(grain.conditioning, string) &&
+        optional(grain.selection, (items) => Array.isArray(items) && items.every(index)) &&
+        optional(grain.recipeRevision, index) &&
+        optional(grain.needsConfirmation, (needed) => typeof needed === "boolean"),
+    ) &&
+    optional(
+      value.anchor,
+      (anchor) => anchor === "mash_water_volume" || anchor === "sparge_water_volume",
+    ) &&
+    optional(value.focus, string) &&
+    optional(value.restoreVolumes, (restore) => typeof restore === "boolean") &&
+    optional(
+      value.scalePreview,
+      (preview) =>
+        record(preview) &&
+        (preview.intent === "preview" || preview.intent === "restore") &&
+        (preview.phase === "pending" || preview.phase === "failed" || preview.phase === "ready"),
+    )
+  );
+}
 
 export function planningDrafts(view: Window, scope: string) {
   function key(recipeId: string, batchId?: string) {
@@ -17,15 +82,8 @@ export function planningDrafts(view: Window, scope: string) {
       try {
         const raw = view.sessionStorage.getItem(key(recipeId, batchId));
         if (raw === null) return;
-        const draft: PlanningDraft | null = JSON.parse(raw);
-        if (!draft || typeof draft !== "object" || Array.isArray(draft)) return;
-        if (
-          draft.form?.numbers &&
-          Object.values(draft.form.numbers).some((text) => typeof text !== "string")
-        )
-          return;
-        if (draft.grain?.selection && !Array.isArray(draft.grain.selection)) return;
-        return draft;
+        const draft: unknown = JSON.parse(raw);
+        return validDraft(draft) ? draft : undefined;
       } catch {
         return undefined;
       }

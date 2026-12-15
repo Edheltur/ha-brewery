@@ -94,7 +94,7 @@ function decode(
   let previous = -1;
   for (const value of data.entries as unknown[]) {
     const entry = object(value);
-    const screen = safeScreen(entry?.screen, hasDraft);
+    const screen = safeScreen(entry?.screen, () => true);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
     previous = entry.key;
     entries.push({ key: entry.key, screen });
@@ -108,6 +108,12 @@ function decode(
     writes.push(marker);
   }
 
+  const missingDraft = entries.findIndex(
+    ({ screen }) => screen.name === "planning" && !screen.batchId && !hasDraft(screen.recipeId),
+  );
+  if (missingDraft >= 0) entries.length = missingDraft;
+  const cursor = Math.min(data.cursor, entries.length - 1);
+
   const saved = object(data.history);
   const position = object(saved?.position);
   const owner = id(saved?.owner) ? saved.owner : undefined;
@@ -117,7 +123,7 @@ function decode(
     position &&
     owner &&
     position.owner === owner &&
-    position.key === entries[data.cursor].key &&
+    position.key === entries[cursor].key &&
     index(position.key) &&
     index(position.base) &&
     entries.some(({ key }) => key === position.base) &&
@@ -127,7 +133,7 @@ function decode(
     const { key, base, chain } = position;
     history = { owner, disconnected: { url, position: { owner, key, base, chain } } };
   }
-  return { stack: { entries, cursor: data.cursor, nextKey: data.nextKey }, writes, history };
+  return { stack: { entries, cursor, nextKey: data.nextKey }, writes, history };
 }
 
 export function openNavigationSession(view: Window, key: string) {

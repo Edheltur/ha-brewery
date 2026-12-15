@@ -344,3 +344,34 @@ it("settles only its own import attempt while a new instance restores its minima
   nav.acknowledge(marker);
   expect(nav.writes.get()).toEqual([]);
 });
+
+it.each([
+  { form: [] },
+  { form: { edits: { field: {} } } },
+  { form: { edits: { field: [1] } } },
+  { form: { numbers: ["23"] } },
+  { form: { numbers: { field: 23 } } },
+  { grain: { conditioning: 2 } },
+  { grain: { selection: [1.5] } },
+  { grain: { recipeRevision: "2" } },
+  { anchor: "reserve" },
+  { focus: false },
+  { restoreVolumes: "true" },
+  { scalePreview: { intent: "preview", phase: "ignored" } },
+])("rejects malformed nested planning data %j without discarding the navigation session", (bad) => {
+  const session = openNavigationSession(window, key)!;
+  const nav = restoredNavigation(session);
+  nav.push({ name: "recipe", id: "stout" });
+  nav.openPlanning("stout");
+  session.drafts.save("stout", undefined, {});
+  session.save(nav);
+  session.release();
+  const draftKey = Object.keys(sessionStorage).find((key) =>
+    key.startsWith("ha-brewery/planning:"),
+  )!;
+  sessionStorage.setItem(draftKey, JSON.stringify(bad));
+  const next = openNavigationSession(window, key)!;
+  expect(next.drafts.read("stout")).toBeUndefined();
+  expect(restoredNavigation(next).state.get().screen).toEqual({ name: "recipe", id: "stout" });
+  next.release();
+});

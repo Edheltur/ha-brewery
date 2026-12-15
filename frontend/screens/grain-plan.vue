@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
-import type { PlanningDraft } from "../planning-draft";
+import type { GrainInput } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
@@ -18,7 +18,7 @@ const props = defineProps<{
   recipeRevision: number;
   scale: number;
   saved?: Draft;
-  initialDraft?: PlanningDraft["grain"];
+  initialDraft?: GrainInput;
   restoreFocus?: boolean;
   editing?: boolean;
   disabled?: boolean;
@@ -26,17 +26,28 @@ const props = defineProps<{
 const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
-  draftChange: [draft: NonNullable<PlanningDraft["grain"]>];
+  draftChange: [draft: GrainInput];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
-const selection = shallowRef(props.initialDraft?.selection ?? props.saved?.milling_indices);
+const initialSelection = props.initialDraft?.selection;
+const selectionOutdated =
+  initialSelection !== undefined && props.initialDraft?.recipeRevision !== props.recipeRevision;
+const needsConfirmation = ref(selectionOutdated || props.initialDraft?.needsConfirmation === true);
+const selection = shallowRef(
+  selectionOutdated ? [] : (initialSelection ?? props.saved?.milling_indices),
+);
 const initialConditioning = props.saved?.grain_conditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
 watch(
-  [selection, conditioning],
-  ([selection, conditioning]) => {
-    emit("draftChange", { selection, conditioning });
+  [selection, conditioning, needsConfirmation],
+  ([selection, conditioning, needsConfirmation]) => {
+    emit("draftChange", {
+      selection,
+      conditioning,
+      recipeRevision: props.recipeRevision,
+      needsConfirmation,
+    });
   },
   { flush: "sync" },
 );
@@ -79,6 +90,10 @@ function payload(): Draft {
   };
 }
 
+function confirmSelection() {
+  needsConfirmation.value = false;
+}
+
 function toggle(index: number, selected: boolean) {
   selection.value = selected
     ? [...checked.value, index].sort((a, b) => a - b)
@@ -93,6 +108,7 @@ watch(
     // A direct shallowRef source would also trigger on same-availability HA updates.
     () => selection.value,
     conditioning,
+    needsConfirmation,
     retry,
     () => Boolean(hass.value),
   ],
@@ -103,7 +119,7 @@ watch(
     stale.value = false;
     const invalid = selection.value?.length !== 0 && !validPercentage.value;
     if (props.editing) {
-      if (!invalid) emit("change", payload(), false, []);
+      if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
       else emit("change", payload(), false, [], true);
     }
     if (!client) {
@@ -129,7 +145,8 @@ watch(
       if (props.editing) {
         const draft = payload();
         if (draft.milling_indices !== undefined) draft.milling_indices = checked.value;
-        emit("change", draft, true, checked.value);
+        if (needsConfirmation.value) emit("change", draft, false, checked.value, true);
+        else emit("change", draft, true, checked.value);
       }
     } catch (failure) {
       if (!active) return;
@@ -149,7 +166,7 @@ watch(
 
 <template>
   <div v-if="preview?.grain.has_grain || editing || error || invalidSavedSelection">
-    <p v-if="invalidSavedSelection" role="alert">
+    <p v-if="invalidSavedSelection || needsConfirmation" role="alert">
       {{ i18n.t("batch.messages.milling_selection_outdated") }}
     </p>
     <dl v-if="ready && preview" class="grain-summary">
@@ -193,8 +210,16 @@ watch(
         </ha-checkbox>
       </template>
     </fieldset>
+    <button
+      v-if="needsConfirmation && ready"
+      type="button"
+      :disabled="disabled"
+      @click="confirmSelection"
+    >
+      {{ i18n.t("batch.actions.confirm_milling_selection") }}
+    </button>
     <DecimalInput
-      v-if="editing && checked.length"
+      v-if="editing && (checked.length || needsConfirmation)"
       class="conditioning"
       draft-focus-name="grain_conditioning"
       :restore-focus="restoreFocus"
