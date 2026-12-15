@@ -510,6 +510,22 @@
           "format": "date-time",
           "description": "Фактическое время внесения дрожжей."
         },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "fermentation_batch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fermentation_entry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fermentation_initial_start": {
+          "type": ["number", "null"]
+        },
         "fermentation_device_id": {
           "type": "string",
           "minLength": 1,

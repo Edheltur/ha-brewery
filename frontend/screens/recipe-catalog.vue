@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FermentationSummary from "./fermentation-summary.vue";
+import { useFermentations } from "./fermentation-data";
 import { onActivated, onDeactivated, ref, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -56,6 +58,9 @@ watch(
   { flush: "post" },
 );
 
+const fermentationData = useFermentations(() =>
+  batches.value.flatMap((batch) => batch.transfers ?? []),
+);
 type Batch = Commands["brewery/batches/list"]["result"][number];
 
 function batchStatus(batch: Batch) {
@@ -118,13 +123,20 @@ function batchDate(batch: Batch) {
           @click="emit('openBatch', batch.recipe_id, batch.batch_id)"
         >
           <span slot="headline">{{ batch.recipe_name }}</span>
-          <span slot="supporting-text">
+          <div slot="supporting-text">
             <time v-if="hass && batchDate(batch)" :datetime="batchDate(batch)">{{
               formatDateTime(batchDate(batch)!, hass)
             }}</time>
             ·
             {{ batchStatus(batch) }}
-          </span>
+            <FermentationSummary
+              v-for="(link, index) in batch.transfers"
+              :key="link.id"
+              :link="link"
+              :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
+              :data="fermentationData"
+            />
+          </div>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
       </ha-list-base>

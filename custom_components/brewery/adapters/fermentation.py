@@ -1,0 +1,111 @@
+"""Start and recover the optional fermentation integration's native flow."""
+
+# ruff: noqa: TID252
+from typing import TYPE_CHECKING, cast
+
+from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, UnknownStep
+
+from ..documents.brew_journal import BrewJournal
+from ..domain.density import density_profiles
+from ..domain.efsm.report_measurements import transfer_observation
+
+if TYPE_CHECKING:
+    from collections.abc import Coroutine
+    from typing import Any
+
+    from homeassistant.config_entries import ConfigFlowContext
+    from homeassistant.core import HomeAssistant
+
+    from ..documents.schema_loader import DocumentLoader
+    from ..models.generated.brew import StartedBrew, Transfer
+    from .storage import BreweryStorage
+
+
+def _proposals(brew: StartedBrew, name: str) -> dict[str, object]:
+    result: dict[str, object] = {
+        "name": f"{brew['recipe']['beerjson']['name']} — {name}",
+        "start_delay_minutes": 10,
+    }
+    if selected := transfer_observation(brew):
+        gravity, sample = selected
+        if 0.8 <= gravity.sg <= 1.5:
+            result["initial_sg"] = gravity.sg
+        if sample and (optics := sample.get("refractometer")):
+            reading = optics["value"]["value"]
+            profile = density_profiles(brew["instruments"])[optics["instrument"]]
+            if 0 <= reading <= 40 and (wcf := profile.get("wcf")) is not None:
+                result.update(initial_refractometer=reading, wcf=wcf)
+    return result
+
+
+async def async_transfer_flow(
+    hass: HomeAssistant,
+    storage: BreweryStorage,
+    loader: DocumentLoader,
+    user_id: str,
+    batch_id: str,
+    transfer_id: str,
+    *,
+    action: str,
+) -> dict[str, str | float | None]:
+    """Use one server-generated UUID across retries, even before a device exists."""
+
+    def target(
+        confirmed: tuple[str, str, float | None] | None = None,
+    ) -> Coroutine[Any, Any, tuple[StartedBrew, Transfer]]:
+        return storage.async_run(
+            lambda store: BrewJournal(store, loader, {}).fermentation_target(
+                batch_id, transfer_id, confirmed=confirmed, reserve=action == "open"
+            )
+        )
+
+    if action not in {"open", "cancel", "recover"}:
+        raise ValueError("Unknown fermentation action")
+    brew, transfer = await target()
+    if "fermentation_device_id" in transfer or "fermentation_entry_id" in transfer:
+        return {
+            "status": "linked",
+            "entry_id": transfer.get("fermentation_entry_id"),
+            "initial_start": transfer.get("fermentation_initial_start"),
+        }
+
+    identity = transfer.get("fermentation_batch_id")
+    if identity is None:
+        return {"status": "unconfirmed"}
+    entries = hass.config_entries
+    exists = (
+        entries.async_entry_for_domain_unique_id("fermentation", identity) is not None
+    )
+    if action == "recover" and not exists:
+        return {"status": "unconfirmed"}
+    proposals = _proposals(brew, transfer["name"]) if action == "open" else {}
+    context = cast(
+        "ConfigFlowContext",
+        {"source": "prefill", "user_id": user_id},
+    )
+    if name := proposals.get("name"):
+        context["title_placeholders"] = {"name": str(name)}
+    try:
+        step = await entries.flow.async_init(
+            "fermentation",
+            context=context,
+            data={"batch_id": identity, **proposals},
+        )
+    except UnknownHandler, UnknownStep:
+        return {"status": "unavailable"}
+    if step["type"] is FlowResultType.FORM:
+        if action != "open":
+            entries.flow.async_abort(step["flow_id"])
+            return {"status": "unconfirmed"}
+        return {"status": "form", "flow_id": step["flow_id"]}
+    if step["type"] is not FlowResultType.ABORT:
+        return {"status": "unavailable"}
+    details = step.get("description_placeholders") or {}
+    if step["reason"] == "already_in_progress" and details.get("active_flow_id"):
+        return {"status": "form", "flow_id": details["active_flow_id"]}
+    if step["reason"] != "already_created" or details.get("batch_id") != identity:
+        return {"status": "unavailable"}
+    entry_id = details["entry_id"]
+    initial_start = float(value) if (value := details.get("initial_start")) else None
+    await target((identity, entry_id, initial_start))
+    return {"status": "linked", "entry_id": entry_id, "initial_start": initial_start}

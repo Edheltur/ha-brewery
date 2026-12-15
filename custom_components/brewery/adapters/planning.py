@@ -216,6 +216,8 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
         if summary["status"] != "planned":
             entry["stage"] = summary["stage"]
             entry["started_at"] = summary["started_at"]
+            if "transfers" in summary:
+                entry["transfers"] = summary["transfers"]
         entries.append(entry)
 
     now = datetime.now(UTC)

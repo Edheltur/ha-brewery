@@ -3,6 +3,8 @@ import type { Commands } from "./models.jsonschema";
 export interface HomeAssistant {
   language: string;
   config?: { time_zone: string };
+  devices?: Readonly<Record<string, unknown>>;
+  entities?: Readonly<Record<string, unknown>>;
   states?: Readonly<Record<string, { state: string }>>;
   user?: { id?: string; is_admin: boolean };
   themes?: { darkMode: boolean };
@@ -17,6 +19,7 @@ export interface HomeAssistant {
       options: { resubscribe: boolean },
     ): Promise<() => Promise<void>>;
   };
+  callApi?<T>(method: "GET" | "DELETE", path: string): Promise<T>;
   callWS<T>(message: { type: string; [key: string]: unknown }): Promise<T>;
   loadBackendTranslation?(
     category: "exceptions",

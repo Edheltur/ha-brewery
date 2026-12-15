@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FermentationAction from "./fermentation-action.vue";
+import { useFermentations } from "./fermentation-data";
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import {
   actionFocusAvailable,
@@ -484,6 +486,7 @@ const transfers = computed(
         row.entry.type === "transfer" ? [{ ...row, entry: row.entry }] : [],
       ) ?? [],
 );
+const fermentationData = useFermentations(() => transfers.value.map(({ entry }) => entry));
 const yeastCommand = computed(() =>
   props.state.commands.find(
     (command): command is BrewAction =>
@@ -643,6 +646,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <ol v-if="transfers.length" class="operations">
         <li v-for="(row, index) in transfers" :key="row.entry.id">
           <span>
+            {{ row.entry.name ?? transferLabel(index) }} ·
             {{ display.time(row.entry.occurred_at) }} ·
             {{ display.quantity(row.entry.volume?.volume ?? row.entry.measured_volume) || "—" }} ·
             {{ display.quantity(row.entry.volume?.temperature ?? row.entry.temperature) || "—" }}
@@ -659,6 +663,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             :pending="inFlight === row.entry.id"
             :disabled="disabled || !yeastCommand"
             @toggle="toggleYeast(row, transferLabel(index))"
+          />
+          <FermentationAction
+            :batch-id="state.batch_id"
+            :link="row.entry"
+            :data="fermentationData"
           />
         </li>
       </ol>

@@ -9,7 +9,7 @@ from custom_components.brewery.domain.tempered_volumes import REFERENCE_TEMPERAT
 from . import StageState
 from .measurement import BOIL_TEMPERATURE_C
 from .sparge import SPARGE_TEMPERATURE_C, manual_sparge_parameters
-from .transfer import wort_temperature_default
+from .transfer import transfer_name, wort_temperature_default
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
@@ -165,6 +165,7 @@ def corrected_entry(
         editable.update(("checkpoint", "hydrometer", "refractometer", "ph"))
     elif kind in {"sparge_water_added", "top_up_water_added", "transfer"}:
         editable.update(_volume_fields(entry))
+        editable.update({"name"} if kind == "transfer" else ())
     elif kind == "ingredient_added":
         editable.add("amount")
         _validate_dose_correction(entry, changes, planned_dose)
@@ -188,7 +189,7 @@ def corrected_entry(
         elif kind == "sample" and key in {"hydrometer", "refractometer", "ph"}:
             _patch_sample_reading(updated, key, value)
         else:
-            updated[key] = value
+            updated[key] = transfer_name(value) if key == "name" else value
     if occurred_at is not None:
         if kind == "transition":
             raise ValueError("An accepted transition's timestamp cannot be changed")

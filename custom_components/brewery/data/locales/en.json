@@ -433,6 +433,23 @@
     }
   },
   "brew": {
+    "fermentation": {
+      "title": "Fermentation",
+      "create": "Create fermentation",
+      "cancel": "Cancel open form",
+      "created": "Fermentation created",
+      "name_first": "Set a name in the journal",
+      "failed": "Could not open or cancel the fermentation form",
+      "no_data": "No data",
+      "unlinked": "Not linked",
+      "no_start": "No start set",
+      "waiting": "Waiting to start",
+      "active": "Observing",
+      "ended": "Ended",
+      "extract": "Extract",
+      "delta": "Δ24 h",
+      "days": "d"
+    },
     "preparation": {
       "ready": "Ready: {ready} of {total}",
       "weighing": "Weighing",
@@ -727,6 +744,7 @@
         }
       },
       "fields": {
+        "name": "Transfer name",
         "value_unit": "Reading unit",
         "volume_unit": "Volume unit",
         "temperature_unit": "Temperature unit",
