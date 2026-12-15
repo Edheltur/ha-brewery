@@ -1,7 +1,7 @@
 import type { FormDraft } from "./forms/form-values";
 
 export type ScaleIntent = "preview" | "restore";
-type ScalePreview = { intent: ScaleIntent; phase: "pending" | "failed" | "ready" };
+type ScalePreview = { intent: ScaleIntent; phase: "pending" | "failed" | "invalid" | "ready" };
 export type GrainInput = {
   selection?: number[];
   conditioning?: string;
@@ -68,7 +68,10 @@ function validDraft(value: unknown): value is PlanningDraft {
       (preview) =>
         record(preview) &&
         (preview.intent === "preview" || preview.intent === "restore") &&
-        (preview.phase === "pending" || preview.phase === "failed" || preview.phase === "ready"),
+        (preview.phase === "pending" ||
+          preview.phase === "failed" ||
+          preview.phase === "invalid" ||
+          preview.phase === "ready"),
     )
   );
 }

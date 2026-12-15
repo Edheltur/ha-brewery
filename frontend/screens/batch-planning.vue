@@ -427,7 +427,7 @@ const firstWaterField = computed(
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
 const scaling = shallowRef<Scaling>();
 const scaleError = shallowRef<CatalogFailure>();
-const failedScale = ref<ScaleIntent>();
+const failedScale = ref<ScaleIntent | "invalid">();
 const activeScale = ref<ScaleIntent>();
 const scaleWaiting = computed(() => activeScale.value !== undefined);
 const scaleRequired = ref(false);
@@ -448,6 +448,15 @@ const originalVolumes = computed(() => {
     ? { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge }
     : (createForm.value?.data ?? {});
 });
+
+const incompatibleVolumes = computed(
+  () =>
+    scaledDraft.value.scale_recipe === true &&
+    (["mash_water_volume", "sparge_water_volume"] as const).some((field) => {
+      const volume = scaledDraft.value[field];
+      return originalVolumes.value[field] === 0 && typeof volume === "number" && volume !== 0;
+    }),
+);
 
 function positiveOriginal(field: WaterField) {
   const volume = originalVolumes.value[field];
@@ -477,7 +486,15 @@ watch(
     anchor = restored.value?.anchor ?? defaultAnchor();
     if (formView.value) {
       saveDraft({});
-      if (savedPreview?.phase === "failed") {
+      if (
+        savedPreview?.phase === "invalid" ||
+        (savedPreview?.phase === "failed" &&
+          savedPreview.intent === "preview" &&
+          incompatibleVolumes.value)
+      ) {
+        failedScale.value = "invalid";
+        scaleError.value = {};
+      } else if (savedPreview?.phase === "failed") {
         failedScale.value = savedPreview.intent;
         scaleError.value = {};
       } else if (scaleRequired.value) {
@@ -511,9 +528,9 @@ function changePlanningForm(name: string, values: FormValues) {
       saveDraft({
         anchor,
         restoreVolumes: undefined,
-        scalePreview: { intent: "preview", phase: "failed" },
+        scalePreview: { intent: "preview", phase: "invalid" },
       });
-      failedScale.value = "preview";
+      failedScale.value = "invalid";
       scaleRequest++;
       interruptedScale = undefined;
       scaling.value = undefined;
@@ -539,6 +556,7 @@ function changeVolumeText(name: string, values: FormValues) {
 }
 
 async function previewScale(restore = false) {
+  const invalidVolumes = failedScale.value === "invalid" && incompatibleVolumes.value;
   interruptedScale = undefined;
   const request = ++scaleRequest;
   quote.value = undefined;
@@ -548,9 +566,9 @@ async function previewScale(restore = false) {
   scaleRequired.value = true;
   failedScale.value = undefined;
   const intent = restore ? "restore" : "preview";
-  const markFailed = () => {
-    failedScale.value = intent;
-    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase: "failed" } });
+  const markFailed = (phase: "failed" | "invalid") => {
+    failedScale.value = phase === "invalid" ? phase : intent;
+    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase } });
   };
   const client = hass.value;
   const view = formView.value;
@@ -562,9 +580,11 @@ async function previewScale(restore = false) {
   if (!client || !view) return;
   if (
     typeof reserve !== "number" ||
-    (enabled && !restore && (typeof volume !== "number" || !positiveOriginal(anchor)))
+    (enabled &&
+      !restore &&
+      (invalidVolumes || typeof volume !== "number" || !positiveOriginal(anchor)))
   ) {
-    markFailed();
+    markFailed("invalid");
     scaleError.value = {};
     return;
   }
@@ -620,7 +640,7 @@ async function previewScale(restore = false) {
   } catch (error) {
     if (disposed || request !== scaleRequest || view !== formView.value) return;
     activeScale.value = undefined;
-    markFailed();
+    markFailed("failed");
     const localized = await breweryWsError(client, error);
     if (!disposed && request === scaleRequest && view === formView.value)
       scaleError.value = localized;

@@ -8698,7 +8698,7 @@ it("restores creation only for the same user and discards it on Cancel", async (
   await vi.waitFor(() => expect(input(third)?.value).toBe("20"));
 });
 
-function planningReviewFixture(user: string, batchId?: string) {
+function planningReviewFixture(user: string, batchId?: string, originalSparge = 15) {
   const planned_at = "2026-12-10T12:15:00";
   const { form } = batchCreateForm({
     schema: [
@@ -8709,13 +8709,13 @@ function planningReviewFixture(user: string, batchId?: string) {
     data: {
       planned_at,
       mash_water_volume: 23,
-      sparge_water_volume: 15,
+      sparge_water_volume: originalSparge,
       sparge_water_reserve_volume: 2,
       scale_recipe: false,
       ...mashPhDefaults,
     },
   });
-  const state = { revision: 1 };
+  const state = { revision: 1, batchRevision: 10 };
   const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
   const callWS = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.type) {
@@ -8741,9 +8741,9 @@ function planningReviewFixture(user: string, batchId?: string) {
         return {
           batch: { id: batchId, brew: { planned_at: planned_at + "Z" } },
           recipe_revision: state.revision,
-          revision: state.revision,
+          revision: state.batchRevision,
           edit_form: form,
-          original_water_volumes: { mash: 23, sparge: 15 },
+          original_water_volumes: { mash: 23, sparge: originalSparge },
         };
       case "brewery/batches/preview_grain": {
         const mass = { value: 2, unit: "kg" };
@@ -8914,6 +8914,78 @@ it("requires a fresh grain choice after replacement and another live recipe revi
   ]);
 });
 
+it.each(["correction", "restore"] as const)(
+  "keeps an incompatible sparge input through card replacement until explicit %s",
+  async (action) => {
+    const batchId = `review-zero-sparge-${action}`;
+    const plan = planningReviewFixture(`review-invalid-anchor-${action}`, batchId, 0);
+    const mash = 'input[id$="-mash_water_volume"]';
+    const sparge = 'input[id$="-sparge_water_volume"]';
+    const scaledReply = (revision: number, mash: number, scale: number) => ({
+      recipe_revision: revision,
+      recipe_scale: scale,
+      volumes: { mash, sparge: 0 },
+      original: stout.recipe,
+      effective: stout.recipe,
+    });
+    const blocked = () => {
+      expect(plan.root().textContent).toContain("This recipe or water input cannot be scaled.");
+      expect(plan.input(mash)?.value).toBe("11,500");
+      expect(plan.input(sparge)?.value).toBe("1,25");
+      expect(plan.button("Retry")).toBeUndefined();
+      expect(plan.confirm().disabled).toBe(true);
+      expect(plan.previews).toHaveLength(2);
+      plan.confirm().click();
+      expect(plan.writes()).toHaveLength(0);
+    };
+    await plan.open();
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    plan.scaling(true);
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    plan.previews[0].resolve(scaledReply(1, 23, 1));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    plan.enter(mash, "11,500");
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+    plan.previews[1].resolve(scaledReply(1, 11.5, 0.5));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+
+    plan.enter(sparge, "1,25");
+    await vi.waitFor(blocked);
+    plan.state.revision = 2;
+    plan.state.batchRevision = 11;
+    plan.replace();
+    await vi.waitFor(blocked);
+    plan.enter('input[id$="-sparge_water_reserve_volume"]', "2,125470");
+    await vi.waitFor(blocked);
+    if (action === "restore") plan.button("Restore original water volumes")!.click();
+    else plan.enter(sparge, "0");
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(3));
+    expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+      batch_id: batchId,
+      expected_revision: 11,
+      anchor: action === "restore" ? "restore" : "mash",
+      volume: 11.5,
+    });
+    expect(plan.writes()).toHaveLength(0);
+    const restored = action === "restore";
+    plan.previews[2].resolve(scaledReply(2, restored ? 23 : 11.5, restored ? 1 : 0.5));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(plan.input(mash).value).toBe(restored ? "23" : "11,500");
+    expect(plan.input(sparge).value).toBe("0");
+    plan.confirm().click();
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        type: "brewery/batches/set_water_volumes",
+        expected_revision: 11,
+        expected_recipe_revision: 2,
+        mash_water_volume: restored ? 23 : 11.5,
+        sparge_water_volume: 0,
+        sparge_water_reserve_volume: 2.12547,
+      }),
+    ]);
+  },
+);
+
 it.each(
   [undefined, "review-water"].flatMap((batchId) =>
     [false, true].flatMap((restore) =>
@@ -8929,10 +9001,10 @@ it.each(
   "restores the preview requirement for $scenario",
   async ({ batchId, restore, refused, scenario }) => {
     const plan = planningReviewFixture(scenario, batchId);
-    const reply = (revision: number) => ({
+    const reply = (revision: number, withVolumes: boolean) => ({
       recipe_revision: revision,
       recipe_scale: 1,
-      volumes: { mash: 23, sparge: 15 },
+      ...(withVolumes ? { volumes: { mash: 23, sparge: 15 } } : {}),
       original: stout.recipe,
       effective: stout.recipe,
     });
@@ -8940,13 +9012,17 @@ it.each(
     const error = "This recipe or water input cannot be scaled.";
     await plan.open();
     await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    const reserve = 'input[id$="-sparge_water_reserve_volume"]';
+    const sparge = 'input[id$="-sparge_water_volume"]';
+    plan.enter(reserve, "2,125470");
     if (restore) {
       plan.button(restoreLabel)!.click();
     } else {
       plan.scaling(true);
       await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
-      plan.previews[0].resolve(reply(1));
+      plan.previews[0].resolve(reply(1, true));
       await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      plan.enter(sparge, "15,000");
       plan.scaling(false);
     }
     const oldCount = restore ? 1 : 2;
@@ -8958,6 +9034,7 @@ it.each(
       await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
     }
     plan.state.revision = 2;
+    plan.state.batchRevision = 11;
     plan.replace();
     await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(true));
     if (refused) {
@@ -8977,13 +9054,23 @@ it.each(
       enabled: false,
       anchor: restore ? "restore" : "manual",
       expected_recipe_revision: 2,
+      ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
     });
     expect(plan.confirm().disabled).toBe(true);
     expect(plan.writes()).toHaveLength(0);
-    plan.previews.at(-1)!.resolve(reply(2));
+    plan.previews.at(-1)!.resolve(reply(2, restore));
     await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(plan.input(reserve).value).toBe("2,125470");
+    if (!restore) expect(plan.input(sparge).value).toBe("15,000");
+    expect(plan.writes()).toHaveLength(0);
     plan.confirm().click();
-    expect(plan.writes()).toEqual([expect.objectContaining({ expected_recipe_revision: 2 })]);
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        expected_recipe_revision: 2,
+        sparge_water_reserve_volume: 2.12547,
+        ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
+      }),
+    ]);
   },
 );
 
