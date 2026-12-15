@@ -74,5 +74,24 @@ it.each([
     expect(summaryLabels()).toEqual([]);
     expect(readings()).toEqual([`2${radix}1234 % · 22 °C`]);
     expect(text("small")).toEqual([localization.state.get().t(reason)]);
+
+    row.value = fact({
+      ...base,
+      hydrometer: {
+        instrument: "stevenson_reeves_s1500",
+        value: { value: Number("1.0524811234567893"), unit: "sg" },
+        temperature: { value: 20, unit: "C" },
+      },
+      refractometer: {
+        instrument: "refractometer_brix_atc_32",
+        value: { value: 1e-40, unit: "brix" },
+      },
+    });
+    await nextTick();
+    expect(text(".sample-amount")).toEqual([
+      `1${radix}0524811234567892 SG`,
+      `0${radix}${"0".repeat(39)}1 °Bx`,
+    ]);
+    expect(text(".sample-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
   },
 );

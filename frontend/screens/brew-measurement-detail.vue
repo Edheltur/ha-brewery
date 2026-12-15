@@ -5,6 +5,11 @@ import type { JournalEntry, journalDisplay } from "./brew-display";
 const props = defineProps<{ row: JournalEntry; display: ReturnType<typeof journalDisplay> }>();
 const isSample = computed(() => props.row.entry.type === "sample");
 const detail = computed(() => props.display.measurementDetail(props.row));
+
+// On narrow layouts a long decimal can wrap, with the last digit and unit kept together.
+function readingParts(amount: string | undefined) {
+  return amount?.split(/(\p{Nd}\s+\S+)$/u).filter(Boolean) ?? [];
+}
 </script>
 
 <template>
@@ -38,7 +43,12 @@ const detail = computed(() => props.display.measurementDetail(props.row));
       <div v-for="reading in detail.readings" :key="reading.key">
         <dt>{{ reading.instrument ?? "—" }}</dt>
         <dd>
-          <span>{{ reading.amount }}</span>
+          <span v-if="isSample" class="sample-amount"
+            ><span v-for="(part, index) in readingParts(reading.amount)" :key="index">{{
+              part
+            }}</span></span
+          >
+          <span v-else>{{ reading.amount }}</span>
           <span v-if="reading.temperature">
             {{ isSample ? " · " + reading.temperature : reading.temperature }}
           </span>
@@ -147,6 +157,19 @@ const detail = computed(() => props.display.measurementDetail(props.row));
   justify-content: flex-end;
   margin-inline-start: auto;
   column-gap: 0.25em;
+}
+.sample .readings dd {
+  min-width: 0;
+  max-width: 100%;
+}
+.sample .readings .sample-amount {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.sample-amount > :last-child {
+  white-space: nowrap;
 }
 dt,
 small {
