@@ -16,6 +16,7 @@ import { breweryWsError } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
 import { journalDisplay, type JournalEntry, type JournalStage } from "./brew-display";
 import { useBrewClock } from "./brew-clock";
+import BrewMeasurementDetail from "./brew-measurement-detail.vue";
 import BrewFormContext from "./brew-form-context.vue";
 import { stageAppearance } from "./brew-stage-appearance";
 import { planningTimestamp } from "./planning-date";
@@ -368,14 +369,24 @@ function rows(stage: JournalStage) {
           <strong>{{ i18n.t("brew.fields.started_at") }}</strong>
         </li>
         <li v-for="(row, position) in rows(stage)" :key="row.entry.id" class="entry">
-          <div class="entry-content">
+          <div
+            class="entry-content"
+            :class="{
+              'measurement-entry': row.entry.type === 'sample' || row.entry.type === 'measurement',
+            }"
+          >
             <time :datetime="row.entry.occurred_at">{{
               display.clockTime(row.entry.occurred_at)
             }}</time>
             <ha-icon :icon="display.icon(row) ?? 'mdi:circle-small'" aria-hidden="true" />
             <div class="facts">
               <strong>{{ display.label(row) }}</strong>
-              <span v-if="row.entry.type !== 'note' && display.summary(row)">
+              <BrewMeasurementDetail
+                v-if="row.entry.type === 'sample' || row.entry.type === 'measurement'"
+                :row="row"
+                :display="display"
+              />
+              <span v-else-if="row.entry.type !== 'note' && display.summary(row)">
                 {{ display.summary(row) }}
               </span>
               <span v-if="row.entry.text" class="note">{{ row.entry.text }}</span>
@@ -408,6 +419,7 @@ function rows(stage: JournalStage) {
                 @confirm="save"
                 @cancel="cancel"
                 @change="change"
+                @number-text-change="change"
               />
             </BrewFormContext>
             <ha-button
@@ -492,6 +504,22 @@ time {
   color: var(--secondary-text-color);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.measurement-entry {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+.measurement-entry .facts {
+  display: contents;
+}
+.measurement-entry .facts > strong {
+  grid-column: 3;
+}
+.measurement-entry .facts > :not(strong) {
+  grid-column: 1 / -1;
+}
+.measurement-entry > ha-icon-button {
+  grid-column: 4;
+  grid-row: 1;
 }
 .entry-content > ha-icon {
   color: var(--journal-stage-color, var(--secondary-text-color));

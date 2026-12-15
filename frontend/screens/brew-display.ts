@@ -393,6 +393,69 @@ export function journalDisplay(
     return display.quantity(value, "source", labelKey);
   }
 
+  function densityMessages({ density }: JournalEntry) {
+    return [
+      density?.warning_key,
+      density && "reason_key" in density ? density.reason_key : undefined,
+    ].flatMap((key) => (key ? [i18n.translateDynamic(key)] : []));
+  }
+
+  function measurementDetail(row: JournalEntry) {
+    const { entry, density } = row;
+    const { measurement, quantity } = display;
+    const sg = density && "sg" in density ? density.sg : undefined;
+    // ASBC sucrose polynomial, also used for extract_from_sg in the domain.
+    const plato =
+      sg === undefined ? undefined : ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868;
+    const ph =
+      entry.type === "sample"
+        ? entry.ph?.value
+        : entry.type === "measurement" && entry.metric === "ph"
+          ? entry.value
+          : undefined;
+    const readings = (["hydrometer", "refractometer", "ph"] as const).flatMap((kind) => {
+      const reading = entry.type === "sample" ? entry[kind] : undefined;
+      if (!reading) return [];
+      return [
+        {
+          key: kind as string,
+          instrument: i18n.translateDynamic(`instruments.${reading.instrument}.title`),
+          amount: sourceReading(row, reading.value, kind),
+          temperature: "temperature" in reading ? quantity(reading.temperature) : undefined,
+        },
+      ];
+    });
+    let amount: string | undefined;
+    let temperature: string | undefined;
+    if (entry.type === "measurement") {
+      if ("volume" in entry.value) {
+        amount = measurement(entry.value.volume);
+        temperature = measurement(entry.value.temperature);
+      } else if (entry.metric === "density" || entry.metric === "ph") {
+        readings.push({
+          key: entry.metric,
+          instrument:
+            "instrument" in entry
+              ? i18n.translateDynamic(`instruments.${entry.instrument}.title`)
+              : undefined,
+          amount: sourceReading(row, entry.value),
+          temperature: "temperature" in entry ? quantity(entry.temperature) : undefined,
+        });
+      } else {
+        amount = measurement(entry.value);
+      }
+    }
+    return {
+      plato: plato === undefined ? undefined : measurement({ value: plato, unit: "plato" }),
+      sg: sg === undefined ? undefined : measurement({ value: sg, unit: "sg" }),
+      ph: ph && `${measurement(ph)} pH`,
+      amount,
+      temperature,
+      readings,
+      messages: densityMessages(row),
+    };
+  }
+
   function facts(
     row: JournalEntry,
     { includeDensity = true, includePh = true, includeNormalized = true, compact = false } = {},
@@ -404,10 +467,7 @@ export function journalDisplay(
       includeNormalized && row.density && "sg" in row.density
         ? quantity({ value: row.density.sg, unit: "sg" })
         : undefined,
-      row.density?.warning_key ? t(row.density.warning_key) : undefined,
-      row.density && "reason_key" in row.density && row.density.reason_key
-        ? t(row.density.reason_key)
-        : undefined,
+      ...densityMessages(row),
     ];
     const volume = (v: { volume: unknown; temperature: unknown }) => [
       quantity(v.volume),
@@ -486,5 +546,15 @@ export function journalDisplay(
       .join(" · ");
   }
 
-  return { ...display, label, facts, sourceReading, icon, clockTime, summary, description };
+  return {
+    ...display,
+    label,
+    facts,
+    sourceReading,
+    measurementDetail,
+    icon,
+    clockTime,
+    summary,
+    description,
+  };
 }

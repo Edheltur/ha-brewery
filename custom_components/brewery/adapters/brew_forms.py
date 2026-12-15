@@ -73,10 +73,13 @@ def _quantity(
     unit: str,
     labels: str,
     units: tuple[str, ...] = (),
+    *,
+    label_key: str | None = None,
 ) -> None:
-    form["schema"].append(
-        _number(name) if units else _number(name, unit, f"{labels}.{unit}")
-    )
+    control = _number(name) if units else _number(name, unit, f"{labels}.{unit}")
+    if label_key:
+        control["label_key"] = label_key
+    form["schema"].append(control)
     if units:
         form["schema"].append(
             _select(f"{name}_unit", {u: f"{labels}.{u}" for u in units})
@@ -104,6 +107,7 @@ def _volume(
         "l",
         "units.volume",
         _VOLUME_UNITS if edit else (),
+        label_key="brew.journal.fields.volume",
     )
     if edit or temperature is not None:
         reading = pair.get("temperature", temperature)
@@ -208,7 +212,11 @@ def _wort_observation(form: FormDefinition, params: Mapping[str, object]) -> Non
         "units.temperature",
     )
     form["schema"].append(
-        {**_number("value", "l", "units.volume.l"), "required": False}
+        {
+            **_number("value", "l", "units.volume.l"),
+            "label_key": "brew.journal.fields.volume",
+            "required": False,
+        }
     )
 
 

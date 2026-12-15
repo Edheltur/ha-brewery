@@ -4232,7 +4232,7 @@ it("keeps historical stage, operation and timing labels visible after locale fal
   ]);
 });
 
-it("compares the entered mash sample locally until the brewer saves it", async () => {
+it("saves the mash reading without showing a draft pH status", async () => {
   const snapshot = brewSnapshot({
     stage: "mashing",
     sparge: null,
@@ -4272,11 +4272,11 @@ it("compares the entered mash sample locally until the brewer saves it", async (
   await vi.waitFor(() => expect(fixture.input("ph")).toBeTruthy());
   fixture.enter("ph", "5.4");
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector("form")?.textContent).toContain("Within target"),
+    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Within target"),
   );
   fixture.enter("ph", "5.9");
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector("form")?.textContent).toContain("Outside target"),
+    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Outside target"),
   );
   expect(writes()).toEqual([]);
   fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
@@ -4663,14 +4663,21 @@ it.each([true, false])(
     });
     const fixture = brewFixture(initial, () => undefined);
     await fixture.open();
-    const observations = () => fixture.root.querySelector("dl.measurements")?.textContent ?? "";
-    await vi.waitFor(() => expect(observations()).toContain("5.32"));
-    expect(observations()).not.toContain("1.052");
+    const observations = () =>
+      [...fixture.root.querySelectorAll(".measurements > li")].map((row) => row.textContent);
+    const check = () => {
+      const [older, newest] = observations();
+      expect(observations()).toHaveLength(2);
+      expect(older).toContain("5.32");
+      expect(older).toContain("1.052");
+      expect(older).not.toContain("1.055");
+      expect(newest).toContain("1.055");
+      expect(newest).not.toContain("5.32");
+    };
+    await vi.waitFor(check);
     fixture.push({ ...initial, stage: "pre_boil", revision: 2, sparge: null });
     await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
-    expect(observations()).toContain("5.32");
-    expect(observations()).toContain("1.055");
-    expect(observations()).not.toContain("1.052");
+    check();
   },
 );
 
@@ -4746,7 +4753,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
         element.querySelector("ha-icon-button") &&
         element.querySelector("time")?.dateTime !== neighbor.entry.occurred_at,
     )!;
-  await vi.waitFor(() => expect(row()?.textContent).toContain("0 L · 80 °C"));
+  await vi.waitFor(() => expect(row()?.querySelector(".results")?.textContent).toBe("0 L80 °C"));
   row().querySelector<HTMLElement>("ha-icon-button")!.click();
   await vi.waitFor(() => expect(fixture.input("value")?.value).toBe("0"));
   expect(fixture.root.querySelector("ha-expansion-panel")?.noCollapse).toBe(true);
@@ -5203,7 +5210,9 @@ it("renders the same journal clock and initially closed stages in read-only mode
   await nextTick();
   expect(stages.map(({ expanded }) => expanded)).toEqual([true, false]);
   expect(stages[0]!.textContent).toContain("03:30");
-  await vi.waitFor(() => expect(stages[0]!.textContent).toContain("0 L · 80 °C"));
+  await vi.waitFor(() =>
+    expect(stages[0]!.querySelector(".results")?.textContent).toBe("0 L80 °C"),
+  );
   expect(root.querySelector("ha-icon-button, ha-button, form")).toBeNull();
   expect(mutate).not.toHaveBeenCalled();
 });

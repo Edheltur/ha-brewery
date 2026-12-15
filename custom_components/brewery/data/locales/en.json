@@ -1209,6 +1209,7 @@
       }
     },
     "form": {
+      "field_information": "About {field}",
       "vienna_malt": "Vienna malt",
       "munich_malt": "Munich malt",
       "rye_malt": "Rye malt",

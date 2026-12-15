@@ -286,7 +286,6 @@ function confirm() {
             :value="numberText(row.field.name)"
             :label="row.label"
             :unit="row.unit"
-            :helper="row.helper"
             :error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
@@ -338,6 +337,10 @@ function confirm() {
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
+          <details v-if="row.control === 'number' && row.helper" class="field-info">
+            <summary>{{ t("ui.form.field_information", { field: row.label ?? "" }) }}</summary>
+            <small>{{ row.helper }}</small>
+          </details>
           <slot name="after-field" :field-name="row.field.name" />
         </div>
       </div>
@@ -388,6 +391,15 @@ function confirm() {
 <style scoped>
 .field {
   margin-bottom: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.field-info {
+  color: var(--secondary-text-color);
+  margin-block-start: 4px;
+}
+.field-info summary {
+  cursor: pointer;
 }
 label {
   display: block;

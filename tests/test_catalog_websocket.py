@@ -2431,6 +2431,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [field["name"] for field in start_volume["schema"]],
             ["value", "temperature"],
         )
+        self.assertEqual(
+            start_volume["schema"][0]["label_key"], "brew.journal.fields.volume"
+        )
         for action in ("finish_lautering", "start_boil"):
             state = (await execute(action))["result"]["state"]
             revision = state["revision"]

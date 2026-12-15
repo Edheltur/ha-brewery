@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { BrewState } from "../websocket/models.jsonschema";
+import BrewMeasurementDetail from "./brew-measurement-detail.vue";
 import { journalDisplay } from "./brew-display";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
@@ -23,7 +24,8 @@ const latestMeasurements = computed(() => {
           ) ?? [])
       : [];
   const latest = new Map<string, (typeof currentEntries.value)[number]>();
-  for (const row of [...references, ...currentEntries.value]) {
+  const candidates = [...references, ...currentEntries.value];
+  for (const row of candidates) {
     if (row.entry.type === "sample") {
       const checkpoint = row.entry.checkpoint ?? "";
       if (
@@ -51,66 +53,23 @@ const latestMeasurements = computed(() => {
     const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;
     latest.set(key, row);
   }
-  return [...new Set(latest.values())].flatMap((row) => {
-    const { entry, density } = row;
-    if (entry.type === "sample") {
-      return [
-        {
-          key: entry.id,
-          label: journal.value.label(row),
-          amount: journal.value
-            .facts(row, {
-              includeDensity: latest.get(`sample:density:${entry.checkpoint ?? ""}`) === row,
-              includePh: latest.get(`sample:ph:${entry.checkpoint ?? ""}`) === row,
-            })
-            .filter(Boolean)
-            .join(" · "),
-          temperature: undefined,
-          density: undefined,
-          reason: undefined,
-        },
-      ];
-    }
-    if (entry.type !== "measurement") return [];
-    const amount =
-      "volume" in entry.value
-        ? journal.value.measurement(entry.value.volume)
-        : entry.metric === "density" && entry.value.unit === "brix"
-          ? journal.value.sourceReading(row, entry.value)
-          : journal.value.measurement(entry.value);
-    return [
-      {
-        key: entry.id,
-        label: journal.value.label(row),
-        amount,
-        temperature:
-          "volume" in entry.value ? journal.value.measurement(entry.value.temperature) : undefined,
-        density:
-          density && "sg" in density
-            ? journal.value.measurement({ value: density.sg, unit: "sg" })
-            : undefined,
-        reason:
-          density && "reason_key" in density && density.reason_key
-            ? i18n.value.translateDynamic(density.reason_key)
-            : undefined,
-      },
-    ];
-  });
+  const selected = new Set(latest.values());
+  return candidates.filter((row) => selected.has(row));
 });
 </script>
 
 <template>
-  <dl v-if="latestMeasurements.length" class="measurements">
-    <div v-for="row in latestMeasurements" :key="row.key">
-      <dt>{{ row.label }}</dt>
-      <dd>
-        <span>{{ row.amount }}</span>
-        <span v-if="row.temperature">{{ row.temperature }}</span>
-        <span v-if="row.density">{{ row.density }}</span>
-        <small v-if="row.reason">{{ row.reason }}</small>
-      </dd>
-    </div>
-  </dl>
+  <ul v-if="latestMeasurements.length" class="measurements">
+    <li v-for="row in latestMeasurements" :key="row.entry.id">
+      <header>
+        <strong>{{ journal.label(row) }}</strong>
+        <time :datetime="row.entry.occurred_at">{{
+          journal.clockTime(row.entry.occurred_at)
+        }}</time>
+      </header>
+      <BrewMeasurementDetail :row="row" :display="journal" />
+    </li>
+  </ul>
 </template>
 
 <style scoped>
@@ -118,23 +77,24 @@ const latestMeasurements = computed(() => {
   display: grid;
   gap: 8px;
   margin-block: 4px;
+  padding: 0;
+  list-style: none;
 }
-.measurements > div {
+.measurements li {
+  min-width: 0;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--divider-color);
+}
+header {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  column-gap: 12px;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
 }
-.measurements dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin: 0;
+time {
+  color: var(--secondary-text-color);
   font-variant-numeric: tabular-nums;
-}
-.measurements dd span {
-  white-space: nowrap;
 }
 </style>

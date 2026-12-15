@@ -139,7 +139,7 @@ function mountBrew(initial = coolingState()) {
       return async () => {};
     }),
   });
-  const callWS = vi.fn(async ({ type }: { type: string }) => {
+  const callWS = vi.fn(async ({ type }: { type: string }): Promise<unknown> => {
     if (type === "brewery/brews/report") return { ...fullReport(), revision: snapshot.revision };
     if (type === "brewery/batches/get") {
       return {
@@ -609,3 +609,195 @@ it.skipIf(baseline).each(["transfer", "completed"])(
     expect(panel.secondary).toBe(nextStage === "completed" ? "10 с" : "10 sec");
   },
 );
+
+it("shows complete and partial samples as separate facts with their primary readings", async () => {
+  const initial = mashState();
+  const first = {
+    id: "sample-full",
+    type: "sample",
+    stage: "mashing",
+    occurred_at: "2026-12-14T08:30:07Z",
+    hydrometer: {
+      instrument: "as3_0_25",
+      value: { value: 12.54321, unit: "brix" },
+      temperature: { value: 22.125, unit: "C" },
+    },
+    refractometer: {
+      instrument: "refractometer_brix_atc_32",
+      value: { value: 13.2, unit: "brix" },
+    },
+    ph: { instrument: "ph818", value: { value: 5.30456, unit: "pH" } },
+  } as const;
+  const second = {
+    ...first,
+    id: "sample-unavailable",
+    occurred_at: "2026-12-14T08:30:19Z",
+    checkpoint: "start",
+    refractometer: undefined,
+    ph: undefined,
+    hydrometer: {
+      instrument: "hydrometer_sg_20c",
+      value: { value: 1.052481, unit: "sg" },
+      temperature: { value: 24, unit: "C" },
+    },
+  } as const;
+  const third = {
+    id: "sample-ph",
+    type: "sample",
+    stage: "mashing",
+    occurred_at: "2026-12-14T08:30:25Z",
+    ph: { instrument: "ph818", value: { value: 0, unit: "pH" } },
+  } as const;
+  initial.journal[0]!.entries = [
+    { ...fact(first), density: { sg: 1.050481 } },
+    { ...fact(second), density: { reason_key: "ui.density.temperature_outside_correction" } },
+    fact(third),
+  ];
+  const view = mountBrew(initial);
+  const samples = () => [...view.root.querySelectorAll(".measurements > li")];
+  const clean = (node: Element | null | undefined) => node?.textContent?.replaceAll(" ", " ");
+  await vi.waitFor(() => expect(samples()).toHaveLength(3));
+  const [full, unavailable, ph] = samples();
+  expect(clean(full!.querySelector(".results"))).toContain("12.5 °P");
+  expect(clean(full!.querySelector(".results"))).toContain("1.050 SG");
+  expect(clean(full!.querySelector(".results"))).toContain("5.30 pH");
+  expect(clean(full!.querySelector("dl"))).toContain("12.54321 %");
+  expect(clean(full!.querySelector("dl"))).toContain("22.125 °C");
+  expect(clean(full!.querySelector("dl"))).toContain("13.2 °Bx");
+  expect(clean(full!.querySelector("dl"))).toContain("5.30456 pH");
+  expect(unavailable!.querySelector("time")!.getAttribute("datetime")).toBe(second.occurred_at);
+  expect(unavailable!.querySelector(".results")).toBeNull();
+  expect(clean(unavailable!.querySelector("dl"))).toContain("1.052481 SG");
+  expect(unavailable!.querySelector("small")?.textContent).toBeTruthy();
+  expect(clean(ph!.querySelector(".results"))).toBe("0.00 pH");
+  expect(ph!.querySelectorAll("dt")).toHaveLength(1);
+});
+
+it("keeps the saved pH status outside the sample form while the draft changes", async () => {
+  const view = mountBrew(mashState());
+  await vi.waitFor(() => expect(view.root.textContent).toContain("Within target"));
+  await view.click("Measure sample");
+  const input = view.root.querySelector<HTMLInputElement>('form input[id$="-ph"]')!;
+  input.focus();
+  input.value = "6,117";
+  input.dispatchEvent(new Event("input"));
+  await settle();
+  expect(view.root.textContent).toContain("Within target");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Outside target");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Within target");
+  expect(document.activeElement).toBe(input);
+});
+
+it("keeps a historical sample and its raw text through a field error and a same-revision reconnect", async () => {
+  const initial = mashState();
+  const entry = {
+    id: "history-sample",
+    type: "sample",
+    stage: "mashing",
+    occurred_at: "2026-12-14T08:30:07Z",
+    checkpoint: "start",
+    hydrometer: {
+      instrument: "as3_0_25",
+      value: { value: 12.54321, unit: "brix" },
+      temperature: { value: 22.125, unit: "C" },
+    },
+  } as const;
+  const row = {
+    ...fact(entry),
+    form: {
+      schema: [
+        {
+          name: "hydrometer",
+          label_key: "instruments.as3_0_25.title",
+          helper_key: "instruments.as3_0_25.description",
+          selector: { number: { mode: "box", step: "any", min: 5, max: 25 } },
+        },
+        {
+          name: "hydrometer_temperature",
+          label_key: "brew.journal.fields.temperature",
+          selector: { number: { mode: "box", step: "any" } },
+        },
+        {
+          name: "occurred_at",
+          label_key: "brew.journal.fields.occurred_at",
+          selector: { datetime: {} },
+          required: true,
+        },
+      ],
+      data: {
+        hydrometer: 12.54321,
+        hydrometer_temperature: 22.125,
+        occurred_at: "2026-12-14T08:30:07",
+      },
+      rows: [["hydrometer", "hydrometer_temperature"]],
+    },
+  } satisfies BrewState["journal"][number]["entries"][number];
+  initial.journal[0]!.entries = [row];
+  const view = mountBrew(initial);
+  await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
+  await view.click("Open log");
+  const opener = view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!;
+  opener.click();
+  await settle();
+  const find = (name: string) =>
+    view.root.querySelector<HTMLInputElement>(`form input[id$="-${name}"]`)!;
+  const source = find("hydrometer");
+  const temperature = find("hydrometer_temperature");
+  const edit = (field: HTMLInputElement, value: string) => {
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+  };
+  const writes = () =>
+    view.callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/brews/correct_entry");
+  expect(source.value).toBe("12.54321");
+  expect(view.root.querySelector("form details summary")?.textContent).toContain("AS-3");
+  edit(source, "12,543219");
+  edit(temperature, "");
+  view.callWS.mockRejectedValueOnce({
+    code: "invalid_brew_input",
+    translation_domain: "brewery",
+    translation_key: "invalid_brew_input",
+    translation_placeholders: {
+      path: "hydrometer_temperature",
+      field_message_key: "brew.sample.temperature_required",
+    },
+  });
+  await view.click("Save entry");
+  await vi.waitFor(() => expect(temperature.getAttribute("aria-invalid")).toBe("true"));
+  expect(view.root.querySelector("form [role=alert]")?.textContent).toContain("sample temperature");
+  expect(source.value).toBe("12,543219");
+  expect(find("occurred_at").value).toBe("2026-12-14T08:30:07");
+  expect(writes()).toHaveLength(1);
+
+  temperature.focus();
+  edit(temperature, "22,125");
+  await settle();
+  expect(temperature.getAttribute("aria-invalid")).toBe("false");
+  view.connection.connected = false;
+  view.connection.dispatchEvent(new Event("disconnected"));
+  await settle();
+  const save = view.root.querySelector<HTMLButtonElement>(".confirm")!;
+  expect(save.disabled).toBe(true);
+  view.connection.connected = true;
+  view.connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(save.disabled).toBe(false));
+  expect(find("hydrometer_temperature")).toBe(temperature);
+  expect(document.activeElement).toBe(temperature);
+  expect(temperature.value).toBe("22,125");
+  expect(writes()).toHaveLength(1);
+
+  view.callWS.mockResolvedValueOnce({
+    outcome: "applied",
+    state: { ...initial, revision: initial.revision + 1 },
+  });
+  await view.click("Save entry");
+  expect(writes()).toHaveLength(2);
+  expect(writes()[1]).toMatchObject({
+    entry_id: entry.id,
+    expected_revision: initial.revision,
+    values: { hydrometer: 12.543219, hydrometer_temperature: 22.125 },
+  });
+  expect(writes()[1]).not.toHaveProperty("occurred_at");
+  expect(writes()[1]).not.toHaveProperty("values.checkpoint");
+  expect(document.activeElement).toBe(opener);
+});
