@@ -38,13 +38,21 @@ function metric(value: number | null | undefined, unit: string, delta = false) {
         · {{ metric(value.duration / 86400, i18n.t("brew.fermentation.days") ?? "") }}
       </template>
     </div>
-    <dl v-if="value.status === 'active' || value.status === 'ended'">
+    <dl v-if="value.status === 'active' || value.status === 'ended'" class="fermentation-metrics">
       <div>
         <dt>ABV</dt>
         <dd>{{ metric(value.abv, "%") }}</dd>
       </div>
       <div>
-        <dt>{{ i18n.t("brew.fermentation.extract") }}</dt>
+        <dt>
+          {{
+            i18n.t(
+              value.status === "ended"
+                ? "brew.fermentation.final_extract"
+                : "brew.fermentation.extract",
+            )
+          }}
+        </dt>
         <dd>{{ metric(value.extract, "°P") }}</dd>
       </div>
       <div v-if="value.status === 'active'">

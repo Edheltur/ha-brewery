@@ -54,12 +54,20 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             )
 
         flow.return_value = {"type": FlowResultType.FORM, "flow_id": "original"}
-        self.assertEqual(await send("open"), {"status": "form", "flow_id": "original"})
+        opened = await send("open")
         request = flow.call_args.kwargs
         self.assertEqual(request["context"]["user_id"], "admin")
         self.assertEqual(request["data"]["initial_sg"], 1.05)
         self.assertEqual(request["data"]["start_delay_minutes"], 10)
         identity = request["data"]["batch_id"]
+        code = identity.replace("-", "")[:12]
+        self.assertEqual(
+            opened, {"status": "form", "flow_id": "original", "request_code": code}
+        )
+        self.assertTrue(
+            request["context"]["title_placeholders"]["name"].startswith(f"{code} · ")
+        )
+        self.assertFalse(request["data"]["name"].startswith(code))
 
         flow.return_value = {
             "type": FlowResultType.ABORT,
@@ -67,7 +75,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             "flow_id": "retry-attempt",
             "description_placeholders": {"active_flow_id": "original"},
         }
-        self.assertEqual(await send("open"), {"status": "form", "flow_id": "original"})
+        self.assertEqual(await send("open"), opened)
         self.assertEqual(flow.call_args.kwargs["data"]["batch_id"], identity)
 
         entries.async_entry_for_domain_unique_id.return_value = object()

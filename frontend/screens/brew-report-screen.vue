@@ -151,7 +151,7 @@ const duration = computed(() => {
       </header>
       <section v-if="transfers.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
-        <div v-for="(link, index) in transfers" :key="link.id">
+        <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
           <FermentationSummary
             :link="link"
             :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
@@ -222,7 +222,12 @@ const duration = computed(() => {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: 1rem;
 }
-.report :deep(dl:not(.summary-grid, .pair-values)) {
+.fermentation-row + .fermentation-row {
+  border-block-start: 1px solid var(--divider-color);
+  margin-block-start: 0.5rem;
+  padding-block-start: 0.5rem;
+}
+.report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 0.35rem 0.65rem;

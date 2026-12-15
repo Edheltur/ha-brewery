@@ -644,7 +644,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <dd>{{ state.residual_l === null ? "—" : display.volumeAtReference(state.residual_l) }}</dd>
       </dl>
       <ol v-if="transfers.length" class="operations">
-        <li v-for="(row, index) in transfers" :key="row.entry.id">
+        <li v-for="(row, index) in transfers" :key="row.entry.id" class="transfer-operation">
           <span>
             {{ row.entry.name ?? transferLabel(index) }} ·
             {{ display.time(row.entry.occurred_at) }} ·
@@ -949,6 +949,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 .transitions {
   display: grid;
   gap: 0.5rem;
+}
+.transfer-operation {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .stage {
   display: flex;

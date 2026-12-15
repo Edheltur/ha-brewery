@@ -753,6 +753,7 @@
               "properties": {
                 "status": {"enum": ["form", "linked", "unavailable", "unconfirmed"]},
                 "flow_id": {"type": "string"},
+                "request_code": {"type": "string"},
                 "entry_id": {"type": ["string", "null"]},
                 "initial_start": {"type": ["number", "null"]}
               },

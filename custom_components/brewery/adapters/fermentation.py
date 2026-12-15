@@ -72,6 +72,7 @@ async def async_transfer_flow(
     identity = transfer.get("fermentation_batch_id")
     if identity is None:
         return {"status": "unconfirmed"}
+    request_code = identity.replace("-", "")[:12]
     entries = hass.config_entries
     exists = (
         entries.async_entry_for_domain_unique_id("fermentation", identity) is not None
@@ -84,7 +85,7 @@ async def async_transfer_flow(
         {"source": "prefill", "user_id": user_id},
     )
     if name := proposals.get("name"):
-        context["title_placeholders"] = {"name": str(name)}
+        context["title_placeholders"] = {"name": f"{request_code} · {name}"}
     try:
         step = await entries.flow.async_init(
             "fermentation",
@@ -97,12 +98,20 @@ async def async_transfer_flow(
         if action != "open":
             entries.flow.async_abort(step["flow_id"])
             return {"status": "unconfirmed"}
-        return {"status": "form", "flow_id": step["flow_id"]}
+        return {
+            "status": "form",
+            "flow_id": step["flow_id"],
+            "request_code": request_code,
+        }
     if step["type"] is not FlowResultType.ABORT:
         return {"status": "unavailable"}
     details = step.get("description_placeholders") or {}
     if step["reason"] == "already_in_progress" and details.get("active_flow_id"):
-        return {"status": "form", "flow_id": details["active_flow_id"]}
+        return {
+            "status": "form",
+            "flow_id": details["active_flow_id"],
+            "request_code": request_code,
+        }
     if step["reason"] != "already_created" or details.get("batch_id") != identity:
         return {"status": "unavailable"}
     entry_id = details["entry_id"]

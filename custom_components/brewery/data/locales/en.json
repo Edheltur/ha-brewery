@@ -436,6 +436,7 @@
     "fermentation": {
       "title": "Fermentation",
       "create": "Create fermentation",
+      "next_step": "On the HA integration page, select Add next to the prepared request.",
       "cancel": "Cancel open form",
       "created": "Fermentation created",
       "name_first": "Set a name in the journal",
@@ -447,6 +448,7 @@
       "active": "Observing",
       "ended": "Ended",
       "extract": "Extract",
+      "final_extract": "Final extract",
       "delta": "Δ24 h",
       "days": "d"
     },

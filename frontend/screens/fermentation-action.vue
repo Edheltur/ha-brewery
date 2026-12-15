@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { callBreweryWS } from "../websocket/home-assistant";
 import {
   hasFermentation,
@@ -16,6 +16,10 @@ const failed = ref(false);
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
 const linked = computed(() => hasFermentation(props.link));
 const connectionReady = ref(0);
+let mounted = true;
+onScopeDispose(() => {
+  mounted = false;
+});
 watch(
   () => hass.value?.connection,
   (connection, _, onCleanup) => {
@@ -35,6 +39,7 @@ watch(
 
 async function act(action: "open" | "cancel" | "recover") {
   const client = hass.value;
+  const origin = window.location.href;
   if (!client || !admin.value || pending.value) return;
   const request = (command: typeof action) =>
     callBreweryWS(client, {
@@ -66,8 +71,14 @@ async function act(action: "open" | "cancel" | "recover") {
       if (step.status !== "form" || !step.flow_id) throw new Error();
       await client.callApi("GET", flowPath());
     }
-    if (action === "open" && hass.value?.connection === client.connection) {
-      history.pushState(null, "", "/config/integrations/integration/fermentation");
+    if (
+      action === "open" &&
+      mounted &&
+      window.location.href === origin &&
+      hass.value?.connection === client.connection
+    ) {
+      const search = new URLSearchParams(step.request_code ? { search: step.request_code } : {});
+      history.pushState(null, "", `/config/integrations/integration/fermentation?${search}`);
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
     }
   } catch {
@@ -99,7 +110,15 @@ async function act(action: "open" | "cancel" | "recover") {
       >
         {{ i18n.t("brew.fermentation.cancel") }}
       </ha-button>
+      <p class="flow-hint">{{ i18n.t("brew.fermentation.next_step") }}</p>
       <span v-if="failed" role="alert">{{ i18n.t("brew.fermentation.failed") }}</span>
     </template>
   </template>
 </template>
+
+<style scoped>
+.flow-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+</style>

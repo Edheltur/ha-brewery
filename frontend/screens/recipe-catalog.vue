@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import FermentationSummary from "./fermentation-summary.vue";
-import { useFermentations } from "./fermentation-data";
+import { fermentationStatus, useFermentations } from "./fermentation-data";
 import { onActivated, onDeactivated, ref, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -72,6 +71,30 @@ function batchStatus(batch: Batch) {
   return label === key ? stage : (label ?? stage);
 }
 
+function fermentationLine(batch: Batch) {
+  const transfers = batch.transfers ?? [];
+  const statuses = transfers.map((link) =>
+    fermentationStatus(fermentationData.value, link, Date.now() / 1000),
+  );
+  const t = i18n.value.t;
+  if (statuses.length === 1) {
+    const [value] = statuses;
+    if (value) {
+      const status = t(`brew.fermentation.${value.status}`);
+      return value.duration == null
+        ? status
+        : `${status} · ${new Intl.NumberFormat(hass.value?.language, {
+            maximumFractionDigits: 2,
+          }).format(value.duration / 86400)} ${t("brew.fermentation.days")}`;
+    }
+  }
+  const counts = new Map<(typeof statuses)[number]["status"], number>();
+  for (const { status } of statuses) counts.set(status, (counts.get(status) ?? 0) + 1);
+  return [...counts]
+    .map(([status, count]) => `${t(`brew.fermentation.${status}`)}: ${count}`)
+    .join(" · ");
+}
+
 function batchDate(batch: Batch) {
   return batch.status === "planned" ? batch.planned_at : batch.started_at;
 }
@@ -129,13 +152,9 @@ function batchDate(batch: Batch) {
             }}</time>
             ·
             {{ batchStatus(batch) }}
-            <FermentationSummary
-              v-for="(link, index) in batch.transfers"
-              :key="link.id"
-              :link="link"
-              :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-              :data="fermentationData"
-            />
+            <div v-if="batch.transfers?.length" class="fermentation-line">
+              {{ fermentationLine(batch) }}
+            </div>
           </div>
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
