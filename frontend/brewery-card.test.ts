@@ -1152,7 +1152,7 @@ it("keeps the active recipe when HA changes language", async () => {
   ]);
 });
 
-function mountShopping(state = "0") {
+function mountShopping(state = "0", aggregate = false, language = "en") {
   const recipe = {
     ...stout,
     recipe: {
@@ -1164,7 +1164,27 @@ function mountShopping(state = "0") {
             { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
             { name: "Dextrose", type: "sugar", amount: { value: 1, unit: "kg" } },
           ],
-          hop_additions: [{ name: "Cascade", amount: { value: 20, unit: "g" } }],
+          hop_additions: aggregate
+            ? [
+                {
+                  name: "Cascade",
+                  amount: { value: 18.75, unit: "g" },
+                  alpha_acid: { value: 6.25, unit: "%" },
+                },
+                { name: "Northern Brewer", amount: { value: 20, unit: "g" } },
+                {
+                  name: "Cascade",
+                  amount: { value: 0.04375, unit: "kg" },
+                  alpha_acid: { value: 6.25, unit: "%" },
+                },
+                {
+                  name: "Cascade",
+                  amount: { value: 10, unit: "g" },
+                  alpha_acid: { value: 7, unit: "%" },
+                },
+                { name: "Cascade", amount: { value: 2, unit: "g" } },
+              ]
+            : [{ name: "Cascade", amount: { value: 20, unit: "g" } }],
           culture_additions: [
             { name: "US-05", type: "ale", amount: { value: 11, unit: "g" } },
             { name: "Lactobacillus", type: "lacto", amount: { value: 10, unit: "ml" } },
@@ -1172,6 +1192,10 @@ function mountShopping(state = "0") {
         },
       },
     },
+  };
+  const planned = {
+    id: "batch_1",
+    brew: { recipe_id: recipe.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
   };
   const registry = [
     { entity_id: "todo.shopping_list", platform: "local_todo", disabled_by: null },
@@ -1181,7 +1205,42 @@ function mountShopping(state = "0") {
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
       case "brewery/batches/list":
-        return [];
+        return [
+          {
+            batch_id: planned.id,
+            recipe_id: recipe.recipe.id,
+            recipe_name: recipe.recipe.beerjson.name,
+            planned_at: planned.brew.planned_at,
+            status: "planned",
+            revision: 1,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: planned,
+          revision: 1,
+          effective_recipe: {
+            ...recipe.recipe,
+            beerjson: {
+              ...recipe.recipe.beerjson,
+              ingredients: {
+                ...recipe.recipe.beerjson.ingredients,
+                fermentable_additions: [
+                  ...recipe.recipe.beerjson.ingredients.fermentable_additions,
+                  { name: "Pale Ale", type: "grain", amount: { value: 250, unit: "g" } },
+                  { name: "Pale ale", type: "grain", amount: { value: 1, unit: "kg" } },
+                  { name: "Pale Ale ", type: "grain", amount: { value: 2, unit: "kg" } },
+                ],
+                culture_additions: [
+                  ...recipe.recipe.beerjson.ingredients.culture_additions,
+                  { name: "US-05", type: "ale", amount: { value: 0.0015, unit: "kg" } },
+                  { name: "US-05", type: "ale", amount: { value: 20, unit: "ml" } },
+                  { name: "Pale Ale", type: "ale", amount: { value: 4, unit: "kg" } },
+                ],
+              },
+            },
+          },
+        };
       case "brewery/recipes/list":
         return [recipeEntry(recipe)];
       case "brewery/recipes/get":
@@ -1197,26 +1256,31 @@ function mountShopping(state = "0") {
   const root = card.shadowRoot!;
   const setState = (state: string) => {
     card.hass = {
-      language: "en",
+      language,
       callWS: client,
       states: { "todo.groceries": { state }, "todo.shopping_list": { state: "0" } },
     };
   };
   setState(state);
-  const openRecipe = async () => {
-    await vi.waitFor(() =>
-      expect(root.querySelector(".recipes ha-list-item-button")).not.toBeNull(),
-    );
-    root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-    await vi.waitFor(() =>
-      expect(root.querySelector("ha-expansion-panel")?.header).toBe("Shopping list"),
-    );
+  const open = async (section: "recipes" | "batches") => {
+    const selector = `.${section} ha-list-item-button`;
+    await vi.waitFor(() => expect(root.querySelector(selector)).not.toBeNull());
+    root.querySelector<HTMLElement>(selector)!.click();
+    await vi.waitFor(() => expect(root.querySelector("ha-expansion-panel")?.header).toBeTruthy());
     const purchases = root.querySelector("ha-expansion-panel")!;
     expect(purchases.expanded).toBe(false);
     purchases.expanded = true;
     return purchases;
   };
-  return { card, root, openRecipe, addItem, callWS, setState };
+  return {
+    card,
+    root,
+    openRecipe: () => open("recipes"),
+    openBatch: () => open("batches"),
+    addItem,
+    callWS,
+    setState,
+  };
 }
 
 function editPurchase(purchases: HTMLElement, quantity: string) {
@@ -1275,6 +1339,67 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   root.querySelector("ha-button")!.click();
   await openRecipe();
   expect(addItem).toHaveBeenCalledTimes(3);
+});
+
+it("sends a combined hop once and retries only the unconfirmed AA variant", async () => {
+  const { openRecipe, addItem } = mountShopping("0", true, "ru");
+  const purchases = await openRecipe();
+  const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+  const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  expect([...inputs].map(({ value }) => value)).toEqual(["5", "62,5", "20", "10", "2", "11"]);
+  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (7 % AA)");
+  for (const index of [0, 2, 4, 5]) choices[index].click();
+
+  const send = purchases.querySelector("ha-button")!;
+  for (const value of ["", "0", "abc", "-1"]) {
+    inputs[1].value = value;
+    inputs[1].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(send.disabled).toBe(true);
+    send.click();
+  }
+  expect(addItem).not.toHaveBeenCalled();
+
+  inputs[1].value = "63.125";
+  inputs[1].dispatchEvent(new Event("input"));
+  await nextTick();
+  addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+  send.click();
+  await vi.waitFor(() => expect(purchases.querySelector('[role="alert"]')).not.toBeNull());
+  expect(addItem.mock.calls.map(([item]) => item)).toEqual([
+    expect.stringMatching(/Cascade \(6,25 % AA\).*63,125/),
+    expect.stringMatching(/Cascade \(7 % AA\).*10/),
+  ]);
+  expect(choices[1].checked).toBe(false);
+  expect(inputs[1].disabled).toBe(true);
+  expect(choices[3].checked).toBe(true);
+
+  send.click();
+  await vi.waitFor(() => expect(choices[3].checked).toBe(false));
+  expect(addItem).toHaveBeenCalledTimes(3);
+  expect(addItem.mock.calls[2]).toEqual(addItem.mock.calls[1]);
+});
+
+it("sends purchases from the effective recipe of a saved batch", async () => {
+  const { openBatch, addItem, callWS } = mountShopping("0", true);
+  const purchases = await openBatch();
+  expect(purchases.header).toBe("Shopping list");
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(10));
+  expect(addItem.mock.calls).toEqual([
+    ["Malt: Pale Ale — 5.25 kg"],
+    ["Malt: Pale ale — 1 kg"],
+    ["Malt: Pale Ale  — 2 kg"],
+    ["Hops: Cascade (6.25 % AA) — 62.5 g"],
+    ["Hops: Northern Brewer — 20 g"],
+    ["Hops: Cascade (7 % AA) — 10 g"],
+    ["Hops: Cascade — 2 g"],
+    ["Yeast: US-05 — 12.5 g"],
+    ["Yeast: US-05 — 20 mL"],
+    ["Yeast: Pale Ale — 4 kg"],
+  ]);
+  expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
 
 it("keeps all purchases selected while Shopping List is unavailable", async () => {
