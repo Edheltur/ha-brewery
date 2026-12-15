@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="756" height="806" viewBox="0 0 756 806" role="img" aria-labelledby="title desc">
-  <title id="title">План партии — композиционный макет</title>
-  <desc id="desc">Две узкие карточки: сохранённый план и контекстное редактирование водоподготовки. Примерные значения, не спецификация расчёта.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="756" height="1500" viewBox="0 0 756 1500" role="img" aria-labelledby="title desc">
+  <title id="title">Партия — обзор, технология, состав</title>
+  <desc id="desc">Три вкладки сохранённой запланированной партии, единая шапка без меню, внизу обзора одна строка с основным действием и горизонтальным многоточием дополнительных действий, компактные технологические сводки и строки ингредиентов, пример объединённой строки покупок с AA и прежний контекстный редактор водоподготовки. Значения и альфа-кислоты условны; состояния и поведение определяются UX-15.</desc>
   <style>
     text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
     .heading { font-size: 18px; font-weight: 700; }
@@ -9,49 +9,132 @@
     .value { font-weight: 600; }
     .rule { stroke: #e0e0e0; }
     .field { fill: #f3f3f3; stroke: #b1b1b1; }
+    .link, .active-tab { fill: #007a9e; font-weight: 600; }
+    .tab { fill: #5e5e5e; font-weight: 500; }
     .action { fill: #fff; font-weight: 500; }
   </style>
-  <rect width="756" height="806" fill="#fafafa"/>
-  <text x="16" y="23" class="muted">Сохранённый план</text>
-  <text x="394" y="23" class="muted">Пример контекстного редактирования</text>
+  <rect width="756" height="1500" fill="#fafafa"/>
+  <text x="16" y="23" class="muted">Обзор · сохранённый план</text>
+  <text x="394" y="23" class="muted">Технология · сохранённый план</text>
   <g transform="translate(8 34)">
-    <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="28" class="heading">‹ План партии</text>
-    <text x="330" y="28" font-size="19">⋮</text>
-    <text x="16" y="53" class="value">Завтрак Декабриста</text>
-    <text x="16" y="77">19 декабря, 10:00</text><text x="346" y="77" text-anchor="end">✎</text>
-    <path class="rule" d="M16 91H346"/>
-    <text x="16" y="114" class="group">Водоподготовка</text><text x="346" y="114" text-anchor="end">✎</text>
-    <text x="16" y="139" class="muted">Заторная</text><text x="126" y="139" class="muted">Промывочная</text><text x="248" y="139" class="muted">Резерв</text>
-    <text x="16" y="161" class="value">22 л</text><text x="126" y="161" class="value">16 л</text><text x="248" y="161" class="value">2 л</text>
-    <text x="16" y="184">Подготовить воды</text><text x="346" y="184" text-anchor="end" class="value">40 л</text>
-    <text x="16" y="204" class="muted">Выход 30 л · ×1,00 · 4,2 л/кг</text>
-    <text x="16" y="229" class="value">Минерализация</text>
-    <text x="16" y="249">Светлый сбалансированный</text>
-    <text x="16" y="270" class="muted">✓ Актуальный расчёт принят</text>
-    <text x="16" y="292">Навески и состав воды</text><text x="346" y="292" text-anchor="end">⌄</text>
-    <path class="rule" d="M16 306H346"/>
-    <text x="16" y="329" class="group">Подготовка засыпи</text><text x="346" y="329" text-anchor="end">✎</text>
-    <text x="16" y="352">Взвешивание</text><text x="346" y="352" text-anchor="end">5,3 кг</text>
-    <text x="16" y="373">Помол</text><text x="346" y="373" text-anchor="end">5,3 кг</text>
-    <text x="16" y="394">Кондиционирование</text><text x="346" y="394" text-anchor="end">2% · 106 г</text>
-    <path class="rule" d="M16 408H346"/>
-    <text x="16" y="431" class="group">Затирание</text><text x="346" y="431" text-anchor="end">✎</text>
-    <text x="16" y="454">Целевой pH</text><text x="346" y="454" text-anchor="end">5,20–5,60</text>
-    <text x="16" y="472" class="muted">При комнатной температуре</text>
-    <path class="rule" d="M16 486H346"/>
-    <text x="16" y="509" class="group">Охлаждение</text><text x="346" y="509" text-anchor="end">✎</text>
-    <text x="16" y="532">Основной чиллер</text><text x="346" y="532" text-anchor="end">Погружной</text>
-    <text x="16" y="553">Пречиллер</text><text x="346" y="553" text-anchor="end">Используется</text>
-    <path class="rule" d="M16 567H346"/>
-    <text x="16" y="590" class="group">Ингредиенты</text><text x="346" y="590" text-anchor="end">⌄</text>
-    <path class="rule" d="M16 603H346"/>
-    <text x="16" y="626">Список покупок</text><text x="346" y="626" text-anchor="end">›</text>
-    <text x="16" y="651">Задачи подготовки</text><text x="346" y="651" text-anchor="end">⌄</text>
-    <rect x="16" y="684" width="330" height="48" rx="24" fill="#009ac7"/>
-    <text x="181" y="713" class="action" text-anchor="middle">Начать варку</text>
+    <rect x="0" y="0" width="362" height="464" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <text x="16" y="57" class="heading">Завтрак Декабриста</text>
+    <text x="16" y="80" class="muted">Blonde Ale · BJCP 18A</text>
+    <text x="16" y="100" class="value">Запланирована</text>
+    <path d="M16 113H346" class="rule"/>
+    <text x="71" y="139" class="active-tab" text-anchor="middle">Обзор</text>
+    <text x="181" y="139" class="tab" text-anchor="middle">Технология</text>
+    <text x="291" y="139" class="tab" text-anchor="middle">Состав</text>
+    <path d="M16 152H126" stroke="#009ac7" stroke-width="3"/>
+    <path d="M16 155H346" class="rule"/>
+    <text x="16" y="181" class="group">Плановые показатели</text>
+    <text x="16" y="205" class="muted">OG</text>
+    <text x="16" y="224" class="value">1,049 SG</text>
+    <text x="126" y="205" class="muted">FG</text>
+    <text x="126" y="224" class="value">1,013 SG</text>
+    <text x="248" y="205" class="muted">ABV</text>
+    <text x="248" y="224" class="value">5,2 %</text>
+    <text x="16" y="257" class="muted">IBU</text>
+    <text x="16" y="276" class="value">25</text>
+    <text x="126" y="257" class="muted">Цвет</text>
+    <text x="126" y="276" class="value">4,5 SRM</text>
+    <path d="M16 292H346" class="rule"/>
+    <text x="16" y="315" class="muted">Плановое начало</text>
+    <text x="16" y="337" class="value">19 декабря, 10:00</text>
+    <rect x="16" y="350" width="330" height="44" rx="5" fill="#f3f3f3"/>
+    <text x="28" y="377" class="value">Задачи подготовки</text><text x="334" y="377" text-anchor="end">⌄</text>
+    <rect x="16" y="405" width="278" height="44" rx="22" fill="#009ac7"/>
+    <text x="155" y="432" class="action" text-anchor="middle">Начать варку</text>
+    <rect x="302" y="405" width="44" height="44" rx="22" fill="#f3f3f3"/>
+    <g fill="#5e5e5e" aria-label="Дополнительные действия"><circle cx="316" cy="427" r="2"/><circle cx="324" cy="427" r="2"/><circle cx="332" cy="427" r="2"/></g>
   </g>
   <g transform="translate(386 34)">
+    <rect x="0" y="0" width="362" height="658" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <text x="16" y="57" class="heading">Завтрак Декабриста</text>
+    <text x="16" y="80" class="muted">Blonde Ale · BJCP 18A</text>
+    <text x="16" y="100" class="value">Запланирована</text>
+    <path d="M16 113H346" class="rule"/>
+    <text x="71" y="139" class="tab" text-anchor="middle">Обзор</text>
+    <text x="181" y="139" class="active-tab" text-anchor="middle">Технология</text>
+    <text x="291" y="139" class="tab" text-anchor="middle">Состав</text>
+    <path d="M126 152H236" stroke="#009ac7" stroke-width="3"/>
+    <path d="M16 155H346" class="rule"/>
+    <text x="16" y="181" class="group">Водоподготовка</text>
+    <text x="346" y="181" text-anchor="end">✎</text>
+    <text x="16" y="206" class="muted">Заторная</text>
+    <text x="126" y="206" class="muted">Промывочная</text>
+    <text x="248" y="206" class="muted">Резерв</text>
+    <text x="16" y="228" class="value">22 л</text>
+    <text x="126" y="228" class="value">16 л</text>
+    <text x="248" y="228" class="value">2 л</text>
+    <text x="16" y="252">Подготовить воды</text><text x="346" y="252" class="value" text-anchor="end">40 л</text>
+    <text x="16" y="274" class="muted">Выход 30 л · ×1,00 · 4,2 л/кг</text>
+    <text x="16" y="298" class="value">Минерализация</text>
+    <text x="16" y="318">Светлый сбалансированный</text>
+    <text x="16" y="338" class="muted">✓ Актуальный расчёт принят</text>
+    <rect x="16" y="342" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="365" class="value">Целевой состав воды</text><text x="334" y="365" text-anchor="end">⌄</text>
+    <rect x="16" y="386" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="409" class="value">Навески и концентрации</text><text x="334" y="409" text-anchor="end">⌄</text>
+    <path d="M16 432H346" class="rule"/>
+    <text x="16" y="455" class="group">Подготовка засыпи</text>
+    <text x="346" y="455" text-anchor="end">✎</text>
+    <text x="16" y="478">Взвешивание / помол</text><text x="346" y="478" class="value" text-anchor="end">5,3 / 5,3 кг</text>
+    <text x="16" y="499">Кондиционирование</text><text x="346" y="499" class="value" text-anchor="end">2% · 106 г</text>
+    <path d="M16 512H346" class="rule"/>
+    <text x="16" y="535" class="muted">Целевой pH при комнатной температуре</text>
+    <text x="346" y="535" text-anchor="end">✎</text>
+    <text x="16" y="556" class="value">5,20–5,60</text>
+    <path d="M16 570H346" class="rule"/>
+    <text x="16" y="594" class="group">Охлаждение</text>
+    <text x="346" y="594" text-anchor="end">✎</text>
+    <text x="16" y="617">Основной чиллер</text><text x="346" y="617" class="value" text-anchor="end">Погружной</text>
+    <text x="16" y="638">Пречиллер</text><text x="346" y="638" class="value" text-anchor="end">Используется</text>
+  </g>
+  <text x="16" y="715" class="muted">Состав · покупки раскрыты, фрагмент</text>
+  <text x="394" y="715" class="muted">Пример контекстного редактирования</text>
+  <g transform="translate(8 728)">
+    <rect x="0" y="0" width="362" height="621" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <text x="16" y="57" class="heading">Завтрак Декабриста</text>
+    <text x="16" y="80" class="muted">Blonde Ale · BJCP 18A</text>
+    <text x="16" y="100" class="value">Запланирована</text>
+    <path d="M16 113H346" class="rule"/>
+    <text x="71" y="139" class="tab" text-anchor="middle">Обзор</text>
+    <text x="181" y="139" class="tab" text-anchor="middle">Технология</text>
+    <text x="291" y="139" class="active-tab" text-anchor="middle">Состав</text>
+    <path d="M236 152H346" stroke="#009ac7" stroke-width="3"/>
+    <path d="M16 155H346" class="rule"/>
+    <text x="16" y="181" class="group">Сбраживаемые ингредиенты</text>
+    <text x="16" y="207">Венский, Курский солод</text><text x="346" y="207" class="value" text-anchor="end">3,3 кг</text>
+    <text x="16" y="231">Пэйл Эль, Курский солод</text><text x="346" y="231" class="value" text-anchor="end">2 кг</text>
+    <path d="M16 245H346" class="rule"/>
+    <text x="16" y="269" class="group">Хмель</text>
+    <text x="16" y="295">Northern Brewer</text><text x="346" y="295" class="value" text-anchor="end">12,5 г</text>
+    <text x="16" y="319">Cascade</text><text x="346" y="319" class="value" text-anchor="end">18,75 г</text>
+    <text x="16" y="343">Cascade</text><text x="346" y="343" class="value" text-anchor="end">43,75 г</text>
+    <path d="M16 357H346" class="rule"/>
+    <text x="16" y="381" class="group">Дрожжи и культуры</text>
+    <text x="16" y="407">SafAle US-05</text><text x="346" y="407" class="value" text-anchor="end">11,25 г</text>
+    <path d="M16 421H346" class="rule"/>
+    <rect x="16" y="435" width="330" height="40" rx="5" fill="#f3f3f3"/>
+    <text x="28" y="460" class="value">Список покупок</text>
+    <text x="334" y="460" text-anchor="end">⌃</text>
+    <text x="24" y="495">☑</text>
+    <text x="45" y="495">Northern Brewer · 8% AA</text>
+    <rect x="255" y="477" width="68" height="28" rx="5" fill="#fff" stroke="#b1b1b1"/>
+    <text x="264" y="495">12,5</text>
+    <text x="335" y="495">г</text>
+    <text x="24" y="531">☑</text>
+    <text x="45" y="531">Cascade · 6% AA</text>
+    <rect x="255" y="513" width="68" height="28" rx="5" fill="#fff" stroke="#b1b1b1"/>
+    <text x="264" y="531">62,5</text>
+    <text x="335" y="531">г</text>
+    <text x="24" y="553" class="muted">… остальные позиции</text>
+    <rect x="16" y="561" width="330" height="44" rx="22" fill="#009ac7"/>
+    <text x="181" y="588" class="action" text-anchor="middle">Добавить выбранное в список покупок</text>
+  </g>
+  <g transform="translate(386 728)">
     <rect width="362" height="756" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="28" class="heading">Водоподготовка</text><text x="346" y="28" text-anchor="end">×</text>
     <text x="16" y="51" class="muted">Связанный черновик</text>
