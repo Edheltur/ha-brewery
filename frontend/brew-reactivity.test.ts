@@ -461,6 +461,88 @@ it.skipIf(baseline)(
   },
 );
 
+it.skipIf(baseline).each([
+  { historical: false, field: "ph", raw: "5,42317", value: 5.42317, type: "execute" },
+  { historical: true, field: "value", raw: "13,25471", value: 13.25471, type: "correct_entry" },
+])("saves $type once after reconnect with its decimal draft intact", async (scenario) => {
+  const { historical, field, raw, value, type } = scenario;
+  const initial = historical ? coolingState() : mashState();
+  const view = mountBrew(initial);
+  const command = `brewery/brews/${type}`;
+  const writes = () =>
+    view.callWS.mock.calls
+      .map(([request]) => request)
+      .filter((request) => request.type === command);
+  const findInput = () => view.root.querySelector<HTMLInputElement>(`form input[id$="-${field}"]`)!;
+  const confirm = () => view.root.querySelector<HTMLButtonElement>("form .confirm")!;
+
+  if (historical) {
+    await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+    await view.click("Open log");
+    view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+  } else {
+    await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
+    await view.click("Measure sample");
+  }
+  await vi.waitFor(() => expect(findInput()).toBeTruthy());
+  const input = findInput();
+  input.focus();
+  input.value = raw;
+  input.dispatchEvent(new Event("input"));
+  await settle();
+  const button = confirm();
+  const oldSubscription = view.subscribers.at(-1)!;
+  view.connection.connected = false;
+  view.connection.dispatchEvent(new Event("disconnected"));
+  await settle();
+  expect(button.disabled).toBe(true);
+  button.click();
+  expect(writes()).toEqual([]);
+
+  view.connection.connected = true;
+  view.connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+  oldSubscription({ ...initial, revision: initial.revision + 10 });
+  await settle();
+  expect(findInput()).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe(raw);
+  expect(writes()).toEqual([]);
+
+  const applied = { ...initial, revision: initial.revision + 1 };
+  const response = Promise.withResolvers<never>();
+  view.callWS.mockReturnValueOnce(response.promise);
+  button.click();
+  button.click();
+  await settle();
+  expect(writes()).toEqual([
+    {
+      type: command,
+      batch_id: initial.batch_id,
+      expected_revision: initial.revision,
+      ...(historical
+        ? { entry_id: initial.journal[0]!.entries[0]!.entry.id }
+        : { action: "measure_sample" }),
+      values: { instrument: "optical", [field]: value },
+    },
+  ]);
+
+  const writingSubscription = view.subscribers.at(-1)!;
+  view.connection.connected = false;
+  view.connection.dispatchEvent(new Event("disconnected"));
+  view.publish(applied);
+  view.connection.connected = true;
+  view.connection.dispatchEvent(new Event("ready"));
+  writingSubscription(initial);
+  await settle();
+  expect(writes()).toHaveLength(1);
+  // The write was applied before the reply was lost.
+  response.reject(new Error("Connection closed"));
+  await settle();
+  expect(writes()).toHaveLength(1);
+  expect(confirm()?.disabled ?? true).toBe(true);
+});
+
 it.skipIf(baseline).each(["transfer", "completed"])(
   "restores the recorded journal duration on entry into %s",
   async (nextStage) => {

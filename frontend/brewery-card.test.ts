@@ -1922,7 +1922,8 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
 it.each([
   {
     originalSparge: 15,
-    scenario: "ignores an older response and submits the manual preview revision",
+    scenario:
+      "ignores scaling replies from before reconnect and submits the fresh manual preview revision",
   },
   { originalSparge: 0, scenario: "recovers after restoring the non-anchor volume to zero" },
 ])("$scenario", async ({ originalSparge }) => {
@@ -1971,9 +1972,14 @@ it.each([
         throw new Error(type);
     }
   });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   card.hass = {
     language: "en",
+    connection,
     callWS: callWS as HomeAssistant["callWS"],
     user: { is_admin: true },
     config: { time_zone: "Europe/Riga" },
@@ -2022,11 +2028,24 @@ it.each([
     return;
   }
 
+  sparge.focus();
   sparge.value = "7,500";
   sparge.dispatchEvent(new Event("input"));
   await vi.waitFor(() => expect(previews).toHaveLength(2));
   expect(root.querySelector<HTMLButtonElement>("form .confirm")!.disabled).toBe(true);
-  previews[1].resolve({
+  const writes = () =>
+    callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/create");
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  await nextTick();
+  root.querySelector<HTMLElement>("form .confirm")!.click();
+  expect(writes()).toHaveLength(0);
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(previews).toHaveLength(3));
+  expect(input("sparge_water_volume")).toBe(sparge);
+  expect(root.activeElement).toBe(sparge);
+  previews[2].resolve({
     recipe_revision: 1,
     recipe_scale: 0.5,
     volumes: { mash: 11.5, sparge: 7.5 },
@@ -2037,18 +2056,21 @@ it.each([
     },
   });
   await vi.waitFor(() => expect(input("mash_water_volume").value).toBe("11.5"));
-  previews[0].resolve({
-    recipe_revision: 1,
-    recipe_scale: 1,
-    volumes: { mash: 23, sparge: 15 },
-    original,
-    effective: original,
-  });
+  for (const preview of previews.slice(0, 2))
+    preview.resolve({
+      recipe_revision: 1,
+      recipe_scale: 1,
+      volumes: { mash: 23, sparge: 15 },
+      original,
+      effective: original,
+    });
   await Promise.resolve();
   await nextTick();
   expect(input("mash_water_volume").value).toBe("11.5");
   expect(sparge.value).toBe("7,500");
-  expect(previews).toHaveLength(2);
+  expect(previews).toHaveLength(3);
+  expect(root.activeElement).toBe(sparge);
+  expect(writes()).toHaveLength(0);
   expect(root.querySelector<HTMLButtonElement>("form .confirm")!.disabled).toBe(false);
   expect(
     callWS.mock.calls
@@ -2056,11 +2078,12 @@ it.each([
       .at(-1)?.[0],
   ).toMatchObject({ anchor: "sparge", volume: 7.5, reserve: 2 });
   selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: false } }));
-  await vi.waitFor(() => expect(previews).toHaveLength(3));
-  previews[2].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
+  await vi.waitFor(() => expect(previews).toHaveLength(4));
+  previews[3].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
   const submit = root.querySelector<HTMLButtonElement>("form .confirm")!;
   await vi.waitFor(() => expect(submit.disabled).toBe(false));
-  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  submit.click();
+  submit.click();
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -2072,6 +2095,7 @@ it.each([
     ),
   );
   expect(callWS.mock.lastCall?.[0]).not.toHaveProperty("recipe_scale");
+  expect(writes()).toHaveLength(1);
 });
 
 it("shows one mineralization preview on creation and opens the confirmed plan", async () => {
