@@ -1716,6 +1716,104 @@ const planningSchema = [
     selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
   })),
 ];
+it.each(["active", "completed", "cancelled"] as const)(
+  "closes an open reschedule editor when the refreshed batch is %s",
+  async (status) => {
+    const planned_at = "2026-12-10T12:15:00Z";
+    const planned = {
+      batch_id: "batch-reschedule",
+      recipe_id: "stout",
+      recipe_name: "Dry stout",
+      planned_at,
+      status: "planned",
+      revision: 1,
+    };
+    let started = false;
+    const callWS = vi.fn(async ({ type }: { type: string }) => {
+      switch (type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/batches/list":
+          return [started ? { ...planned, status, revision: 2 } : planned];
+        case "brewery/batches/get":
+          return started
+            ? {
+                batch: {
+                  id: planned.batch_id,
+                  brew: { planned_at, started_at: planned_at, recipe: stout.recipe },
+                },
+                revision: 2,
+                completed_brew: status === "completed",
+              }
+            : {
+                batch: { id: planned.batch_id, brew: { recipe_id: "stout", planned_at } },
+                revision: 1,
+                edit_form: { schema: planningSchema, data: { planned_at: "2026-12-10T12:15:00" } },
+              };
+        case "brewery/brews/report":
+          return brewReport(2, { batch_id: planned.batch_id });
+        default:
+          throw new Error(type);
+      }
+    });
+    const connection = Object.assign(new EventTarget(), {
+      connected: true,
+      async subscribeMessage<T>(receive: (value: T) => void, request: { type: string }) {
+        if (request.type === "brewery/brews/subscribe")
+          receive({ ...completedBrewWithNote(planned.batch_id, ""), revision: 2 } as T);
+        return async () => {};
+      },
+    });
+    const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+    const client = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      config: { time_zone: "UTC" },
+      connection,
+    };
+    card.hass = { ...client, user: { is_admin: false } };
+    const root = card.shadowRoot!;
+    const dateSummary = () => root.querySelector<HTMLTimeElement>(".planned-start time");
+    const action = () =>
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Reschedule",
+      );
+    const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(dateSummary()?.dateTime).toBe(planned_at));
+    expect(action()).toBeUndefined();
+
+    card.hass = { ...client, user: { is_admin: true } };
+    await vi.waitFor(() => expect(action()).toBeTruthy());
+    action()!.click();
+    await vi.waitFor(() => expect(root.querySelector("form")).toBeTruthy());
+    const staleForm = root.querySelector("form")!;
+
+    started = true;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.dispatchEvent(new Event("ready"));
+    if (status === "completed") {
+      const details = () =>
+        [...root.querySelectorAll<HTMLElement>(".report footer ha-button")].find(
+          (button) => button.textContent?.trim() === "Batch details",
+        );
+      await vi.waitFor(() => expect(details()).toBeTruthy());
+      expect(root.querySelector("form")).toBeNull();
+      details()!.click();
+    }
+    await vi.waitFor(() => {
+      expect(dateSummary()?.dateTime).toBe(planned_at);
+      expect(root.querySelector("form")).toBeNull();
+      expect(action()).toBeUndefined();
+    });
+    staleForm.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/reschedule")).toEqual(
+      [],
+    );
+  },
+);
+
 const mashPhFields = ["lower", "upper"].map((limit) => ({
   name: `mash_ph_${limit}`,
   label_key: `ui.planning.mash_ph_${limit}`,
@@ -2408,6 +2506,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let rejectWaterSave = true;
   let status = "required";
   let date = "2026-12-09T14:00:00";
+  let rejectMove = true;
   const callWS = vi.fn(
     async (request: {
       type: string;
@@ -2547,6 +2646,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           );
           return { batch: planned, revision: ++revision };
         case "brewery/batches/reschedule":
+          if (rejectMove) {
+            rejectMove = false;
+            revision++;
+            throw { code: "planning_conflict" };
+          }
           date = "2026-12-10T12:15:00";
           planned.brew.planned_at = "2026-12-10T12:15:00+02:00";
           return { batch: planned, revision: ++revision };
@@ -2799,21 +2903,37 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 
   await click("Reschedule");
+  await click("Cancel");
+  expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
+  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/reschedule")).toEqual(
+    [],
+  );
+  await click("Reschedule");
   checkDateField();
   expect(root.querySelectorAll("form input")).toHaveLength(1);
   enter("planned_at", "2026-12-10T12:15");
   await confirm();
-  expect(callWS).toHaveBeenCalledWith({
+  const move = {
     type: "brewery/batches/reschedule",
     batch_id: "batch-1",
     expected_revision: 2,
     planned_at: "2026-12-10T12:15:00+02:00",
-  });
+  };
+  const moves = () =>
+    callWS.mock.calls.map(([request]) => request).filter(({ type }) => type === move.type);
+  await vi.waitFor(() =>
+    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+  );
+  expect(moves()).toEqual([move]);
+  expect(input("planned_at").value).toBe("2026-12-10T12:15");
+  await confirm();
+  await vi.waitFor(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
+  expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
   await calculateAndAccept(true);
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
     batch_id: "batch-1",
-    expected_revision: 3,
+    expected_revision: 4,
     expected_recipe_revision: 1,
     mash_water_volume: 18.5,
     sparge_water_volume: 0,
@@ -2839,7 +2959,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const noChiller = {
     type: "brewery/batches/set_cooling",
     batch_id: "batch-1",
-    expected_revision: 4,
+    expected_revision: 5,
     chiller_type: "none",
   };
   expect(coolingWrites()).toEqual([noChiller]);
@@ -2857,7 +2977,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const immersionWithoutPrechiller = {
     type: "brewery/batches/set_cooling",
     batch_id: "batch-1",
-    expected_revision: 5,
+    expected_revision: 6,
     chiller_type: "immersion",
     use_prechiller: false,
   };
@@ -2876,7 +2996,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const staleCooling = {
     type: "brewery/batches/set_cooling",
     batch_id: "batch-1",
-    expected_revision: 6,
+    expected_revision: 7,
     chiller_type: "counterflow",
     use_prechiller: true,
   };
@@ -2897,7 +3017,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Save");
   expect(coolingWrites()).toEqual([
     ...writesBeforeRetry,
-    { ...staleCooling, expected_revision: 7 },
+    { ...staleCooling, expected_revision: 8 },
   ]);
   await vi.waitFor(() =>
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Counterflow"),
@@ -2942,7 +3062,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const expectedStart = {
     type: "brewery/batches/start",
     batch_id: "batch-1",
-    expected_revision: 9,
+    expected_revision: 10,
     expected_recipe_revision: 2,
     instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
   };
@@ -2962,7 +3082,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(starts()).toHaveLength(3);
   expect(starts().at(-1)).toEqual({
     ...expectedStart,
-    expected_revision: 10,
+    expected_revision: 11,
     expected_recipe_revision: 3,
   });
 });

@@ -345,8 +345,13 @@ const formatter = computed(() =>
 
 const dateForm = computed<FormDefinition | undefined>(() => {
   const base = batch.value?.edit_form;
-  if (!base) return undefined;
-  return { data: base.data, schema: base.schema.filter(({ name }) => name === "planned_at") };
+  if (!hass.value?.user?.is_admin || !base) return undefined;
+  const field = base.schema.find(({ name }) => name === "planned_at");
+  return field ? { data: base.data, schema: [field] } : undefined;
+});
+
+watch(dateForm, (form) => {
+  if (!form && entry.value === "date") entry.value = undefined;
 });
 
 const waterForm = computed<FormDefinition | undefined>(() => {
@@ -928,6 +933,7 @@ function submit(values: FormValues) {
       });
       return;
     } else if (current && entry.value === "date") {
+      if (!dateForm.value) return;
       const planned_at = date(values, client);
       if (!planned_at) return;
       await callBreweryWS(client, {
@@ -1086,7 +1092,7 @@ function start(values: FormValues) {
           </time>
         </p>
         <button
-          v-if="!entry && hass?.user?.is_admin"
+          v-if="!entry && dateForm"
           type="button"
           :disabled="pending || reloadRequired"
           @click="entry = 'date'"
@@ -1095,7 +1101,7 @@ function start(values: FormValues) {
         </button>
       </section>
       <BreweryForm
-        v-if="entry === 'date' && dateForm && hass?.user?.is_admin"
+        v-if="entry === 'date' && dateForm && hass"
         :definition="dateForm"
         :hass="hass"
         :i18n="i18n"
