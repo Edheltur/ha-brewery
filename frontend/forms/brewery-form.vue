@@ -9,7 +9,14 @@ import {
 } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { quantityUnitLabel } from "../quantity-format";
-import { collectValues, validFormDefinition, parseDecimal, visibleFields } from "./form-values";
+import DecimalInput from "./decimal-input.vue";
+import {
+  decimalFormatter,
+  collectValues,
+  validFormDefinition,
+  parseDecimal,
+  visibleFields,
+} from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
 const props = defineProps<{
@@ -19,7 +26,6 @@ const props = defineProps<{
   pending?: boolean;
   confirmDisabled?: boolean;
   confirmLabel?: string;
-  compact?: boolean;
   showDatetimeTimeZone?: boolean | string;
   errors?: Readonly<Record<string, string>>;
 }>();
@@ -27,6 +33,7 @@ const emit = defineEmits<{
   confirm: [values: FormValues];
   cancel: [];
   change: [name: string, values: FormValues];
+  numberTextChange: [name: string, values: FormValues];
 }>();
 const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
@@ -45,13 +52,18 @@ const revisions = shallowRef<Record<string, number>>({});
 const revision = (name: string) =>
   Object.hasOwn(revisions.value, name) ? revisions.value[name] : 0;
 const draft = shallowRef<FormValues>({ ...props.definition.data });
-const numericInput = shallowRef(
-  Object.fromEntries(
-    Object.entries(draft.value)
-      .filter(([, value]) => typeof value === "number")
-      .map(([name, value]) => [name, String(value)]),
-  ),
+const numericInput = shallowRef<Record<string, string>>({});
+const decimal = computed(() =>
+  decimalFormatter(props.hass.language, props.hass.locale?.number_format),
 );
+const nativeActions = !customElements.get("ha-button");
+
+function numberText(name: string) {
+  if (Object.hasOwn(numericInput.value, name)) return numericInput.value[name];
+  const value = draft.value[name];
+  return typeof value === "number" ? decimal.value(value) : "";
+}
+
 const attempted = shallowRef(false);
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
 type FormRow = {
@@ -168,24 +180,15 @@ function change(name: string, value: FormValues[string] | undefined) {
   emit("change", name, result.value.values);
 }
 
-const decimal = new Intl.NumberFormat("en-US", {
-  useGrouping: false,
-  maximumSignificantDigits: 17,
-});
-
 function setNumbers(values: Readonly<Record<string, number | undefined>>) {
   const next = { ...draft.value };
   const raw = { ...numericInput.value };
   for (const field of fields.value) {
     if (!("number" in field.selector) || !Object.hasOwn(values, field.name)) continue;
     const value = values[field.name];
-    if (value === undefined) {
-      delete next[field.name];
-      delete raw[field.name];
-    } else {
-      next[field.name] = value;
-      raw[field.name] = decimal.format(value);
-    }
+    if (value === undefined) delete next[field.name];
+    else next[field.name] = value;
+    delete raw[field.name];
   }
   draft.value = next;
   numericInput.value = raw;
@@ -213,12 +216,16 @@ function selectorChanged(row: FormRow, event: CustomEvent<{ value?: FormValues[s
   );
 }
 
-function numberChanged(row: FormRow, event: Event) {
-  if (!acceptsInput(row, event)) return;
+function numberChanged(row: FormRow, raw: string) {
   const { field } = row;
-  const raw = (event.target as HTMLInputElement).value;
+  if (props.pending || row.revision !== revision(field.name) || !fields.value.includes(field))
+    return;
+  const previous = numberText(field.name);
+  const number = parseDecimal(raw);
   numericInput.value = { ...numericInput.value, [field.name]: raw };
-  change(field.name, parseDecimal(raw));
+  if (number === draft.value[field.name] && raw !== previous)
+    emit("numberTextChange", field.name, result.value.values);
+  else change(field.name, number);
 }
 
 function dateChanged(row: FormRow, event: Event) {
@@ -242,8 +249,8 @@ function confirm() {
 
 <template>
   <form
+    novalidate
     v-if="i18n.status !== 'initial'"
-    :class="{ compact }"
     :aria-busy="
       validDefinition &&
       (components === 'loading' || i18n.status === 'switching' || pending === true)
@@ -259,33 +266,39 @@ function confirm() {
         :class="group.grouped ? 'field-row' : 'ungrouped'"
         :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
       >
+        <div v-if="group.grouped && $slots['before-field']" class="row-intro">
+          <slot name="before-field" :field-name="group.fields[0].field.name" />
+        </div>
         <div
           v-for="row in group.fields"
           :key="`${row.field.name}:${row.revision}`"
           :inert="pending ?? false"
           class="field"
-          :class="{ 'number-field': compact && !group.grouped && row.control === 'number' }"
         >
-          <slot name="before-field" :field-name="row.field.name" />
-          <template v-if="row.control !== 'selector'">
+          <slot
+            v-if="!group.grouped || row !== group.fields[0]"
+            name="before-field"
+            :field-name="row.field.name"
+          />
+          <DecimalInput
+            v-if="row.control === 'number'"
+            :field-id="`${id}-${row.field.name}`"
+            :value="numberText(row.field.name)"
+            :label="row.label"
+            :unit="row.unit"
+            :helper="row.helper"
+            :error="errorMessage(row.field.name)"
+            :disabled="pending"
+            :required="row.field.required"
+            :signed="row.inputMode !== 'decimal'"
+            @input="numberChanged(row, $event)"
+          />
+          <template v-else-if="row.control === 'date'">
             <label :for="`${id}-${row.field.name}`"
               >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
             >
             <div class="input">
               <input
-                v-if="row.control === 'number'"
-                :id="`${id}-${row.field.name}`"
-                :value="numericInput[row.field.name] ?? ''"
-                type="text"
-                :inputmode="row.inputMode"
-                :disabled="pending"
-                :aria-required="row.field.required"
-                :aria-invalid="Boolean(errorMessage(row.field.name))"
-                :aria-describedby="`${id}-${row.field.name}-help`"
-                @input="numberChanged(row, $event)"
-              />
-              <input
-                v-else
                 :id="`${id}-${row.field.name}`"
                 :value="draft[row.field.name] ?? ''"
                 :type="row.type"
@@ -296,7 +309,6 @@ function confirm() {
                 :aria-describedby="`${id}-${row.field.name}-help`"
                 @input="dateChanged(row, $event)"
               />
-              <span v-if="row.control === 'number' && row.unit">{{ row.unit }}</span>
             </div>
           </template>
           <ha-selector
@@ -317,12 +329,16 @@ function confirm() {
             >
               {{ datetimeTimeZone }}
             </small>
-            <small v-if="row.control !== 'selector' && row.helper">{{ row.helper }}</small>
-            <div v-if="errorMessage(row.field.name)" class="error" role="alert">
+            <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
+            <div
+              v-if="row.control !== 'number' && errorMessage(row.field.name)"
+              class="error"
+              role="alert"
+            >
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
-          <slot name="after-field" :name="row.field.name" />
+          <slot name="after-field" :field-name="row.field.name" />
         </div>
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
@@ -330,12 +346,41 @@ function confirm() {
       <slot name="before-actions" />
     </template>
     <div class="actions">
-      <button type="button" :disabled="validDefinition && pending" @click="emit('cancel')">
+      <button
+        v-if="nativeActions"
+        type="button"
+        :disabled="validDefinition && pending"
+        @click="emit('cancel')"
+      >
         {{ t("ui.actions.cancel") }}
       </button>
-      <button v-if="validDefinition" type="submit" :disabled="!ready || pending || confirmDisabled">
+      <button
+        v-if="nativeActions && validDefinition"
+        type="submit"
+        class="confirm"
+        :disabled="!ready || pending || confirmDisabled"
+      >
         {{ confirmLabel ?? t("ui.actions.confirm") }}
       </button>
+      <template v-if="!nativeActions">
+        <ha-button
+          type="button"
+          appearance="plain"
+          :disabled.prop="validDefinition && pending"
+          @click="emit('cancel')"
+        >
+          {{ t("ui.actions.cancel") }}
+        </ha-button>
+        <ha-button
+          v-if="validDefinition"
+          type="button"
+          class="confirm"
+          :disabled.prop="!ready || pending || confirmDisabled"
+          @click="confirm"
+        >
+          {{ confirmLabel ?? t("ui.actions.confirm") }}
+        </ha-button>
+      </template>
     </div>
   </form>
 </template>
@@ -409,36 +454,8 @@ form {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.number-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) min(var(--brewery-compact-number-width, 8.5rem), 100%);
-  align-items: center;
-  column-gap: 8px;
-  margin-bottom: 4px;
-}
-.number-field label {
-  margin-bottom: 0;
-  overflow-wrap: anywhere;
-}
-.number-field .input {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--brewery-compact-unit-width, 2.5rem);
-}
-.number-field .field-help {
-  grid-column: 1 / -1;
-}
-@container (width < 15rem) {
-  .number-field {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 4px;
-  }
-  .number-field .input {
-    grid-template-columns:
-      minmax(0, var(--brewery-compact-number-width, 5.5rem))
-      minmax(0, var(--brewery-compact-unit-width, max-content));
-  }
-  .number-field .input span {
-    overflow-wrap: anywhere;
-  }
+.row-intro {
+  flex: 0 0 100%;
+  min-width: 0;
 }
 </style>

@@ -276,5 +276,53 @@ it("keeps the active definition and resets only declared drafts on selection cha
   expect(root.querySelector("form")).toBeNull();
   button("Gravity sample").click();
   await nextTick();
-  expect(number("gravity").value).toBe("1.05");
+  expect(number("gravity").value).toBe("1,05");
+});
+
+it("formats programmatic decimals by region while preserving an edited string", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const confirm = vi.fn();
+  const view = shallowRef<InstanceType<typeof BreweryForm>>();
+  const { state, setLocale } = createBreweryLocalization();
+  const regional = shallowRef("decimal_comma" as "decimal_comma" | "comma_decimal");
+  await setLocale("en");
+  const app = createApp({
+    render: () =>
+      h(BreweryForm, {
+        ref: view,
+        definition: { ...waterVolumes, data: { mash: 1234.12547, sparge: 1.00245, reserve: 0 } },
+        i18n: state.get(),
+        hass: { language: "en", locale: { number_format: regional.value }, callWS: vi.fn() },
+        onConfirm: confirm,
+      }),
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const [mash, sparge, reserve] = Array.from(root.querySelectorAll("input"));
+  expect(mash.value).toBe("1234,12547");
+  expect(reserve.value).toBe("0");
+  mash.focus();
+  mash.value = "1234.1254700";
+  mash.dispatchEvent(new Event("input"));
+  view.value!.setNumbers({ sparge: 2.0012345 });
+  await nextTick();
+  expect(sparge.value).toBe("2,0012345");
+
+  regional.value = "comma_decimal";
+  await nextTick();
+  expect(sparge.value).toBe("2.0012345");
+  expect(mash.value).toBe("1234.1254700");
+  expect(document.activeElement).toBe(mash);
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({
+    mash: 1234.12547,
+    sparge: 2.0012345,
+    reserve: 0,
+  });
 });

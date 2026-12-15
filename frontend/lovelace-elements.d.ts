@@ -43,7 +43,25 @@ declare module "vue" {
       disabled?: boolean;
       onClick?: (event: MouseEvent) => void;
     }>;
+    "ha-checkbox": Element<{
+      checked: boolean;
+      disabled: boolean;
+      onChange?: (event: Event) => void;
+    }>;
+    "ha-input": Element<{
+      type: "text";
+      appearance: "outlined";
+      label?: string;
+      value: string;
+      hint?: string;
+      invalid: boolean;
+      validationMessage?: string;
+      required: boolean;
+      disabled: boolean;
+      onInput?: (event: Event) => void;
+    }>;
     "ha-button": Element<{
+      type?: "button" | "submit";
       disabled?: boolean;
       appearance?: "filled" | "outlined" | "plain";
       variant?: "brand";

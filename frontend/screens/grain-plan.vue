@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import DecimalInput from "../forms/decimal-input.vue";
+import { decimalFormatter, parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
 import { callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -19,18 +21,27 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const emit = defineEmits<{
-  change: [draft: Draft, valid: boolean, defaults: number[]];
+  change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
+const nativeCheckbox = !customElements.get("ha-checkbox");
 const selection = shallowRef(props.saved?.milling_indices);
-const conditioning = ref(props.saved?.grain_conditioning?.toString() ?? "");
+const initialConditioning = props.saved?.grain_conditioning;
+const conditioning = ref<string>();
+const conditioningText = computed(() => {
+  if (conditioning.value !== undefined) return conditioning.value;
+  const value = initialConditioning;
+  return value === undefined
+    ? ""
+    : decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format)(value);
+});
 const percentage = computed(() =>
-  conditioning.value === "" ? undefined : Number(conditioning.value),
+  conditioning.value === undefined ? initialConditioning : parseDecimal(conditioning.value),
 );
 const validPercentage = computed(() => {
   const value = percentage.value;
-  return value === undefined || (Number.isFinite(value) && value >= 0 && value <= 100);
+  return value === undefined ? !conditioning.value?.trim() : value >= 0 && value <= 100;
 });
 const preview = shallowRef<Preview>();
 const ready = ref(false);
@@ -51,7 +62,9 @@ const checked = computed(() =>
 function payload(): Draft {
   return {
     ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
-    ...(percentage.value !== undefined ? { grain_conditioning: percentage.value } : {}),
+    ...(validPercentage.value && percentage.value !== undefined
+      ? { grain_conditioning: percentage.value }
+      : {}),
   };
 }
 
@@ -77,12 +90,16 @@ watch(
     ready.value = false;
     error.value = false;
     stale.value = false;
-    if (props.editing) emit("change", payload(), false, []);
+    const invalid = selection.value?.length !== 0 && !validPercentage.value;
+    if (props.editing) {
+      if (!invalid) emit("change", payload(), false, []);
+      else emit("change", payload(), false, [], true);
+    }
     if (!client) {
       preview.value = undefined;
       return;
     }
-    if (!validPercentage.value) return;
+    if (invalid) return;
     let active = true;
     onCleanup(() => {
       active = false;
@@ -124,17 +141,12 @@ watch(
     <p v-if="invalidSavedSelection" role="alert">
       {{ i18n.t("batch.messages.milling_selection_outdated") }}
     </p>
-    <p v-if="ready && preview">
-      {{
-        i18n.translateDynamic("process.hints.total_mass", {
-          mass: formatter.quantity(preview.grain.total_mass, "source") ?? "",
-        })
-      }}
-    </p>
-    <p v-if="ready && preview">
-      {{ i18n.t("batch.fields.milling_indices") }} ·
-      {{ formatter.quantity(preview.grain.milling_mass, "source") }}
-    </p>
+    <dl v-if="ready && preview" class="grain-summary">
+      <dt>{{ i18n.t("ui.planning.grain_total_mass") }}</dt>
+      <dd>{{ formatter.quantity(preview.grain.total_mass, "source") }}</dd>
+      <dt>{{ i18n.t("batch.fields.milling_indices") }}</dt>
+      <dd>{{ formatter.quantity(preview.grain.milling_mass, "source") }}</dd>
+    </dl>
     <ul v-if="!editing && ready && preview?.grain.requires_milling">
       <li
         v-for="option in options.filter(({ index }) => checked.includes(index))"
@@ -144,27 +156,43 @@ watch(
       </li>
     </ul>
     <fieldset v-if="editing && options.length" :disabled="disabled">
-      <legend>{{ i18n.t("batch.fields.milling_indices") }}</legend>
-      <label v-for="option in options" :key="option.index" class="grain-option">
-        <input
-          type="checkbox"
-          :checked="checked.includes(option.index)"
-          @change="toggle(option.index, ($event.target as HTMLInputElement).checked)"
-        />
-        <span>{{ option.name }} · {{ formatter.quantity(option.mass, "source") }}</span>
-      </label>
-      <label v-if="checked.length" class="conditioning">
-        <span>{{ i18n.t("batch.fields.grain_conditioning") }} (%)</span>
-        <input
-          type="number"
-          step="any"
-          min="0"
-          max="100"
-          :value="conditioning"
-          @input="conditioning = ($event.target as HTMLInputElement).value"
-        />
-      </label>
+      <legend class="visually-hidden">{{ i18n.t("batch.fields.milling_indices") }}</legend>
+      <template v-for="option in options" :key="option.index">
+        <label v-if="nativeCheckbox" class="native-grain-option">
+          <input
+            type="checkbox"
+            :checked="checked.includes(option.index)"
+            @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
+          />
+          <span class="grain-option">
+            <span>{{ option.name }}</span>
+            <span>{{ formatter.quantity(option.mass, "source") }}</span>
+          </span>
+        </label>
+        <ha-checkbox
+          v-else
+          :disabled.prop="disabled ?? false"
+          :checked.prop="checked.includes(option.index)"
+          @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
+        >
+          <span class="grain-option">
+            <span>{{ option.name }}</span>
+            <span>{{ formatter.quantity(option.mass, "source") }}</span>
+          </span>
+        </ha-checkbox>
+      </template>
     </fieldset>
+    <DecimalInput
+      v-if="editing && checked.length"
+      class="conditioning"
+      :value="conditioningText"
+      :label="i18n.t('batch.fields.grain_conditioning')"
+      unit="%"
+      :disabled="disabled"
+      :error="validPercentage ? undefined : i18n.t('ui.form.invalid')"
+      @input="conditioning = $event"
+    />
+
     <p v-if="ready && preview?.grain.conditioning">
       {{
         i18n.translateDynamic("process.hints.conditioning_instruction", {
@@ -193,23 +221,49 @@ watch(
 <style scoped>
 fieldset {
   min-inline-size: 0;
-  margin: 0;
-  padding: 0.5rem;
-  border: 1px solid var(--divider-color);
+  margin: 0 0 0.75em;
+  padding: 0;
+  border: 0;
 }
-.grain-option,
-.conditioning {
-  display: flex;
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.grain-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25em 0.5em;
+}
+.grain-summary dd {
+  margin: 0;
+  text-align: end;
+}
+.native-grain-option,
+.grain-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.5em;
   min-height: 44px;
   overflow-wrap: anywhere;
 }
-.conditioning {
-  flex-wrap: wrap;
+.native-grain-option {
+  grid-template-columns: auto minmax(0, 1fr);
 }
-.conditioning input {
-  width: 7em;
-  max-width: 100%;
+.native-grain-option input {
+  accent-color: var(--primary-color);
+  inline-size: 1em;
+  block-size: 1em;
+}
+ha-checkbox {
+  display: block;
+  width: 100%;
+}
+ha-checkbox::part(label) {
+  flex: 1;
+  min-width: 0;
 }
 </style>

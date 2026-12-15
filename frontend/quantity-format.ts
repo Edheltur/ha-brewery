@@ -142,7 +142,7 @@ export function createRegionalNumberFormatter(
       : language.replaceAll("_", "-");
   return new Intl.NumberFormat(locale, {
     ...options,
-    useGrouping: regionalFormat === "none" ? false : undefined,
+    useGrouping: regionalFormat === "none" ? false : options.useGrouping,
   });
 }
 
