@@ -516,6 +516,7 @@ button:disabled {
   cursor: default;
 }
 .cell {
+  --star-size: 0.8em;
   min-height: 58px;
   display: flex;
   justify-content: center;
@@ -553,9 +554,13 @@ button:disabled {
   inset-block-start: 2px;
   inset-inline-end: 4px;
 }
+.cell:has(.star) {
+  padding-block-start: calc(var(--star-size) + 4px);
+}
 .cell .star {
   color: #161616;
-  font-size: 0.8em;
+  font-size: var(--star-size);
+  line-height: 1;
 }
 .row-2 .star {
   color: white;

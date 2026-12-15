@@ -1,6 +1,8 @@
 import { createApp, h, nextTick } from "vue";
 import { profiles } from "../../custom_components/brewery/data/water_profiles.json";
 import { createBreweryLocalization } from "../localization";
+import { createQuantityFormatter } from "../quantity-format";
+import { ions, ionScales } from "../water-ions";
 import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import WaterProfilePicker from "../screens/water-profile-picker.vue";
 import { sameTargets, type Targets } from "../screens/water-profile-selection";
@@ -12,16 +14,30 @@ document.documentElement.classList.toggle("dark", params.has("dark"));
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 const card = document.querySelector<HTMLElement>("#card")!;
 const result = document.querySelector<HTMLElement>("#result")!;
+const control = params.get("control");
+const negativeControls = {
+  reserve:
+    ".summary-description { min-block-size: 0 !important } .summary-description .summary-sizer { display: none !important }",
+  layers: ".summary-description .summary-sizer { visibility: visible !important }",
+  selected: ".summary-description p:not(.summary-sizer) { visibility: hidden !important }",
+  star: ".cell:has(.star) { padding-block-start: 4px !important } .cell .star { line-height: 1.5 !important }",
+};
+if (control && Object.hasOwn(negativeControls, control)) {
+  const style = document.createElement("style");
+  style.textContent = negativeControls[control as keyof typeof negativeControls];
+  document.head.append(style);
+}
+const recommended = new Set([
+  profiles.filter((entry) => entry.kind === "functional")[5]?.name,
+  profiles.find((entry) => entry.kind === "historical")?.name,
+]);
 const catalog = profiles.map(({ name, kind, ions }) => ({
   name,
   kind: kind === "historical" ? ("historical" as const) : ("functional" as const),
   values: ions.values,
   diagnostics: {},
   styles: [],
-  matches_style: [
-    "amber_hoppy",
-    profiles.find((entry) => entry.kind === "historical")?.name,
-  ].includes(name),
+  matches_style: !params.has("no-recommendations") && recommended.has(name),
 }));
 const saves: (Targets | undefined)[] = [];
 const localization = createBreweryLocalization();
@@ -50,42 +66,44 @@ const snapshot = (selector: string) =>
     }),
   );
 
-function checkText(element: Element, within: Element) {
-  assert(element.textContent?.trim(), "Missing text");
+const visible = (element: Element) =>
+  element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+const clean = (text: string | null | undefined) => text?.trim().replace(/\s+/g, " ") ?? "";
+const contains = (outer: DOMRect, inner: DOMRect) =>
+  inner.left >= outer.left - 1 &&
+  inner.right <= outer.right + 1 &&
+  inner.top >= outer.top - 1 &&
+  inner.bottom <= outer.bottom + 1;
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+function textRects(element: Element) {
   const range = document.createRange();
   range.selectNodeContents(element);
-  const fragments = [...range.getClientRects()];
+  return [...range.getClientRects()];
+}
+
+function checkText(element: Element, within: Element) {
+  assert(visible(element) && clean(element.textContent), "Missing visible text");
+  const fragments = textRects(element);
   const box = bounds(within);
   assert(
-    fragments.length &&
-      fragments.every(
-        ({ left, right, top, bottom }) =>
-          left >= box.left - 1 &&
-          right <= box.right + 1 &&
-          top >= box.top - 1 &&
-          bottom <= box.bottom + 1,
-      ),
+    fragments.length && fragments.every((fragment) => contains(box, fragment)),
     `Text outside ${within.className}: ${element.textContent}`,
   );
 }
 
-function checkLayout() {
-  assert(card.scrollWidth <= card.clientWidth, "Horizontal overflow");
-  for (const tile of all(".tile")) {
-    const box = bounds(tile);
-    assert(box.left >= 0 && box.right <= innerWidth, "Tile outside the viewport");
-    const star = tile.querySelector(".star");
-    if (star) {
-      const marker = bounds(star);
-      assert(
-        marker.width > 0 && marker.left >= box.left && marker.right <= box.right,
-        "Star outside tile",
-      );
-      const content = tile.querySelector(".city-copy, strong");
-      if (content) assert(bounds(content).right <= marker.left, "Star overlaps text");
-    }
+function visibleText(element: Element) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.parentElement && visible(node.parentElement)) parts.push(node.textContent ?? "");
   }
+  return clean(parts.join(" "));
 }
+
+type Entry = (typeof catalog)[number];
 
 async function check() {
   await localization.setLocale(language);
@@ -121,9 +139,125 @@ async function check() {
     "Locale did not load",
   );
   const save = one<HTMLButtonElement>('[type="submit"]');
-  const summaryTitle = () => one(".summary-title").querySelector("strong")?.textContent?.trim();
+  const format = createQuantityFormatter(locale, language);
+  const summaryTitle = () => one(".summary-title > strong");
+  const recommendation = one('[id$="-recommended"]');
+  assert(
+    clean(recommendation.textContent) === locale.t("water.messages.profile_matches_style"),
+    "Missing localized recommendation explanation",
+  );
+  const checkTiles = (entries: Map<HTMLInputElement, Entry>, chosen?: Entry) => {
+    assert(card.scrollWidth <= card.clientWidth, "Horizontal overflow");
+    for (const [radio, entry] of entries) {
+      const tile = radio.parentElement!;
+      const box = bounds(tile);
+      assert(box.left >= 0 && box.right <= innerWidth, "Tile outside the viewport");
+      const checked = entry === chosen;
+      assert(radio.checked === checked, `Wrong selected state for ${entry.name}`);
+      const css = getComputedStyle(tile);
+      assert(
+        css.borderColor === (checked ? selectedBorder : unselectedBorder),
+        `Wrong selected border for ${entry.name}`,
+      );
+      assert((css.boxShadow !== "none") === checked, `Wrong selected outline for ${entry.name}`);
+      const cityCopy = tile.querySelector(".city-copy > span");
+      const describedBy = [cityCopy?.id, entry.matches_style ? recommendation.id : undefined]
+        .filter(Boolean)
+        .join(" ");
+      assert(
+        (radio.getAttribute("aria-describedby") ?? "") === describedBy &&
+          (entry.kind !== "historical" || Boolean(cityCopy?.id)),
+        `Wrong aria-describedby for ${entry.name}`,
+      );
+      const stars = [...tile.querySelectorAll(".star")];
+      assert(stars.length === Number(entry.matches_style), `Wrong star count for ${entry.name}`);
+      for (const star of stars) {
+        const marker = bounds(star);
+        assert(
+          visible(star) &&
+            clean(star.textContent) &&
+            marker.width > 0 &&
+            marker.height > 0 &&
+            contains(box, marker),
+          `Star hidden or outside tile for ${entry.name}`,
+        );
+        const content = [
+          ...tile.querySelectorAll(".city-copy strong, .city-copy > span, .special strong"),
+        ].flatMap(textRects);
+        content.push(
+          ...[...tile.querySelectorAll(".malt ha-icon, .hop ha-icon, .thumbnail")].map(bounds),
+        );
+        assert(
+          content.every((rect) => !overlaps(marker, rect)),
+          `Star overlaps content for ${entry.name}`,
+        );
+      }
+    }
+  };
+  const borderColor = (property: string) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${property})`;
+    card.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  };
+  const selectedBorder = borderColor("--primary-color");
+  const unselectedBorder = borderColor("--divider-color");
+  const checkSummary = (heading: string | undefined, values: Targets, copy?: string) => {
+    const summary = one(".profile-summary");
+    assert(heading && clean(summaryTitle().textContent) === clean(heading), "Wrong summary title");
+    checkText(summaryTitle(), summary);
+    const area = card.querySelector(".summary-description");
+    const layers = all(".summary-description p");
+    const shown = layers.filter(visible);
+    assert(shown.length === Number(Boolean(copy)), "Wrong number of visible description layers");
+    assert(
+      layers.every((layer) => layer.hasAttribute("aria-hidden") === !visible(layer)),
+      "Wrong accessible description layers",
+    );
+    if (area) {
+      const height = 2 * parseFloat(getComputedStyle(area).lineHeight);
+      assert(bounds(area).height >= height - 0.1, "Description reserve is less than two lines");
+    }
+    const paragraph = shown[0];
+    if (copy && paragraph && area) {
+      assert(clean(paragraph.textContent) === clean(copy), "Wrong visible description");
+      const areaBounds = bounds(area);
+      assert(
+        areaBounds.top >= bounds(summaryTitle().parentElement!).bottom &&
+          areaBounds.bottom <= bounds(one(".profile-summary dl")).top,
+        "Description area overlaps title or ions",
+      );
+      checkText(paragraph, area);
+    }
+    const readings = all(".profile-summary dl > div");
+    assert(readings.length === ions.length, "Wrong number of summary ions");
+    const expected = ions.map((ion, index) => {
+      const value = values[ion];
+      const label = ionScales[ion].symbol;
+      const reading =
+        value === undefined ? "—" : format.quantity({ value, unit: "mg/l" }, "source");
+      const term = readings[index].querySelector("dt");
+      const definition = readings[index].querySelector("dd");
+      assert(
+        term &&
+          definition &&
+          clean(term.textContent) === label &&
+          clean(definition.textContent) === clean(reading),
+        `Wrong summary concentration for ${ion}`,
+      );
+      checkText(term, readings[index]);
+      checkText(definition, readings[index]);
+      return `${label} ${reading}`;
+    });
+    assert(
+      visibleText(summary) === clean([heading, copy, ...expected].filter(Boolean).join(" ")),
+      "Unexpected visible summary text",
+    );
+    return paragraph;
+  };
   const selected = () => all<HTMLInputElement>('[type="radio"]:checked');
-  const visibleDescription = () => card.querySelector(".summary-description p:not([aria-hidden])");
   const go = async (index: number) => {
     tabs[index].focus();
     tabs[index].click();
@@ -136,58 +270,71 @@ async function check() {
     radio.click();
     await nextTick();
     assert(document.activeElement === radio && selected()[0] === radio, "Choice or focus was lost");
-    const tile = radio.parentElement!;
-    assert(
-      getComputedStyle(tile).borderColor !==
-        getComputedStyle(one(".tile:not(:has(:checked))")).borderColor,
-      "Selected border is indistinguishable",
-    );
-    checkLayout();
   };
 
-  assert(!selected().length && !visibleDescription(), "Unexpected initial selection");
+  assert(!selected().length, "Unexpected initial selection");
+  const noTarget = locale.t("water.messages.no_targets");
+  checkSummary(noTarget, {});
   save.click();
   assert(
     saves.length === 1 && saves[0] === undefined,
     "Empty selection should save without mutation",
   );
+  await go(1);
+  assert(!selected().length, "Viewing history created a selection");
+  checkSummary(noTarget, {});
+  await go(0);
+  assert(!selected().length, "Returning to science created a selection");
+  checkSummary(noTarget, {});
   let baseline: string | undefined;
   const functional = catalog.filter((entry) => entry.kind === "functional");
   const radios = all<HTMLInputElement>(".matrix input, .special input");
   const lineCounts = new Set<number>();
   assert(radios.length === functional.length, "Functional options are missing");
-  for (const entry of functional) {
-    const radio = radios.find(
-      (candidate) =>
-        (candidate.getAttribute("aria-label") ??
-          candidate.parentElement?.querySelector("strong")?.textContent?.trim()) ===
-        title(entry.name),
-    );
-    assert(radio, `Missing ${entry.name}`);
+  const functionalRadios = new Map(
+    radios.map((radio) => {
+      const name =
+        radio.getAttribute("aria-label") ??
+        radio.parentElement?.querySelector("strong")?.textContent?.trim();
+      const entry = functional.find((candidate) => title(candidate.name) === name);
+      assert(entry, `Unexpected functional option: ${name}`);
+      return [radio, entry] as const;
+    }),
+  );
+  assert(
+    new Set(functionalRadios.values()).size === functional.length,
+    "Duplicate functional options",
+  );
+  checkTiles(functionalRadios);
+  for (const [radio, entry] of functionalRadios) {
     await pick(radio);
-    const paragraph = visibleDescription();
-    assert(
-      paragraph?.textContent?.trim() === description(entry.name),
-      `Wrong description for ${entry.name}`,
-    );
+    checkTiles(functionalRadios, entry);
+    const copy = description(entry.name);
+    assert(copy, `Missing localized description for ${entry.name}`);
+    const paragraph = checkSummary(title(entry.name), entry.values, copy);
     assert(paragraph, "Missing visible description");
-    checkText(paragraph, one(".summary-description"));
     lineCounts.add(
       Math.round(bounds(paragraph).height / parseFloat(getComputedStyle(paragraph).lineHeight)),
     );
-    const geometry = snapshot(".profile-summary dl, .actions button");
+    const geometry = snapshot(".profile-summary dl > div, .profile-summary dt, .actions button");
     baseline ??= geometry;
     assert(geometry === baseline, `Summary or actions moved for ${entry.name}`);
   }
 
   await go(1);
-  assert(
-    !selected().length && summaryTitle() === title(functional.at(-1)!.name),
-    "Tab changed the functional target",
-  );
+  assert(!selected().length, "Tab changed the functional target");
+  const lastFunctional = [...functionalRadios.values()].at(-1)!;
+  checkSummary(title(lastFunctional.name), lastFunctional.values);
   const cities = all(".city");
   const historical = catalog.filter((entry) => entry.kind === "historical");
   assert(cities.length === historical.length, "Historical options are missing");
+  const historicalRadios = new Map(
+    cities.map((city, index) => [
+      city.querySelector<HTMLInputElement>("input")!,
+      historical[index],
+    ]),
+  );
+  checkTiles(historicalRadios);
   const cityGeometry = snapshot(".city");
   for (const [index, city] of cities.entries()) {
     const entry = historical[index];
@@ -205,12 +352,12 @@ async function check() {
       bounds(copy).top >= bounds(heading).bottom && bounds(copy).left >= bounds(photo).right,
       "Historical copy position",
     );
-    await pick(city.querySelector("input")!);
+  }
+  for (const [radio, entry] of historicalRadios) {
+    await pick(radio);
+    checkTiles(historicalRadios, entry);
     assert(snapshot(".city") === cityGeometry, "City tiles moved after selection");
-    assert(
-      !card.querySelector(".summary-description") && summaryTitle() === title(entry.name),
-      "Wrong historical summary",
-    );
+    checkSummary(title(entry.name), entry.values);
   }
 
   await go(2);
@@ -221,24 +368,34 @@ async function check() {
   await nextTick();
   assert(document.activeElement === input, "Typing lost focus");
   await go(0);
-  assert(!selected().length && !visibleDescription(), "Viewing science replaced custom target");
+  assert(!selected().length, "Viewing science replaced custom target");
+  const customTitle = locale.t("water.profiles.custom");
+  const customTargets = { ...historical.at(-1)!.values, [ions[0]]: 42.125 };
+  checkSummary(customTitle, customTargets);
   await go(1);
   assert(
     snapshot(".city") === cityGeometry && !selected().length,
     "Returning to history replaced custom target",
   );
+  checkSummary(customTitle, customTargets);
   await pick(one<HTMLInputElement>(".city input"));
+  checkSummary(title(historical[0].name), historical[0].values);
   await go(0);
-  assert(
-    !selected().length && summaryTitle() === title(historical[0].name) && !visibleDescription(),
-    "Viewing science replaced historical target",
+  assert(!selected().length, "Viewing science replaced historical target");
+  checkSummary(title(historical[0].name), historical[0].values);
+  const firstRadio = one<HTMLInputElement>(".matrix input");
+  const firstFunctional = [...functionalRadios.values()][0];
+  await pick(firstRadio);
+  checkSummary(
+    title(firstFunctional.name),
+    firstFunctional.values,
+    description(firstFunctional.name),
   );
-  await pick(one<HTMLInputElement>(".matrix input"));
   await go(2);
   assert(one<HTMLInputElement>(".custom input").value === "42.125", "Custom draft was lost");
   save.click();
   assert(
-    saves[1] && sameTargets(saves[1], functional[0].values),
+    saves[1] && sameTargets(saves[1], firstFunctional.values),
     "Save did not use the selected functional targets",
   );
 
@@ -249,6 +406,11 @@ async function check() {
   assert(
     document.activeElement === tabs[0] && selected().length === 1,
     "Keyboard tab navigation lost focus or choice",
+  );
+  checkSummary(
+    title(firstFunctional.name),
+    firstFunctional.values,
+    description(firstFunctional.name),
   );
   result.textContent = `PASS · ${innerWidth}px · ${language} · ${getComputedStyle(document.documentElement).fontSize} · visible description lines ${[...lineCounts]}`;
 }
