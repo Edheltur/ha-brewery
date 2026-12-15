@@ -79,7 +79,19 @@ async def async_transfer_flow(
     )
     if action == "recover" and not exists:
         return {"status": "unconfirmed"}
-    proposals = _proposals(brew, transfer["name"]) if action == "open" else {}
+    opening = (
+        action == "open"
+        and not exists
+        and not entries.flow.async_progress_by_handler(
+            "fermentation",
+            match_context={
+                "source": "prefill",
+                "unique_id": identity,
+                "user_id": user_id,
+            },
+        )
+    )
+    proposals = _proposals(brew, transfer["name"]) if opening else {}
     context = cast(
         "ConfigFlowContext",
         {"source": "prefill", "user_id": user_id},
@@ -95,7 +107,7 @@ async def async_transfer_flow(
     except UnknownHandler, UnknownStep:
         return {"status": "unavailable"}
     if step["type"] is FlowResultType.FORM:
-        if action != "open":
+        if not opening:
             entries.flow.async_abort(step["flow_id"])
             return {"status": "unconfirmed"}
         return {

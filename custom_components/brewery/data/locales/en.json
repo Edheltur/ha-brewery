@@ -436,11 +436,12 @@
     "fermentation": {
       "title": "Fermentation",
       "create": "Create fermentation",
+      "recover": "Recover link",
       "next_step": "On the HA integration page, select Add next to the prepared request.",
       "cancel": "Cancel open form",
       "created": "Fermentation created",
       "name_first": "Set a name in the journal",
-      "failed": "Could not open or cancel the fermentation form",
+      "failed": "Could not open, cancel or recover fermentation",
       "no_data": "No data",
       "unlinked": "Not linked",
       "no_start": "No start set",

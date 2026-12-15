@@ -40,6 +40,15 @@ const data: FermentationData = {
 };
 
 describe("linked fermentation projection", () => {
+  it("does not restore a cleared end from an older batch snapshot", () => {
+    const [batch] = data.batches;
+    if (!batch) throw new Error("Missing test batch");
+    const updated = {
+      batches: [{ ...batch, roles: { ...batch.roles, end: "end1" } }],
+      states: { ...data.states, end1: { state: "unknown" } },
+    };
+    expect(fermentationStatus(updated, first, 300).status).toBe("active");
+  });
   it("uses each transfer's authorized roles and keeps missing readings independent", () => {
     expect(fermentationStatus(data, first, 99).status).toBe("waiting");
     expect(fermentationStatus(data, first, 180)).toMatchObject({

@@ -97,7 +97,9 @@ export function fermentationStatus(data: FermentationData, link: TransferLink, n
   const batch = resolveFermentation(data, link);
   if (!batch?.device) return { status: "no_data" } as const;
   const date = (role: "start" | "end") => {
-    const instant = Date.parse(data.states?.[batch.roles[role] ?? ""]?.state ?? "") / 1000;
+    const state = data.states?.[batch.roles[role] ?? ""]?.state;
+    if (state === "unknown") return null;
+    const instant = Date.parse(state ?? "") / 1000;
     return Number.isFinite(instant) ? instant : batch[role];
   };
   const start = date("start");
