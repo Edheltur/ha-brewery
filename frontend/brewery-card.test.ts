@@ -1773,7 +1773,7 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
       (element) => element.textContent?.trim() === label,
     )!;
   await openPlanFromCatalog(root);
@@ -1786,7 +1786,7 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
   expect(
     [...root.querySelectorAll("form h3")].map((heading) => heading.textContent?.trim()),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
-  const group = lower().closest(".field")?.querySelector(".planning-group");
+  const group = lower().closest(".field-row")?.querySelector(".planning-group");
   expect(group?.textContent).toContain(
     "Длинная подпись паузы осахаривания с контрольным измерением кислотности",
   );
@@ -1868,7 +1868,7 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
   };
   const root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
       (element) => element.textContent?.trim() === label,
     );
   const click = async (label: string) => {
@@ -1995,7 +1995,7 @@ it.each([
       original,
       effective: original,
     });
-    const button = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const button = root.querySelector<HTMLButtonElement>("form .confirm")!;
     previews[0].resolve(reply(23, 1));
     await vi.waitFor(() => expect(button.disabled).toBe(false));
     const mash = input("mash_water_volume");
@@ -2025,7 +2025,7 @@ it.each([
   sparge.value = "7,500";
   sparge.dispatchEvent(new Event("input"));
   await vi.waitFor(() => expect(previews).toHaveLength(2));
-  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+  expect(root.querySelector<HTMLButtonElement>("form .confirm")!.disabled).toBe(true);
   previews[1].resolve({
     recipe_revision: 1,
     recipe_scale: 0.5,
@@ -2049,7 +2049,7 @@ it.each([
   expect(input("mash_water_volume").value).toBe("11.5");
   expect(sparge.value).toBe("7,500");
   expect(previews).toHaveLength(2);
-  expect(root.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
+  expect(root.querySelector<HTMLButtonElement>("form .confirm")!.disabled).toBe(false);
   expect(
     callWS.mock.calls
       .filter(([request]) => request.type === "brewery/batches/preview_scaling")
@@ -2058,7 +2058,7 @@ it.each([
   selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: false } }));
   await vi.waitFor(() => expect(previews).toHaveLength(3));
   previews[2].resolve({ recipe_revision: 2, recipe_scale: 1, original, effective: original });
-  const submit = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  const submit = root.querySelector<HTMLButtonElement>("form .confirm")!;
   await vi.waitFor(() => expect(submit.disabled).toBe(false));
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() =>
@@ -2589,7 +2589,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await openPlanFromCatalog(root);
   await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe("20"));
   checkDateField();
-  expect(root.querySelectorAll("form .number-field")).toHaveLength(3);
+  expect(input("mash_water_volume").closest(".field-row")?.querySelectorAll(".field")).toHaveLength(
+    3,
+  );
   expect(input("sparge_water_volume").value).toBe("");
   expect(input("sparge_water_reserve_volume").value).toBe("2");
   enter("planned_at", "2026-12-09T14:00");
@@ -2893,7 +2895,7 @@ async function openBatchCreation(
   const root = card.shadowRoot!;
   if (options.history) card.setConfig({ navigation_history: true });
   await openPlanFromCatalog(root);
-  const confirm = () => root.querySelector<HTMLButtonElement>("form button[type=submit]")!;
+  const confirm = () => root.querySelector<HTMLButtonElement>("form .confirm")!;
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
 }
@@ -2921,11 +2923,12 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
     .mockReturnValueOnce(unexpected.promise);
   const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
   const { card, root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
-  const choices = () => [...root.querySelectorAll<HTMLInputElement>(".grain-option input")];
-  const summary = () => root.querySelector(".grain-option")?.closest("fieldset")?.parentElement;
+  const choices = () => [...root.querySelectorAll<HTMLInputElement>(".native-grain-option input")];
+  const summary = () =>
+    root.querySelector(".native-grain-option")?.closest("fieldset")?.parentElement;
   await vi.waitFor(() => {
     expect(choices()).toHaveLength(2);
-    expect(summary()?.querySelectorAll("p")).toHaveLength(2);
+    expect(summary()?.querySelectorAll(".grain-summary dd")).toHaveLength(2);
   });
   const textBefore = summary()!.textContent;
 
@@ -2953,7 +2956,7 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   );
   changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
   await vi.waitFor(() => {
-    expect(summary()?.querySelectorAll("p")[1]?.textContent).toContain("3 kg");
+    expect(summary()?.querySelectorAll(".grain-summary dd")[1]?.textContent).toContain("3 kg");
     expect(confirm().disabled).toBe(false);
   });
   expect(choices().map(({ checked }) => checked)).toEqual([false, true]);
@@ -3044,7 +3047,9 @@ it.each([
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
       [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
-    const choices = () => [...root.querySelectorAll<HTMLInputElement>(".grain-option input")];
+    const choices = () => [
+      ...root.querySelectorAll<HTMLInputElement>(".native-grain-option input"),
+    ];
     const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
     const writes = () =>
       callWS.mock.calls
@@ -6555,7 +6560,9 @@ it.each([
       expect(row).toBeDefined();
       row!.querySelector<HTMLElement>("ha-icon-button")!.click();
       await nextTick();
-      expect(fixture.input("value").value).toBe(String(reading.value));
+      expect(fixture.input("value").value).toBe(
+        language === "ru" ? String(reading.value).replace(".", ",") : String(reading.value),
+      );
       expect(fixture.input("value").parentElement?.textContent).toBe(reading.unit);
       await fixture.click(language === "ru" ? "Отмена" : "Cancel");
       await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());

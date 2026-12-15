@@ -23,7 +23,7 @@ const { i18n } = useRecipeScreenUi();
     </ul>
   </template>
   <p v-if="invalid" role="status">{{ i18n.t("ui.planning.invalid_mash_ph") }}</p>
-  <button type="button" :disabled="disabled" @click="$emit('restore')">
+  <ha-button type="button" appearance="plain" :disabled="disabled" @click="$emit('restore')">
     {{ i18n.t("ui.planning.restore_mash_ph") }}
-  </button>
+  </ha-button>
 </template>

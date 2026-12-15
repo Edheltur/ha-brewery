@@ -321,7 +321,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(phInput.value).toBe("5.42");
   await measure("mash draft: 100 hass", hassBurst, 100);
   expect(selectorUpdates).toHaveBeenLastCalledWith(view.latest.value);
-  const submit = view.root.querySelector<HTMLButtonElement>(".brew-controls button[type=submit]")!;
+  const submit = view.root.querySelector<HTMLButtonElement>(".brew-controls form .confirm")!;
   expect(submit.disabled).toBe(false);
   view.latest.value = { ...view.latest.value, user: { is_admin: false } };
   await settle();
@@ -401,7 +401,7 @@ it.skipIf(baseline)(
     field.value = "13.25";
     field.dispatchEvent(new Event("input"));
     const save = () =>
-      [...view.root.querySelectorAll<HTMLButtonElement>("button")].find(
+      [...view.root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
         (button) => button.textContent?.trim() === "Save entry",
       )!;
     await nextTick();

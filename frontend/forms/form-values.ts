@@ -1,3 +1,4 @@
+import { createRegionalNumberFormatter } from "../quantity-format";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
 type FieldError = "required" | "invalid" | "range" | "step";
@@ -47,6 +48,14 @@ function fieldError(
       return "invalid";
     }
   }
+}
+
+export function decimalFormatter(language: string, regionalFormat: string | undefined) {
+  return createRegionalNumberFormatter(language, regionalFormat, {
+    useGrouping: false,
+    maximumSignificantDigits: 17,
+    numberingSystem: "latn",
+  }).format;
 }
 
 export function parseDecimal(raw: string): number | undefined {
