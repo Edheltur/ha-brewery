@@ -16,6 +16,7 @@ import {
   validFormDefinition,
   parseDecimal,
   visibleFields,
+  type FormDraft,
 } from "./form-values";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
@@ -28,12 +29,16 @@ const props = defineProps<{
   confirmLabel?: string;
   showDatetimeTimeZone?: boolean | string;
   errors?: Readonly<Record<string, string>>;
+  initialDraft?: FormDraft;
+  restoreFocus?: string;
 }>();
 const emit = defineEmits<{
   confirm: [values: FormValues];
   cancel: [];
   change: [name: string, values: FormValues];
   numberTextChange: [name: string, values: FormValues];
+  draftChange: [draft: FormDraft];
+  draftFocus: [name?: string];
 }>();
 const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
@@ -52,7 +57,17 @@ const revisions = shallowRef<Record<string, number>>({});
 const revision = (name: string) =>
   Object.hasOwn(revisions.value, name) ? revisions.value[name] : 0;
 const draft = shallowRef<FormValues>({ ...props.definition.data });
-const numericInput = shallowRef<Record<string, string>>({});
+const edits = { ...props.initialDraft?.edits };
+const numericInput = shallowRef<Record<string, string>>({ ...props.initialDraft?.numbers });
+for (const { name } of props.definition.schema) {
+  if (!Object.hasOwn(edits, name)) continue;
+  const value = edits[name];
+  if (value === null) delete draft.value[name];
+  else draft.value[name] = value;
+}
+function draftChanged() {
+  if (props.initialDraft) emit("draftChange", { edits: { ...edits }, numbers: numericInput.value });
+}
 const decimal = computed(() =>
   decimalFormatter(props.hass.language, props.hass.locale?.number_format),
 );
@@ -173,12 +188,15 @@ function change(name: string, value: FormValues[string] | undefined) {
     const raw = { ...numericInput.value };
     for (const target of targets) {
       delete next[target];
+      edits[target] = null;
       delete raw[target];
     }
     numericInput.value = raw;
   }
 
   draft.value = next;
+  edits[name] = value ?? null;
+  draftChanged();
   emit("change", name, result.value.values);
 }
 
@@ -190,13 +208,27 @@ function setNumbers(values: Readonly<Record<string, number | undefined>>) {
     const value = values[field.name];
     if (value === undefined) delete next[field.name];
     else next[field.name] = value;
-    delete raw[field.name];
+    if (!props.initialDraft || value === undefined || parseDecimal(raw[field.name] ?? "") !== value)
+      delete raw[field.name];
+    edits[field.name] = value ?? null;
   }
   draft.value = next;
   numericInput.value = raw;
+  draftChanged();
 }
 
-defineExpose({ setNumbers });
+defineExpose({ setNumbers, values: () => result.value.values });
+
+function focusChanged(event: FocusEvent) {
+  if (!props.initialDraft) return;
+  const control = event
+    .composedPath()
+    .find(
+      (part): part is HTMLElement =>
+        part instanceof HTMLElement && part.hasAttribute("data-draft-focus"),
+    );
+  emit("draftFocus", control?.dataset.draftFocus);
+}
 
 function acceptsInput(row: FormRow, event: Event) {
   const control = event.currentTarget as HTMLElement;
@@ -225,9 +257,13 @@ function numberChanged(row: FormRow, raw: string) {
   const previous = numberText(field.name);
   const number = parseDecimal(raw);
   numericInput.value = { ...numericInput.value, [field.name]: raw };
-  if (number === draft.value[field.name] && raw !== previous)
-    emit("numberTextChange", field.name, result.value.values);
-  else change(field.name, number);
+  if (number === draft.value[field.name]) {
+    if (raw !== previous) {
+      edits[field.name] = number ?? null;
+      draftChanged();
+      emit("numberTextChange", field.name, result.value.values);
+    }
+  } else change(field.name, number);
 }
 
 function dateChanged(row: FormRow, event: Event) {
@@ -258,6 +294,17 @@ function confirm() {
       (components === 'loading' || i18n.status === 'switching' || pending === true)
     "
     @submit.prevent="confirm"
+    @focusin="focusChanged"
+    @focusout="
+      (event) => {
+        if (
+          initialDraft &&
+          event.relatedTarget &&
+          !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)
+        )
+          emit('draftFocus');
+      }
+    "
   >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
@@ -285,6 +332,8 @@ function confirm() {
           <DecimalInput
             v-if="row.control === 'number'"
             :field-id="`${id}-${row.field.name}`"
+            :draft-focus-name="initialDraft ? row.field.name : undefined"
+            :restore-focus="restoreFocus === row.field.name"
             :value="numberText(row.field.name)"
             :label="row.label"
             :unit="row.unit"

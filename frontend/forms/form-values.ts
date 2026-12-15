@@ -1,6 +1,11 @@
 import { createRegionalNumberFormatter } from "../quantity-format";
 import type { FormDefinition, FormField, FormValues } from "./models.jsonschema";
 
+export type FormDraft = {
+  edits?: Record<string, FormValues[string] | null>;
+  numbers?: Record<string, string>;
+};
+
 type FieldError = "required" | "invalid" | "range" | "step";
 
 function fieldError(

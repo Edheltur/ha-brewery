@@ -8640,3 +8640,452 @@ it.each([
     }
   },
 );
+
+it("restores creation only for the same user and discards it on Cancel", async () => {
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { card: original, callWS } = await openBatchCreation(create);
+  original.remove();
+  const user = "planning-draft-owner";
+  const mount = (id: string) => {
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { id, is_admin: true },
+      config: { time_zone: "UTC" },
+    };
+    document.body.append(card);
+    return card;
+  };
+  const input = (card: CardElement) =>
+    card.shadowRoot!.querySelector<HTMLInputElement>('input[id$="-mash_water_volume"]');
+  const first = mount(user);
+  await openPlanFromCatalog(first.shadowRoot!);
+  await vi.waitFor(() => expect(input(first)).toBeTruthy());
+  input(first)!.focus();
+  input(first)!.value = "21,125470";
+  input(first)!.dispatchEvent(new Event("input"));
+  first.remove();
+
+  const other = mount("planning-draft-other");
+  await vi.waitFor(() => expect(other.shadowRoot!.querySelector(".recipes")).toBeTruthy());
+  expect(input(other)).toBeNull();
+  other.remove();
+
+  const second = mount(user);
+  await vi.waitFor(() => {
+    expect(input(second)?.value).toBe("21,125470");
+    expect(second.shadowRoot!.activeElement).toBe(input(second));
+  });
+  expect(create).not.toHaveBeenCalled();
+  [...second.shadowRoot!.querySelectorAll<HTMLElement>("form ha-button")]
+    .find((button) => button.textContent?.trim() === "Cancel")!
+    .click();
+  await vi.waitFor(() => expect(input(second)).toBeNull());
+  second.remove();
+
+  const third = mount(user);
+  await vi.waitFor(() => {
+    const plan = [...third.shadowRoot!.querySelectorAll<HTMLElement>("ha-button")].find(
+      (button) => button.textContent?.trim() === "Plan a batch",
+    );
+    expect(plan).toBeTruthy();
+    plan!.click();
+  });
+  await vi.waitFor(() => expect(input(third)?.value).toBe("20"));
+});
+
+function planningReviewFixture(user: string, batchId?: string, originalSparge = 15) {
+  const planned_at = "2026-12-10T12:15:00";
+  const { form } = batchCreateForm({
+    schema: [
+      ...planningSchema,
+      { name: "scale_recipe", label_key: "ui.planning.scale_recipe", selector: { boolean: {} } },
+      ...mashPhFields,
+    ],
+    data: {
+      planned_at,
+      mash_water_volume: 23,
+      sparge_water_volume: originalSparge,
+      sparge_water_reserve_volume: 2,
+      scale_recipe: false,
+      ...mashPhDefaults,
+    },
+  });
+  const state = { revision: 1, batchRevision: 10 };
+  const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const callWS = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [recipeEntry(stout)];
+      case "brewery/recipes/get":
+        return stout;
+      case "brewery/batches/list":
+        return batchId
+          ? [
+              {
+                batch_id: batchId,
+                recipe_id: "stout",
+                recipe_name: "Dry stout",
+                planned_at: planned_at + "Z",
+                status: "planned",
+              },
+            ]
+          : [];
+      case "brewery/batches/create_form":
+        return { form, recipe_name: "Dry stout", recipe_revision: state.revision };
+      case "brewery/batches/get":
+        return {
+          batch: { id: batchId, brew: { planned_at: planned_at + "Z" } },
+          recipe_revision: state.revision,
+          revision: state.batchRevision,
+          edit_form: form,
+          original_water_volumes: { mash: 23, sparge: originalSparge },
+        };
+      case "brewery/batches/preview_grain": {
+        const mass = { value: 2, unit: "kg" };
+        const labels = state.revision % 2 ? ["Pale", "Vienna"] : ["Vienna", "Pale"];
+        return {
+          options: labels.map((name, index) => ({ index, name, mass })),
+          grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+        };
+      }
+      case "brewery/batches/preview_scaling": {
+        const preview = Promise.withResolvers<unknown>();
+        previews.push(preview);
+        return preview.promise;
+      }
+      case "brewery/batches/create":
+      case "brewery/batches/set_water_volumes":
+        return Promise.withResolvers<never>().promise;
+      default:
+        throw new Error(String(request.type));
+    }
+  });
+  let card: CardElement;
+  let connection: EventTarget;
+  function mount() {
+    const socket = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async () => async () => {},
+    });
+    connection = socket;
+    card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { id: user, is_admin: true },
+      config: { time_zone: "UTC" },
+      connection: socket,
+    };
+    document.body.append(card);
+    return card.shadowRoot!;
+  }
+  let root = mount();
+  const button = (label: string) =>
+    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+      (element) => element.textContent?.trim() === label,
+    );
+  const input = (selector: string) => root.querySelector<HTMLInputElement>(selector)!;
+  const requests = (type: string) =>
+    callWS.mock.calls.map(([request]) => request).filter((request) => request.type === type);
+  return {
+    state,
+    previews,
+    button,
+    input,
+    requests,
+    root: () => root,
+    enter(selector: string, value: string) {
+      const field = input(selector);
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    },
+    writes: () => [
+      ...requests("brewery/batches/create"),
+      ...requests("brewery/batches/set_water_volumes"),
+    ],
+    confirm: () => root.querySelector<HTMLButtonElement>("form .confirm")!,
+    async open() {
+      if (!batchId) return openPlanFromCatalog(root);
+      const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+      await vi.waitFor(() => expect(row()).toBeTruthy());
+      row()!.click();
+      await vi.waitFor(() => expect(button("Edit water preparation")).toBeTruthy());
+      button("Edit water preparation")!.click();
+    },
+    replace(between?: () => void) {
+      card.remove();
+      between?.();
+      root = mount();
+    },
+    reconnect() {
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+    },
+    scaling(enabled: boolean) {
+      const selector = [
+        ...root.querySelectorAll<HTMLElement & { name: string }>("ha-selector"),
+      ].find((element) => element.name === "scale_recipe")!;
+      selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: enabled } }));
+    },
+  };
+}
+
+it("blocks a restored reversed pH pair until correction and writes once", async () => {
+  const plan = planningReviewFixture("review-ph");
+  const lower = 'input[id$="-mash_ph_lower"]';
+  const upper = 'input[id$="-mash_ph_upper"]';
+  await plan.open();
+  await vi.waitFor(() => expect(plan.input(lower)).toBeTruthy());
+  plan.enter(lower, "5.6");
+  plan.enter(upper, "5.2");
+  plan.replace();
+  await vi.waitFor(() => {
+    expect(plan.input(lower)?.value).toBe("5.6");
+    expect(plan.input(upper)?.value).toBe("5.2");
+    expect(plan.root().textContent).toContain("ascending order");
+    expect(plan.confirm().disabled).toBe(true);
+  });
+  plan.confirm().click();
+  expect(plan.writes()).toHaveLength(0);
+  plan.enter(lower, "5.1");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.confirm().click();
+  plan.confirm().click();
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({ mash_ph_target: { lower: 5.1, upper: 5.2 } }),
+  ]);
+});
+
+it("requires a fresh grain choice after replacement and another live recipe revision", async () => {
+  const plan = planningReviewFixture("review-grain");
+  const checks = () => [
+    ...plan.root().querySelectorAll<HTMLInputElement>('fieldset input[type="checkbox"]'),
+  ];
+  const conditioning = ".conditioning input";
+  await plan.open();
+  await vi.waitFor(() => expect(checks()).toHaveLength(2));
+  checks()[1].click();
+  plan.enter(conditioning, "2,125470");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.state.revision = 2;
+  plan.replace();
+  const assertNewBasis = async (revision: number) => {
+    await vi.waitFor(() => {
+      expect(plan.input(conditioning)?.value).toBe("2,125470");
+      expect(checks().map((input) => input.checked)).toEqual([false, false]);
+      expect(plan.button("Confirm milling selection")).toBeTruthy();
+      expect(plan.confirm().disabled).toBe(true);
+    });
+    const requests = plan
+      .requests("brewery/batches/preview_grain")
+      .filter((request) => request.expected_recipe_revision === revision);
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) expect(request.milling_indices).toEqual([]);
+  };
+  const confirmGrain = async (position: number) => {
+    checks()[position].click();
+    expect(plan.confirm().disabled).toBe(true);
+    await vi.waitFor(() => expect(plan.button("Confirm milling selection")).toBeTruthy());
+    plan.button("Confirm milling selection")!.click();
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  };
+  await assertNewBasis(2);
+  await confirmGrain(1);
+  plan.state.revision = 3;
+  plan.reconnect();
+  await assertNewBasis(3);
+  await confirmGrain(0);
+  expect(plan.writes()).toHaveLength(0);
+  plan.confirm().click();
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      expected_recipe_revision: 3,
+      milling_indices: [0],
+      grain_conditioning: 2.12547,
+    }),
+  ]);
+});
+
+it.each(["correction", "restore"] as const)(
+  "keeps an incompatible sparge input through card replacement until explicit %s",
+  async (action) => {
+    const batchId = `review-zero-sparge-${action}`;
+    const plan = planningReviewFixture(`review-invalid-anchor-${action}`, batchId, 0);
+    const mash = 'input[id$="-mash_water_volume"]';
+    const sparge = 'input[id$="-sparge_water_volume"]';
+    const scaledReply = (revision: number, mash: number, scale: number) => ({
+      recipe_revision: revision,
+      recipe_scale: scale,
+      volumes: { mash, sparge: 0 },
+      original: stout.recipe,
+      effective: stout.recipe,
+    });
+    const blocked = () => {
+      expect(plan.root().textContent).toContain("This recipe or water input cannot be scaled.");
+      expect(plan.input(mash)?.value).toBe("11,500");
+      expect(plan.input(sparge)?.value).toBe("1,25");
+      expect(plan.button("Retry")).toBeUndefined();
+      expect(plan.confirm().disabled).toBe(true);
+      expect(plan.previews).toHaveLength(2);
+      plan.confirm().click();
+      expect(plan.writes()).toHaveLength(0);
+    };
+    await plan.open();
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    plan.scaling(true);
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    plan.previews[0].resolve(scaledReply(1, 23, 1));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    plan.enter(mash, "11,500");
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+    plan.previews[1].resolve(scaledReply(1, 11.5, 0.5));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+
+    plan.enter(sparge, "1,25");
+    await vi.waitFor(blocked);
+    plan.state.revision = 2;
+    plan.state.batchRevision = 11;
+    plan.replace();
+    await vi.waitFor(blocked);
+    plan.enter('input[id$="-sparge_water_reserve_volume"]', "2,125470");
+    await vi.waitFor(blocked);
+    if (action === "restore") plan.button("Restore original water volumes")!.click();
+    else plan.enter(sparge, "0");
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(3));
+    expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+      batch_id: batchId,
+      expected_revision: 11,
+      anchor: action === "restore" ? "restore" : "mash",
+      volume: 11.5,
+    });
+    expect(plan.writes()).toHaveLength(0);
+    const restored = action === "restore";
+    plan.previews[2].resolve(scaledReply(2, restored ? 23 : 11.5, restored ? 1 : 0.5));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(plan.input(mash).value).toBe(restored ? "23" : "11,500");
+    expect(plan.input(sparge).value).toBe("0");
+    plan.confirm().click();
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        type: "brewery/batches/set_water_volumes",
+        expected_revision: 11,
+        expected_recipe_revision: 2,
+        mash_water_volume: restored ? 23 : 11.5,
+        sparge_water_volume: 0,
+        sparge_water_reserve_volume: 2.12547,
+      }),
+    ]);
+  },
+);
+
+it.each(
+  [undefined, "review-water"].flatMap((batchId) =>
+    [false, true].flatMap((restore) =>
+      [false, true].map((refused) => ({
+        batchId,
+        restore,
+        refused,
+        scenario: `${batchId ? "water edit" : "creation"}, ${restore ? "original volumes" : "manual preview"}, ${refused ? "refused" : "pending"}`,
+      })),
+    ),
+  ),
+)(
+  "restores the preview requirement for $scenario",
+  async ({ batchId, restore, refused, scenario }) => {
+    const plan = planningReviewFixture(scenario, batchId);
+    const reply = (revision: number, withVolumes: boolean) => ({
+      recipe_revision: revision,
+      recipe_scale: 1,
+      ...(withVolumes ? { volumes: { mash: 23, sparge: 15 } } : {}),
+      original: stout.recipe,
+      effective: stout.recipe,
+    });
+    const restoreLabel = "Restore original water volumes";
+    const error = "This recipe or water input cannot be scaled.";
+    await plan.open();
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    const reserve = 'input[id$="-sparge_water_reserve_volume"]';
+    const sparge = 'input[id$="-sparge_water_volume"]';
+    plan.enter(reserve, "2,125470");
+    if (restore) {
+      plan.button(restoreLabel)!.click();
+    } else {
+      plan.scaling(true);
+      await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+      plan.previews[0].resolve(reply(1, true));
+      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      plan.enter(sparge, "15,000");
+      plan.scaling(false);
+    }
+    const oldCount = restore ? 1 : 2;
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount));
+    if (refused) {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      onTestFinished(() => warn.mockRestore());
+      plan.previews.at(-1)!.reject(new Error("refused"));
+      await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+    }
+    plan.state.revision = 2;
+    plan.state.batchRevision = 11;
+    plan.replace();
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(true));
+    if (refused) {
+      await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+      expect(plan.previews).toHaveLength(oldCount);
+      plan.reconnect();
+      await vi.waitFor(() =>
+        expect(
+          plan.requests(batchId ? "brewery/batches/get" : "brewery/batches/create_form"),
+        ).toHaveLength(3),
+      );
+      expect(plan.previews).toHaveLength(oldCount);
+      plan.button(restore ? restoreLabel : "Retry")!.click();
+    }
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount + 1));
+    expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+      enabled: false,
+      anchor: restore ? "restore" : "manual",
+      expected_recipe_revision: 2,
+      ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
+    });
+    expect(plan.confirm().disabled).toBe(true);
+    expect(plan.writes()).toHaveLength(0);
+    plan.previews.at(-1)!.resolve(reply(2, restore));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(plan.input(reserve).value).toBe("2,125470");
+    if (!restore) expect(plan.input(sparge).value).toBe("15,000");
+    expect(plan.writes()).toHaveLength(0);
+    plan.confirm().click();
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        expected_recipe_revision: 2,
+        sparge_water_reserve_volume: 2.12547,
+        ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
+      }),
+    ]);
+  },
+);
+
+it("returns to the recipe after discarding a malformed nested draft and can open a fresh plan", async () => {
+  const user = "review-corrupt";
+  const plan = planningReviewFixture(user);
+  await plan.open();
+  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+  const key = Object.keys(sessionStorage).find(
+    (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
+  )!;
+  expect(key).toBeTruthy();
+  plan.replace(() => sessionStorage.setItem(key, JSON.stringify({ grain: { conditioning: 2 } })));
+  await vi.waitFor(() => expect(plan.button("Plan a batch")).toBeTruthy());
+  expect(plan.confirm()).toBeNull();
+  plan.button("Plan a batch")!.click();
+  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+});

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { watch, useId, useTemplateRef } from "vue";
 
-defineProps<{
+const props = defineProps<{
   fieldId?: string;
   value: string;
   label?: string;
@@ -11,17 +11,33 @@ defineProps<{
   required?: boolean;
   disabled?: boolean;
   signed?: boolean;
+  restoreFocus?: boolean;
+  draftFocusName?: string;
 }>();
 defineEmits<{ input: [value: string] }>();
 const id = useId();
 const native = !customElements.get("ha-input");
+const control = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("control");
+watch(
+  [control, () => props.disabled],
+  async ([element, disabled]) => {
+    if (!props.restoreFocus || !element || disabled || restored) return;
+    await element.updateComplete;
+    if (!element.isConnected || props.disabled || !props.restoreFocus || restored) return;
+    restored = true;
+    element.focus();
+  },
+  { flush: "post" },
+);
+let restored = false;
 </script>
 
 <template>
-  <div v-if="native" class="native">
+  <div v-if="native" class="native" v-bind="{ 'data-draft-focus': draftFocusName }">
     <label :for="fieldId ?? id">{{ label }}</label>
     <div class="input">
       <input
+        ref="control"
         :id="fieldId ?? id"
         type="text"
         :inputmode="signed ? undefined : 'decimal'"
@@ -40,6 +56,8 @@ const native = !customElements.get("ha-input");
   </div>
   <ha-input
     v-else
+    ref="control"
+    v-bind="{ 'data-draft-focus': draftFocusName }"
     type="text"
     appearance="outlined"
     :inputmode="signed ? undefined : 'decimal'"
