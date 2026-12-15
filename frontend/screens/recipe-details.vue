@@ -8,6 +8,7 @@ import { deleteIcon, useDeletion } from "./use-deletion";
 import MoreActions from "./more-actions.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
+import { createShoppingDraft } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeWater from "./recipe-water.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
@@ -32,7 +33,8 @@ type Load =
   | { phase: "ready"; recipe: RecipeResult }
   | { phase: "failed"; failure: CatalogFailure };
 
-const sending = ref(false);
+const shoppingDraft = createShoppingDraft();
+const sending = computed(() => shoppingDraft.value?.sending ?? false);
 const savingWater = ref(false);
 const exporter = useTemplateRef<{ pending: boolean }>("exporter");
 const exportPending = computed(() => Boolean(exporter.value?.pending));
@@ -202,7 +204,8 @@ function waterSaved(result: RecipeResult) {
     <RecipeShopping
       v-if="load.phase === 'ready'"
       :recipe="load.recipe.recipe.beerjson"
-      @sending="sending = $event"
+      v-model:draft="shoppingDraft"
+      :source-id="id"
     />
     <RecipeExportActions
       v-if="recipe"

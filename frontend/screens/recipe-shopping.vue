@@ -1,43 +1,113 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
+import unitFactors from "../shopping-units.json";
+import type { ShoppingDraft } from "./shopping-draft";
+import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
-import { createQuantityFormatter, quantityUnitLabel } from "../quantity-format";
+import {
+  createQuantityFormatter,
+  createRegionalNumberFormatter,
+  quantityUnitLabel,
+} from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
-const props = defineProps<{ recipe: RecipeResult["recipe"]["beerjson"]; disabled?: boolean }>();
-const emit = defineEmits<{ sending: [boolean] }>();
-const { hass, i18n } = useRecipeScreenUi();
-const ingredients = props.recipe.ingredients;
+const props = defineProps<{
+  recipe: RecipeResult["recipe"]["beerjson"];
+  sourceId: string;
+  draft?: ShoppingDraft;
+  disabled?: boolean;
+}>();
+const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
+const { hass, i18n, formatting } = useRecipeScreenUi();
 const yeastTypes = new Set(["ale", "brett", "champagne", "kveik", "lager", "wheat", "wine"]);
-const groups = [
-  ["malt", ingredients.fermentable_additions?.filter((item) => item.type === "grain")],
-  ["hop", ingredients.hop_additions],
-  ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
-] as const;
-const decimal = new Intl.NumberFormat("en-US", {
-  useGrouping: false,
-  maximumSignificantDigits: 17,
+const unitFamilies: readonly Readonly<Record<string, number | undefined>>[] = [
+  ...unitFactors,
+  { each: 1, unit: 1 },
+];
+
+const decimal = computed(() =>
+  createRegionalNumberFormatter(formatting.value.language, formatting.value.numberFormat, {
+    useGrouping: false,
+    maximumSignificantDigits: 21,
+    numberingSystem: "latn",
+  }),
+);
+const checkboxReady = ref(Boolean(customElements.get("ha-checkbox")));
+if (!checkboxReady.value) {
+  void customElements.whenDefined("ha-checkbox").then(() => (checkboxReady.value = true));
+}
+
+function initialRows() {
+  const ingredients = props.recipe.ingredients;
+  const groups = [
+    ["malt", ingredients.fermentable_additions?.filter((item) => item.type === "grain")],
+    ["hop", ingredients.hop_additions],
+    ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
+  ] as const;
+
+  const purchases = new Map<
+    string,
+    {
+      kind: ShoppingDraft["rows"][number]["kind"];
+      name: string;
+      unit: string;
+      alphaAcid: number | undefined;
+      value: number;
+    }
+  >();
+  for (const [kind, items] of groups) {
+    for (const ingredient of items ?? []) {
+      const { name, amount } = ingredient;
+      if (!amount || amount.value <= 0) continue;
+
+      const alphaAcid = "alpha_acid" in ingredient ? ingredient.alpha_acid?.value : undefined;
+      const family = unitFamilies.findIndex((units) => Object.hasOwn(units, amount.unit));
+      const key = JSON.stringify([kind, name, alphaAcid, family < 0 ? amount.unit : family]);
+      const purchase = purchases.get(key);
+      if (purchase) {
+        const units = unitFamilies[family];
+        purchase.value +=
+          purchase.unit === amount.unit
+            ? amount.value
+            : (amount.value * units[amount.unit]!) / units[purchase.unit]!;
+      } else {
+        purchases.set(key, { kind, name, unit: amount.unit, alphaAcid, value: amount.value });
+      }
+    }
+  }
+
+  return [...purchases.values()];
+}
+
+const source = computed(() => {
+  const purchases = initialRows();
+  return { purchases, key: JSON.stringify([props.sourceId, props.recipe.ingredients]) };
 });
-const rows = ref(
-  groups.flatMap(([kind, items]) =>
-    (items ?? []).flatMap(({ name, amount }) =>
-      amount && amount.value > 0
-        ? [
-            {
-              kind,
-              name,
-              unit: amount.unit,
-              quantity: decimal.format(amount.value),
-              selected: true,
-            },
-          ]
-        : [],
-    ),
-  ),
+watch(
+  source,
+  ({ key, purchases }) => {
+    if (props.draft?.key === key) return;
+    emit("update:draft", {
+      key,
+      rows: purchases.map(({ value, ...purchase }) => ({
+        ...purchase,
+        quantity: decimal.value.format(value),
+        selected: true,
+      })),
+      sending: false,
+    });
+  },
+  { immediate: true },
 );
 
-const sending = ref(false);
+const draft = computed(() => (props.draft?.key === source.value.key ? props.draft : undefined));
+const rows = computed(() => draft.value?.rows ?? []);
+const sending = computed(() => draft.value?.sending ?? false);
+let disposed = false;
+onScopeDispose(() => {
+  disposed = true;
+});
 const result = ref<{ added: number; failed: number }>();
 const unavailable = ref(false);
 const selected = computed(() => rows.value.filter((row) => row.selected));
@@ -49,12 +119,22 @@ const canSend = computed(
     quantities.value.length > 0 &&
     quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
 );
-const rowLabel = (row: (typeof rows.value)[number]) =>
-  i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+function rowLabel(row: (typeof rows.value)[number]) {
+  const name =
+    row.alphaAcid === undefined
+      ? row.name
+      : `${row.name} (${decimal.value.format(row.alphaAcid)} % AA)`;
+  return i18n.value.t(`ui.shopping.${row.kind}`, { name });
+}
+
+function currentDisconnected() {
+  return hass.value?.connection?.connected === false;
+}
 
 async function send() {
   const client = hass.value;
-  if (!client || props.disabled || sending.value || !canSend.value) return;
+  const submitted = draft.value;
+  if (!client || !submitted || props.disabled || submitted.sending || !canSend.value) return;
 
   const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
   const items = quantities.value.map(({ row, quantity }) => ({
@@ -62,8 +142,7 @@ async function send() {
     item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
   }));
 
-  sending.value = true;
-  emit("sending", true);
+  submitted.sending = true;
   unavailable.value = false;
   result.value = undefined;
   try {
@@ -81,6 +160,7 @@ async function send() {
 
     let added = 0;
     for (const { row, item } of items) {
+      if (disposed || draft.value !== submitted || currentDisconnected()) break;
       const current = hass.value;
       const state = current?.states?.[target.entity_id];
       if (!current || !state || state.state === "unavailable") {
@@ -105,29 +185,39 @@ async function send() {
   } catch {
     result.value = { added: 0, failed: items.length };
   } finally {
-    sending.value = false;
-    emit("sending", false);
+    submitted.sending = false;
   }
 }
 </script>
 
 <template>
   <ha-expansion-panel v-if="rows.length" :header="i18n.t('ui.shopping.title') ?? ''">
-    <div v-for="(row, index) in rows" :key="index" class="row">
-      <label>
-        <input v-model="row.selected" type="checkbox" :disabled="sending" />
+    <div
+      v-for="(row, index) in rows"
+      :key="index"
+      class="row"
+      role="group"
+      :aria-label="rowLabel(row)"
+    >
+      <ha-checkbox
+        v-if="checkboxReady"
+        :checked.prop="row.selected"
+        :disabled.prop="Boolean(disabled || sending)"
+        @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
+      >
+        {{ rowLabel(row) }}
+      </ha-checkbox>
+      <label v-else>
+        <input v-model="row.selected" type="checkbox" :disabled="disabled || sending" />
         {{ rowLabel(row) }}
       </label>
-      <label>
-        <input
-          v-model="row.quantity"
-          type="text"
-          inputmode="decimal"
-          :aria-label="`${i18n.t('ui.fields.amount')} — ${rowLabel(row)}`"
-          :disabled="sending || !row.selected"
-        />
-        {{ quantityUnitLabel(i18n, row.unit) }}
-      </label>
+      <DecimalInput
+        :value="row.quantity"
+        :label="i18n.t('ui.fields.amount')"
+        :unit="quantityUnitLabel(i18n, row.unit)"
+        :disabled="disabled || sending || !row.selected"
+        @input="row.quantity = $event"
+      />
     </div>
     <ha-button :disabled="disabled || sending || !canSend" @click="send">
       {{ i18n.t("ui.shopping.send") }}
@@ -145,12 +235,17 @@ ha-expansion-panel {
 }
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 8px;
   margin-block: 8px;
 }
-input[inputmode="decimal"] {
-  width: 5em;
+ha-checkbox {
+  display: block;
+  min-width: 0;
+}
+ha-checkbox::part(label) {
+  min-width: 0;
+  white-space: normal;
 }
 </style>
