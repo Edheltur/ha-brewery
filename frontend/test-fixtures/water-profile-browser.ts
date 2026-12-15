@@ -1,4 +1,4 @@
-import { createApp, h, nextTick } from "vue";
+import { createApp, h, nextTick, shallowRef } from "vue";
 import { profiles } from "../../custom_components/brewery/data/water_profiles.json";
 import { createBreweryLocalization } from "../localization";
 import { createQuantityFormatter } from "../quantity-format";
@@ -20,7 +20,8 @@ const negativeControls = {
     ".summary-description { min-block-size: 0 !important } .summary-description .summary-sizer { display: none !important }",
   layers: ".summary-description .summary-sizer { visibility: visible !important }",
   selected: ".summary-description p:not(.summary-sizer) { visibility: hidden !important }",
-  star: ".cell:has(.star) { padding-block-start: 4px !important } .cell .star { line-height: 1.5 !important }",
+  "conditional-star-reserve": ".cell:not(:has(.star)) { padding-block-start: 4px !important }",
+  star: ".cell { padding-block-start: 4px !important } .cell .star { line-height: 1.5 !important }",
 };
 if (control && Object.hasOwn(negativeControls, control)) {
   const style = document.createElement("style");
@@ -31,14 +32,16 @@ const recommended = new Set([
   profiles.filter((entry) => entry.kind === "functional")[5]?.name,
   profiles.find((entry) => entry.kind === "historical")?.name,
 ]);
+const withRecommendations = !params.has("no-recommendations");
 const catalog = profiles.map(({ name, kind, ions }) => ({
   name,
   kind: kind === "historical" ? ("historical" as const) : ("functional" as const),
   values: ions.values,
   diagnostics: {},
   styles: [],
-  matches_style: !params.has("no-recommendations") && recommended.has(name),
+  matches_style: withRecommendations && recommended.has(name),
 }));
+const activeCatalog = shallowRef(catalog);
 const saves: (Targets | undefined)[] = [];
 const localization = createBreweryLocalization();
 
@@ -119,7 +122,7 @@ async function check() {
       }));
       return () =>
         h(WaterProfilePicker, {
-          water: { targets: {}, catalog, author: [] },
+          water: { targets: {}, catalog: activeCatalog.value, author: [] },
           disabled: false,
           onSave: (targets) => saves.push(targets),
         });
@@ -286,6 +289,30 @@ async function check() {
   await go(0);
   assert(!selected().length, "Returning to science created a selection");
   checkSummary(noTarget, {});
+  const scienceTiles = ".matrix .cell, .matrix .cell ha-icon, .special .tile, .special strong";
+  const originalGeometry = snapshot(scienceTiles);
+  const originalStarCount = all(".matrix .star").length;
+  activeCatalog.value = catalog.map((entry) => ({
+    ...entry,
+    matches_style: !withRecommendations && recommended.has(entry.name),
+  }));
+  await nextTick();
+  assert(
+    withRecommendations
+      ? originalStarCount > 0 && !all(".matrix .star").length
+      : originalStarCount === 0 && all(".matrix .star").length > 0,
+    "Matrix recommendations did not change",
+  );
+  assert(
+    snapshot(scienceTiles) === originalGeometry,
+    "Science tiles or icons moved with recommendations",
+  );
+  activeCatalog.value = catalog;
+  await nextTick();
+  assert(
+    snapshot(scienceTiles) === originalGeometry,
+    "Science tiles or icons moved after restoring recommendations",
+  );
   let baseline: string | undefined;
   const functional = catalog.filter((entry) => entry.kind === "functional");
   const radios = all<HTMLInputElement>(".matrix input, .special input");

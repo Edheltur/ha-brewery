@@ -522,6 +522,7 @@ button:disabled {
   justify-content: center;
   flex-wrap: wrap;
   padding: 4px;
+  padding-block-start: calc(var(--star-size) + 4px);
 }
 .cell ha-icon {
   --mdc-icon-size: 19px;
@@ -553,9 +554,6 @@ button:disabled {
   position: absolute;
   inset-block-start: 2px;
   inset-inline-end: 4px;
-}
-.cell:has(.star) {
-  padding-block-start: calc(var(--star-size) + 4px);
 }
 .cell .star {
   color: #161616;
