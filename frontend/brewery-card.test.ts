@@ -2011,20 +2011,90 @@ it.each([
     previews[1].resolve(reply(11.5, 0.5));
     await vi.waitFor(() => expect(button.disabled).toBe(false));
 
-    sparge.value = "1";
-    sparge.dispatchEvent(new Event("input"));
-    await nextTick();
+    const restore = [...root.querySelectorAll<HTMLElement>("ha-button")].find((item) =>
+      item.textContent?.includes("Restore original water volumes"),
+    )!;
+    const scalingError = () =>
+      root.textContent?.includes("This recipe or water input cannot be scaled.");
+    const reconnect = async () => {
+      const reads = () =>
+        callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form").length;
+      const before = reads();
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() => expect(reads()).toBe(before + 1));
+      await nextTick();
+    };
+
+    for (const withPendingRestore of [false, true]) {
+      if (withPendingRestore) {
+        restore.click();
+        await vi.waitFor(() => expect(previews).toHaveLength(4));
+        connection.connected = false;
+        connection.dispatchEvent(new Event("disconnected"));
+      }
+      sparge.focus();
+      sparge.value = "1,25";
+      sparge.dispatchEvent(new Event("input"));
+      await vi.waitFor(() => expect(scalingError()).toBe(true));
+      const count = previews.length;
+      await reconnect();
+      if (withPendingRestore) previews[3].resolve(reply(23, 1));
+      await nextTick();
+      expect(previews).toHaveLength(count);
+      expect(sparge.value).toBe("1,25");
+      expect(root.activeElement).toBe(sparge);
+      expect(scalingError()).toBe(true);
+      expect(button.disabled).toBe(true);
+      button.click();
+      expect(callWS.mock.calls.some(([r]) => r.type === "brewery/batches/create")).toBe(false);
+
+      if (withPendingRestore) restore.click();
+      else {
+        sparge.value = "0";
+        sparge.dispatchEvent(new Event("input"));
+      }
+      await vi.waitFor(() => expect(previews).toHaveLength(count + 1));
+      expect(callWS).toHaveBeenLastCalledWith(
+        expect.objectContaining({ anchor: withPendingRestore ? "restore" : "mash", volume: 11.5 }),
+      );
+      previews.at(-1)!.resolve(reply(withPendingRestore ? 23 : 11.5, withPendingRestore ? 1 : 0.5));
+      await vi.waitFor(() => expect(button.disabled).toBe(false));
+      expect(sparge.value).toBe("0");
+    }
+
+    restore.click();
+    await vi.waitFor(() => expect(previews).toHaveLength(6));
+    previews[5].reject(new Error("preview failed"));
+    await vi.waitFor(() => expect(scalingError()).toBe(true));
+    await reconnect();
+    expect(previews).toHaveLength(6);
+    expect(scalingError()).toBe(true);
     expect(button.disabled).toBe(true);
-    expect(previews).toHaveLength(2);
-    sparge.value = "0";
-    sparge.dispatchEvent(new Event("input"));
-    await vi.waitFor(() => expect(previews).toHaveLength(3));
-    expect(callWS).toHaveBeenLastCalledWith(
-      expect.objectContaining({ anchor: "mash", volume: 11.5, sparge: 0 }),
-    );
-    previews[2].resolve(reply(11.5, 0.5));
+    restore.click();
+    await vi.waitFor(() => expect(previews).toHaveLength(7));
+    await reconnect();
+    await vi.waitFor(() => expect(previews).toHaveLength(8));
+    expect(callWS).toHaveBeenLastCalledWith(expect.objectContaining({ anchor: "restore" }));
+    previews[7].resolve(reply(23, 1));
     await vi.waitFor(() => expect(button.disabled).toBe(false));
-    expect(mash.value).toBe("11,500");
+
+    restore.click();
+    await vi.waitFor(() => expect(previews).toHaveLength(9));
+    mash.value = "23,0";
+    mash.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(previews).toHaveLength(10));
+    await reconnect();
+    await vi.waitFor(() => expect(previews).toHaveLength(11));
+    expect(callWS).toHaveBeenLastCalledWith(
+      expect.objectContaining({ anchor: "mash", volume: 23 }),
+    );
+    previews[10].resolve(reply(23, 1));
+    previews[8].resolve(reply(11.5, 0.5));
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    expect(mash.value).toBe("23,0");
     return;
   }
 
@@ -2113,7 +2183,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     volume: { value, unit: "l" },
     temperature: { value: 20, unit: "C" },
   });
-  const targets = { sulfate: 50 };
+  const targets = { calcium: 50, magnesium: 0, chloride: 35 };
   const batch = {
     id: "created-water-plan",
     brew: { recipe_id: "stout", planned_at: "2026-12-09T12:00:00Z" },
@@ -2149,6 +2219,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
           batch,
           revision: 1,
           recipe_revision: 1,
+          edit_form: { schema: planningSchema, data: water },
           water_plan_status: "accepted",
           water_targets: targets,
         };
@@ -2193,6 +2264,22 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     expect(root.querySelectorAll(".water-warning")).toHaveLength(2);
   };
 
+  function checkTargets(inEditor: boolean) {
+    const references = root.querySelectorAll(".water-targets");
+    expect(references).toHaveLength(1);
+    const target = references[0]!;
+    expect(Boolean(target.closest("form"))).toBe(inEditor);
+    expect(target.querySelector("summary")?.textContent).toContain("mg/l");
+    expect([...target.querySelectorAll("dd")].map((cell) => cell.textContent?.trim())).toEqual([
+      "50",
+      "0",
+      "—",
+      "35",
+      "—",
+      "—",
+    ]);
+  }
+
   await openPlanFromCatalog(root);
   await vi.waitFor(() => expect(root.querySelector('input[id$="-planned_at"]')).toBeTruthy());
   enter("planned_at", "2026-12-09T12:00");
@@ -2205,6 +2292,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
   await nextTick();
   button("Preview mineralization")!.click();
   await vi.waitFor(() => checkDetails(true));
+  checkTargets(true);
   expect(calls("brewery/batches/preview_draft_water_plan")).toEqual([
     [
       {
@@ -2231,6 +2319,26 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     [{ type: "brewery/batches/get", batch_id: batch.id }],
   ]);
   checkDetails(false);
+  checkTargets(false);
+
+  button("Edit water preparation")!.click();
+  await vi.waitFor(() => checkTargets(true));
+  button("Cancel")!.click();
+  await vi.waitFor(() => checkTargets(false));
+  card.hass = {
+    language: "ru",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: false },
+    config: { time_zone: "UTC" },
+  };
+  await vi.waitFor(() =>
+    expect(root.querySelector(".water-targets summary")?.textContent).toContain("мг/л"),
+  );
+  expect(root.querySelectorAll(".water-targets")).toHaveLength(1);
+  expect(
+    [...root.querySelectorAll(".water-targets dd")].map((cell) => cell.textContent?.trim()),
+  ).toEqual(["50", "0", "—", "35", "—", "—"]);
+  expect(button("Изменить водоподготовку")).toBeUndefined();
 });
 
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
@@ -2923,6 +3031,45 @@ async function openBatchCreation(
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
 }
+
+it.each([
+  { raw: "", value: undefined },
+  { raw: "0", value: 0 },
+  { raw: "2,12547", value: 2.12547 },
+])("rejects malformed conditioning and saves the corrected input $raw", async ({ raw, value }) => {
+  const mass = { value: 5, unit: "kg" };
+  const grain = {
+    options: [{ index: 0, name: "Vienna", mass }],
+    grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+  };
+  const previewGrain = vi.fn(() => grain);
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+  const input = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
+  function enter(text: string) {
+    input().value = text;
+    input().dispatchEvent(new Event("input"));
+  }
+  await vi.waitFor(() => expect(input()).toBeTruthy());
+  for (const invalid of ["2,", "abc"]) {
+    enter(invalid);
+    await nextTick();
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect(confirm().disabled).toBe(true);
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(create).not.toHaveBeenCalled();
+    expect(previewGrain).toHaveBeenCalledOnce();
+  }
+  enter(raw);
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(previewGrain).toHaveBeenCalledTimes(2);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  const request = callWS.mock.calls.find(([r]) => r.type === "brewery/batches/create")![0];
+  expect(request).not.toHaveProperty("milling_indices");
+  if (value === undefined) expect(request).not.toHaveProperty("grain_conditioning");
+  else expect(request).toHaveProperty("grain_conditioning", value);
+});
 
 it("keeps grain preparation stable during HA updates and submits an explicit empty selection", async () => {
   const vienna = { value: 5, unit: "kg" };

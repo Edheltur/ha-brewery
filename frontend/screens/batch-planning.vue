@@ -17,8 +17,8 @@ import {
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
 import WaterPlanDetails from "./water-plan-details.vue";
-import { targetsMgL } from "./water-profile-selection";
-import { ions, ionScales } from "../water-ions";
+import { targetsMgL, type Targets } from "./water-profile-selection";
+import WaterTargets from "./water-targets.vue";
 import { planningTimestamp } from "./planning-date";
 import type { CardDeletion } from "../card-navigation";
 import { deleteIcon, useDeletion } from "./use-deletion";
@@ -68,6 +68,7 @@ type GrainDraft = Pick<
 >;
 const grainDraft = shallowRef<GrainDraft>({});
 const grainReady = ref(false);
+const grainInvalid = ref(false);
 const grainOptions = shallowRef<number[]>([]);
 const grainEdited = computed(() => Object.keys(grainDraft.value).length > 0);
 const grainOutdated = computed(
@@ -84,7 +85,8 @@ const savedGrain = computed<GrainDraft>(() => {
   };
 });
 
-function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[]) {
+function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[], invalid = false) {
+  grainInvalid.value = invalid;
   grainOptions.value = defaults;
   grainDraft.value = draft;
   grainReady.value = valid;
@@ -220,7 +222,7 @@ function saveMashPh(values: FormValues) {
 
 const quote = shallowRef<{ calculation: Calculation; preview: Preview; recipeRevision: number }>();
 const mineralizationMode = computed(() => scaledDraft.value.mineralization_mode);
-const targets = computed<Partial<Record<(typeof ions)[number], number>>>(() => {
+const targets = computed<Targets>(() => {
   const planned = batch.value?.water_targets ?? creationPlan.value?.water_targets;
   return planned ?? targetsMgL(savedRecipe.value?.target_ions);
 });
@@ -392,7 +394,9 @@ const firstWaterField = computed(
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
 const scaling = shallowRef<Scaling>();
 const scaleError = shallowRef<CatalogFailure>();
-const scaleWaiting = ref(false);
+type ScaleIntent = "preview" | "restore";
+const activeScale = ref<ScaleIntent>();
+const scaleWaiting = computed(() => activeScale.value !== undefined);
 const scaleRequired = ref(false);
 const planningVolumes = computed(() => !id || entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
@@ -402,7 +406,7 @@ const lastWaterField = computed(() => {
 });
 
 let scaleRequest = 0;
-let restoreRequested = false;
+let interruptedScale: ScaleIntent | undefined;
 let anchor: WaterField = "mash_water_volume";
 
 const originalVolumes = computed(() => {
@@ -425,10 +429,10 @@ watch(
   [formView, () => props.recipeId],
   () => {
     scaleRequest++;
-    restoreRequested = false;
+    interruptedScale = undefined;
     quote.value = undefined;
     scaling.value = undefined;
-    scaleWaiting.value = false;
+    activeScale.value = undefined;
     scaleError.value = undefined;
     scaledDraft.value = planningVolumes.value ? { ...form.value?.data } : {};
     scaleRequired.value = scaledDraft.value.scale_recipe === true;
@@ -458,8 +462,9 @@ function changePlanningForm(name: string, values: FormValues) {
         return;
       }
       scaleRequest++;
+      interruptedScale = undefined;
       scaling.value = undefined;
-      scaleWaiting.value = false;
+      activeScale.value = undefined;
       scaleError.value = {};
       return;
     }
@@ -471,13 +476,21 @@ function changePlanningForm(name: string, values: FormValues) {
   }
 }
 
+function changeVolumeText(name: string, values: FormValues) {
+  if (
+    (activeScale.value === "restore" || interruptedScale === "restore") &&
+    volumes.some((field) => field === name)
+  )
+    changePlanningForm(name, values);
+}
+
 async function previewScale(restore = false) {
-  restoreRequested = restore;
+  interruptedScale = undefined;
   const request = ++scaleRequest;
   quote.value = undefined;
   scaling.value = undefined;
   scaleError.value = undefined;
-  scaleWaiting.value = false;
+  activeScale.value = undefined;
   scaleRequired.value = true;
   const client = hass.value;
   const view = formView.value;
@@ -497,7 +510,7 @@ async function previewScale(restore = false) {
 
   const current = batch.value;
   const brew = current?.batch.brew;
-  scaleWaiting.value = true;
+  activeScale.value = restore ? "restore" : "preview";
   try {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/preview_scaling",
@@ -542,11 +555,13 @@ async function previewScale(restore = false) {
     }
     scaling.value = result;
   } catch (error) {
+    if (disposed || request !== scaleRequest || view !== formView.value) return;
+    activeScale.value = undefined;
     const localized = await breweryWsError(client, error);
     if (!disposed && request === scaleRequest && view === formView.value)
       scaleError.value = localized;
   } finally {
-    if (request === scaleRequest) scaleWaiting.value = false;
+    if (request === scaleRequest) activeScale.value = undefined;
   }
 }
 
@@ -658,8 +673,8 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
 async function refresh(client: HomeAssistant) {
   const epoch = connectionEpoch;
   await read(client, true);
-  if (epoch === connectionEpoch && scaleRequired.value && !scaling.value && !scaleWaiting.value)
-    void previewScale(restoreRequested);
+  if (!disposed && epoch === connectionEpoch && interruptedScale)
+    void previewScale(interruptedScale === "restore");
 }
 
 watch(
@@ -668,9 +683,10 @@ watch(
     if (!enabled) return;
     function disconnected() {
       connectionEpoch++;
-      if (scaleWaiting.value) {
+      if (activeScale.value) {
+        interruptedScale = activeScale.value;
         scaleRequest++;
-        scaleWaiting.value = false;
+        activeScale.value = undefined;
       }
       refreshOnIdle = false;
       reloadRequired.value = true;
@@ -798,7 +814,8 @@ function submit(values: FormValues) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
-      if (uncertainCreate.value || (grainEdited.value && !grainReady.value)) return;
+      if (uncertainCreate.value || grainInvalid.value || (grainEdited.value && !grainReady.value))
+        return;
       const target = mashPhTarget(values);
       if (mashPhForm.value && !target) return;
       await props.creation.create(client, {
@@ -932,7 +949,7 @@ function start(values: FormValues) {
     <button
       v-if="reloadRequired && !running && !pending"
       type="button"
-      @click="run((client) => read(client, hasEditableDraft), hasEditableDraft)"
+      @click="run(hasEditableDraft ? refresh : read, hasEditableDraft)"
     >
       {{ i18n.t("ui.actions.retry") }}
     </button>
@@ -990,7 +1007,7 @@ function start(values: FormValues) {
         @confirm="submit"
         @cancel="cancelForm"
       />
-      <section v-if="!id || batch?.edit_form || displayVolumes">
+      <section v-if="!id || batch?.edit_form || displayVolumes || (batch && hasTargets)">
         <h3 v-if="id">
           {{ i18n.t("ui.planning.water_preparation") }}
         </h3>
@@ -1034,9 +1051,10 @@ function start(values: FormValues) {
             running ||
             (scaleRequired && !scaling) ||
             (needsQuote && !quote) ||
-            (!id && ((grainEdited && !grainReady) || invalidMashPh))
+            (!id && (grainInvalid || (grainEdited && !grainReady) || invalidMashPh))
           "
           @change="changePlanningForm"
+          @number-text-change="changeVolumeText"
           @confirm="submit"
           @cancel="cancelForm"
         >
@@ -1098,27 +1116,7 @@ function start(values: FormValues) {
                   </details>
                 </div>
               </div>
-              <details v-if="hasTargets" class="planning-group">
-                <summary>{{ i18n.t("ui.planning.water_targets") }}</summary>
-                <dl class="target-ions" :aria-label="i18n.t('water.fields.concentration_unit')">
-                  <div v-for="ion in ions" :key="ion">
-                    <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
-                      {{ ionScales[ion].symbol }}
-                    </dt>
-                    <dd
-                      :aria-label="
-                        targets[ion] === undefined ? i18n.t('ui.planning.unknown') : undefined
-                      "
-                    >
-                      {{
-                        targets[ion] === undefined
-                          ? "—"
-                          : formatter.waterPlanIon(targets[ion], "concentration")
-                      }}
-                    </dd>
-                  </div>
-                </dl>
-              </details>
+              <WaterTargets v-if="hasTargets" :targets="targets" />
             </template>
             <div
               v-if="!id && fieldName === (mashPhForm ? 'mash_ph_lower' : 'chiller_type')"
@@ -1180,6 +1178,10 @@ function start(values: FormValues) {
             </div>
           </template>
         </BreweryForm>
+        <WaterTargets
+          v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
+          :targets="targets"
+        />
         <WaterPlanDetails
           v-if="
             !entry && displayVolumes?.salt_additions && (status === 'accepted' || !batch?.edit_form)
@@ -1391,15 +1393,6 @@ function start(values: FormValues) {
 </template>
 
 <style scoped>
-.target-ions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5em 1em;
-}
-.target-ions dd {
-  margin: 0;
-}
-
 .planning-group {
   grid-column: 1 / -1;
   min-width: 0;

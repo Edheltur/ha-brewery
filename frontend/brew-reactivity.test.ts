@@ -476,22 +476,28 @@ it.skipIf(baseline).each([
   const findInput = () => view.root.querySelector<HTMLInputElement>(`form input[id$="-${field}"]`)!;
   const confirm = () => view.root.querySelector<HTMLButtonElement>("form .confirm")!;
 
+  async function edit() {
+    if (historical) view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
+    else await view.click("Measure sample");
+    await vi.waitFor(() => expect(findInput()).toBeTruthy());
+    const input = findInput();
+    input.focus();
+    input.value = raw;
+    input.dispatchEvent(new Event("input"));
+    return input;
+  }
+
   if (historical) {
     await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
     await view.click("Open log");
-    view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
   } else {
     await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
-    await view.click("Measure sample");
   }
-  await vi.waitFor(() => expect(findInput()).toBeTruthy());
-  const input = findInput();
-  input.focus();
-  input.value = raw;
-  input.dispatchEvent(new Event("input"));
+  const input = await edit();
   await settle();
   const button = confirm();
   const oldSubscription = view.subscribers.at(-1)!;
+  const subscriptionsBefore = view.subscribers.length;
   view.connection.connected = false;
   view.connection.dispatchEvent(new Event("disconnected"));
   await settle();
@@ -499,27 +505,35 @@ it.skipIf(baseline).each([
   button.click();
   expect(writes()).toEqual([]);
 
+  const fresh = { ...initial, revision: initial.revision + 1 };
+  view.publish(fresh);
   view.connection.connected = true;
   view.connection.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() => expect(button.disabled).toBe(false));
-  oldSubscription({ ...initial, revision: initial.revision + 10 });
+  await vi.waitFor(() => expect(view.subscribers).toHaveLength(subscriptionsBefore + 1));
+  oldSubscription({ ...initial, revision: fresh.revision + 10 });
   await settle();
   expect(findInput()).toBe(input);
   expect(document.activeElement).toBe(input);
   expect(input.value).toBe(raw);
+  expect(button.disabled).toBe(true);
+  button.click();
   expect(writes()).toEqual([]);
 
-  const applied = { ...initial, revision: initial.revision + 1 };
+  await view.click("Cancel");
+  await edit();
+  const currentButton = confirm();
+  expect(currentButton.disabled).toBe(false);
+  const applied = { ...fresh, revision: fresh.revision + 1 };
   const response = Promise.withResolvers<never>();
   view.callWS.mockReturnValueOnce(response.promise);
-  button.click();
-  button.click();
+  currentButton.click();
+  currentButton.click();
   await settle();
   expect(writes()).toEqual([
     {
       type: command,
       batch_id: initial.batch_id,
-      expected_revision: initial.revision,
+      expected_revision: fresh.revision,
       ...(historical
         ? { entry_id: initial.journal[0]!.entries[0]!.entry.id }
         : { action: "measure_sample" }),

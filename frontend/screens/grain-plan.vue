@@ -21,7 +21,7 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const emit = defineEmits<{
-  change: [draft: Draft, valid: boolean, defaults: number[]];
+  change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
@@ -88,7 +88,10 @@ watch(
     ready.value = false;
     error.value = false;
     stale.value = false;
-    if (props.editing) emit("change", payload(), false, []);
+    if (props.editing) {
+      if (validPercentage.value) emit("change", payload(), false, []);
+      else emit("change", payload(), false, [], true);
+    }
     if (!client) {
       preview.value = undefined;
       return;

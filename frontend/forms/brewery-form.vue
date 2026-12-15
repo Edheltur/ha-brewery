@@ -33,6 +33,7 @@ const emit = defineEmits<{
   confirm: [values: FormValues];
   cancel: [];
   change: [name: string, values: FormValues];
+  numberTextChange: [name: string, values: FormValues];
 }>();
 const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
@@ -219,8 +220,12 @@ function numberChanged(row: FormRow, raw: string) {
   const { field } = row;
   if (props.pending || row.revision !== revision(field.name) || !fields.value.includes(field))
     return;
+  const previous = numberText(field.name);
+  const number = parseDecimal(raw);
   numericInput.value = { ...numericInput.value, [field.name]: raw };
-  change(field.name, parseDecimal(raw));
+  if (number === draft.value[field.name] && raw !== previous)
+    emit("numberTextChange", field.name, result.value.values);
+  else change(field.name, number);
 }
 
 function dateChanged(row: FormRow, event: Event) {
