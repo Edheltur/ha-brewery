@@ -1814,6 +1814,161 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
+it.each(["start", "downgrade", "late rejection", "late success"] as const)(
+  "does not reuse the reschedule editor after %s",
+  async (scenario) => {
+    const batch_id = "batch-reschedule";
+    const original = "2026-12-10T12:15:00Z";
+    const changed = "2026-12-11T13:30:00+00:00";
+    let planned_at = original;
+    let revision = 1;
+    let started = false;
+    const pending = Promise.withResolvers<unknown>();
+    const callWS = vi.fn(async (request: { type: string }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/batches/list":
+          return [
+            {
+              batch_id,
+              recipe_id: "stout",
+              recipe_name: "Dry stout",
+              status: started ? "active" : "planned",
+              planned_at,
+              revision,
+            },
+          ];
+        case "brewery/batches/get":
+          return {
+            batch: {
+              id: batch_id,
+              brew: started
+                ? { planned_at, started_at: original, recipe: stout.recipe }
+                : { planned_at, recipe_id: "stout" },
+            },
+            revision,
+            ...(started
+              ? {}
+              : {
+                  edit_form: {
+                    schema: planningSchema,
+                    data: { planned_at: planned_at.slice(0, 19) },
+                  },
+                }),
+          };
+        case "brewery/batches/reschedule":
+          return pending.promise;
+        default:
+          throw new Error(request.type);
+      }
+    });
+    const connection = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async () => async () => {},
+    });
+    const client = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      config: { time_zone: "UTC" },
+      connection,
+    };
+    const card = mountCatalog(client.callWS, true);
+    const setAdmin = (is_admin: boolean) => {
+      card.hass = { ...client, user: { is_admin } };
+    };
+    setAdmin(true);
+    const root = card.shadowRoot!;
+    const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+    const button = (label: string) =>
+      [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+    const reads = () => callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get");
+    const moves = () =>
+      callWS.mock.calls
+        .map(([request]) => request)
+        .filter(({ type }) => type === "brewery/batches/reschedule");
+    const expectSummary = (date: string) => {
+      expect(root.querySelector("form")).toBeNull();
+      expect(root.querySelector<HTMLTimeElement>(".planned-start time")?.dateTime).toBe(date);
+    };
+
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(button("Reschedule")?.disabled).toBe(false));
+    button("Reschedule")!.click();
+    const input = () => root.querySelector<HTMLInputElement>('input[id$="-planned_at"]');
+    await vi.waitFor(() => expect(input()).toBeTruthy());
+    input()!.value = changed.slice(0, 16);
+    input()!.dispatchEvent(new Event("input"));
+    await nextTick();
+    const form = root.querySelector("form")!;
+    const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+    const expectedRequests =
+      scenario === "downgrade"
+        ? []
+        : [
+            {
+              type: "brewery/batches/reschedule",
+              batch_id,
+              expected_revision: 1,
+              planned_at: changed,
+            },
+          ];
+    if (scenario !== "downgrade") {
+      submit();
+      await vi.waitFor(() => {
+        expect(moves()).toEqual(expectedRequests);
+        expect(form.querySelector(".confirm")).toHaveProperty("disabled", true);
+      });
+      expect(reads()).toHaveLength(1);
+    }
+
+    if (scenario === "start") {
+      started = true;
+      revision = 2;
+      pending.reject({ code: "planning_conflict" });
+      await vi.waitFor(() => {
+        expect(reads()).toHaveLength(2);
+        expectSummary(original);
+      });
+      expect(button("Reschedule")).toBeUndefined();
+      expect(button("Retry")).toBeUndefined();
+    } else {
+      if (scenario === "late success") {
+        // The server accepted the write before the role changed. Only delivery is delayed.
+        planned_at = changed;
+        revision = 2;
+      }
+      setAdmin(false);
+      await vi.waitFor(() => expectSummary(original));
+      expect(button("Reschedule")).toBeUndefined();
+      submit();
+      await nextTick();
+      expect(moves()).toEqual(expectedRequests);
+
+      if (scenario === "late success") {
+        pending.resolve({ revision, batch: { id: batch_id, brew: { planned_at } } });
+        await vi.waitFor(() => expectSummary(changed));
+        expect(reads()).toHaveLength(2);
+      } else if (scenario === "late rejection") {
+        const alert = () => root.querySelector('ha-alert[role="alert"][alert-type="error"]');
+        expect(alert()).toBeNull();
+        pending.reject({ code: "unauthorized" });
+        await vi.waitFor(() => expect(alert()).toBeTruthy());
+        expectSummary(original);
+      }
+      setAdmin(true);
+      await vi.waitFor(() => expect(button("Reschedule")?.disabled).toBe(false));
+      expectSummary(planned_at);
+      expect(reads()).toHaveLength(scenario === "late success" ? 2 : 1);
+    }
+
+    submit();
+    await nextTick();
+    expect(moves()).toEqual(expectedRequests);
+  },
+);
+
 const mashPhFields = ["lower", "upper"].map((limit) => ({
   name: `mash_ph_${limit}`,
   label_key: `ui.planning.mash_ph_${limit}`,
