@@ -4,6 +4,7 @@ import {
   type Screen,
   type WriteMarker,
 } from "./card-navigation";
+import { planningDrafts } from "./planning-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;
@@ -26,7 +27,7 @@ function index(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function safeScreen(value: unknown): Screen | undefined {
+function safeScreen(value: unknown, hasDraft: (recipeId: string) => boolean): Screen | undefined {
   const screen = object(value);
   switch (screen?.name) {
     case "catalog":
@@ -42,6 +43,8 @@ function safeScreen(value: unknown): Screen | undefined {
           batchId: screen.batchId,
           ...(screen.reportOnOpen === true ? { reportOnOpen: true } : {}),
         };
+      if (id(screen.recipeId) && screen.batchId === undefined && hasDraft(screen.recipeId))
+        return { name: "planning", recipeId: screen.recipeId };
       break;
     case "brew":
     case "journal":
@@ -69,7 +72,12 @@ function writeMarker(value: unknown): WriteMarker | undefined {
   }
 }
 
-function decode(raw: string, identity: string, url: string) {
+function decode(
+  raw: string,
+  identity: string,
+  url: string,
+  hasDraft: (recipeId: string) => boolean,
+) {
   const data = object(JSON.parse(raw));
   if (
     data?.version !== version ||
@@ -86,7 +94,7 @@ function decode(raw: string, identity: string, url: string) {
   let previous = -1;
   for (const value of data.entries as unknown[]) {
     const entry = object(value);
-    const screen = safeScreen(entry?.screen);
+    const screen = safeScreen(entry?.screen, hasDraft);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
     previous = entry.key;
     entries.push({ key: entry.key, screen });
@@ -128,14 +136,17 @@ export function openNavigationSession(view: Window, key: string) {
   if (active.has(key)) return;
 
   try {
+    const drafts = planningDrafts(view, key);
+    const hasDraft = (id: string) => Boolean(drafts.read(id));
     const storage = view.sessionStorage;
     const raw = storage.getItem(key);
-    const restored = raw === null ? undefined : decode(raw, key, view.location.href);
+    const restored = raw === null ? undefined : decode(raw, key, view.location.href, hasDraft);
     if (raw !== null && !restored) return;
     active.add(key);
     let released = false;
     return {
       restored,
+      drafts,
       save(
         navigation: CardNavigation,
         binding?: HistoryBinding,
@@ -146,7 +157,7 @@ export function openNavigationSession(view: Window, key: string) {
           const state = navigation.state.get();
           const entries = [];
           for (const entry of state.entries) {
-            const screen = safeScreen(entry.screen);
+            const screen = safeScreen(entry.screen, hasDraft);
             if (!screen) break;
             entries.push({ key: entry.key, screen });
           }

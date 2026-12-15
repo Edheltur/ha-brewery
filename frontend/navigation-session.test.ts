@@ -47,6 +47,36 @@ it("persists only confirmed routes and keeps keys unique after dropping a transi
   third.release();
 });
 
+it("keeps open planning drafts scoped to the user, recipe and batch", () => {
+  const first = openNavigationSession(window, key)!;
+  const nav = restoredNavigation(first);
+  const draft = { form: { numbers: { mash_water_volume: "21,125470" } } };
+  first.drafts.save("stout", undefined, draft);
+  first.drafts.save("stout", "batch-1", {});
+  nav.push({ name: "recipe", id: "stout" });
+  nav.openPlanning("stout");
+  first.save(nav);
+  first.release();
+
+  const second = openNavigationSession(window, key)!;
+  expect(restoredNavigation(second).state.get().screen).toEqual({
+    name: "planning",
+    recipeId: "stout",
+  });
+  expect(second.drafts.read("stout")).toEqual(draft);
+  expect(second.drafts.read("porter")).toBeUndefined();
+  expect(second.drafts.read("stout", "batch-1")).toEqual({});
+  expect(second.drafts.read("stout", "batch-2")).toBeUndefined();
+  second.drafts.save("stout", undefined);
+  expect(second.drafts.read("stout")).toBeUndefined();
+  expect(second.drafts.read("stout", "batch-1")).toEqual({});
+  second.release();
+
+  const other = openNavigationSession(window, sessionKey("another-user", "/", "brewery-card"))!;
+  expect(other.drafts.read("stout", "batch-1")).toBeUndefined();
+  other.release();
+});
+
 it("rebinds a matching browser chain after a new navigator and branches after Back", () => {
   const session = openNavigationSession(window, key)!;
   const navigation = restoredNavigation(session);

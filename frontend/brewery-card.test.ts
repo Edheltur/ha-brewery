@@ -8640,3 +8640,60 @@ it.each([
     }
   },
 );
+
+it("restores creation only for the same user and discards it on Cancel", async () => {
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { card: original, callWS } = await openBatchCreation(create);
+  original.remove();
+  const user = "planning-draft-owner";
+  const mount = (id: string) => {
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { id, is_admin: true },
+      config: { time_zone: "UTC" },
+    };
+    document.body.append(card);
+    return card;
+  };
+  const input = (card: CardElement) =>
+    card.shadowRoot!.querySelector<HTMLInputElement>('input[id$="-mash_water_volume"]');
+  const first = mount(user);
+  await openPlanFromCatalog(first.shadowRoot!);
+  await vi.waitFor(() => expect(input(first)).toBeTruthy());
+  input(first)!.focus();
+  input(first)!.value = "21,125470";
+  input(first)!.dispatchEvent(new Event("input"));
+  first.remove();
+
+  const other = mount("planning-draft-other");
+  await vi.waitFor(() => expect(other.shadowRoot!.querySelector(".recipes")).toBeTruthy());
+  expect(input(other)).toBeNull();
+  other.remove();
+
+  const second = mount(user);
+  await vi.waitFor(() => {
+    expect(input(second)?.value).toBe("21,125470");
+    expect(second.shadowRoot!.activeElement).toBe(input(second));
+  });
+  expect(create).not.toHaveBeenCalled();
+  [...second.shadowRoot!.querySelectorAll<HTMLElement>("form ha-button")]
+    .find((button) => button.textContent?.trim() === "Cancel")!
+    .click();
+  await vi.waitFor(() => expect(input(second)).toBeNull());
+  second.remove();
+
+  const third = mount(user);
+  await vi.waitFor(() => {
+    const plan = [...third.shadowRoot!.querySelectorAll<HTMLElement>("ha-button")].find(
+      (button) => button.textContent?.trim() === "Plan a batch",
+    );
+    expect(plan).toBeTruthy();
+    plan!.click();
+  });
+  await vi.waitFor(() => expect(input(third)?.value).toBe("20"));
+});

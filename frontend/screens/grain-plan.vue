@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
+import type { PlanningDraft } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
@@ -17,18 +18,28 @@ const props = defineProps<{
   recipeRevision: number;
   scale: number;
   saved?: Draft;
+  initialDraft?: PlanningDraft["grain"];
+  restoreFocus?: boolean;
   editing?: boolean;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
+  draftChange: [draft: NonNullable<PlanningDraft["grain"]>];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
-const selection = shallowRef(props.saved?.milling_indices);
+const selection = shallowRef(props.initialDraft?.selection ?? props.saved?.milling_indices);
 const initialConditioning = props.saved?.grain_conditioning;
-const conditioning = ref<string>();
+const conditioning = ref(props.initialDraft?.conditioning);
+watch(
+  [selection, conditioning],
+  ([selection, conditioning]) => {
+    emit("draftChange", { selection, conditioning });
+  },
+  { flush: "sync" },
+);
 const conditioningText = computed(() => {
   if (conditioning.value !== undefined) return conditioning.value;
   const value = initialConditioning;
@@ -185,6 +196,8 @@ watch(
     <DecimalInput
       v-if="editing && checked.length"
       class="conditioning"
+      draft-focus-name="grain_conditioning"
+      :restore-focus="restoreFocus"
       :value="conditioningText"
       :label="i18n.t('batch.fields.grain_conditioning')"
       unit="%"

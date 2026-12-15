@@ -4,6 +4,7 @@ import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
+import type { PlanningDraft, PlanningDrafts } from "../planning-draft";
 import BreweryForm from "../forms/brewery-form.vue";
 import { visibleFields } from "../forms/form-values";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
@@ -45,6 +46,7 @@ const props = defineProps<{
   deletion: CardDeletion;
   creation: BatchCreation;
   recipeCreation?: RecipeCreation;
+  drafts?: PlanningDrafts;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
@@ -61,7 +63,33 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start">();
+const restored = shallowRef(
+  hass.value?.user?.is_admin ? props.drafts?.read(props.recipeId, id) : undefined,
+);
+let draft: PlanningDraft | undefined = restored.value;
+const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
+  id && draft ? "volumes" : undefined,
+);
+
+function saveDraft(update: Partial<PlanningDraft>) {
+  if (!props.drafts || disposed || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
+    return;
+  draft = { ...draft, ...update };
+  props.drafts.save(props.recipeId, id, draft);
+}
+function saveDraftFocus(focus?: string) {
+  saveDraft({ focus });
+  if (restored.value?.focus) restored.value = { ...restored.value, focus: undefined };
+}
+function clearDraft() {
+  draft = undefined;
+  restored.value = undefined;
+  props.drafts?.save(props.recipeId, id);
+}
+function editVolumes() {
+  entry.value = "volumes";
+  saveDraft({});
+}
 type GrainDraft = Pick<
   Commands["brewery/batches/preview_grain"]["request"],
   "milling_indices" | "grain_conditioning"
@@ -434,10 +462,14 @@ watch(
     scaling.value = undefined;
     activeScale.value = undefined;
     scaleError.value = undefined;
-    scaledDraft.value = planningVolumes.value ? { ...form.value?.data } : {};
+    scaledDraft.value = formView.value?.values() ?? {};
     scaleRequired.value = scaledDraft.value.scale_recipe === true;
-    anchor = defaultAnchor();
-    if (formView.value && scaleRequired.value) void previewScale();
+    anchor = restored.value?.anchor ?? defaultAnchor();
+    if (formView.value) {
+      saveDraft({});
+      if (scaleRequired.value || restored.value?.restoreVolumes)
+        void previewScale(restored.value?.restoreVolumes);
+    } else restored.value = draft;
   },
   { flush: "post" },
 );
@@ -461,6 +493,7 @@ function changePlanningForm(name: string, values: FormValues) {
         void previewScale();
         return;
       }
+      saveDraft({ anchor: name, restoreVolumes: undefined });
       scaleRequest++;
       interruptedScale = undefined;
       scaling.value = undefined;
@@ -471,6 +504,7 @@ function changePlanningForm(name: string, values: FormValues) {
     anchor = name;
   } else if (name !== "sparge_water_reserve_volume") return;
 
+  saveDraft({ anchor, restoreVolumes: undefined });
   if (name === "scale_recipe" || values.scale_recipe || scaleRequired.value || scaling.value) {
     void previewScale();
   }
@@ -511,6 +545,7 @@ async function previewScale(restore = false) {
   const current = batch.value;
   const brew = current?.batch.brew;
   activeScale.value = restore ? "restore" : "preview";
+  if (restore) saveDraft({ restoreVolumes: true });
   try {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/preview_scaling",
@@ -561,11 +596,15 @@ async function previewScale(restore = false) {
     if (!disposed && request === scaleRequest && view === formView.value)
       scaleError.value = localized;
   } finally {
-    if (request === scaleRequest) activeScale.value = undefined;
+    if (!disposed && request === scaleRequest) {
+      activeScale.value = undefined;
+      if (restore) saveDraft({ restoreVolumes: undefined });
+    }
   }
 }
 
 function cancelForm() {
+  if (planningVolumes.value) clearDraft();
   scaleRequest++;
   quote.value = undefined;
   if (entry.value) entry.value = undefined;
@@ -592,6 +631,10 @@ async function read(client: HomeAssistant, preserveForm = false) {
     const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed || epoch !== connectionEpoch) return;
     batch.value = result;
+    if (entry.value === "volumes" && !result.edit_form) {
+      clearDraft();
+      entry.value = undefined;
+    }
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
     if ((entry.value === "cooling" || entry.value === "mash_ph") && !result.edit_form)
@@ -673,8 +716,10 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
 async function refresh(client: HomeAssistant) {
   const epoch = connectionEpoch;
   await read(client, true);
-  if (!disposed && epoch === connectionEpoch && interruptedScale)
-    void previewScale(interruptedScale === "restore");
+  if (!disposed && epoch === connectionEpoch && formView.value) {
+    quote.value = undefined;
+    if (interruptedScale || scaling.value) void previewScale(interruptedScale === "restore");
+  }
 }
 
 watch(
@@ -852,6 +897,7 @@ function submit(values: FormValues) {
             ? { mineralization: null }
             : {})),
       });
+      if (!disposed) clearDraft();
     }
     entry.value = undefined;
     quote.value = undefined;
@@ -1041,6 +1087,10 @@ function start(values: FormValues) {
           v-if="form && hass?.user?.is_admin"
           :key="entry ?? 'create'"
           :definition="form"
+          :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
+          :restore-focus="restored?.focus"
+          @draft-change="saveDraft({ form: $event })"
+          @draft-focus="saveDraftFocus"
           :hass="hass"
           :i18n="i18n"
           :pending="pending || Boolean(uncertainCreate)"
@@ -1131,6 +1181,9 @@ function start(values: FormValues) {
                   :scale="scaling?.recipe_scale ?? 1"
                   :disabled="pending || (scaleRequired && !scaling)"
                   editing
+                  :initial-draft="restored?.grain"
+                  :restore-focus="restored?.focus === 'grain_conditioning'"
+                  @draft-change="saveDraft({ grain: $event })"
                   @change="changeGrain"
                   @reload="run(read)"
                 />
@@ -1193,7 +1246,7 @@ function start(values: FormValues) {
           v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
           type="button"
           :disabled="pending || reloadRequired"
-          @click="entry = 'volumes'"
+          @click="editVolumes"
         >
           {{ i18n.t("ui.planning.edit_volumes") }}
         </button>

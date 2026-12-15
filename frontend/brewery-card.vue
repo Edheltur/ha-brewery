@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
+import type { PlanningDrafts } from "./planning-draft";
 import type { CardNavigation } from "./card-navigation";
 import { missingBatchRoute } from "./card-navigation-context";
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -19,6 +20,7 @@ const props = defineProps<{
   navigation: CardNavigation;
   back: () => void;
   currentBrew?: boolean;
+  planningDrafts?: PlanningDrafts;
 }>();
 const { navigation } = props;
 const current = useStore(navigation.state);
@@ -149,6 +151,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     :recipe-id="screen.recipeId"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
+    :drafts="planningDrafts"
     :report-on-open="screen.reportOnOpen"
     :recipe-creation="
       screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
