@@ -30,7 +30,7 @@ const data: FermentationData = {
     { id: "batch-2", device: "device-2", start: null, end: null, roles: { abv: "abv2" } },
   ],
   states: {
-    duration1: { state: "80" },
+    duration1: { state: "2", attributes: { unit_of_measurement: "d" } },
     abv1: { state: "0" },
     extract1: { state: "unavailable" },
     delta1: { state: "-0.81" },
@@ -45,7 +45,7 @@ describe("linked fermentation projection", () => {
     expect(fermentationStatus(data, first, 180)).toMatchObject({
       status: "active",
       device: "device-1",
-      duration: 80,
+      duration: 172800,
       abv: 0,
       extract: null,
       delta: -0.81,

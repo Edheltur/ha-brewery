@@ -82,6 +82,16 @@ export function resolveFermentation(data: FermentationData, link: TransferLink) 
   );
 }
 
+const secondsByUnit: Readonly<Record<string, number>> = {
+  μs: 0.000001,
+  ms: 0.001,
+  s: 1,
+  min: 60,
+  h: 3600,
+  d: 86400,
+  w: 604800,
+};
+
 export function fermentationStatus(data: FermentationData, link: TransferLink, now: number) {
   if (!hasFermentation(link)) return { status: "unlinked" } as const;
   const batch = resolveFermentation(data, link);
@@ -105,10 +115,13 @@ export function fermentationStatus(data: FermentationData, link: TransferLink, n
     const value = state?.trim() ? Number(state) : NaN;
     return Number.isFinite(value) ? value : null;
   };
+  const duration = number("duration");
+  const unit = data.states?.[batch.roles.duration ?? ""]?.attributes?.unit_of_measurement;
+  const secondsPerUnit = unit === undefined ? undefined : secondsByUnit[unit];
   return {
     status,
     device: batch.device,
-    duration: number("duration"),
+    duration: duration === null || secondsPerUnit === undefined ? null : duration * secondsPerUnit,
     abv: number(status === "ended" ? "final_abv" : "abv"),
     extract: number(status === "ended" ? "final_extract" : "extract"),
     delta: number("delta_extract"),

@@ -5,7 +5,9 @@ export interface HomeAssistant {
   config?: { time_zone: string };
   devices?: Readonly<Record<string, unknown>>;
   entities?: Readonly<Record<string, unknown>>;
-  states?: Readonly<Record<string, { state: string }>>;
+  states?: Readonly<
+    Record<string, { state: string; attributes?: { unit_of_measurement?: string } }>
+  >;
   user?: { id?: string; is_admin: boolean };
   themes?: { darkMode: boolean };
   locale?: { number_format: string; time_format?: "12" | "24" | "language" | "system" };
