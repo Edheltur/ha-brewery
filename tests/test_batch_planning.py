@@ -1328,6 +1328,7 @@ class BatchPlanningTest(unittest.TestCase):
         brew["recipe"] = recipe
         batch = self.loader.batch_payload({"id": "started", "brew": brew})
         self.store.insert("batch", batch["id"], batch, summary={})
+        before = self.planning.read(batch["id"])
 
         self.catalog.delete(recipe["id"], expected_revision=1)
         self.assertEqual(self.planning.recipe(batch), recipe)
@@ -1337,6 +1338,7 @@ class BatchPlanningTest(unittest.TestCase):
             )
         with self.assertRaises(BatchStartedError):
             self.planning.reschedule(batch["id"], _PLANNED_AT, expected_revision=1)
+        self.assertEqual(self.planning.read(batch["id"]), before)
         with self.assertRaises(BatchStartedError):
             self.planning.delete(batch["id"], expected_revision=1)
 
