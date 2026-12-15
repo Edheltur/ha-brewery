@@ -558,6 +558,11 @@ export function journalDisplay(
     facts,
     sourceReading,
     measurementDetail,
+    sampleLabels: {
+      density: i18n.t("brew.measurements.density.title"),
+      acidity: i18n.t("brew.sample.result_acidity"),
+      readings: i18n.t("brew.sample.result_readings"),
+    },
     icon,
     clockTime,
     summary,

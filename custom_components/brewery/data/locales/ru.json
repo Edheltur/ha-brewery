@@ -708,6 +708,8 @@
       }
     },
     "sample": {
+      "result_acidity": "Кислотность",
+      "result_readings": "Исходные показания",
       "hydrometer": "Ареометр",
       "refractometer": "Рефрактометр",
       "ph": "pH-метр",

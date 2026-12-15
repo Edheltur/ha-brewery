@@ -3,12 +3,26 @@ import { computed } from "vue";
 import type { JournalEntry, journalDisplay } from "./brew-display";
 
 const props = defineProps<{ row: JournalEntry; display: ReturnType<typeof journalDisplay> }>();
+const isSample = computed(() => props.row.entry.type === "sample");
 const detail = computed(() => props.display.measurementDetail(props.row));
 </script>
 
 <template>
-  <div class="measurement-detail">
-    <div v-if="detail.plato || detail.ph || detail.amount" class="results">
+  <div class="measurement-detail" :class="{ sample: isSample }">
+    <dl v-if="isSample && (detail.plato || detail.ph)" class="results sample-results">
+      <div v-if="detail.plato" class="density">
+        <dt>{{ display.sampleLabels.density }}</dt>
+        <dd>
+          <strong>{{ detail.plato }}</strong>
+          <span>{{ detail.sg }}</span>
+        </dd>
+      </div>
+      <div v-if="detail.ph">
+        <dt>{{ display.sampleLabels.acidity }}</dt>
+        <dd><strong>{{ detail.ph }}</strong></dd>
+      </div>
+    </dl>
+    <div v-else-if="!isSample && (detail.plato || detail.ph || detail.amount)" class="results">
       <span v-if="detail.plato" class="density">
         <strong>{{ detail.plato }}</strong>
         <span>{{ detail.sg }}</span>
@@ -17,12 +31,17 @@ const detail = computed(() => props.display.measurementDetail(props.row));
       <strong v-if="detail.amount">{{ detail.amount }}</strong>
       <span v-if="detail.temperature">{{ detail.temperature }}</span>
     </div>
+    <div v-if="isSample && detail.readings.length" class="readings-heading">
+      {{ display.sampleLabels.readings }}
+    </div>
     <dl v-if="detail.readings.length" class="readings">
       <div v-for="reading in detail.readings" :key="reading.key">
         <dt>{{ reading.instrument ?? "—" }}</dt>
         <dd>
           <span>{{ reading.amount }}</span>
-          <span v-if="reading.temperature">{{ reading.temperature }}</span>
+          <span v-if="reading.temperature">
+            {{ isSample ? " · " + reading.temperature : reading.temperature }}
+          </span>
         </dd>
       </div>
     </dl>
@@ -38,20 +57,20 @@ const detail = computed(() => props.display.measurementDetail(props.row));
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
 }
-.results,
-.density {
+.results:not(.sample-results),
+.results > span.density {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 8px;
 }
-.results {
+.results:not(.sample-results) {
   column-gap: 16px;
 }
-.results strong {
+.results:not(.sample-results) strong {
   font-size: var(--ha-font-size-l, 1.125em);
 }
-.density > span {
+.results > span.density > span {
   color: var(--secondary-text-color);
 }
 .readings {
@@ -60,11 +79,11 @@ const detail = computed(() => props.display.measurementDetail(props.row));
   margin: 0;
 }
 @container (min-width: 34em) {
-  .readings {
+  .measurement-detail:not(.sample) .readings {
     grid-template-columns: fit-content(45%) minmax(0, 1fr);
     column-gap: 12px;
   }
-  .readings > div {
+  .measurement-detail:not(.sample) .readings > div {
     display: contents;
   }
 }
@@ -76,6 +95,58 @@ const detail = computed(() => props.display.measurementDetail(props.row));
 }
 .readings dd > span {
   white-space: nowrap;
+}
+.sample {
+  gap: 3px;
+  line-height: 1.25;
+}
+.sample .readings {
+  row-gap: 2px;
+  font-size: 0.875em;
+}
+.sample-results,
+.sample .readings > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.sample-results {
+  gap: 4px 16px;
+  margin: 0;
+}
+.sample-results > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sample-results dd {
+  display: grid;
+  justify-items: start;
+  margin: 0;
+}
+.sample-results strong {
+  font-size: var(--ha-font-size-l, 1.25em);
+}
+.sample-results dd > * {
+  white-space: nowrap;
+}
+.sample-results dt,
+.sample-results dd > span,
+.readings-heading {
+  color: var(--secondary-text-color);
+  font-size: 0.875em;
+}
+.readings-heading {
+  margin-block-start: 2px;
+  padding-block-start: 2px;
+  border-block-start: 1px solid var(--divider-color);
+}
+.sample .readings > div {
+  gap: 0 8px;
+}
+.sample .readings dd {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  column-gap: 0.25em;
 }
 dt,
 small {

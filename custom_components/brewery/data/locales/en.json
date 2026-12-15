@@ -708,6 +708,8 @@
       }
     },
     "sample": {
+      "result_acidity": "Acidity",
+      "result_readings": "Raw readings",
       "hydrometer": "Hydrometer",
       "refractometer": "Refractometer",
       "ph": "pH meter",
