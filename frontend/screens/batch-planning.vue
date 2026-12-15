@@ -26,6 +26,7 @@ import { deleteIcon, useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import MashPhReference from "./mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
+import { createShoppingDraft } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -263,7 +264,8 @@ const hasTargets = computed(() => Object.keys(targets.value).length > 0);
 const saltForms = saltCatalog.salts.filter(({ ions }) => ions !== null);
 const running = ref(false);
 const refreshing = ref(false);
-const shopping = ref(false);
+const shoppingDraft = createShoppingDraft();
+const shopping = computed(() => shoppingDraft.value?.sending ?? false);
 const preparationPending = ref(false);
 const exportPending = ref(false);
 const busy = computed(
@@ -1458,7 +1460,8 @@ function start(values: FormValues) {
           v-if="!entry"
           :key="batch?.revision"
           :recipe="savedRecipe.beerjson"
-          @sending="shopping = $event"
+          v-model:draft="shoppingDraft"
+          :source-id="savedRecipe.id"
           :disabled="preparationPending"
         />
       </template>

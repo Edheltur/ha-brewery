@@ -1197,6 +1197,11 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
     id: "batch_1",
     brew: { recipe_id: recipe.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
   };
+  let batchRevision = 1;
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
   const registry = [
     { entity_id: "todo.shopping_list", platform: "local_todo", disabled_by: null },
     { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
@@ -1218,7 +1223,7 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
       case "brewery/batches/get":
         return {
           batch: planned,
-          revision: 1,
+          revision: batchRevision,
           effective_recipe: {
             ...recipe.recipe,
             beerjson: {
@@ -1235,6 +1240,8 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
                   ...recipe.recipe.beerjson.ingredients.culture_additions,
                   { name: "US-05", type: "ale", amount: { value: 0.0015, unit: "kg" } },
                   { name: "US-05", type: "ale", amount: { value: 20, unit: "ml" } },
+                  { name: "US-05", type: "ale", amount: { value: 1, unit: "gal" } },
+                  { name: "US-05", type: "ale", amount: { value: 1, unit: "igal" } },
                   { name: "Pale Ale", type: "ale", amount: { value: 4, unit: "kg" } },
                 ],
               },
@@ -1254,9 +1261,11 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
   const client = callWS as HomeAssistant["callWS"];
   const card = mountCatalog(client);
   const root = card.shadowRoot!;
-  const setState = (state: string) => {
+  const setState = (state: string, nextLanguage = language, numberFormat = "language") => {
     card.hass = {
-      language,
+      language: nextLanguage,
+      locale: { number_format: numberFormat },
+      connection,
       callWS: client,
       states: { "todo.groceries": { state }, "todo.shopping_list": { state: "0" } },
     };
@@ -1280,6 +1289,17 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
     addItem,
     callWS,
     setState,
+    reconnect: async () => {
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      await nextTick();
+      batchRevision++;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+    },
+    changeIngredients: () => {
+      recipe.recipe.beerjson.ingredients.fermentable_additions[0].amount.value = 6;
+    },
   };
 }
 
@@ -1288,6 +1308,81 @@ function editPurchase(purchases: HTMLElement, quantity: string) {
   malt.value = quantity;
   malt.dispatchEvent(new Event("input"));
 }
+
+it.each(["recipe", "batch"] as const)(
+  "retains only the edited failed purchase over %s remount",
+  async (source) => {
+    const { root, openRecipe, openBatch, addItem, reconnect, changeIngredients } = mountShopping(
+      "0",
+      true,
+    );
+    const purchases = await (source === "recipe" ? openRecipe() : openBatch());
+    const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    const hop = source === "recipe" ? 1 : 3;
+    for (const [index, choice] of choices.entries()) {
+      if (index !== 0 && index !== hop) choice.click();
+    }
+    inputs[hop].value = "63,125";
+    inputs[hop].dispatchEvent(new Event("input"));
+    await nextTick();
+    addItem.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+    purchases.querySelector("ha-button")!.click();
+    await vi.waitFor(() => expect(purchases.querySelector('[role="alert"]')).not.toBeNull());
+
+    await reconnect();
+    const remounted = await vi.waitFor(() => {
+      const current = root.querySelector("ha-expansion-panel");
+      expect(current).toBeTruthy();
+      expect(current).not.toBe(purchases);
+      return current!;
+    });
+    const remaining = [...remounted.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(remaining.map(({ checked }) => checked)).toEqual(
+      remaining.map((_, index) => index === hop),
+    );
+    expect(
+      remounted.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[hop].value,
+    ).toBe("63,125");
+    expect(addItem).toHaveBeenCalledTimes(2);
+    remounted.querySelector("ha-button")!.click();
+    await vi.waitFor(() => expect(remaining[hop].checked).toBe(false));
+    expect(addItem.mock.calls.slice(1)).toEqual([
+      ["Hops: Cascade (6.25 % AA) — 63.125 g"],
+      ["Hops: Cascade (6.25 % AA) — 63.125 g"],
+    ]);
+
+    changeIngredients();
+    await reconnect();
+    await vi.waitFor(() => {
+      const current = root.querySelector("ha-expansion-panel");
+      expect(current).not.toBe(remounted);
+      const fresh = current!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+      expect(fresh).toHaveLength(choices.length);
+      expect([...fresh].every(({ checked }) => checked)).toBe(true);
+    });
+    expect(addItem).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("updates the AA display and outgoing AA when locale changes without rewriting input", async () => {
+  const { openRecipe, setState, addItem } = mountShopping("0", true, "ru");
+  const purchases = await openRecipe();
+  const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+  inputs[1].value = "63,125";
+  inputs[1].dispatchEvent(new Event("input"));
+  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  setState("0", "en", "decimal_comma");
+  await nextTick();
+  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  setState("0", "en", "comma_decimal");
+  await vi.waitFor(() => expect(purchases.textContent).toContain("Cascade (6.25 % AA)"));
+  expect(inputs[1].value).toBe("63,125");
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(addItem).toHaveBeenCalledWith("Hops: Cascade (6.25 % AA) — 63.125 g"),
+  );
+});
 
 it("sends edited purchases and retries only failed rows on explicit request", async () => {
   const { root, openRecipe, addItem, callWS } = mountShopping();
@@ -1396,7 +1491,7 @@ it("sends purchases from the effective recipe of a saved batch", async () => {
     ["Hops: Cascade (7 % AA) — 10 g"],
     ["Hops: Cascade — 2 g"],
     ["Yeast: US-05 — 12.5 g"],
-    ["Yeast: US-05 — 20 mL"],
+    ["Yeast: US-05 — 8,351.501784 mL"],
     ["Yeast: Pale Ale — 4 kg"],
   ]);
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
