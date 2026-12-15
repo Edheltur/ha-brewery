@@ -4,31 +4,6 @@
   "title": "Brew",
   "oneOf": [
     {
-      "title": "PlannedBrew",
-      "description": "Запланированная варка.",
-      "required": [
-        "recipe_id",
-        "journal",
-        "planned_at"
-      ],
-      "type": "object",
-      "properties": {
-        "recipe_id": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Ссылка на актуальный рецепт каталога до старта. При старте заменяется независимым снимком recipe."
-        },
-        "journal": {
-          "$ref": "#/$defs/journal",
-          "maxItems": 0
-        },
-        "planned_at": {
-          "$ref": "#/$defs/planned_at"
-        }
-      },
-      "additionalProperties": false
-    },
-    {
       "title": "StartedBrew",
       "description": "Начатая варка.",
       "required": [
@@ -63,6 +38,31 @@
           "type": "string",
           "format": "date-time",
           "description": "Фактический вход в начальный этап по команде пивовара."
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "PlannedBrew",
+      "description": "Запланированная варка.",
+      "required": [
+        "recipe_id",
+        "journal",
+        "planned_at"
+      ],
+      "type": "object",
+      "properties": {
+        "recipe_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ссылка на актуальный рецепт каталога до старта. При старте заменяется независимым снимком recipe."
+        },
+        "journal": {
+          "$ref": "#/$defs/journal",
+          "maxItems": 0
+        },
+        "planned_at": {
+          "$ref": "#/$defs/planned_at"
         }
       },
       "additionalProperties": false
