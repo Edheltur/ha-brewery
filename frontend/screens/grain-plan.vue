@@ -20,6 +20,7 @@ const props = defineProps<{
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
+  requireReconfirmation?: boolean;
   restoreFocus?: boolean;
   editing?: boolean;
   disabled?: boolean;
@@ -33,7 +34,9 @@ const { hass, i18n } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
 const initialSelection = props.initialDraft?.selection;
 const selectionOutdated =
-  initialSelection !== undefined && props.initialDraft?.recipeRevision !== props.recipeRevision;
+  props.initialDraft?.recipeRevision !== props.recipeRevision &&
+  (initialSelection !== undefined ||
+    (props.requireReconfirmation && props.initialDraft !== undefined));
 const needsConfirmation = ref(selectionOutdated || props.initialDraft?.needsConfirmation === true);
 const selection = shallowRef(
   selectionOutdated ? [] : (initialSelection ?? props.saved?.milling_indices),

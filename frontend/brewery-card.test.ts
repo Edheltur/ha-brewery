@@ -1239,7 +1239,7 @@ it("keeps the active recipe when HA changes language", async () => {
   ]);
 });
 
-function mountShopping(state = "0", aggregate = false, language = "en") {
+function mountShopping(state = "0", aggregate = false, language = "en", session?: string) {
   const recipe = {
     ...stout,
     recipe: {
@@ -1346,11 +1346,21 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
     }
   });
   const client = callWS as HomeAssistant["callWS"];
-  const card = mountCatalog(client);
+  function mount() {
+    if (!session) return mountCatalog(client);
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    document.body.append(card);
+    return card;
+  }
+  let card = mount();
   const root = card.shadowRoot!;
   const setState = (state: string, nextLanguage = language, numberFormat = "language") => {
     card.hass = {
       language: nextLanguage,
+      ...(session && { user: { id: session, is_admin: false } }),
       locale: { number_format: numberFormat },
       connection,
       callWS: client,
@@ -1385,6 +1395,19 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
       batchRevision++;
       connection.connected = true;
       connection.dispatchEvent(new Event("ready"));
+    },
+    replace: async () => {
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      card.remove();
+      card = mount();
+      connection.connected = true;
+      setState(state);
+      const next = card.shadowRoot!;
+      await vi.waitFor(() => expect(next.getElementById("batch-tab-ingredients")).toBeTruthy());
+      next.getElementById("batch-tab-ingredients")!.click();
+      await nextTick();
+      return next.querySelector("ha-expansion-panel")!;
     },
     changeIngredients: () => {
       recipe.recipe.beerjson.ingredients.fermentable_additions[0].amount.value = 6;
@@ -1466,6 +1489,50 @@ it.each(["recipe", "batch"] as const)(
     expect(addItem).toHaveBeenCalledTimes(3);
   },
 );
+
+it("restores known batch purchases in a replacement card and keeps late results isolated", async () => {
+  const mock = mountShopping("0", true, "en", "brew-214-shopping");
+  const purchases = await mock.openBatch();
+  const boxes = (panel: HTMLElement) => [
+    ...panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+  ];
+  const fields = (panel: HTMLElement) =>
+    panel.querySelectorAll<HTMLInputElement>("input[inputmode=decimal]");
+  for (const [index, box] of boxes(purchases).entries()) {
+    if (index !== 0 && index !== 3) box.click();
+  }
+  fields(purchases)[3].value = "63,125";
+  fields(purchases)[3].dispatchEvent(new Event("input"));
+  await nextTick();
+  mock.addItem
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce({ code: "service_exception" });
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(purchases.textContent).toContain("Failed: 1"));
+  const restored = await mock.replace();
+  expect(purchases.isConnected).toBe(false);
+  expect(restored.textContent).toContain("Failed: 1");
+  expect(fields(restored)[3].value).toBe("63,125");
+  expect(boxes(restored).flatMap((box, index) => (box.checked ? [index] : []))).toEqual([3]);
+  expect(mock.addItem).toHaveBeenCalledTimes(2);
+  const late = Promise.withResolvers<void>();
+  mock.addItem.mockReturnValueOnce(late.promise);
+  restored.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(mock.addItem).toHaveBeenCalledTimes(3));
+  expect(mock.addItem.mock.calls[2]).toEqual(mock.addItem.mock.calls[1]);
+
+  const unknown = await mock.replace();
+  expect(unknown.textContent).toContain("did not confirm");
+  expect(unknown.textContent).not.toContain("Failed: 1");
+  expect(unknown.querySelector("ha-button")?.disabled).toBe(true);
+  mock.changeIngredients();
+  const changed = await mock.replace();
+  late.resolve();
+  await nextTick();
+  expect(boxes(changed).every((box) => box.checked)).toBe(true);
+  expect(changed.textContent).not.toContain("did not confirm");
+  expect(mock.addItem).toHaveBeenCalledTimes(3);
+});
 
 it("updates the AA display and outgoing AA when locale changes without rewriting input", async () => {
   const { openRecipe, setState, addItem } = mountShopping("0", true, "ru");
@@ -1631,7 +1698,10 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
   expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
 });
 
-async function openPreparation(calls: (message: { type: string }) => Promise<unknown>) {
+async function openPreparation(
+  calls: (message: { type: string }) => Promise<unknown>,
+  initiallyWaterOnly = false,
+) {
   const planned = {
     id: "batch_1",
     brew: { recipe_id: stout.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
@@ -1644,6 +1714,14 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
     expected_revision: 4,
     expected_recipe_revision: 2,
   };
+  let revision = 4;
+  let prechiller = !initiallyWaterOnly;
+  let dueDate = "2026-12-03";
+  let volume = 26.125;
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
   const callWS = vi.fn(async (message: { type: string }) => {
     switch (message.type) {
       case "brewery/recipes/list":
@@ -1663,12 +1741,12 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
         return {
           batch: planned,
           recipe_name: stout.recipe.beerjson.name,
-          revision: 4,
+          revision,
           recipe_revision: 2,
-          suggest_ice: true,
+          suggest_ice: prechiller,
           preparation_tasks: [
-            { kind: ice, recipe_name: "Porter {A}", due_date: "2026-12-03" },
-            { kind: water, recipe_name: "Porter {A}", water_l: 26.125 },
+            ...(prechiller ? [{ kind: ice, recipe_name: "Porter {A}", due_date: dueDate }] : []),
+            { kind: water, recipe_name: "Porter {A}", water_l: volume },
           ],
         };
       case request.type:
@@ -1677,6 +1755,12 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
     throw new Error(message.type);
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  card.hass = {
+    language: "en",
+    user: { is_admin: true },
+    connection,
+    callWS: callWS as HomeAssistant["callWS"],
+  };
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
@@ -1687,7 +1771,28 @@ async function openPreparation(calls: (message: { type: string }) => Promise<unk
     expect(found).toBeTruthy();
     return found!;
   });
-  return { panel, root, request, ice, water };
+  return {
+    panel,
+    root,
+    request,
+    ice,
+    water,
+    async refresh(next?: { prechiller?: boolean; dueDate?: string; volume?: number }) {
+      prechiller = next?.prechiller ?? prechiller;
+      dueDate = next?.dueDate ?? dueDate;
+      volume = next?.volume ?? volume;
+      const reads = callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get").length;
+      revision++;
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() =>
+        expect(
+          callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get"),
+        ).toHaveLength(reads + 1),
+      );
+      await nextTick();
+    },
+  };
 }
 
 it("sends selected preparation from a saved plan and retries only failed rows", async () => {
@@ -1746,6 +1851,46 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.renamed");
   expect(panel.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("adds new preparation tasks without repeating stable confirmations and isolates late outcomes", async () => {
+  const late = Promise.withResolvers<unknown>();
+  const calls = vi
+    .fn()
+    .mockResolvedValueOnce({ added: ["collect_ro_water"], failed: [], uncertain: [] })
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce({
+      added: ["freeze_prechiller_ice"],
+      failed: ["collect_ro_water"],
+      uncertain: [],
+    });
+  const { panel, refresh, request, ice } = await openPreparation(calls, true);
+  const send = () => panel.querySelector("ha-button")!;
+  const rows = () => [...panel.querySelectorAll("li")];
+  send().click();
+  await vi.waitFor(() => expect(send()).toBeNull());
+  await refresh();
+  expect(calls).toHaveBeenCalledOnce();
+  await refresh({ prechiller: true });
+  await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+  expect(rows()[1].querySelector("input")).toMatchObject({ checked: false, disabled: true });
+  send().click();
+  await vi.waitFor(() =>
+    expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [ice] }]),
+  );
+  await refresh({ dueDate: "2026-12-04", volume: 31 });
+  late.resolve({ added: [ice], failed: [], uncertain: [] });
+  await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+  expect(rows().map((row) => row.querySelector("input")?.checked)).toEqual([true, true]);
+  send().click();
+  await vi.waitFor(() => expect(panel.textContent).toContain("Some items"));
+  await refresh({ volume: 32 });
+  expect(rows()[0].querySelector("input")).toMatchObject({ checked: false, disabled: true });
+  await vi.waitFor(() =>
+    expect(rows()[1].querySelector("input")).toMatchObject({ checked: true, disabled: false }),
+  );
+  expect(panel.textContent).not.toContain("Some items");
+  expect(calls).toHaveBeenCalledTimes(3);
 });
 
 it.each([true, false])(
@@ -4034,11 +4179,24 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
 });
 
 it.each([
-  { change: "date only", recipeRevision: 1, nextSelection: [1], nextConditioning: 2 },
-  { change: "grain order", recipeRevision: 2, nextSelection: [0, 1], nextConditioning: undefined },
+  { change: "date only", recipeRevision: 1, nextSelection: [1], raw: "2", nextConditioning: 2 },
+  {
+    change: "grain order with zero",
+    recipeRevision: 2,
+    nextSelection: [0, 1],
+    raw: "0",
+    nextConditioning: 0,
+  },
+  {
+    change: "grain order with blank",
+    recipeRevision: 2,
+    nextSelection: [0, 1],
+    raw: "",
+    nextConditioning: undefined,
+  },
 ])(
   "requires another grain Save after a conflict caused by $change",
-  async ({ recipeRevision, nextSelection, nextConditioning }) => {
+  async ({ recipeRevision, nextSelection, raw, nextConditioning }) => {
     const planned = {
       batch_id: "grain-batch",
       recipe_id: "stout",
@@ -4136,14 +4294,14 @@ it.each([
     button("Select grain for milling")!.click();
     await vi.waitFor(() => expect(choices()).toHaveLength(2));
     choices()[0].click();
-    conditioning().value = "2";
+    conditioning().value = raw;
     conditioning().dispatchEvent(new Event("input"));
     await vi.waitFor(() =>
       expect(callWS).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "brewery/batches/preview_grain",
           milling_indices: [1],
-          grain_conditioning: 2,
+          ...(nextConditioning === undefined ? {} : { grain_conditioning: nextConditioning }),
         }),
       ),
     );
@@ -4163,12 +4321,57 @@ it.each([
       }
       expect(callWS.mock.calls).toHaveLength(calls);
     }
+    if (recipeRevision === 1) {
+      const staleSave = button("Save")!;
+      card.hass = {
+        language: "en",
+        callWS: callWS as HomeAssistant["callWS"],
+        user: { is_admin: false },
+      };
+      await vi.waitFor(() => expect(conditioning()).toBeNull());
+      staleSave.click();
+      expect(writes()).toHaveLength(0);
+      card.hass = {
+        language: "en",
+        callWS: callWS as HomeAssistant["callWS"],
+        user: { is_admin: true },
+      };
+      await vi.waitFor(() => expect(button("Select grain for milling")).toBeTruthy());
+      button("Select grain for milling")!.click();
+      await vi.waitFor(() => expect(choices()).toHaveLength(2));
+      choices()[0].click();
+      conditioning().value = raw;
+      conditioning().dispatchEvent(new Event("input"));
+      await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+    }
     button("Save")!.click();
 
     await vi.waitFor(() => {
       expect(root.textContent).toContain("The batch or recipe changed");
-      expect(button("Save")?.disabled).toBe(false);
+      expect(button("Save")?.disabled).toBe(recipeRevision === 2);
     });
+    if (recipeRevision === 2) {
+      expect(conditioning().value).toBe(raw);
+      expect(choices().every((choice) => !choice.checked)).toBe(true);
+      card.hass = {
+        language: "ru",
+        callWS: callWS as HomeAssistant["callWS"],
+        user: { is_admin: true },
+      };
+      await vi.waitFor(() => expect(root.textContent).toContain("Технология"));
+      expect(conditioning().value).toBe(raw);
+      expect(writes()).toHaveLength(1);
+      card.hass = {
+        language: "en",
+        callWS: callWS as HomeAssistant["callWS"],
+        user: { is_admin: true },
+      };
+      choices().forEach((choice) => choice.click());
+      await vi.waitFor(() => expect(button("Confirm milling selection")?.disabled).toBe(false));
+      button("Confirm milling selection")!.click();
+      await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
+      expect(writes()).toHaveLength(1);
+    }
     expect(root.querySelector(".planned-start time")?.getAttribute("datetime")).toBe(
       recipeRevision === 1 ? rescheduledAt : planned.planned_at,
     );
@@ -4177,7 +4380,7 @@ it.each([
       expected_revision: 1,
       expected_recipe_revision: 1,
       milling_indices: [1],
-      grain_conditioning: 2,
+      ...(nextConditioning === undefined ? {} : { grain_conditioning: nextConditioning }),
     });
     expect(choices().flatMap((choice, index) => (choice.checked ? [index] : []))).toEqual(
       nextSelection,
@@ -7353,6 +7556,16 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   expect(stage.textContent).toContain("Boil sample");
   expect(stage.querySelector("ha-icon-button")).toBeNull();
   expect(fixture.root.querySelector("form")).toBeNull();
+  await fixture.click("Batch details");
+  await vi.waitFor(() =>
+    expect(fixture.root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe(
+      "true",
+    ),
+  );
+  fixture.root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
+  await fixture.click("‹ Back to catalog");
+  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
   await fixture.click("‹ Back");
   await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
 });

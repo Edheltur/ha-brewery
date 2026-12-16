@@ -29,7 +29,7 @@ import { useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import MashPhReference from "./mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
-import { createShoppingDraft } from "./shopping-draft";
+import { createShoppingDraft, type ShoppingSession } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -51,6 +51,7 @@ const props = defineProps<{
   creation: BatchCreation;
   recipeCreation?: RecipeCreation;
   drafts?: PlanningDrafts;
+  shoppingSession?: ShoppingSession;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
@@ -104,6 +105,21 @@ type GrainDraft = Pick<
   Commands["brewery/batches/preview_grain"]["request"],
   "milling_indices" | "grain_conditioning"
 >;
+const savedGrainInput = shallowRef<GrainInput>();
+watch(
+  entry,
+  (value) => {
+    if (value !== "grain") savedGrainInput.value = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  () => hass.value?.user?.is_admin,
+  (admin) => {
+    if (!admin && entry.value === "grain") entry.value = undefined;
+  },
+  { flush: "sync" },
+);
 const grainDraft = shallowRef<GrainDraft>({});
 const grainReady = ref(false);
 const grainOptions = shallowRef<number[]>([]);
@@ -267,7 +283,7 @@ const hasTargets = computed(() => Object.keys(targets.value).length > 0);
 const saltForms = saltCatalog.salts.filter(({ ions }) => ions !== null);
 const running = ref(false);
 const refreshing = ref(false);
-const shoppingDraft = createShoppingDraft();
+const shoppingDraft = (id && props.shoppingSession?.draft) || createShoppingDraft();
 const shopping = computed(() => shoppingDraft.value?.sending ?? false);
 const preparationPending = ref(false);
 const preparationPlan = computed(() => {
@@ -1132,7 +1148,9 @@ function saveCooling(values: FormValues) {
 function saveGrain() {
   const current = batch.value;
   if (
-    !current ||
+    entry.value !== "grain" ||
+    !hass.value?.user?.is_admin ||
+    !current?.edit_form ||
     current.recipe_revision === undefined ||
     reloadRequired.value ||
     !grainReady.value
@@ -1659,6 +1677,9 @@ function start(values: FormValues) {
             :recipe-revision="grainRecipeRevision"
             :scale="batch.batch.recipe_scale ?? 1"
             :saved="savedGrain"
+            :initial-draft="entry === 'grain' ? savedGrainInput : undefined"
+            :require-reconfirmation="entry === 'grain'"
+            @draft-change="entry === 'grain' && (savedGrainInput = $event)"
             :editing="entry === 'grain'"
             :disabled="pending || reloadRequired"
             @change="changeGrain"
@@ -1691,7 +1712,10 @@ function start(values: FormValues) {
             type="button"
             appearance="plain"
             :disabled.prop="pending || reloadRequired"
-            @click="entry = 'grain'"
+            @click="
+              savedGrainInput = { recipeRevision: grainRecipeRevision };
+              entry = 'grain';
+            "
           >
             {{ i18n.t("batch.actions.select_milling_grain") }}
           </ha-button>
@@ -1799,7 +1823,7 @@ function start(values: FormValues) {
           <RecipeShopping
             :recipe="savedRecipe.beerjson"
             v-model:draft="shoppingDraft"
-            :source-id="savedRecipe.id"
+            :source-id="`batch:${batch.batch.id}:${savedRecipe.id}`"
             :disabled="
               running ||
               preparationPending ||

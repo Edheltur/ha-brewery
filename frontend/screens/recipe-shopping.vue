@@ -10,6 +10,7 @@ import {
   quantityUnitLabel,
 } from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
+import { wsErrorCode } from "../websocket/home-assistant";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -105,19 +106,21 @@ const draft = computed(() => (props.draft?.key === source.value.key ? props.draf
 const rows = computed(() => draft.value?.rows ?? []);
 const sending = computed(() => draft.value?.sending ?? false);
 let disposed = false;
+let submission: ShoppingDraft | undefined;
 onScopeDispose(() => {
   disposed = true;
+  if (submission) submission.sending = false;
 });
-const result = ref<{ added: number; failed: number }>();
+const result = computed(() => draft.value?.result);
+const unconfirmed = computed(() => rows.value.some((row) => row.unconfirmed));
 const unavailable = ref(false);
 watch(
   () => source.value.key,
   () => {
-    result.value = undefined;
     unavailable.value = false;
   },
 );
-const selected = computed(() => rows.value.filter((row) => row.selected));
+const selected = computed(() => rows.value.filter((row) => row.selected && !row.unconfirmed));
 const quantities = computed(() =>
   selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
 );
@@ -149,32 +152,42 @@ async function send() {
     item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
   }));
 
+  submission = submitted;
   submitted.sending = true;
   unavailable.value = false;
-  result.value = undefined;
+  submitted.result = undefined;
+  let disconnected = false;
+  const connection = client.connection;
+  const onDisconnect = () => (disconnected = true);
+  connection?.addEventListener("disconnected", onDisconnect);
+  const isCurrent = () => !disposed && draft.value === submitted;
   try {
     const entities = await client.callWS<
       { entity_id: string; platform: string; disabled_by: string | null }[]
     >({ type: "config/entity_registry/list" });
+    if (!isCurrent() || disconnected) return;
     const target = entities.find(
       ({ entity_id, platform, disabled_by }) =>
         platform === "shopping_list" && entity_id.startsWith("todo.") && disabled_by === null,
     );
-    if (disposed || draft.value !== submitted) return;
     if (!target) {
       unavailable.value = true;
       return;
     }
 
     let added = 0;
+    let failed = 0;
     for (const { row, item } of items) {
-      if (disposed || draft.value !== submitted || currentDisconnected()) break;
+      if (!isCurrent() || disconnected || currentDisconnected()) break;
       const current = hass.value;
       const state = current?.states?.[target.entity_id];
       if (!current || !state || state.state === "unavailable") {
         unavailable.value = true;
         break;
       }
+      // A replacement may happen before the result arrives. Reserve this one row
+      // before writing, so a replacement cannot offer it as a known failed row.
+      row.unconfirmed = true;
       try {
         await current.callWS({
           type: "call_service",
@@ -183,18 +196,25 @@ async function send() {
           target: { entity_id: target.entity_id },
           service_data: { item },
         });
+        if (!isCurrent()) return;
+        row.unconfirmed = false;
         row.selected = false;
         added++;
-      } catch {
-        // Leave the failed row selected for an explicit retry.
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (disconnected || currentDisconnected() || wsErrorCode(error) === 3) break;
+        row.unconfirmed = false;
+        failed++;
       }
+      submitted.result = { added, failed };
     }
-    if (!disposed && draft.value === submitted && (added || !unavailable.value))
-      result.value = { added, failed: items.length - added };
   } catch {
-    if (!disposed && draft.value === submitted) result.value = { added: 0, failed: items.length };
+    // The entity lookup failed before any write was attempted.
+    if (isCurrent()) unavailable.value = true;
   } finally {
-    submitted.sending = false;
+    connection?.removeEventListener("disconnected", onDisconnect);
+    if (!disposed) submitted.sending = false;
+    submission = undefined;
   }
 }
 </script>
@@ -211,20 +231,24 @@ async function send() {
       <ha-checkbox
         v-if="checkboxReady"
         :checked.prop="row.selected"
-        :disabled.prop="Boolean(disabled || sending)"
+        :disabled.prop="Boolean(disabled || sending || row.unconfirmed)"
         @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
       >
         {{ rowLabel(row) }}
       </ha-checkbox>
       <label v-else>
-        <input v-model="row.selected" type="checkbox" :disabled="disabled || sending" />
+        <input
+          v-model="row.selected"
+          type="checkbox"
+          :disabled="disabled || sending || row.unconfirmed"
+        />
         {{ rowLabel(row) }}
       </label>
       <DecimalInput
         :value="row.quantity"
         :label="i18n.t('ui.fields.amount')"
         :unit="quantityUnitLabel(i18n, row.unit)"
-        :disabled="disabled || sending || !row.selected"
+        :disabled="disabled || sending || row.unconfirmed || !row.selected"
         @input="row.quantity = $event"
       />
     </div>
@@ -232,6 +256,7 @@ async function send() {
       {{ i18n.t("ui.shopping.send") }}
     </ha-button>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
+    <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
     <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
     <p v-if="result?.failed" role="alert">{{ i18n.t("ui.shopping.failed", result) }}</p>
     <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>

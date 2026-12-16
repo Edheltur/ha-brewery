@@ -132,8 +132,10 @@ class BreweryCard extends HTMLElement {
       // The History adapter updates its browser marker in the same store notification.
       const stopNavigation = navigation.state.listen(({ screen }, previous) => {
         const from = previous?.screen;
-        if (from?.name === "planning" && from !== screen)
-          session.drafts.save(from.recipeId, from.batchId);
+        if (from && from !== screen) {
+          session.shopping.draft.value = undefined;
+          if (from.name === "planning") session.drafts.save(from.recipeId, from.batchId);
+        }
         queueMicrotask(save);
       });
       const stopWrites = navigation.writes.listen(save);
@@ -208,6 +210,7 @@ class BreweryCard extends HTMLElement {
           back: this.#back,
           currentBrew: this.#currentBrew,
           planningDrafts: this.#session?.drafts,
+          shoppingSession: this.#session?.shopping,
         }),
     });
     this.#app.mount(this.#mount);

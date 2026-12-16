@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
+import type { ShoppingSession } from "./screens/shopping-draft";
 import type { PlanningDrafts } from "./planning-draft";
 import type { CardNavigation } from "./card-navigation";
 import { missingBatchRoute } from "./card-navigation-context";
@@ -21,6 +22,7 @@ const props = defineProps<{
   back: () => void;
   currentBrew?: boolean;
   planningDrafts?: PlanningDrafts;
+  shoppingSession?: ShoppingSession;
 }>();
 const { navigation } = props;
 const current = useStore(navigation.state);
@@ -152,6 +154,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
     :drafts="planningDrafts"
+    :shopping-session="shoppingSession"
     :report-on-open="screen.reportOnOpen"
     :recipe-creation="
       screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
