@@ -405,12 +405,11 @@ function rows(stage: JournalStage) {
             class="editor"
             tabindex="-1"
           >
-            <p>{{ display.time(draft.row.entry.occurred_at) }} · {{ display.label(draft.row) }}</p>
             <BrewFormContext retain-on-disconnect v-slot="{ hass: editorHass }">
               <BreweryForm
                 :definition="draft.row.form"
                 :hass="editorHass"
-                :show-datetime-time-zone="draft.zone"
+                visually-hidden-date-label="occurred_at"
                 :i18n="i18n"
                 :pending="pending || confirming"
                 :confirm-disabled="!canEdit || !live || stale"
@@ -538,5 +537,17 @@ time {
   min-width: 0;
   overflow-wrap: anywhere;
   padding-block: 0.5rem;
+}
+/* Keep the native date and time segments visible when the text grows. */
+.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit),
+.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper) {
+  white-space: normal;
+}
+.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper) {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-text) {
+  white-space: pre;
 }
 </style>
