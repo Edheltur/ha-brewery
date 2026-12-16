@@ -18,6 +18,7 @@ const props = defineProps<{
   recipeRevision: number;
   scale: number;
   saved?: Draft;
+  defaultConditioning?: number;
   initialDraft?: GrainInput;
   restoreFocus?: boolean;
   editing?: boolean;
@@ -37,7 +38,9 @@ const needsConfirmation = ref(selectionOutdated || props.initialDraft?.needsConf
 const selection = shallowRef(
   selectionOutdated ? [] : (initialSelection ?? props.saved?.milling_indices),
 );
-const initialConditioning = props.saved?.grain_conditioning;
+const initialConditioning = props.saved
+  ? props.saved.grain_conditioning
+  : props.defaultConditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
 watch(
   [selection, conditioning, needsConfirmation],

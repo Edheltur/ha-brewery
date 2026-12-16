@@ -2243,6 +2243,8 @@ const mashPhDefaults = {
   mash_ph_upper_default: 5.6,
 };
 
+const noGrainPreview = { options: [], grain: { has_grain: false } };
+
 it("validates and restores a mash pH draft and submits it with the plan", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
@@ -2272,6 +2274,8 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
             },
           ],
         };
+      case "brewery/batches/preview_grain":
+        return noGrainPreview;
       case "brewery/batches/create":
         return Promise.withResolvers<unknown>().promise;
       default:
@@ -2480,6 +2484,8 @@ it.each([
         previews.push(response);
         return response.promise;
       }
+      case "brewery/batches/preview_grain":
+        return noGrainPreview;
       case "brewery/batches/create":
         return Promise.withResolvers<unknown>().promise;
       default:
@@ -2726,6 +2732,8 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
         };
       case "brewery/batches/preview_draft_water_plan":
         return preview;
+      case "brewery/batches/preview_grain":
+        return noGrainPreview;
       case "brewery/batches/create":
         return { batch, revision: 1 };
       case "brewery/batches/get":
@@ -2952,6 +2960,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             schema: planningSchema,
             data: { mash_water_volume: 20, sparge_water_reserve_volume: 2 },
           });
+        case "brewery/batches/preview_grain":
+          return noGrainPreview;
         case "brewery/batches/create":
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
           return { batch: planned, revision };
@@ -3284,6 +3294,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     mash_water_volume: 18.5,
     sparge_water_volume: 0,
     sparge_water_reserve_volume: 2,
+    grain_conditioning: 2,
     chiller_type: "plate",
     use_prechiller: false,
   });
@@ -3550,7 +3561,7 @@ async function openBatchCreation(
           },
         });
       case "brewery/batches/preview_grain":
-        return options.previewGrain?.(request) ?? { options: [], grain: { has_grain: false } };
+        return options.previewGrain?.(request) ?? noGrainPreview;
       case "brewery/batches/create":
         return create();
       case "brewery/batches/get":
@@ -3575,6 +3586,156 @@ async function openBatchCreation(
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
 }
+
+it("previews and saves the proposed conditioning after a failed preview and explicit retry", async () => {
+  const fullMass = { value: 8, unit: "kg" };
+  const selectedMass = { value: 5, unit: "kg" };
+  const options = [
+    { index: 0, name: "Vienna", mass: selectedMass },
+    { index: 1, name: "Pale ale", mass: { value: 3, unit: "kg" } },
+  ];
+  const preview = (milling_mass: typeof fullMass, water: number) => ({
+    options,
+    grain: {
+      has_grain: true,
+      total_mass: fullMass,
+      milling_mass,
+      conditioning: {
+        percentage: { value: 2, unit: "%" },
+        water_mass: { value: water, unit: "g" },
+      },
+    },
+  });
+  const previewGrain = vi
+    .fn()
+    .mockResolvedValueOnce(preview(fullMass, 160))
+    .mockRejectedValueOnce(new Error("preview failed"))
+    .mockResolvedValueOnce(preview(selectedMass, 100));
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce({
+      code: "invalid_planning",
+      translation_domain: "brewery",
+      translation_key: "invalid_planning",
+    })
+    .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
+  const { root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+  const input = () => root.querySelector<HTMLInputElement>(".conditioning input");
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/create");
+  expect(input()?.value).toBe("2");
+  expect(root.textContent).toContain("160 g");
+  expect(previewGrain).toHaveBeenCalledExactlyOnceWith({
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+    grain_conditioning: 2,
+  });
+
+  root.querySelectorAll<HTMLInputElement>(".native-grain-option input")[1]!.click();
+  const retry = () =>
+    [...root.querySelectorAll<HTMLElement>('[role="alert"] ha-button')].find(
+      (button) => button.textContent?.trim() === "Retry",
+    );
+  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  expect(input()?.value).toBe("2");
+  expect(confirm().disabled).toBe(true);
+  expect(writes()).toHaveLength(0);
+  expect(previewGrain).toHaveBeenCalledTimes(2);
+
+  retry()!.click();
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(root.textContent).toContain("100 g");
+  const selected = expect.objectContaining({ milling_indices: [0], grain_conditioning: 2 });
+  expect(previewGrain).toHaveBeenNthCalledWith(2, selected);
+  expect(previewGrain).toHaveBeenNthCalledWith(3, previewGrain.mock.calls[1]![0]);
+  expect(writes()).toHaveLength(0);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain("Invalid plan");
+    expect(confirm().disabled).toBe(false);
+  });
+  expect(input()?.value).toBe("2");
+  expect(writes()).toEqual([selected]);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(writes()).toEqual([selected, writes()[0]]);
+  expect(previewGrain).toHaveBeenCalledTimes(3);
+});
+
+it("requires a successful grain preview after clearing the conditioning proposal", async () => {
+  const mass = { value: 5, unit: "kg" };
+  const grain = {
+    options: [{ index: 0, name: "Vienna", mass }],
+    grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+  };
+  const pending = Promise.withResolvers<typeof grain>();
+  const retried = Promise.withResolvers<typeof grain>();
+  const previewGrain = vi
+    .fn()
+    .mockResolvedValueOnce(grain)
+    .mockReturnValueOnce(pending.promise)
+    .mockReturnValueOnce(retried.promise);
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+  const input = root.querySelector<HTMLInputElement>(".conditioning input")!;
+  const submit = () =>
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/create");
+  const clearedPreview = {
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+  };
+  const expectBlocked = () => {
+    expect(confirm().disabled).toBe(true);
+    confirm().click();
+    submit();
+    expect(writes()).toHaveLength(0);
+  };
+
+  expect(input.value).toBe("2");
+  expect(previewGrain.mock.calls).toEqual([[{ ...clearedPreview, grain_conditioning: 2 }]]);
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  submit();
+  expect(writes()).toHaveLength(0);
+  await nextTick();
+  expect(previewGrain).toHaveBeenNthCalledWith(2, clearedPreview);
+  expectBlocked();
+
+  pending.reject(new Error("preview failed"));
+  const retry = () =>
+    [...root.querySelectorAll<HTMLElement>('[role="alert"] ha-button')].find(
+      (button) => button.textContent?.trim() === "Retry",
+    );
+  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  expect(input.value).toBe("");
+  expectBlocked();
+  expect(previewGrain).toHaveBeenCalledTimes(2);
+
+  retry()!.click();
+  await nextTick();
+  expectBlocked();
+  expect(previewGrain).toHaveBeenNthCalledWith(3, clearedPreview);
+  retried.resolve(grain);
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(writes()).toHaveLength(0);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).not.toHaveProperty("grain_conditioning");
+  expect(writes()[0]).not.toHaveProperty("milling_indices");
+  expect(previewGrain).toHaveBeenCalledTimes(3);
+});
 
 it.each([
   { raw: "", value: undefined },
@@ -9412,6 +9573,39 @@ it("blocks a restored reversed pH pair until correction and writes once", async 
     expect.objectContaining({ mash_ph_target: { lower: 5.1, upper: 5.2 } }),
   ]);
 });
+
+it.each([
+  { raw: "", fields: {} },
+  { raw: "0", fields: { grain_conditioning: 0 } },
+])(
+  "preserves explicit conditioning input '$raw' across card replacement",
+  async ({ raw, fields }) => {
+    const plan = planningReviewFixture(`conditioning-remount-${raw}`);
+    const conditioning = ".conditioning input";
+    await plan.open();
+    await vi.waitFor(() => expect(plan.input(conditioning)?.value).toBe("2"));
+    plan.enter(conditioning, raw);
+    const request = () => plan.requests("brewery/batches/preview_grain").at(-1)!;
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    const count = plan.requests("brewery/batches/preview_grain").length;
+    plan.replace();
+    await vi.waitFor(() => {
+      expect(plan.input(conditioning)?.value).toBe(raw);
+      expect(plan.confirm().disabled).toBe(false);
+    });
+    expect(plan.requests("brewery/batches/preview_grain")).toHaveLength(count + 1);
+    const assertConditioning = (payload: Record<string, unknown>) => {
+      if (raw === "") expect(payload).not.toHaveProperty("grain_conditioning");
+      else expect(payload).toMatchObject(fields);
+    };
+    assertConditioning(request());
+    expect(plan.writes()).toHaveLength(0);
+    plan.confirm().click();
+    plan.confirm().click();
+    expect(plan.writes()).toHaveLength(1);
+    assertConditioning(plan.writes()[0]!);
+  },
+);
 
 it("requires a fresh grain choice after replacement and another live recipe revision", async () => {
   const plan = planningReviewFixture("review-grain");
