@@ -19,12 +19,10 @@ from ..domain.density_pairs import linked_samples
 from ..domain.efsm.transfer import validate_transfers
 from ..domain.samples import validate_sample
 from ..serialization import strict_json
+from ..serialization.numbers import FractionalToken
 from ..serialization.strict_json import JsonValue
-from .numbers import IntegralToken, parse_number
 
 if TYPE_CHECKING:
-    from referencing._core import Resolver
-
     from ..models.generated.batch import Batch
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
@@ -40,7 +38,6 @@ if TYPE_CHECKING:
     from ..models.generated.water_profiles import WaterProfileCatalog
 
 type _Schema = dict[str, JsonValue]
-type _Path = tuple[str | int, ...]
 
 _SCHEMAS = Path(__file__).resolve().parents[1] / "schemas"
 _FORMATS = FormatChecker(formats=("date-time", "uri"))
@@ -66,9 +63,7 @@ class DocumentValidationError(ValueError):
         super().__init__(f"{path}: {message}")
 
 
-def _validate(
-    document: object, schema: _Schema, registry: Registry[JsonValue]
-) -> Draft202012Validator:
+def _validate(document: object, schema: _Schema, registry: Registry[JsonValue]) -> None:
     unresolved: list[ValidationError] = []
 
     def reference(
@@ -99,7 +94,7 @@ def _validate(
             key=_error_rank,
         )
     else:
-        return validator
+        return
     path = failure.json_path
     if failure.validator == "required":
         missing = next(
@@ -153,96 +148,16 @@ def _specific_error(error: ValidationError) -> ValidationError:
     return max(map(_specific_error, branch), key=_error_rank)
 
 
-def _integer_paths(
-    instance: JsonValue,
-    schema: JsonValue,
-    resolver: Resolver[JsonValue],
-    validator: Draft202012Validator,
-    path: _Path = (),
-) -> Iterator[_Path]:
-    # Validation already succeeded. Follow the applicators used by the
-    # packaged schemas to locate explicitly integer-typed fields.
-    if not isinstance(schema, dict):
-        return
-    if "$id" in schema:
-        resolver = resolver.in_subresource(DRAFT202012.create_resource(schema))
-    ref = schema.get("$ref")
-    if isinstance(ref, str):
-        resolved = resolver.lookup(ref)
-        yield from _integer_paths(
-            instance, resolved.contents, resolved.resolver, validator, path
-        )
-
-    if schema.get("type") == "integer" and (
-        isinstance(instance, IntegralToken)
-        or (isinstance(instance, float) and instance.is_integer())
-    ):
-        yield path
-
-    for keyword in ("allOf", "oneOf", "anyOf"):
-        branches = schema.get(keyword)
-        if isinstance(branches, list):
-            for branch in branches:
-                if (
-                    keyword == "allOf"
-                    or next(
-                        validator.descend(instance, branch, resolver=resolver), None
-                    )
-                    is None
-                ):
-                    yield from _integer_paths(
-                        instance, branch, resolver, validator, path
-                    )
-
-    condition = schema.get("if")
-    if condition is not None:
-        matches = (
-            next(validator.descend(instance, condition, resolver=resolver), None)
-            is None
-        )
-        yield from _integer_paths(
-            instance,
-            schema.get("then" if matches else "else"),
-            resolver,
-            validator,
-            path,
-        )
-
-    if isinstance(instance, list) and "items" in schema:
-        for index, item in enumerate(instance):
-            yield from _integer_paths(
-                item, schema["items"], resolver, validator, (*path, index)
-            )
-    if isinstance(instance, dict):
-        properties = schema.get("properties")
-        if not isinstance(properties, dict):
-            properties = {}
-        for key, item in instance.items():
-            yield from _integer_paths(
-                item,
-                properties.get(key, schema.get("additionalProperties")),
-                resolver,
-                validator,
-                (*path, key),
-            )
-
-
-def _normalize(
-    instance: JsonValue, integers: set[_Path], path: _Path = ()
-) -> JsonValue:
-    if isinstance(instance, IntegralToken):
-        return int(instance) if path in integers else instance.rounded
-    if isinstance(instance, float):
-        return int(instance) if path in integers else float(instance)
+def _plain_numbers(instance: JsonValue) -> JsonValue:
+    # The loader owns this tree. Remove the validation marker before returning it.
+    if isinstance(instance, FractionalToken):
+        return float(instance)
     if isinstance(instance, list):
-        return [
-            _normalize(item, integers, (*path, i)) for i, item in enumerate(instance)
-        ]
-    if isinstance(instance, dict):
-        return {
-            key: _normalize(item, integers, (*path, key))
-            for key, item in instance.items()
-        }
+        for index, item in enumerate(instance):
+            instance[index] = _plain_numbers(item)
+    elif isinstance(instance, dict):
+        for key, item in instance.items():
+            instance[key] = _plain_numbers(item)
     return instance
 
 
@@ -251,7 +166,7 @@ class DocumentLoader:
 
     def __init__(self, schema_directory: Path = _SCHEMAS) -> None:
         vendor = schema_directory / "vendor" / "beerjson" / "json"
-        self._schemas: dict[str, tuple[str, _Schema]] = {}
+        self._schemas: dict[str, _Schema] = {}
         resources: dict[str, Resource[JsonValue]] = {}
         for path in sorted(schema_directory.glob("*.json")) + sorted(
             vendor.glob("*.json")
@@ -266,19 +181,26 @@ class DocumentLoader:
             # specification keeps jsonschema's reference extension on descent.
             schema.pop("$schema", None)
             resources[schema_id] = DRAFT202012.create_resource(schema)
-            self._schemas[path.relative_to(schema_directory).as_posix()] = (
-                schema_id,
-                schema,
-            )
+            self._schemas[path.relative_to(schema_directory).as_posix()] = schema
         self._registry = Registry[JsonValue]().with_resources(resources.items()).crawl()
 
     def recipe_payload(self, document: object) -> Recipe:
         """Validate an already decoded recipe payload."""
-        return cast("Recipe", self._validate_and_normalize(document, "recipe.json"))
+        return cast(
+            "Recipe",
+            self._validate_and_normalize(
+                strict_json.prepare_value(document), "recipe.json"
+            ),
+        )
 
     def batch_payload(self, document: object) -> Batch:
         """Validate an already decoded batch payload."""
-        batch = cast("Batch", self._validate_and_normalize(document, "batch.json"))
+        batch = cast(
+            "Batch",
+            self._validate_and_normalize(
+                strict_json.prepare_value(document), "batch.json"
+            ),
+        )
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
         return batch
@@ -301,20 +223,13 @@ class DocumentLoader:
             linked_samples(brew, profiles)
 
     def _load(self, document: str, schema_name: str) -> JsonValue:
-        return self._validate_and_normalize(
-            strict_json.loads(document, parse_float=parse_number), schema_name
-        )
+        return self._validate_and_normalize(strict_json.loads(document), schema_name)
 
-    def _validate_and_normalize(self, document: object, schema_name: str) -> JsonValue:
-        schema_id, schema = self._schemas[schema_name]
-        validator = _validate(document, schema, self._registry)
-        instance = cast("JsonValue", document)
-        integers = set(
-            _integer_paths(
-                instance, schema, self._registry.resolver(schema_id), validator
-            )
-        )
-        return _normalize(instance, integers)
+    def _validate_and_normalize(
+        self, document: JsonValue, schema_name: str
+    ) -> JsonValue:
+        _validate(document, self._schemas[schema_name], self._registry)
+        return _plain_numbers(document)
 
     def beerjson(self, document: str) -> BeerJsonDocument:
         """Read a BeerJSON interchange document."""
@@ -324,7 +239,7 @@ class DocumentLoader:
 
     def beerjson_payload(self, document: object) -> BeerJsonDocument:
         """Validate a BeerJSON value assembled for interchange."""
-        payload = strict_json.prepare_value(document, parse_integral_float=parse_number)
+        payload = strict_json.prepare_value(document)
         return cast(
             "BeerJsonDocument",
             self._validate_and_normalize(payload, "vendor/beerjson/json/beer.json"),

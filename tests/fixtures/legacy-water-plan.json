@@ -1,0 +1,164 @@
+{
+  "rows": [
+    [
+      "batch",
+      "a0000000-0000-4000-8000-000000000002",
+      {
+        "id": "a0000000-0000-4000-8000-000000000002",
+        "brew": {
+          "recipe_id": "a0000000-0000-4000-8000-000000000001",
+          "planned_at": "2026-12-05T10:00:00+05:00",
+          "journal": []
+        },
+        "clarifications": {
+          "mash_ph_target": {
+            "lower": 5.2,
+            "upper": 5.6
+          },
+          "milling_indices": [
+            0
+          ],
+          "grain_conditioning": {
+            "unit": "%",
+            "value": 2.0
+          }
+        },
+        "water_plan": {
+          "mash_water_volume": {
+            "volume": {
+              "value": 18.5,
+              "unit": "l"
+            },
+            "temperature": {
+              "value": 20,
+              "unit": "C"
+            }
+          },
+          "sparge_water_volume": {
+            "volume": {
+              "value": 0.0,
+              "unit": "l"
+            },
+            "temperature": {
+              "value": 20,
+              "unit": "C"
+            }
+          },
+          "sparge_water_reserve_volume": {
+            "volume": {
+              "value": 3.0,
+              "unit": "l"
+            },
+            "temperature": {
+              "value": 20,
+              "unit": "C"
+            }
+          },
+          "salt_additions": {
+            "calcium_chloride_dihydrate": {
+              "mash": {
+                "value": 3.7,
+                "unit": "g"
+              },
+              "sparge": {
+                "value": 0.6,
+                "unit": "g"
+              }
+            }
+          },
+          "calculated_profiles_mg_l": {
+            "mash": {
+              "calcium": 54.52,
+              "magnesium": 0.0,
+              "sodium": 0.0,
+              "chloride": 96.46000000000001,
+              "sulfate": 0.0,
+              "bicarbonate": 0.0
+            },
+            "sparge": {
+              "calcium": 54.52,
+              "magnesium": 0.0,
+              "sodium": 0.0,
+              "chloride": 96.46,
+              "sulfate": 0.0,
+              "bicarbonate": 0.0
+            }
+          },
+          "salt_additions_basis": "c0106eb6083999418af24b3864659f4879849cbe12110498ed0afd2c12cee8c1"
+        }
+      },
+      {
+        "recipe_id": "a0000000-0000-4000-8000-000000000001",
+        "planned_at": "2026-12-05T10:00:00+05:00",
+        "status": "planned"
+      },
+      3
+    ],
+    [
+      "recipe",
+      "a0000000-0000-4000-8000-000000000001",
+      {
+        "id": "a0000000-0000-4000-8000-000000000001",
+        "beerjson": {
+          "name": "Cascade SMaSH",
+          "type": "all grain",
+          "author": "Edheltur",
+          "batch_size": {
+            "value": 20,
+            "unit": "l"
+          },
+          "efficiency": {
+            "brewhouse": {
+              "value": 72,
+              "unit": "%"
+            }
+          },
+          "ingredients": {
+            "culture_additions": [
+              {
+                "name": "US-05",
+                "type": "ale",
+                "form": "dry",
+                "amount": {
+                  "value": 11.5,
+                  "unit": "g"
+                }
+              }
+            ],
+            "fermentable_additions": [
+              {
+                "name": "Pale Ale",
+                "type": "grain",
+                "amount": {
+                  "value": 4.5,
+                  "unit": "kg"
+                },
+                "yield": {
+                  "fine_grind": {
+                    "value": 80,
+                    "unit": "%"
+                  }
+                },
+                "color": {
+                  "value": 6,
+                  "unit": "EBC"
+                }
+              }
+            ]
+          }
+        },
+        "target_ions": {
+          "unit": "mg/l",
+          "values": {
+            "calcium": 50.0
+          }
+        }
+      },
+      {
+        "name": "Cascade SMaSH"
+      },
+      2
+    ]
+  ],
+  "confirmation": "2b59638967aa15744bcddd22ee6061d88c39b9a84f686257c3e87d9487cf54d3.fb8548c05f4f78379efedf090b4f103229c68680a7af9d93efb1535c2506bcfd"
+}

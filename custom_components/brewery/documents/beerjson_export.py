@@ -136,6 +136,8 @@ def _export(
     validated = loader.beerjson_payload(
         {"beerjson": {"version": 3.0, "recipes": [recipe]}}
     )
+    # BeerJSON interchange requires the numeric version token 3.0.
+    validated["beerjson"]["version"] = 3.0
     return RecipeExport(
         validated,
         {"unit": "mg/l", "values": targets} if targets else None,

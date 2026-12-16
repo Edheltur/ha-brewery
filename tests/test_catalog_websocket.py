@@ -2123,7 +2123,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 preview["result"], [{"position": 0, "name": result["name"]}]
             )
             envelope = json.loads(document)["beerjson"]
-            self.assertEqual(envelope["version"], 3.0)
+            tokens = json.loads(document, parse_float=lambda token: ("float", token))
+            self.assertEqual(tokens["beerjson"]["version"], ("float", "3.0"))
             [recipe] = envelope["recipes"]
             return recipe
 
@@ -2197,6 +2198,23 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute(
             "record_transfer", name="Main", volume=3, temperature=20, yeast_index="0"
         )
+
+        def store_decimal_yeast_index(store: DocumentStore) -> int:
+            current = store.read("batch", batch_id)
+            assert current is not None
+            for entry in current.payload["brew"]["journal"]:
+                if entry["type"] == "transfer":
+                    entry["yeast_index"] = 0.0
+            with store.transaction():
+                return store.replace(
+                    "batch",
+                    batch_id,
+                    current.payload,
+                    expected_revision=current.revision,
+                    summary=batch_summary(current.payload),
+                )
+
+        revision = await self.hass.data[STORAGE].async_run(store_decimal_yeast_index)
         await execute("measure_og_sample", hydrometer=1.057, hydrometer_temperature=20)
         await execute(
             "record_transfer", name="Main", volume=4, temperature=20, yeast_index="0"
@@ -2210,6 +2228,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("finish_brew")
         snapshot = (await batch_command("get"))["result"]
         self.assertTrue(snapshot["completed_brew"])
+        entries = snapshot["batch"]["brew"]["journal"]
+        [first_transfer, _] = [
+            entry for entry in entries if entry["type"] == "transfer"
+        ]
+        self.assertIs(type(first_transfer["yeast_index"]), int)
+        self.assertEqual(first_transfer["yeast_index"], 0)
+
         report = (await self._command("report", namespace="brews", batch_id=batch_id))[
             "result"
         ]
@@ -3256,6 +3281,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         with patch.object(DocumentStore, "transaction", fail_commit):
             yield
 
+    @contextmanager
+    def _denied_sqlite_commit(self) -> Iterator[None]:
+        connect = sqlite3.connect
+
+        def reject_commit(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+
+            def authorize(action, first, *_):
+                if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(authorize)
+            return connection
+
+        with patch.object(sqlite3, "connect", reject_commit):
+            yield
+
     async def test_brew_subscription_conflict_and_commit(self) -> None:
         started = await self._start_brew_for_ws(sparge=5.5)
         batch_id = started["batch"]["id"]
@@ -3297,10 +3340,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "action": "add_sparge_water",
             "expected_revision": revision,
         }
-        with self._failed_commit():
-            phone.async_handle({"id": phone.last_id + 1, **request})
-            self.assertFalse((await receive(phone_replies))["success"])
-        self.assertTrue(tablet_replies.empty())
+        for failure in (
+            patch(
+                "custom_components.brewery.adapters.brew_commands.project",
+                side_effect=ValueError("projection failed"),
+            ),
+            self._denied_sqlite_commit(),
+        ):
+            with failure:
+                phone.async_handle({"id": phone.last_id + 1, **request})
+                self.assertFalse((await receive(phone_replies))["success"])
+            self.assertTrue(tablet_replies.empty())
 
         phone.async_handle({"id": phone.last_id + 1, **request})
         reply = (await receive(phone_replies))["result"]
@@ -3381,20 +3431,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "planned_at": moved,
             "expected_revision": 1,
         }
-        connect = sqlite3.connect
-
-        def reject_commit(*args, **kwargs):
-            connection = connect(*args, **kwargs)
-
-            def authorize(action, first, *_):
-                if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT":
-                    return sqlite3.SQLITE_DENY
-                return sqlite3.SQLITE_OK
-
-            connection.set_authorizer(authorize)
-            return connection
-
-        with patch.object(sqlite3, "connect", reject_commit):
+        with self._denied_sqlite_commit():
             self.assertFalse(
                 (await self._batch_command("reschedule", **reschedule))["success"]
             )
@@ -3554,6 +3591,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )["success"]
         )
         await changed("recipes", "batches")
+
+        connect = sqlite3.connect
 
         def deny_payload(*args, **kwargs):
             connection = connect(*args, **kwargs)

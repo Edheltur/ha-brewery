@@ -11,7 +11,6 @@ from ..domain.storage.sqlite import (  # noqa: TID252
 )
 from .beerjson_import import import_recipe
 from .catalog_projection import batch_summary, recipe_summary
-from .numbers import parse_number
 from .schema_loader import DocumentValidationError
 
 if TYPE_CHECKING:
@@ -79,7 +78,7 @@ class RecipeCatalog:
         """Replace only the BeerJSON of an existing recipe at the given revision."""
         beerjson = import_recipe(document, position, loader=self._loader)
         with self._store.transaction():
-            current = self._store.read(_RECIPE, recipe_id, parse_float=parse_number)
+            current = self._store.read(_RECIPE, recipe_id)
             if current is None or current.revision != expected_revision:
                 raise RevisionConflictError(expected_revision, current)
 
@@ -102,7 +101,7 @@ class RecipeCatalog:
     ) -> StoredDocument[Recipe]:
         """Replace the local targets at the revision the brewer edited."""
         with self._store.transaction():
-            current = self._store.read(_RECIPE, recipe_id, parse_float=parse_number)
+            current = self._store.read(_RECIPE, recipe_id)
             if current is None or current.revision != expected_revision:
                 raise RevisionConflictError(expected_revision, current)
 
@@ -135,16 +134,13 @@ class RecipeCatalog:
 
     def read(self, recipe_id: str) -> StoredDocument[Recipe] | None:
         """Read a recipe and its revision by catalog ID."""
-        document = self._store.read(_RECIPE, recipe_id, parse_float=parse_number)
+        document = self._store.read(_RECIPE, recipe_id)
         return self._decode(document) if document is not None else None
 
     def list(self) -> list[StoredDocument[Recipe]]:
         """List recipes and their revisions in catalog ID order."""
         return [
-            self._decode(document)
-            for document in self._store.list_documents(
-                _RECIPE, parse_float=parse_number
-            )
+            self._decode(document) for document in self._store.list_documents(_RECIPE)
         ]
 
     def _planned_batches(self, recipe_id: str) -> Iterator[StoredDocument[Batch]]:

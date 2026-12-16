@@ -38,12 +38,11 @@ class DocumentLoaderTest(unittest.TestCase):
         batch = json.loads((SCHEMAS / "batch.json").read_text())["examples"][0]
         self.assertEqual(self.loader.batch(json.dumps(batch)), batch)
 
-    def test_normalizes_integer_from_beerjson_reference(self) -> None:
-        result = self.loader.beerjson(
-            """
+    def test_numeric_types_in_beerjson_reference(self) -> None:
+        text = """
             {"beerjson":{"version":2.06,"mashes":[{
                 "name":"Single infusion",
-                "grain_temperature":{"unit":"C","value":20.0},
+                "grain_temperature":{"unit":"C","value":TEMPERATURE},
                 "mash_steps":[{
                     "name":"Mash",
                     "type":"temperature",
@@ -51,13 +50,25 @@ class DocumentLoaderTest(unittest.TestCase):
                     "step_time":{"unit":"min","value":6e1}
                 }]
             }]}}
-            """
-        )
-        mash = result["beerjson"]["mashes"][0]
-        self.assertIs(type(mash["grain_temperature"]["value"]), float)
-        duration = mash["mash_steps"][0]["step_time"]["value"]
-        self.assertIs(type(duration), int)
-        self.assertEqual(duration, 60)
+        """
+        for token, expected in (
+            ("3", 3),
+            ("3.0", 3),
+            ("3e0", 3),
+            ("-0.0", 0),
+            ("9007199254740993.0", 9007199254740993),
+            ("3.5", 3.5),
+            ("1.0000000000000001", 1.0),
+        ):
+            with self.subTest(token=token):
+                result = self.loader.beerjson(text.replace("TEMPERATURE", token))
+                [mash] = result["beerjson"]["mashes"]
+                temperature = mash["grain_temperature"]
+                self.assertEqual(temperature, {"unit": "C", "value": expected})
+                self.assertIs(type(temperature["value"]), type(expected))
+                duration = mash["mash_steps"][0]["step_time"]["value"]
+                self.assertIs(type(duration), int)
+                self.assertEqual(duration, 60)
 
     def test_in_memory_beerjson_matches_text_normalization_and_error_path(self) -> None:
         step = {
@@ -71,7 +82,10 @@ class DocumentLoaderTest(unittest.TestCase):
             "beerjson": {"version": 3.0, "mashes": [{**mash, "mash_steps": (step,)}]}
         }
         prepared = self.loader.beerjson_payload(document)
-        self.assertEqual(prepared, self.loader.beerjson(json.dumps(document)))
+        from_text = self.loader.beerjson(json.dumps(document))
+        self.assertEqual(prepared, from_text)
+        for version in (prepared, from_text):
+            self.assertIs(type(version["beerjson"]["version"]), int)
         [result] = prepared["beerjson"]["mashes"][0]["mash_steps"]
         self.assertEqual(result["step_time"]["value"], 1234567890123456800000000000000)
         self.assertIsInstance(result["step_time"]["value"], int)
@@ -109,7 +123,7 @@ class DocumentLoaderTest(unittest.TestCase):
         journal[index]["recipe_addition_index"] = "NUMBER"
         text = json.dumps({**brew, "journal": journal})
 
-        for token in ("3.0", "3e0"):
+        for token in ("3", "3.0", "3e0"):
             with self.subTest(token=token):
                 result = self.loader.brew(text.replace('"NUMBER"', token))
                 value = result["journal"][index]["recipe_addition_index"]

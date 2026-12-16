@@ -1,18 +1,22 @@
 """Preserve the integer semantics of decimal JSON tokens during validation."""
 
-from ..serialization.strict_json import parse_finite_float  # noqa: TID252
+import math
 
 
-class IntegralToken(int):
-    """An exact integer whose source used decimal or exponent notation."""
+class FractionalToken(float):
+    """A fractional literal whose binary64 value rounded to an integer."""
 
-    rounded: float
-
-
-class _FractionalToken(float):
     def is_integer(self) -> bool:
-        # Draft 2020-12 calls this even when the float rounded to an integer.
+        """Report integrality of the source literal to Draft 2020-12."""
         return False
+
+
+def parse_finite_float(token: str) -> float:
+    """Parse a JSON number that fits in a finite float."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite number {token}")
+    return value
 
 
 def _integer_value(token: str) -> int | None:
@@ -41,8 +45,8 @@ def parse_number(token: str) -> int | float:
     """Parse a finite number while retaining its pre-rounding integrality."""
     rounded = parse_finite_float(token)
     integer = _integer_value(token)
-    if integer is None:
-        return _FractionalToken(rounded)
-    result = IntegralToken(integer)
-    result.rounded = rounded
-    return result
+    if integer is not None:
+        return integer
+    if rounded.is_integer():
+        return FractionalToken(rounded)
+    return rounded
