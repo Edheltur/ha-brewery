@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { createQuantityFormatter } from "../quantity-format";
 import { callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -18,23 +18,57 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const rows = ref(
-  props.suggestions.map((task) => ({
-    task,
-    selected: true,
-    outcome: "" as "" | "added" | "failed" | "unconfirmed",
-  })),
-);
+function newRow(task: Suggestion) {
+  return { task, selected: true, outcome: "" as "" | "added" | "failed" | "unconfirmed" };
+}
+const rows = ref(props.suggestions.map(newRow));
 const sending = ref(false);
-const sent = ref(false);
-const issue = ref<"stale" | "uncertain">();
+function sameTask(a: Suggestion, b: Suggestion) {
+  return (
+    a.kind === b.kind &&
+    a.recipe_name === b.recipe_name &&
+    a.due_date === b.due_date &&
+    a.water_l === b.water_l
+  );
+}
+const stale = ref(false);
+function markUnconfirmed(row: (typeof rows.value)[number]) {
+  row.outcome = "unconfirmed";
+  row.selected = false;
+}
+let inFlight: typeof rows.value | undefined;
+watch(
+  () => props.suggestions,
+  (suggestions) => {
+    const next = suggestions.map(
+      (task) => rows.value.find((row) => sameTask(row.task, task)) ?? newRow(task),
+    );
+    if (next.length !== rows.value.length || next.some((row, i) => row !== rows.value[i])) {
+      for (const row of inFlight ?? []) {
+        if (!next.includes(row)) continue;
+        markUnconfirmed(row);
+      }
+      rows.value = next;
+      stale.value = false;
+    }
+  },
+  { flush: "sync" },
+);
 const entityId = ref<string>();
+defineExpose({
+  clearStale() {
+    stale.value = false;
+  },
+});
 const selected = computed(() =>
-  rows.value.filter(({ selected, outcome }) => selected && (!sent.value || outcome === "failed")),
+  rows.value.filter(
+    ({ selected, outcome }) => selected && (outcome === "" || outcome === "failed"),
+  ),
 );
 const added = computed(() => rows.value.filter(({ outcome }) => outcome === "added").length);
 const failed = computed(() => rows.value.some(({ outcome }) => outcome === "failed"));
 const unconfirmed = computed(() => rows.value.some(({ outcome }) => outcome === "unconfirmed"));
+const hasNew = computed(() => rows.value.some(({ outcome }) => outcome === ""));
 const quantity = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -50,16 +84,14 @@ function dueDate(date: string) {
   }).format(new Date(date + "T00:00:00Z"));
 }
 
-function applyResult(result: Result) {
-  sent.value = true;
+function applyResult(result: Result, submitted: typeof rows.value) {
   entityId.value = result.entity_id ?? entityId.value;
-  for (const row of rows.value) {
+  for (const row of submitted) {
     if (result.added.includes(row.task.kind)) {
       row.outcome = "added";
       row.selected = false;
     } else if (result.uncertain.includes(row.task.kind)) {
-      row.outcome = "unconfirmed";
-      row.selected = false;
+      markUnconfirmed(row);
     } else if (result.failed.includes(row.task.kind)) {
       row.outcome = "failed";
     }
@@ -72,33 +104,36 @@ async function send() {
     !client?.user?.is_admin ||
     sending.value ||
     props.disabled ||
-    issue.value ||
+    stale.value ||
     !selected.value.length
   )
     return;
 
+  const submitted = selected.value;
+  const plan = rows.value;
+  inFlight = submitted;
   sending.value = true;
   emit("sending", true);
   try {
-    applyResult(
-      await callBreweryWS(client, {
-        type: "brewery/batches/send_preparation",
-        batch_id: props.batchId,
-        expected_revision: props.revision,
-        expected_recipe_revision: props.recipeRevision,
-        selected: selected.value.map(({ task }) => task.kind),
-      }),
-    );
+    const result = await callBreweryWS(client, {
+      type: "brewery/batches/send_preparation",
+      batch_id: props.batchId,
+      expected_revision: props.revision,
+      expected_recipe_revision: props.recipeRevision,
+      selected: submitted.map(({ task }) => task.kind),
+    });
+    if (rows.value === plan) applyResult(result, submitted);
   } catch (error) {
+    if (rows.value !== plan) return;
     const code = wsErrorCode(error);
-    issue.value =
+    stale.value =
       code === "planning_conflict" ||
       code === "batch_not_found" ||
       code === "recipe_not_found" ||
-      code === "batch_started"
-        ? "stale"
-        : "uncertain";
+      code === "batch_started";
+    if (!stale.value) submitted.forEach(markUnconfirmed);
   } finally {
+    inFlight = undefined;
     sending.value = false;
     emit("sending", false);
   }
@@ -113,7 +148,13 @@ async function send() {
           <input
             v-model="row.selected"
             type="checkbox"
-            :disabled="disabled || sending || !!issue || (sent && row.outcome !== 'failed')"
+            :disabled="
+              disabled ||
+              sending ||
+              stale ||
+              row.outcome === 'added' ||
+              row.outcome === 'unconfirmed'
+            "
           />
           {{ i18n.t(`tasks.preparation.${row.task.kind}`, { recipe_name: row.task.recipe_name }) }}
         </label>
@@ -131,16 +172,22 @@ async function send() {
     </ul>
     <div class="actions">
       <ha-button
-        v-if="!sent || failed"
+        v-if="hasNew || failed"
         type="button"
         appearance="plain"
-        :disabled.prop="disabled || sending || !!issue || !selected.length"
+        :disabled.prop="disabled || sending || stale || !selected.length"
         @click="send"
       >
-        {{ i18n.t(sent ? "tasks.actions.retry_failed" : "tasks.actions.add_preparation") }}
+        {{
+          i18n.t(
+            selected.some(({ outcome }) => !outcome) || !failed
+              ? "tasks.actions.add_preparation"
+              : "tasks.actions.retry_failed",
+          )
+        }}
       </ha-button>
       <ha-button
-        v-if="issue === 'stale'"
+        v-if="stale"
         type="button"
         appearance="plain"
         :disabled.prop="disabled"
@@ -148,18 +195,17 @@ async function send() {
       >
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
-      <a
-        v-if="entityId || unconfirmed || issue === 'uncertain'"
-        :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'"
-      >
+      <a v-if="entityId || unconfirmed" :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'">
         {{ i18n.t("tasks.actions.open_preparation_list") }}
       </a>
     </div>
     <p v-if="sending" role="status">{{ i18n.t("tasks.results.sending") }}</p>
-    <p v-if="sent" role="status">{{ i18n.t("tasks.results.added_count", { count: added }) }}</p>
+    <p v-if="added || failed || unconfirmed" role="status">
+      {{ i18n.t("tasks.results.added_count", { count: added }) }}
+    </p>
     <p v-if="failed" role="alert">{{ i18n.t("tasks.results.partial_failure") }}</p>
     <p v-if="unconfirmed" role="alert">{{ i18n.t("tasks.results.check_unconfirmed") }}</p>
-    <p v-if="issue" role="alert">{{ i18n.t(`tasks.results.${issue}`) }}</p>
+    <p v-if="stale" role="alert">{{ i18n.t("tasks.results.stale") }}</p>
   </ha-expansion-panel>
 </template>
 

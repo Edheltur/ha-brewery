@@ -1158,6 +1158,19 @@
       "unauthorized": "Only administrators can delete Brewery items."
     },
     "planning": {
+      "tabs": {
+        "overview": "Overview",
+        "technology": "Technology",
+        "ingredients": "Ingredients"
+      },
+      "batch_states": {
+        "planned": "Planned",
+        "active": "In progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "start_blocked": "Check the water plan and grain preparation on the Technology tab before starting.",
+      "recipe_targets": "Recipe targets",
       "mash_ph_target": "Mash pH target",
       "mash_ph_lower": "Lower pH limit",
       "mash_ph_upper": "Upper pH limit",
@@ -1281,6 +1294,7 @@
       "notes": "Notes"
     },
     "shopping": {
+      "unconfirmed": "The shopping list did not confirm an item. Check the list before adding it again.",
       "title": "Shopping list",
       "malt": "Malt: {name}",
       "hop": "Hops: {name}",

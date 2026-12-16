@@ -10,9 +10,13 @@ export function createShoppingDraft() {
       alphaAcid: number | undefined;
       quantity: string;
       selected: boolean;
+      unconfirmed?: boolean;
     }[];
     sending: boolean;
+    result?: { added: number; failed: number };
   }>();
 }
 
 export type ShoppingDraft = NonNullable<ReturnType<typeof createShoppingDraft>["value"]>;
+
+export type ShoppingSession = { draft: ReturnType<typeof createShoppingDraft> };

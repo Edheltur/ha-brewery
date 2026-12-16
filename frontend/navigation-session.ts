@@ -5,9 +5,13 @@ import {
   type WriteMarker,
 } from "./card-navigation";
 import { planningDrafts } from "./planning-draft";
+import { createShoppingDraft, type ShoppingSession } from "./screens/shopping-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;
+// Only the latest saved batch in a navigation scope can resume shopping after
+// Lovelace replaces its element. No shopping data is written to browser storage.
+const shoppingSessions = new WeakMap<Window, Map<string, ShoppingSession>>();
 const owners = new WeakMap<Window, Set<string>>();
 
 export function sessionKey(user: string, path: string, type: string, explicit?: string) {
@@ -149,10 +153,18 @@ export function openNavigationSession(view: Window, key: string) {
     const restored = raw === null ? undefined : decode(raw, key, view.location.href, hasDraft);
     if (raw !== null && !restored) return;
     active.add(key);
+    let shoppingByKey = shoppingSessions.get(view);
+    if (!shoppingByKey) shoppingSessions.set(view, (shoppingByKey = new Map()));
+    let shopping = shoppingByKey.get(key);
+    if (!shopping || restored?.stack.entries[restored.stack.cursor]?.screen.name !== "planning") {
+      shopping = { draft: createShoppingDraft() };
+      shoppingByKey.set(key, shopping);
+    }
     let released = false;
     return {
       restored,
       drafts,
+      shopping,
       save(
         navigation: CardNavigation,
         binding?: HistoryBinding,
