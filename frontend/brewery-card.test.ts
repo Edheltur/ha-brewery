@@ -1935,17 +1935,37 @@ it.each([true, false])(
   },
 );
 
-it("does not resend preparation when the WebSocket response is lost", async () => {
-  const calls = vi.fn().mockRejectedValueOnce(new Error("Connection lost"));
-  const { panel } = await openPreparation(calls);
-  const send = panel.querySelector("ha-button")!;
-  send.click();
-  await vi.waitFor(() =>
-    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("The result is unknown"),
-  );
-  expect(send.disabled).toBe(true);
-  send.click();
+it("keeps water unconfirmed after a lost response and sends only new ice after refresh", async () => {
+  const calls = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce({ added: ["freeze_prechiller_ice"], failed: [], uncertain: [] });
+  const { panel, refresh, request, ice, water } = await openPreparation(calls, true);
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => {
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain(
+      "Check the preparation list",
+    );
+    expect(panel.textContent).not.toContain("Adding preparation tasks…");
+  });
+  const waterRow = panel.querySelector("li")!;
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
+  expect(calls.mock.calls).toEqual([[{ ...request, selected: [water] }]]);
+
+  await refresh({ prechiller: true });
+  await vi.waitFor(() => expect(panel.querySelector("ha-button")?.disabled).toBe(false));
+  const [iceRow, unchangedWater] = panel.querySelectorAll("li");
+  expect(unchangedWater).toBe(waterRow);
+  expect(unchangedWater.textContent).toContain("Outcome unconfirmed");
+  expect(unchangedWater.querySelector("input")).toMatchObject({ checked: false, disabled: true });
+  expect(iceRow.querySelector("input")).toMatchObject({ checked: true, disabled: false });
+  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
   expect(calls).toHaveBeenCalledTimes(1);
+
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(iceRow.textContent).toContain("Added"));
+  expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [ice] }]);
+  expect(waterRow.textContent).toContain("Outcome unconfirmed");
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
 });
 

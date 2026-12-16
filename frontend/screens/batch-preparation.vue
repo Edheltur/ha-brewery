@@ -31,7 +31,11 @@ function sameTask(a: Suggestion, b: Suggestion) {
     a.water_l === b.water_l
   );
 }
-const issue = ref<"stale" | "uncertain">();
+const stale = ref(false);
+function markUnconfirmed(row: (typeof rows.value)[number]) {
+  row.outcome = "unconfirmed";
+  row.selected = false;
+}
 let inFlight: typeof rows.value | undefined;
 watch(
   () => props.suggestions,
@@ -42,11 +46,10 @@ watch(
     if (next.length !== rows.value.length || next.some((row, i) => row !== rows.value[i])) {
       for (const row of inFlight ?? []) {
         if (!next.includes(row)) continue;
-        row.outcome = "unconfirmed";
-        row.selected = false;
+        markUnconfirmed(row);
       }
       rows.value = next;
-      issue.value = undefined;
+      stale.value = false;
     }
   },
   { flush: "sync" },
@@ -54,7 +57,7 @@ watch(
 const entityId = ref<string>();
 defineExpose({
   clearStale() {
-    if (issue.value === "stale") issue.value = undefined;
+    stale.value = false;
   },
 });
 const selected = computed(() =>
@@ -88,8 +91,7 @@ function applyResult(result: Result, submitted: typeof rows.value) {
       row.outcome = "added";
       row.selected = false;
     } else if (result.uncertain.includes(row.task.kind)) {
-      row.outcome = "unconfirmed";
-      row.selected = false;
+      markUnconfirmed(row);
     } else if (result.failed.includes(row.task.kind)) {
       row.outcome = "failed";
     }
@@ -102,7 +104,7 @@ async function send() {
     !client?.user?.is_admin ||
     sending.value ||
     props.disabled ||
-    issue.value ||
+    stale.value ||
     !selected.value.length
   )
     return;
@@ -124,13 +126,12 @@ async function send() {
   } catch (error) {
     if (rows.value !== plan) return;
     const code = wsErrorCode(error);
-    issue.value =
+    stale.value =
       code === "planning_conflict" ||
       code === "batch_not_found" ||
       code === "recipe_not_found" ||
-      code === "batch_started"
-        ? "stale"
-        : "uncertain";
+      code === "batch_started";
+    if (!stale.value) submitted.forEach(markUnconfirmed);
   } finally {
     inFlight = undefined;
     sending.value = false;
@@ -150,7 +151,7 @@ async function send() {
             :disabled="
               disabled ||
               sending ||
-              !!issue ||
+              stale ||
               row.outcome === 'added' ||
               row.outcome === 'unconfirmed'
             "
@@ -174,7 +175,7 @@ async function send() {
         v-if="hasNew || failed"
         type="button"
         appearance="plain"
-        :disabled.prop="disabled || sending || !!issue || !selected.length"
+        :disabled.prop="disabled || sending || stale || !selected.length"
         @click="send"
       >
         {{
@@ -186,7 +187,7 @@ async function send() {
         }}
       </ha-button>
       <ha-button
-        v-if="issue === 'stale'"
+        v-if="stale"
         type="button"
         appearance="plain"
         :disabled.prop="disabled"
@@ -194,10 +195,7 @@ async function send() {
       >
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
-      <a
-        v-if="entityId || unconfirmed || issue === 'uncertain'"
-        :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'"
-      >
+      <a v-if="entityId || unconfirmed" :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'">
         {{ i18n.t("tasks.actions.open_preparation_list") }}
       </a>
     </div>
@@ -207,7 +205,7 @@ async function send() {
     </p>
     <p v-if="failed" role="alert">{{ i18n.t("tasks.results.partial_failure") }}</p>
     <p v-if="unconfirmed" role="alert">{{ i18n.t("tasks.results.check_unconfirmed") }}</p>
-    <p v-if="issue" role="alert">{{ i18n.t(`tasks.results.${issue}`) }}</p>
+    <p v-if="stale" role="alert">{{ i18n.t("tasks.results.stale") }}</p>
   </ha-expansion-panel>
 </template>
 
