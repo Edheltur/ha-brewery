@@ -1019,6 +1019,70 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertIn("salt_additions_basis", water)
         self.assertIn("calculated_profiles_mg_l", water)
 
+    def test_confirms_water_plan_written_by_legacy_sqlite_writer(self) -> None:
+        # Captured from the SQLite writer at 8f0c14b with fixed document IDs.
+        fixture = json.loads(
+            (Path(__file__).parent / "fixtures" / "legacy-water-plan.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.executemany(
+                """INSERT INTO documents
+                (document_type, document_id, payload, revision, summary)
+                VALUES (?, ?, ?, ?, ?)""",
+                [
+                    (
+                        kind,
+                        identifier,
+                        json.dumps(payload),
+                        revision,
+                        json.dumps(summary),
+                    )
+                    for kind, identifier, payload, summary, revision in fixture["rows"]
+                ],
+            )
+        [(_, batch_id, _, _, revision), (_, recipe_id, _, _, _)] = fixture["rows"]
+        recipe = self.catalog.read(recipe_id).payload
+        self.assertEqual(
+            recipe["target_ions"], {"unit": "mg/l", "values": {"calcium": 50}}
+        )
+        self.assertIs(type(recipe["target_ions"]["values"]["calcium"]), int)
+
+        batch = self.planning.read(batch_id)
+        self.assertIs(type(batch.payload["clarifications"]["milling_indices"][0]), int)
+        volume = batch.payload["water_plan"]["sparge_water_reserve_volume"]["volume"]
+        self.assertEqual(volume, {"value": 3, "unit": "l"})
+        self.assertIs(type(volume["value"]), int)
+        self.assertEqual(
+            self.planning.water_plan_status(batch.payload), WaterPlanStatus.ACCEPTED
+        )
+
+        calculation = DirectWaterCalculation({"calcium_chloride_dihydrate": 0.2})
+        accepted = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=fixture["confirmation"],
+            expected_revision=revision,
+        )
+        self.assertEqual(self.planning.read(batch_id), accepted)
+        self.assertEqual(accepted.revision, revision + 1)
+        self.assertEqual(accepted.payload["water_plan"], batch.payload["water_plan"])
+
+        changed = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=accepted.revision,
+            **(_VOLUMES | {"sparge_water_reserve_volume": 4}),
+        )
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.accept_water_plan(
+                batch_id,
+                calculation,
+                confirmation=fixture["confirmation"],
+                expected_revision=changed.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), changed)
+
     def test_direct_water_plan_weights_include_reserve(self) -> None:
         recipe_id = self.catalog.import_new(self._beerjson(), 0).payload["id"]
         batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)

@@ -3,9 +3,11 @@
 import json
 import math
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from sys import int_info
 from typing import cast
+
+from .numbers import FractionalToken, parse_finite_float, parse_number
 
 type JsonValue = (
     bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
@@ -34,26 +36,14 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def parse_finite_float(token: str) -> float:
-    """Parse a JSON number that fits in a finite float."""
-    value = float(token)
-    if not math.isfinite(value):
-        raise ValueError(f"non-finite number {token}")
-    return value
-
-
-def loads(
-    document: str,
-    *,
-    parse_float: Callable[[str], float | int] = parse_finite_float,
-) -> JsonValue:
-    """Parse JSON with exact integers and a finite-float parser by default."""
+def loads(document: str) -> JsonValue:
+    """Parse JSON, retaining the exact integrality of numeric literals."""
     return cast(
         "JsonValue",
         json.loads(
             document,
             object_pairs_hook=_unique_object,
-            parse_float=parse_float,
+            parse_float=parse_number,
             parse_constant=parse_finite_float,
         ),
     )
@@ -87,18 +77,12 @@ def dumps(document: object) -> str:
     return encoded
 
 
-def prepare_value(
-    value: object, *, parse_integral_float: Callable[[str], float | int]
-) -> JsonValue:
-    """Prepare an in-memory value with the same numeric semantics as JSON text."""
-    return _prepare_value(value, parse_integral_float, set())
+def prepare_value(value: object) -> JsonValue:
+    """Copy an in-memory value with the same numeric semantics as JSON text."""
+    return _prepare_value(value, set())
 
 
-def _prepare_value(
-    value: object,
-    parse_integral_float: Callable[[str], float | int],
-    ancestors: set[int],
-) -> JsonValue:
+def _prepare_value(value: object, ancestors: set[int]) -> JsonValue:
     if isinstance(value, (dict, list, tuple)):
         identity = id(value)
         if identity in ancestors:
@@ -109,12 +93,9 @@ def _prepare_value(
                 result: dict[str, JsonValue] = {}
                 for key, child in value.items():
                     key = _unique_key(key, result)
-                    result[key] = _prepare_value(child, parse_integral_float, ancestors)
+                    result[key] = _prepare_value(child, ancestors)
                 return result
-            return [
-                _prepare_value(child, parse_integral_float, ancestors)
-                for child in value
-            ]
+            return [_prepare_value(child, ancestors) for child in value]
         finally:
             ancestors.remove(identity)
     if value is None or isinstance(value, bool):
@@ -127,6 +108,8 @@ def _prepare_value(
             # Exercise the same decimal digit limit as the JSON encoder.
             int.__repr__(integer)
         return integer
+    if isinstance(value, FractionalToken):
+        return value
     if isinstance(value, float):
         number = float.__float__(value)
         if not math.isfinite(number):
@@ -136,6 +119,6 @@ def _prepare_value(
         # Scientific notation for a large integral float can denote a different
         # exact integer from its binary value. Use the same token as json.dumps.
         if number.is_integer():
-            return parse_integral_float(float.__repr__(number))
+            return parse_number(float.__repr__(number))
         return number
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")

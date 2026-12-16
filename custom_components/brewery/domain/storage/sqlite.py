@@ -214,8 +214,6 @@ class DocumentStore:
         self,
         document_type: str,
         document_id: str,
-        *,
-        parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
     ) -> StoredDocument[dict[str, object]] | None:
         """Read a document by type and ID, returning None when absent."""
         row = self._connection.execute(
@@ -228,7 +226,7 @@ class DocumentStore:
         if row is None:
             return None
 
-        document = _decode_document(row[0], row[1], parse_float=parse_float)
+        document = _decode_document(row[0], row[1])
         if self._read_revisions is not None:
             self._read_revisions[(document_type, document_id)] = document.revision
         return document
@@ -236,8 +234,6 @@ class DocumentStore:
     def list_documents(
         self,
         document_type: str,
-        *,
-        parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
     ) -> list[StoredDocument[dict[str, object]]]:
         """Read the documents of one type ordered by document ID."""
         rows = self._connection.execute(
@@ -250,9 +246,7 @@ class DocumentStore:
         documents = []
         revisions: dict[tuple[str, str], int] = {}
         for payload, revision, document_id in rows:
-            documents.append(
-                _decode_document(payload, revision, parse_float=parse_float)
-            )
+            documents.append(_decode_document(payload, revision))
             if self._read_revisions is not None:
                 revisions[(document_type, document_id)] = revision
         if self._read_revisions is not None:
@@ -283,11 +277,9 @@ class DocumentStore:
 def _decode_document(
     encoded: str,
     revision: int,
-    *,
-    parse_float: Callable[[str], float | int] = strict_json.parse_finite_float,
 ) -> StoredDocument[dict[str, object]]:
     try:
-        payload = strict_json.loads(encoded, parse_float=parse_float)
+        payload = strict_json.loads(encoded)
     except ValueError as err:
         raise StorageFormatError(f"Invalid stored document JSON: {err}") from err
     if not isinstance(payload, dict):

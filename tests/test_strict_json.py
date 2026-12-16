@@ -49,10 +49,18 @@ class StrictJsonTests(unittest.TestCase):
         self.assertIs(reloaded[2], True)
         self.assertIs(type(reloaded[4]), int)
 
-    def test_fraction_and_exponent_literals_use_float(self) -> None:
-        for token, expected in (("1.0", 1.0), ("1e2", 100.0), ("-1.25e-2", -0.0125)):
+    def test_float_syntax_preserves_exact_integrality(self) -> None:
+        for token, expected in (
+            ("3", 3),
+            ("3.0", 3),
+            ("3e0", 3),
+            ("3.5", 3.5),
+            ("-0.0", 0),
+            ("9007199254740993.0", 9007199254740993),
+            ("-1.25e-2", -0.0125),
+        ):
             with self.subTest(token=token):
                 value = loads(token)
-                self.assertIs(type(value), float)
+                self.assertIs(type(value), type(expected))
                 self.assertEqual(value, expected)
                 self.assertEqual(loads(dumps(value)), expected)

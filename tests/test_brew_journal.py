@@ -331,6 +331,29 @@ class BrewJournalTest(TestCase):
                 )
             self.assertEqual(store.read("batch", self.batch_id), before)
 
+            assert before is not None
+            # Write an invalid input through the raw store, bypassing the loader.
+            with store.transaction():
+                revision = store.replace(
+                    "batch",
+                    self.batch_id,
+                    {**before.payload, "clarifications": {"milling_indices": [True]}},
+                    expected_revision=before.revision,
+                    summary={},
+                )
+            invalid = store.read("batch", self.batch_id)
+            with self.assertRaisesRegex(
+                DocumentValidationError, r"\$\.clarifications\.milling_indices\[0\]"
+            ):
+                journal.execute(
+                    self.batch_id,
+                    "add_note",
+                    {"text": "No write"},
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(store.read("batch", self.batch_id), invalid)
+
     def _preparation_journal(
         self, store: DocumentStore, *, required_equipment: bool = False
     ) -> BrewJournal:
@@ -2085,12 +2108,28 @@ class BrewJournalTest(TestCase):
             self.assertEqual(
                 offers, {"add_malt": (0,), "add_hop": (1, 0), "add_spice": (1,)}
             )
-            hop = journal.execute(
+            journal.execute(
                 self.batch_id,
                 "add_hop",
                 {"recipe_addition_index": 1},
                 expected_revision=view.revision,
                 occurred_at=_FIRST,
+            )
+            stored = store.read("batch", self.batch_id)
+            assert stored is not None
+            stored.payload["brew"]["journal"][-1]["recipe_addition_index"] = 1.0
+            with store.transaction():
+                revision = store.replace(
+                    "batch",
+                    self.batch_id,
+                    stored.payload,
+                    expected_revision=stored.revision,
+                    summary={},
+                )
+            loaded = journal.read(self.batch_id)
+            self.assertIs(
+                type(loaded.payload["brew"]["journal"][-1]["recipe_addition_index"]),
+                int,
             )
             for command, index in [
                 ("add_hop", 1),
@@ -2107,18 +2146,17 @@ class BrewJournalTest(TestCase):
                         self.batch_id,
                         command,
                         {"recipe_addition_index": index},
-                        expected_revision=hop.revision,
+                        expected_revision=revision,
                         occurred_at=_FIRST,
                     )
             pending = journal.inspect_commands(self.batch_id)
-            self.assertEqual(pending.revision, hop.revision)
+            self.assertEqual(pending.revision, revision)
             self.assertIn(
                 AvailableTransition(
                     "finish_mash", "completed", ("add_malt", "add_hop", "add_spice")
                 ),
                 pending.payload,
             )
-            revision = hop.revision
             for command, index in [("add_hop", 0), ("add_spice", 1), ("add_malt", 0)]:
                 result = journal.execute(
                     self.batch_id,
@@ -2151,6 +2189,7 @@ class BrewJournalTest(TestCase):
             for entry in self._read_brew()["journal"]
             if entry["type"] == "ingredient_added" and "recipe_addition_index" in entry
         ]
+        self.assertTrue(all(type(index) is int for _, index, _ in entries))
         self.assertEqual(
             entries,
             [
