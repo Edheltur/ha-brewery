@@ -402,8 +402,7 @@ watch(
     >
       <slot name="plot-footer" />
     </div>
-    <details v-if="samples.length && showValues">
-      <summary>{{ valuesLabel }}</summary>
+    <ha-expansion-panel v-if="samples.length && showValues" :header="valuesLabel">
       <table>
         <caption>
           {{ title }}
@@ -429,7 +428,7 @@ watch(
           </div>
         </template>
       </dl>
-    </details>
+    </ha-expansion-panel>
   </figure>
 </template>
 

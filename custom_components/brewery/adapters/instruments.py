@@ -105,8 +105,6 @@ def _reading_field(
     }
     if required:
         field["required"] = True
-    if profile["name"] in {"hydrometer_sg_20c", "stevenson_reeves_s1500"}:
-        field["notice_key"] = f"{key}.notice"
     return field
 
 

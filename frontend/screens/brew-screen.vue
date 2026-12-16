@@ -74,7 +74,7 @@ async function mutate(request: BrewRequest) {
     "
     :pending="loading"
     :failure="failure"
-    :requires="journal ? ['expansion', 'dialog'] : ['dialog', 'dropdown']"
+    :requires="journal ? ['expansion', 'dialog'] : ['expansion', 'dialog', 'dropdown']"
     @back="emit('back')"
   >
     <template v-if="state">

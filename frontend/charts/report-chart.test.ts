@@ -112,8 +112,8 @@ it("exposes both annotation axes and exact localized coordinates alongside the m
     xAnnotations: [{ value: 1.234567, label: "Долив" }],
     yAnnotations: [{ value: 19.876543, label: "Цель" }, { value: 17.25 }],
   });
-  const details = card.root.querySelector("details")!;
-  details.open = true;
+  const details = card.root.querySelector("ha-expansion-panel")!;
+  details.expanded = true;
   expect(details.closest('[aria-hidden="true"]')).toBeNull();
   expect(Array.from(details.querySelectorAll("dt, dd"), (node) => node.textContent)).toEqual([
     "Time (min) — Долив",
@@ -133,7 +133,7 @@ it("hides the built-in values only when explicitly disabled while still renderin
   card.chart().rendering.resolve();
   await flush();
   expect(card.visibleChart()).toBe("12.5");
-  expect(card.root.querySelector("details")).toBeNull();
+  expect(card.root.querySelector("ha-expansion-panel")).toBeNull();
   expect(card.measurements()).toEqual([]);
 });
 
@@ -150,7 +150,7 @@ it.each([
       yAnnotations: [{ value: 1234.56789 }],
     });
     expect(card.measurements()).toEqual([exact, exact]);
-    expect(card.root.querySelector("details dd")?.textContent).toBe(exact);
+    expect(card.root.querySelector("ha-expansion-panel dd")?.textContent).toBe(exact);
     const options = card.chart().options;
     const axis = options.yaxis;
     if (!axis || Array.isArray(axis)) throw new Error("Expected a single numeric axis");

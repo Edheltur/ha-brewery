@@ -87,7 +87,6 @@
         "name": { "$ref": "#/$defs/FormFieldName" },
         "label_key": { "type": "string", "minLength": 1 },
         "helper_key": { "type": "string", "minLength": 1 },
-        "notice_key": { "type": "string", "minLength": 1 },
         "required": { "type": "boolean" },
         "visible": { "$ref": "#/$defs/FormVisibility" },
         "selector": { "$ref": "#/$defs/FormSelector" }

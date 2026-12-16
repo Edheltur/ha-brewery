@@ -78,7 +78,8 @@ declare module "vue" {
       variant?: "danger";
     }>;
     "ha-expansion-panel": Element<{
-      header: string;
+      header?: string;
+      outlined?: boolean;
       secondary?: string;
       expanded?: boolean;
       noCollapse?: boolean;

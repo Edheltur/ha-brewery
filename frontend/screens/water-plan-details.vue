@@ -75,8 +75,8 @@ const shared = computed(() => {
 </script>
 
 <template>
-  <details :open="preview ? true : undefined">
-    <summary>
+  <ha-expansion-panel :expanded.prop="Boolean(preview)">
+    <div slot="header">
       {{ i18n.t("ui.planning.water_details") }}
       <template v-for="profile in profiles" :key="profile.vessel">
         <span v-if="profile.outsideTolerance.length" class="water-warning">
@@ -85,7 +85,7 @@ const shared = computed(() => {
           {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
         </span>
       </template>
-    </summary>
+    </div>
     <WaterSaltTable :doses="doses" />
     <h4>
       {{ i18n.t("ui.planning.actual_concentration") }},
@@ -109,11 +109,11 @@ const shared = computed(() => {
       </dl>
       <p v-else>{{ i18n.t("ui.planning.concentrations_unavailable") }}</p>
     </section>
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>
-details {
+ha-expansion-panel {
   margin-block: 12px;
 }
 h4,

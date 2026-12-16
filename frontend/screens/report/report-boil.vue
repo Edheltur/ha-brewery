@@ -134,8 +134,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
             </span>
           </div>
         </template>
-        <details>
-          <summary>{{ i18n.t("brew.report.chart_values") }}</summary>
+        <ha-expansion-panel :header="i18n.t('brew.report.chart_values') ?? ''">
           <div
             class="table-region"
             tabindex="0"
@@ -162,7 +161,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
               </tbody>
             </table>
           </div>
-        </details>
+        </ha-expansion-panel>
       </template>
     </template>
   </section>

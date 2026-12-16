@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { watch, useId, useTemplateRef } from "vue";
 
+defineOptions({ inheritAttrs: false });
+
 const props = defineProps<{
   fieldId?: string;
   value: string;
@@ -33,7 +35,7 @@ let restored = false;
 </script>
 
 <template>
-  <div v-if="native" class="native" v-bind="{ 'data-draft-focus': draftFocusName }">
+  <div v-if="native" class="native" v-bind="{ ...$attrs, 'data-draft-focus': draftFocusName }">
     <label :for="fieldId ?? id">{{ label }}</label>
     <div class="input">
       <input
@@ -45,25 +47,26 @@ let restored = false;
         :disabled="disabled"
         :aria-required="required"
         :aria-invalid="Boolean(error)"
-        :aria-describedby="helper || error ? id + '-help' : undefined"
+        :aria-describedby="
+          [helper && id + '-help', error && id + '-error'].filter(Boolean).join(' ') || undefined
+        "
         @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
       />
       <span v-if="unit">{{ unit }}</span>
     </div>
-    <small v-if="helper || error" :id="id + '-help'" :role="error ? 'alert' : undefined">{{
-      error || helper
-    }}</small>
+    <small v-if="helper" :id="id + '-help'" class="helper">{{ helper }}</small>
+    <small v-if="error" :id="id + '-error'" role="alert">{{ error }}</small>
   </div>
   <ha-input
     v-else
     ref="control"
-    v-bind="{ 'data-draft-focus': draftFocusName }"
+    v-bind="{ ...$attrs, 'data-draft-focus': draftFocusName }"
     type="text"
     appearance="outlined"
     :inputmode="signed ? undefined : 'decimal'"
     :label.prop="label"
     :value.prop="value"
-    :hint.prop="helper"
+    :hint.prop="error ? undefined : helper"
     :invalid.prop="Boolean(error)"
     :validationMessage.prop="error"
     :required.prop="required ?? false"
@@ -72,9 +75,15 @@ let restored = false;
   >
     <span v-if="unit" slot="end">{{ unit }}</span>
   </ha-input>
+  <small v-if="!native && error && helper" class="helper">{{ helper }}</small>
 </template>
 
 <style scoped>
+.helper {
+  display: block;
+  color: var(--secondary-text-color);
+  margin-block-start: 4px;
+}
 ha-input {
   display: block;
   width: 100%;

@@ -13,10 +13,10 @@ const formatter = computed(() =>
 </script>
 
 <template>
-  <details class="water-targets">
-    <summary>
-      {{ i18n.t("ui.planning.water_targets") }} · {{ i18n.t("water.fields.concentration_unit") }}
-    </summary>
+  <ha-expansion-panel
+    class="water-targets"
+    :header="`${i18n.t('ui.planning.water_targets')} · ${i18n.t('water.fields.concentration_unit')}`"
+  >
     <dl>
       <div v-for="ion in ions" :key="ion">
         <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
@@ -29,7 +29,7 @@ const formatter = computed(() =>
         </dd>
       </div>
     </dl>
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>

@@ -339,9 +339,9 @@ function photo(name: string) {
               {{ entry.name }}
             </option>
           </select>
-          <button type="button" :disabled="disabled" @click="copyAuthor">
+          <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="copyAuthor">
             {{ i18n.t("water.actions.copy_profile") }}
-          </button>
+          </ha-button>
         </div>
         <div class="concentrations">
           <label v-for="ion in ions" :key="ion">
@@ -365,8 +365,10 @@ function photo(name: string) {
         }}</span>
         <div class="diagnosis">
           <span role="status">{{ i18n.t(`water.messages.${status}`) }}</span>
-          <details v-if="diagnosis && status === 'unreachable'">
-            <summary>{{ i18n.t("water.profiles.deviations") }}</summary>
+          <ha-expansion-panel
+            v-if="diagnosis && status === 'unreachable'"
+            :header="i18n.t('water.profiles.deviations') ?? ''"
+          >
             <ul>
               <li v-for="(actual, ion) in diagnosis" :key="ion">
                 {{ ionScales[ion].symbol }} · {{ i18n.t("water.fields.target") }}
@@ -374,14 +376,20 @@ function photo(name: string) {
                 {{ quantity(actual) }}
               </li>
             </ul>
-          </details>
+          </ha-expansion-panel>
         </div>
         <span v-if="draftSelected" role="status">{{
           i18n.t("water.messages.custom_selected")
         }}</span>
-        <button v-else type="button" :disabled="disabled || !customReady" @click="chooseCustom">
+        <ha-button
+          v-else
+          type="button"
+          appearance="plain"
+          :disabled.prop="disabled || !customReady"
+          @click="chooseCustom"
+        >
           {{ i18n.t("water.actions.apply_profile") }}
-        </button>
+        </ha-button>
       </div>
 
       <section v-if="tab !== 'custom'" class="profile-summary" aria-live="polite">
@@ -421,12 +429,17 @@ function photo(name: string) {
     </div>
 
     <div class="actions">
-      <button type="button" :disabled="disabled" @click="emit('cancel')">
+      <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="emit('cancel')">
         {{ i18n.t("ui.actions.cancel") }}
-      </button>
-      <button type="submit" :disabled="disabled || selectedTargetsInvalid">
+      </ha-button>
+      <ha-button
+        type="button"
+        appearance="filled"
+        @click="save"
+        :disabled.prop="disabled || selectedTargetsInvalid"
+      >
         {{ i18n.t("ui.actions.save") }}
-      </button>
+      </ha-button>
     </div>
   </form>
 </template>
@@ -650,15 +663,11 @@ select {
   flex-wrap: wrap;
   gap: 4px 8px;
 }
-.diagnosis details[open] {
+.diagnosis ha-expansion-panel[expanded] {
   flex-basis: 100%;
 }
 .actions {
   justify-content: flex-end;
-}
-.actions button[type="submit"]:enabled {
-  background: color-mix(in srgb, var(--primary-color) 20%, var(--secondary-background-color));
-  border-color: var(--primary-color);
 }
 .visually-hidden {
   position: absolute;
