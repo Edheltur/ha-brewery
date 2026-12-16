@@ -102,9 +102,9 @@ type GrainDraft = Pick<
 >;
 const grainDraft = shallowRef<GrainDraft>({});
 const grainReady = ref(false);
-const grainInvalid = ref(false);
 const grainOptions = shallowRef<number[]>([]);
-const grainEdited = computed(() => Object.keys(grainDraft.value).length > 0);
+const creationGrainPlan = useTemplateRef<InstanceType<typeof GrainPlan>>("creationGrainPlan");
+const creationGrainBlocked = computed(() => !!creationGrainPlan.value && !grainReady.value);
 const grainOutdated = computed(
   () => batch.value?.batch.clarifications?.milling_selection_outdated === true,
 );
@@ -119,8 +119,7 @@ const savedGrain = computed<GrainDraft>(() => {
   };
 });
 
-function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[], invalid = false) {
-  grainInvalid.value = invalid;
+function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[]) {
   grainOptions.value = defaults;
   grainDraft.value = draft;
   grainReady.value = valid;
@@ -918,8 +917,7 @@ function submit(values: FormValues) {
       const planned_at = date(values, client);
       const water = waterVolumes(values);
       if (!planned_at || !water) return;
-      if (uncertainCreate.value || grainInvalid.value || (grainEdited.value && !grainReady.value))
-        return;
+      if (uncertainCreate.value || creationGrainBlocked.value) return;
       const target = mashPhTarget(values);
       if (mashPhForm.value && !target) return;
       await props.creation.create(client, {
@@ -929,7 +927,7 @@ function submit(values: FormValues) {
         expected_recipe_revision: creationPlan.value?.recipe_revision,
         ...scalingFields,
         ...acceptedFields,
-        ...grainDraft.value,
+        ...(creationGrainPlan.value ? grainDraft.value : {}),
         ...coolingFields(values),
         ...(target ? { mash_ph_target: target } : {}),
       });
@@ -1170,7 +1168,7 @@ function start(values: FormValues) {
             running ||
             (scaleRequired && !scaling) ||
             (needsQuote && !quote) ||
-            (!id && (grainInvalid || (grainEdited && !grainReady) || invalidMashPh))
+            (!id && (creationGrainBlocked || invalidMashPh))
           "
           @change="changePlanningForm"
           @number-text-change="changeVolumeText"
@@ -1254,6 +1252,7 @@ function start(values: FormValues) {
               <template v-if="!id && grainRecipeRevision !== undefined">
                 <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
                 <GrainPlan
+                  ref="creationGrainPlan"
                   :key="grainRecipeRevision"
                   :recipe-id="props.recipeId"
                   :recipe-revision="grainRecipeRevision"

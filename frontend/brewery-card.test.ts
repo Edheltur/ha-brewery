@@ -3667,6 +3667,76 @@ it("previews and saves the proposed conditioning after a failed preview and expl
   expect(previewGrain).toHaveBeenCalledTimes(3);
 });
 
+it("requires a successful grain preview after clearing the conditioning proposal", async () => {
+  const mass = { value: 5, unit: "kg" };
+  const grain = {
+    options: [{ index: 0, name: "Vienna", mass }],
+    grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+  };
+  const pending = Promise.withResolvers<typeof grain>();
+  const retried = Promise.withResolvers<typeof grain>();
+  const previewGrain = vi
+    .fn()
+    .mockResolvedValueOnce(grain)
+    .mockReturnValueOnce(pending.promise)
+    .mockReturnValueOnce(retried.promise);
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { root, confirm, callWS } = await openBatchCreation(create, { previewGrain });
+  const input = root.querySelector<HTMLInputElement>(".conditioning input")!;
+  const submit = () =>
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) => type === "brewery/batches/create");
+  const clearedPreview = {
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+  };
+  const expectBlocked = () => {
+    expect(confirm().disabled).toBe(true);
+    confirm().click();
+    submit();
+    expect(writes()).toHaveLength(0);
+  };
+
+  expect(input.value).toBe("2");
+  expect(previewGrain.mock.calls).toEqual([[{ ...clearedPreview, grain_conditioning: 2 }]]);
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  submit();
+  expect(writes()).toHaveLength(0);
+  await nextTick();
+  expect(previewGrain).toHaveBeenNthCalledWith(2, clearedPreview);
+  expectBlocked();
+
+  pending.reject(new Error("preview failed"));
+  const retry = () =>
+    [...root.querySelectorAll<HTMLElement>('[role="alert"] ha-button')].find(
+      (button) => button.textContent?.trim() === "Retry",
+    );
+  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  expect(input.value).toBe("");
+  expectBlocked();
+  expect(previewGrain).toHaveBeenCalledTimes(2);
+
+  retry()!.click();
+  await nextTick();
+  expectBlocked();
+  expect(previewGrain).toHaveBeenNthCalledWith(3, clearedPreview);
+  retried.resolve(grain);
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(writes()).toHaveLength(0);
+  confirm().click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).not.toHaveProperty("grain_conditioning");
+  expect(writes()[0]).not.toHaveProperty("milling_indices");
+  expect(previewGrain).toHaveBeenCalledTimes(3);
+});
+
 it.each([
   { raw: "", value: undefined },
   { raw: "0", value: 0 },
