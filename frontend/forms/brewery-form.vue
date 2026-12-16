@@ -163,7 +163,14 @@ const { state: actionComponents } = useHaComponents(
   () => ["buttons"],
   () => props.hass,
 );
-const nativeActions = computed(() => actionComponents.value !== "ready");
+// Keep the fallback buttons mounted until focus leaves their group.
+const fallbackFocused = shallowRef(false);
+const nativeActions = computed(() => fallbackFocused.value || actionComponents.value !== "ready");
+
+function leaveActions(event: FocusEvent) {
+  const actions = event.currentTarget as HTMLElement;
+  if (!actions.contains(event.relatedTarget as Node | null)) fallbackFocused.value = false;
+}
 const ready = computed(() => props.i18n.status === "ready" && components.value === "ready");
 const result = computed(() =>
   collectValues(props.definition.schema, draft.value, numericInput.value),
@@ -398,7 +405,7 @@ function confirm() {
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
       <slot name="before-actions" />
     </template>
-    <div class="actions">
+    <div class="actions" @focusin="fallbackFocused = nativeActions" @focusout="leaveActions">
       <button
         v-if="nativeActions"
         type="button"

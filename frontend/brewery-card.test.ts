@@ -1706,7 +1706,7 @@ it("does not resend preparation when the WebSocket response is lost", async () =
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
 });
 
-async function mountWaterProfileEditor() {
+async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unknown>) {
   const recipe = {
     ...stout,
     recipe: {
@@ -1762,6 +1762,7 @@ async function mountWaterProfileEditor() {
       case "brewery/recipes/diagnose_water_targets":
         return ++diagnosisCount === 1 ? firstDiagnosis.promise : { sulfate: 30 };
       case "brewery/recipes/set_water_targets":
+        if (write) await write(message);
         return {
           revision: 2,
           recipe: {
@@ -1799,8 +1800,12 @@ async function mountWaterProfileEditor() {
       .click();
     await nextTick();
   };
+  const saveButton = () =>
+    editor.querySelector(
+      ".actions ha-button[appearance=filled]",
+    ) as HTMLElementTagNameMap["ha-button"];
   const save = async () => {
-    editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    saveButton().click();
     await nextTick();
   };
   const requests = (suffix: string) =>
@@ -1811,7 +1816,7 @@ async function mountWaterProfileEditor() {
   };
   const input = (index: number) =>
     editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
-  return { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis };
+  return { recipe, editor, expand, tab, save, saveButton, requests, choose, input, firstDiagnosis };
 }
 
 it("keeps recipe water selection and the individual draft independent across tabs", async () => {
@@ -1894,6 +1899,29 @@ it("saves only the ions of the explicitly selected replacement water profile", a
     }),
   );
   expect(requests("/set_water_targets")).toHaveLength(1);
+});
+
+it("retries a rejected water profile only after another explicit activation", async () => {
+  const first = Promise.withResolvers<void>();
+  const write = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
+  const { editor, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(write);
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  expect(saveButton().disabled).toBe(true);
+  await save();
+  expect(write).toHaveBeenCalledTimes(1);
+  first.reject(new Error("Rejected"));
+  await vi.waitFor(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
+  expect(saveButton().disabled).toBe(false);
+  expect(write).toHaveBeenCalledTimes(1);
+  await save();
+  await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
+  const attempts = requests("/set_water_targets");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
 });
 
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {

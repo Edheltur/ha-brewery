@@ -194,7 +194,7 @@ function photo(name: string) {
 </script>
 
 <template>
-  <form class="picker" :lang="hass?.language" @submit.prevent="save">
+  <form class="picker" :lang="hass?.language" @submit.prevent>
     <div
       class="tabs"
       role="tablist"
@@ -453,6 +453,13 @@ function photo(name: string) {
   display: grid;
   gap: 8px;
 }
+.picker ha-button::part(button) {
+  /* Keep wrapped labels inside the actual HA button at larger text scales. */
+  block-size: auto;
+  min-block-size: 40px;
+  padding-block: 4px;
+}
+
 .picker {
   margin-block: 12px;
   container-type: inline-size;
