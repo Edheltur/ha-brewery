@@ -121,11 +121,11 @@ export function useDeletion(options: {
   );
 
   function ask(
-    event: MouseEvent,
+    event: MouseEvent | HTMLElement,
     text: string | undefined,
     remove: (client: HomeAssistant) => Promise<null>,
   ) {
-    const trigger = event.currentTarget;
+    const trigger = event instanceof HTMLElement ? event : event.currentTarget;
     if (
       !(trigger instanceof HTMLElement) ||
       !options.available() ||

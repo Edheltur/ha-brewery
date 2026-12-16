@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { createQuantityFormatter } from "../quantity-format";
 import { callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -18,17 +18,26 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
-const rows = ref(
-  props.suggestions.map((task) => ({
-    task,
-    selected: true,
-    outcome: "" as "" | "added" | "failed" | "unconfirmed",
-  })),
-);
+function newRow(task: Suggestion) {
+  return { task, selected: true, outcome: "" as "" | "added" | "failed" | "unconfirmed" };
+}
+const rows = ref(props.suggestions.map(newRow));
 const sending = ref(false);
+watch([() => props.suggestions, sending], ([suggestions, pending]) => {
+  if (pending) return;
+  rows.value = suggestions.map((task) => {
+    const row = rows.value.find((row) => row.task.kind === task.kind);
+    return row ? { ...row, task } : newRow(task);
+  });
+});
 const sent = ref(false);
 const issue = ref<"stale" | "uncertain">();
 const entityId = ref<string>();
+defineExpose({
+  clearStale() {
+    if (issue.value === "stale") issue.value = undefined;
+  },
+});
 const selected = computed(() =>
   rows.value.filter(({ selected, outcome }) => selected && (!sent.value || outcome === "failed")),
 );

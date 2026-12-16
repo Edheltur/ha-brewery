@@ -11,6 +11,8 @@ const props = defineProps<{
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
+  part?: "style" | "targets" | "ingredients";
+  compact?: boolean;
 }>();
 const styleName = computed(() => {
   const style = props.bjcpStyle;
@@ -70,7 +72,7 @@ const format = computed(() =>
 </script>
 
 <template>
-  <p v-if="styleName" class="recipe-style">
+  <p v-if="(!part || part === 'style') && styleName" class="recipe-style">
     <span>{{ styleName }}</span>
     <a
       v-if="bjcpStyle?.official_url"
@@ -82,7 +84,8 @@ const format = computed(() =>
     </a>
     <span v-else-if="styleCode">BJCP {{ styleCode }}</span>
   </p>
-  <dl v-if="targets.length" class="targets">
+  <h3 v-if="part === 'targets' && targets.length">{{ i18n.t("ui.planning.recipe_targets") }}</h3>
+  <dl v-if="(!part || part === 'targets') && targets.length" class="targets">
     <div v-for="target in targets" :key="target.field">
       <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
       <dd>
@@ -94,29 +97,62 @@ const format = computed(() =>
       </dd>
     </div>
   </dl>
-  <p v-if="!groups.length && !authorWaterTreatment?.length">{{ i18n.t("ui.catalog.empty") }}</p>
-  <section v-for="group in groups" :key="group.key">
-    <h3>{{ i18n.t(group.key) }}</h3>
-    <ha-list-base>
-      <ha-list-item-base v-for="(item, index) in group.items" :key="index">
-        <span slot="headline">{{ item.name }}</span>
-        <span v-if="item.amount" slot="end">{{ format.quantity(item.amount, group.context) }}</span>
-      </ha-list-item-base>
-    </ha-list-base>
-  </section>
-  <section v-if="authorWaterTreatment?.length" class="author-water-treatment">
-    <h3>{{ i18n.t("recipe.author_water_treatment.title") }}</h3>
-    <p>{{ i18n.t("recipe.author_water_treatment.reference_only") }}</p>
-    <ha-list-base>
-      <ha-list-item-base v-for="(item, index) in authorWaterTreatment" :key="index">
-        <span slot="headline">{{ item.name }}</span>
-        <span slot="end">{{ format.quantity(item.amount, "source") }}</span>
-      </ha-list-item-base>
-    </ha-list-base>
-  </section>
+  <template v-if="!part || part === 'ingredients'">
+    <p v-if="!groups.length && !authorWaterTreatment?.length">{{ i18n.t("ui.catalog.empty") }}</p>
+    <section v-for="group in groups" :key="group.key">
+      <h3>{{ i18n.t(group.key) }}</h3>
+      <ul v-if="compact" class="ingredient-rows">
+        <li v-for="(item, index) in group.items" :key="index">
+          <span>{{ item.name }}</span>
+          <span v-if="item.amount">{{ format.quantity(item.amount, group.context) }}</span>
+        </li>
+      </ul>
+      <ha-list-base v-else>
+        <ha-list-item-base v-for="(item, index) in group.items" :key="index">
+          <span slot="headline">{{ item.name }}</span>
+          <span v-if="item.amount" slot="end">{{
+            format.quantity(item.amount, group.context)
+          }}</span>
+        </ha-list-item-base>
+      </ha-list-base>
+    </section>
+    <section v-if="authorWaterTreatment?.length" class="author-water-treatment">
+      <h3>{{ i18n.t("recipe.author_water_treatment.title") }}</h3>
+      <p>{{ i18n.t("recipe.author_water_treatment.reference_only") }}</p>
+      <ul v-if="compact" class="ingredient-rows">
+        <li v-for="(item, index) in authorWaterTreatment" :key="index">
+          <span>{{ item.name }}</span>
+          <span>{{ format.quantity(item.amount, "source") }}</span>
+        </li>
+      </ul>
+      <ha-list-base v-else>
+        <ha-list-item-base v-for="(item, index) in authorWaterTreatment" :key="index">
+          <span slot="headline">{{ item.name }}</span>
+          <span slot="end">{{ format.quantity(item.amount, "source") }}</span>
+        </ha-list-item-base>
+      </ha-list-base>
+    </section>
+  </template>
 </template>
 
 <style scoped>
+.ingredient-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  padding: 0;
+  row-gap: 0.25em;
+}
+.ingredient-rows li {
+  list-style: none;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 0.65em;
+}
+.ingredient-rows li > :nth-child(2) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 .recipe-style {
   display: flex;
   flex-wrap: wrap;

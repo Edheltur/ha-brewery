@@ -162,6 +162,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     @catalog="returnToCatalog"
     @open-brew="openBrew"
     @open-completed-report="openCompletedReport"
+    @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
   />
   <BrewScreen
     v-else-if="screen.name === 'brew' || screen.name === 'journal'"

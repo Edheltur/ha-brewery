@@ -274,6 +274,82 @@ it.each([
   expect(root.textContent?.includes("No salt additions")).toBe(saltAdditions !== undefined);
 });
 
+it("keeps a cancelled batch on its own snapshot and exposes history only in the overview menu", async () => {
+  const planned_at = "2026-12-09T14:00:00Z";
+  const pinned = { ...stout.recipe, beerjson: { ...stout.recipe.beerjson, name: "Pinned stout" } };
+  const brewing = {
+    recipe: pinned,
+    planned_at,
+    started_at: planned_at,
+    journal: [{ type: "transition", to: "cancelled", occurred_at: planned_at }],
+  };
+  const connect = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  let revision = 2;
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return revision === 2 ? [recipeEntry(stout)] : [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: "cancelled",
+            recipe_id: "stout",
+            recipe_name: "Pinned stout",
+            planned_at,
+            status: "cancelled",
+            revision,
+          },
+        ];
+      case "brewery/batches/get":
+        return { batch: { id: "cancelled", brew: structuredClone(brewing) }, revision };
+      default:
+        throw new Error(type);
+    }
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = { language: "en", callWS: callWS as HomeAssistant["callWS"], connection: connect };
+  const root = card.shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Pinned stout"));
+  expect(root.querySelector(".batch-state")?.textContent).toBe("Cancelled");
+  expect(root.querySelector(".batch-actions > ha-button")).toBeNull();
+  expect(
+    [...root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
+      item.getAttribute("value"),
+    ),
+  ).toEqual(["export", "report", "journal"]);
+  const calls = callWS.mock.calls.length;
+  const overview = root.getElementById("batch-tab-overview")!;
+  overview.focus();
+  overview.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  await nextTick();
+  await nextTick();
+  const ingredients = root.getElementById("batch-tab-ingredients")!;
+  expect(root.activeElement).toBe(ingredients);
+  expect(ingredients.getAttribute("aria-selected")).toBe("true");
+  expect(root.getElementById("batch-panel-overview")!.style.display).toBe("none");
+  expect(root.querySelector(".ingredient-rows")?.textContent).toContain("Pale malt");
+  expect(callWS.mock.calls).toHaveLength(calls);
+
+  revision++;
+  connect.dispatchEvent(new Event("disconnected"));
+  connect.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() =>
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
+      2,
+    ),
+  );
+  expect(ingredients.getAttribute("aria-selected")).toBe("true");
+  expect(root.querySelector("h2")?.textContent).toBe("Pinned stout");
+  expect(root.querySelector(".ingredient-rows")?.textContent).toContain("Pale malt");
+  expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
+});
+
 it("opens saved batches independently of recipes and refreshes on return", async () => {
   const planned = {
     batch_id: "batch-1",
@@ -1287,6 +1363,8 @@ function mountShopping(state = "0", aggregate = false, language = "en") {
     await vi.waitFor(() => expect(root.querySelector(selector)).not.toBeNull());
     root.querySelector<HTMLElement>(selector)!.click();
     await vi.waitFor(() => expect(root.querySelector("ha-expansion-panel")?.header).toBeTruthy());
+    if (section === "batches") root.getElementById("batch-tab-ingredients")!.click();
+    await nextTick();
     const purchases = root.querySelector("ha-expansion-panel")!;
     expect(purchases.expanded).toBe(false);
     purchases.expanded = true;
@@ -1321,12 +1399,10 @@ function editPurchase(purchases: HTMLElement, quantity: string) {
 }
 
 it.each(["recipe", "batch"] as const)(
-  "retains only the edited failed purchase over %s remount",
+  "retains only the edited failed purchase through a %s refresh",
   async (source) => {
-    const { root, openRecipe, openBatch, addItem, reconnect, changeIngredients } = mountShopping(
-      "0",
-      true,
-    );
+    const { root, openRecipe, openBatch, addItem, reconnect, changeIngredients, callWS } =
+      mountShopping("0", true);
     const purchases = await (source === "recipe" ? openRecipe() : openBatch());
     const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
@@ -1341,11 +1417,26 @@ it.each(["recipe", "batch"] as const)(
     purchases.querySelector("ha-button")!.click();
     await vi.waitFor(() => expect(purchases.querySelector('[role="alert"]')).not.toBeNull());
 
+    if (source === "batch") {
+      const reads = callWS.mock.calls.length;
+      root.getElementById("batch-tab-overview")!.click();
+      await nextTick();
+      expect(root.getElementById("batch-panel-ingredients")!.style.display).toBe("none");
+      root.getElementById("batch-tab-ingredients")!.click();
+      await nextTick();
+      expect(root.querySelector("ha-expansion-panel")).toBe(purchases);
+      expect(callWS.mock.calls).toHaveLength(reads);
+    }
     await reconnect();
     const remounted = await vi.waitFor(() => {
       const current = root.querySelector("ha-expansion-panel");
       expect(current).toBeTruthy();
-      expect(current).not.toBe(purchases);
+      if (source === "recipe") expect(current).not.toBe(purchases);
+      else {
+        expect(current).toBe(purchases);
+        expect(current?.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1");
+        expect(current?.querySelector("ha-button")?.disabled).toBe(false);
+      }
       return current!;
     });
     const remaining = [...remounted.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -1640,6 +1731,13 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(waterBox.checked).toBe(true);
   expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Some items");
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
+  root.getElementById("batch-tab-ingredients")!.click();
+  await nextTick();
+  root.getElementById("batch-tab-overview")!.click();
+  await nextTick();
+  expect(panel.isConnected).toBe(true);
+  expect(button().textContent).toContain("Retry failed items");
+  expect(calls).toHaveBeenCalledOnce();
 
   button().click();
   await vi.waitFor(() =>
@@ -1999,7 +2097,15 @@ it.each(["active", "completed", "cancelled"] as const)(
             ? {
                 batch: {
                   id: planned.batch_id,
-                  brew: { planned_at, started_at: planned_at, recipe: stout.recipe },
+                  brew: {
+                    planned_at,
+                    started_at: planned_at,
+                    recipe: stout.recipe,
+                    journal:
+                      status === "cancelled"
+                        ? [{ type: "transition", to: "cancelled", occurred_at: planned_at }]
+                        : [],
+                  },
                 },
                 revision: 2,
                 completed_brew: status === "completed",
@@ -2034,7 +2140,7 @@ it.each(["active", "completed", "cancelled"] as const)(
     const root = card.shadowRoot!;
     const dateSummary = () => root.querySelector<HTMLTimeElement>(".planned-start time");
     const action = () =>
-      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
+      [...root.querySelectorAll<HTMLButtonElement>("ha-dropdown-item")].find(
         (button) => button.textContent?.trim() === "Reschedule",
       );
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
@@ -2045,7 +2151,7 @@ it.each(["active", "completed", "cancelled"] as const)(
 
     card.hass = { ...client, user: { is_admin: true } };
     await vi.waitFor(() => expect(action()).toBeTruthy());
-    action()!.click();
+    selectMenuItem(action()!);
     await vi.waitFor(() => expect(root.querySelector("form")).toBeTruthy());
     const staleForm = root.querySelector("form")!;
 
@@ -2140,7 +2246,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button, ha-dropdown-item")].find(
         (item) => item.textContent?.trim() === label,
       );
     const reads = () => callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get");
@@ -2156,7 +2262,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     await vi.waitFor(() => expect(row()).toBeTruthy());
     row()!.click();
     await vi.waitFor(() => expect(button("Reschedule")?.disabled).toBe(false));
-    button("Reschedule")!.click();
+    selectMenuItem(button("Reschedule")!);
     const input = () => root.querySelector<HTMLInputElement>('input[id$="-planned_at"]');
     await vi.waitFor(() => expect(input()).toBeTruthy());
     input()!.value = changed.slice(0, 16);
@@ -2843,6 +2949,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
   checkDetails(false);
   checkTargets(false);
 
+  root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
   button("Edit water preparation")!.click();
   await vi.waitFor(() => checkTargets(true));
   button("Cancel")!.click();
@@ -3118,7 +3225,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   let root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
       (element) => element.textContent?.trim() === label,
     );
   const click = async (label: string) => {
@@ -3126,7 +3233,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(button(label)).toBeDefined();
       expect(button(label)).not.toMatchObject({ disabled: true });
     });
-    button(label)!.click();
+    const action = button(label)!;
+    const panel = action.closest<HTMLElement>('[role="tabpanel"]');
+    if (panel) root.getElementById(panel.getAttribute("aria-labelledby")!)!.click();
+    await nextTick();
+    if (action.localName === "ha-dropdown-item") selectMenuItem(action);
+    else action.click();
     await nextTick();
   };
   const input = (field: string) => root.querySelector<HTMLInputElement>(`input[id$="-${field}"]`)!;
@@ -3145,7 +3257,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
   const checkMineralization = (variant: "2.5" | "3.5" | "refreshed") => {
-    const tables = root.querySelectorAll("table");
+    const tables = root.querySelectorAll("#batch-panel-technology table");
     expect(tables).toHaveLength(1);
     expect(
       Array.from(tables[0]!.querySelectorAll("thead th"), (cell) => cell.textContent?.trim()),
@@ -3326,6 +3438,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Edit water preparation");
   enter("mash_water_volume", "18.5");
   enter("sparge_water_reserve_volume", "2,5");
+  await nextTick();
+  const savedEditor = root.querySelector("form");
+  const callsBeforeTabs = callWS.mock.calls.length;
+  root.getElementById("batch-tab-overview")!.click();
+  await nextTick();
+  expect(root.getElementById("batch-panel-technology")!.style.display).toBe("none");
+  root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
+  expect(root.querySelector("form")).toBe(savedEditor);
+  expect(input("sparge_water_reserve_volume").value).toBe("2,5");
+  expect(callWS.mock.calls).toHaveLength(callsBeforeTabs);
   await confirm();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
@@ -4125,7 +4248,7 @@ it("uses the saved ID after create completes while the card is detached", async 
   expect(callWS.mock.calls.some(([r]) => r.type === "brewery/batches/get")).toBe(false);
   document.body.append(card);
 
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: "batch-1" });
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
     1,
@@ -4241,7 +4364,7 @@ it("keeps the confirmed batch on Forward when the first get fails", async ({ onT
   pop(previous.at(-1));
   await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   pop(saved);
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   const reads = callWS.mock.calls.flatMap(([request]) =>
     request.type === "brewery/batches/get" ? [request] : [],
   );
@@ -4274,7 +4397,7 @@ it("preserves the uncertain create through the catalog until explicit retry", as
   [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")]
     .find((button) => button.textContent?.trim() === "Create again despite duplicate risk")!
     .click();
-  await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
+  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   const writes = callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/create");
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
@@ -4473,9 +4596,11 @@ it("checks a batch after a lost delete response and reports confirmed absence wi
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
   await vi.waitFor(() =>
-    expect(root.querySelector("ha-icon-button")).toMatchObject({ disabled: false }),
+    expect(root.querySelector('ha-dropdown-item[value="delete"]')).toMatchObject({
+      disabled: false,
+    }),
   );
-  root.querySelector<HTMLElement>("ha-icon-button")!.click();
+  selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="delete"]')!);
   await vi.waitFor(() => expect(dialog()).toBeTruthy());
   expect(dialog()!.shadowRoot!.textContent).toContain("Dry stout");
   expect(dialog()!.shadowRoot!.textContent).toContain("2090");
@@ -4534,11 +4659,15 @@ it.each([
     const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
     const root = card.shadowRoot!;
     const calls = (type: string) => callWS.mock.calls.filter(([request]) => request.type === type);
-    const trigger = () => root.querySelector<HTMLElement & { disabled: boolean }>("ha-icon-button");
+    const trigger = () =>
+      root.querySelector<HTMLElement & { disabled: boolean }>(
+        kind === "batch" ? 'ha-dropdown-item[value="delete"]' : "ha-icon-button",
+      );
     await vi.waitFor(() => expect(root.querySelector(row)).toBeTruthy());
     root.querySelector<HTMLElement>(row)!.click();
     await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
-    trigger()!.click();
+    if (kind === "batch") selectMenuItem(trigger()!);
+    else trigger()!.click();
     await vi.waitFor(() => expect(dialog()).toBeTruthy());
     dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
     await vi.waitFor(() => expect(calls(command)).toHaveLength(1));
@@ -6874,12 +7003,18 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
   });
   const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
+    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
       (element) => element.textContent?.trim() === label,
     );
   async function click(label: string) {
     await vi.waitFor(() => expect(button(label)).toMatchObject({ disabled: false }));
-    button(label)!.click();
+    const action = button(label)!;
+    if (action.localName === "ha-dropdown-item") selectMenuItem(action);
+    else {
+      root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
+      await nextTick();
+      action.click();
+    }
   }
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
@@ -9528,6 +9663,8 @@ function planningReviewFixture(user: string, batchId?: string, originalSparge = 
       await vi.waitFor(() => expect(row()).toBeTruthy());
       row()!.click();
       await vi.waitFor(() => expect(button("Edit water preparation")).toBeTruthy());
+      root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
+      await nextTick();
       button("Edit water preparation")!.click();
     },
     replace(between?: () => void) {

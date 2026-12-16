@@ -21,8 +21,25 @@ const editing = ref(false);
 const attempts = props.creation ? useStore(props.creation.state) : undefined;
 const attempt = computed(() => attempts?.value[props.id]);
 const pending = computed(() => downloading.value || attempt.value?.phase === "pending");
-defineExpose({ pending });
+defineExpose({ pending, downloading });
 const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
+const canCreate = computed(() =>
+  Boolean(
+    props.creation &&
+    props.completed &&
+    hass.value?.user?.is_admin &&
+    !formVisible.value &&
+    !attempt.value,
+  ),
+);
+function openCreation() {
+  if (canCreate.value) editing.value = true;
+}
+
+function openRecipe() {
+  if (attempt.value?.phase === "created") props.creation?.open();
+}
+
 const failure = shallowRef<CatalogFailure>();
 const createFailure = shallowRef<CatalogFailure>();
 let disposed = false;
@@ -99,31 +116,7 @@ function cancel() {
 </script>
 
 <template>
-  <slot name="actions" :download="download">
-    <div class="actions">
-      <ha-button :disabled="disabled || pending" @click="download()">
-        {{
-          i18n.t(
-            source === "recipe"
-              ? "ui.export.recipe"
-              : completed
-                ? "ui.export.completed_batch"
-                : "ui.export.batch_plan",
-          )
-        }}
-      </ha-button>
-      <ha-button
-        v-if="creation && completed && hass?.user?.is_admin && !formVisible && !attempt"
-        :disabled="disabled || pending"
-        @click="editing = true"
-      >
-        {{ i18n.t("ui.export.create") }}
-      </ha-button>
-      <ha-button v-if="attempt?.phase === 'created'" @click="creation?.open()">
-        {{ i18n.t("ui.export.open_recipe") }}
-      </ha-button>
-    </div>
-  </slot>
+  <slot v-if="source === 'recipe'" name="actions" :download="download" />
   <BreweryForm
     v-if="
       formVisible &&
@@ -153,13 +146,13 @@ function cancel() {
         : (createFailure?.message ?? failure?.message ?? i18n.t("ui.catalog.request_failed"))
     }}
   </ha-alert>
+  <slot
+    v-if="source === 'batch'"
+    name="actions"
+    :download="download"
+    :can-create="canCreate"
+    :open-creation="openCreation"
+    :can-open="attempt?.phase === 'created'"
+    :open-recipe="openRecipe"
+  />
 </template>
-
-<style scoped>
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-block: 12px;
-}
-</style>

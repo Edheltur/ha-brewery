@@ -110,6 +110,13 @@ onScopeDispose(() => {
 });
 const result = ref<{ added: number; failed: number }>();
 const unavailable = ref(false);
+watch(
+  () => source.value.key,
+  () => {
+    result.value = undefined;
+    unavailable.value = false;
+  },
+);
 const selected = computed(() => rows.value.filter((row) => row.selected));
 const quantities = computed(() =>
   selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
@@ -153,6 +160,7 @@ async function send() {
       ({ entity_id, platform, disabled_by }) =>
         platform === "shopping_list" && entity_id.startsWith("todo.") && disabled_by === null,
     );
+    if (disposed || draft.value !== submitted) return;
     if (!target) {
       unavailable.value = true;
       return;
@@ -181,9 +189,10 @@ async function send() {
         // Leave the failed row selected for an explicit retry.
       }
     }
-    if (added || !unavailable.value) result.value = { added, failed: items.length - added };
+    if (!disposed && draft.value === submitted && (added || !unavailable.value))
+      result.value = { added, failed: items.length - added };
   } catch {
-    result.value = { added: 0, failed: items.length };
+    if (!disposed && draft.value === submitted) result.value = { added: 0, failed: items.length };
   } finally {
     submitted.sending = false;
   }

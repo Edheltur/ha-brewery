@@ -1050,6 +1050,29 @@
         "planning": {
           "type": "object",
           "properties": {
+            "tabs": {
+              "type": "object",
+              "properties": {
+                "overview": {"type": "string"},
+                "technology": {"type": "string"},
+                "ingredients": {"type": "string"}
+              },
+              "required": ["overview", "technology", "ingredients"],
+              "additionalProperties": false
+            },
+            "batch_states": {
+              "type": "object",
+              "properties": {
+                "planned": {"type": "string"},
+                "active": {"type": "string"},
+                "completed": {"type": "string"},
+                "cancelled": {"type": "string"}
+              },
+              "required": ["planned", "active", "completed", "cancelled"],
+              "additionalProperties": false
+            },
+            "start_blocked": {"type": "string"},
+            "recipe_targets": {"type": "string"},
             "mash_ph_target": {"type": "string"},
             "mash_ph_lower": {"type": "string"},
             "mash_ph_upper": {"type": "string"},
@@ -1136,6 +1159,10 @@
             }
           },
           "required": [
+            "tabs",
+            "batch_states",
+            "start_blocked",
+            "recipe_targets",
             "cooling",
             "mash_ph_target",
             "mash_ph_lower",
