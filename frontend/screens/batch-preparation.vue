@@ -130,17 +130,24 @@ async function send() {
       </li>
     </ul>
     <div class="actions">
-      <button
+      <ha-button
         v-if="!sent || failed"
         type="button"
-        :disabled="disabled || sending || !!issue || !selected.length"
+        appearance="plain"
+        :disabled.prop="disabled || sending || !!issue || !selected.length"
         @click="send"
       >
         {{ i18n.t(sent ? "tasks.actions.retry_failed" : "tasks.actions.add_preparation") }}
-      </button>
-      <button v-if="issue === 'stale'" type="button" :disabled="disabled" @click="emit('stale')">
+      </ha-button>
+      <ha-button
+        v-if="issue === 'stale'"
+        type="button"
+        appearance="plain"
+        :disabled.prop="disabled"
+        @click="emit('stale')"
+      >
         {{ i18n.t("ui.actions.retry") }}
-      </button>
+      </ha-button>
       <a
         v-if="entityId || unconfirmed || issue === 'uncertain'"
         :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'"

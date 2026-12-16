@@ -31,6 +31,17 @@ class ExpansionPanel extends HTMLElement {
   expanded = false;
   noCollapse = false;
   secondary = "";
+
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: "open" });
+    const summary = document.createElement("button");
+    summary.setAttribute("part", "summary");
+    summary.addEventListener("click", () => {
+      this.expanded = !this.expanded;
+    });
+    root.append(summary, document.createElement("slot"));
+  }
 }
 
 class HaButton extends HTMLElement {
@@ -639,7 +650,7 @@ it.each(["success", "missing", "manual retry"] as const)(
     await vi.waitFor(() => expect(getA).toHaveBeenCalledOnce());
     if (scenario === "manual retry") {
       const retry = () =>
-        [...root.querySelectorAll("button")].find(
+        [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
           (button) => button.textContent?.trim() === "Retry",
         );
       await vi.waitFor(() => expect(retry()).toBeTruthy());
@@ -1604,7 +1615,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
       uncertain: [],
     });
   const { panel, root, request, ice, water } = await openPreparation(calls);
-  const button = () => panel.querySelector("button")!;
+  const button = () => panel.querySelector("ha-button")!;
   const [iceBox, waterBox] = panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
   expect(iceBox.checked).toBe(true);
   expect(waterBox.checked).toBe(true);
@@ -1657,7 +1668,7 @@ it.each([true, false])(
         uncertain: [],
       });
     const { panel, request, ice, water } = await openPreparation(calls);
-    panel.querySelector("button")!.click();
+    panel.querySelector("ha-button")!.click();
     await vi.waitFor(() => {
       expect(panel.textContent).toContain("Outcome unconfirmed");
       expect(panel.textContent).toContain("Check the preparation list");
@@ -1667,7 +1678,7 @@ it.each([true, false])(
     expect(iceRow.querySelector("input")).toMatchObject({ disabled: true, checked: false });
     expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
     expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
-    const retry = panel.querySelector("button");
+    const retry = panel.querySelector("ha-button");
     if (waterAdded) {
       expect(retry).toBeNull();
       expect(waterRow.textContent).toContain("Added");
@@ -1684,7 +1695,7 @@ it.each([true, false])(
 it("does not resend preparation when the WebSocket response is lost", async () => {
   const calls = vi.fn().mockRejectedValueOnce(new Error("Connection lost"));
   const { panel } = await openPreparation(calls);
-  const send = panel.querySelector("button")!;
+  const send = panel.querySelector("ha-button")!;
   send.click();
   await vi.waitFor(() =>
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain("The result is unknown"),
@@ -1695,7 +1706,7 @@ it("does not resend preparation when the WebSocket response is lost", async () =
   expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
 });
 
-async function mountWaterProfileEditor() {
+async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unknown>) {
   const recipe = {
     ...stout,
     recipe: {
@@ -1751,6 +1762,7 @@ async function mountWaterProfileEditor() {
       case "brewery/recipes/diagnose_water_targets":
         return ++diagnosisCount === 1 ? firstDiagnosis.promise : { sulfate: 30 };
       case "brewery/recipes/set_water_targets":
+        if (write) await write(message);
         return {
           revision: 2,
           recipe: {
@@ -1788,8 +1800,12 @@ async function mountWaterProfileEditor() {
       .click();
     await nextTick();
   };
+  const saveButton = () =>
+    editor.querySelector(
+      ".actions ha-button[appearance=filled]",
+    ) as HTMLElementTagNameMap["ha-button"];
   const save = async () => {
-    editor.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    saveButton().click();
     await nextTick();
   };
   const requests = (suffix: string) =>
@@ -1800,7 +1816,7 @@ async function mountWaterProfileEditor() {
   };
   const input = (index: number) =>
     editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
-  return { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis };
+  return { recipe, editor, expand, tab, save, saveButton, requests, choose, input, firstDiagnosis };
 }
 
 it("keeps recipe water selection and the individual draft independent across tabs", async () => {
@@ -1830,11 +1846,11 @@ it("keeps recipe water selection and the individual draft independent across tab
   await expand(true);
   await tab("Custom");
   expect(input(0).value).toBe("80.005");
-  editor.querySelector<HTMLButtonElement>(".author button")!.click();
+  editor.querySelector<HTMLButtonElement>(".author ha-button")!.click();
   await nextTick();
   expect(input(2).value).toBe("0");
   expect(input(4).value).toBe("40.5");
-  expect(editor.querySelector(".custom > button")).toBeTruthy();
+  expect(editor.querySelector(".custom > ha-button")).toBeTruthy();
   await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
   input(4).value = "120,5";
   input(4).dispatchEvent(new Event("input"));
@@ -1853,7 +1869,7 @@ it("keeps recipe water selection and the individual draft independent across tab
   expect(requests("/diagnose_water_targets")).toHaveLength(2);
   await tab("Custom");
   expect(input(4).value).toBe("120,5");
-  editor.querySelector<HTMLButtonElement>(".custom > button")!.click();
+  editor.querySelector<HTMLButtonElement>(".custom > ha-button")!.click();
   await tab("Science");
   await save();
   await vi.waitFor(() =>
@@ -1885,6 +1901,29 @@ it("saves only the ions of the explicitly selected replacement water profile", a
   expect(requests("/set_water_targets")).toHaveLength(1);
 });
 
+it("retries a rejected water profile only after another explicit activation", async () => {
+  const first = Promise.withResolvers<void>();
+  const write = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
+  const { editor, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(write);
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  expect(saveButton().disabled).toBe(true);
+  await save();
+  expect(write).toHaveBeenCalledTimes(1);
+  first.reject(new Error("Rejected"));
+  await vi.waitFor(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
+  expect(saveButton().disabled).toBe(false);
+  expect(write).toHaveBeenCalledTimes(1);
+  await save();
+  await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
+  const attempts = requests("/set_water_targets");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+});
+
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
   const { editor, expand, tab, input, requests, firstDiagnosis } = await mountWaterProfileEditor();
   await expand(true);
@@ -1909,8 +1948,8 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
       values: { calcium: 80.005, sulfate: 120.5, chloride: 50 },
     },
   ]);
-  const details = editor.querySelector<HTMLDetailsElement>(".diagnosis details")!;
-  details.open = true;
+  const details = editor.querySelector<ExpansionPanel>(".diagnosis ha-expansion-panel")!;
+  details.expanded = true;
   const deviations = details.querySelector("ul")?.textContent;
   expect(deviations).toContain("120.5 mg/l");
   expect(deviations).toContain("30 mg/l");
@@ -1918,7 +1957,7 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   firstDiagnosis.resolve({});
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(status()).toContain("Outside tolerance");
-  expect(editor.querySelector(".diagnosis details ul")?.textContent).toBe(deviations);
+  expect(editor.querySelector(".diagnosis ha-expansion-panel ul")?.textContent).toBe(deviations);
 });
 
 const names = ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"];
@@ -1995,7 +2034,7 @@ it.each(["active", "completed", "cancelled"] as const)(
     const root = card.shadowRoot!;
     const dateSummary = () => root.querySelector<HTMLTimeElement>(".planned-start time");
     const action = () =>
-      [...root.querySelectorAll("button")].find(
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
         (button) => button.textContent?.trim() === "Reschedule",
       );
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
@@ -2101,7 +2140,9 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
-      [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
+        (item) => item.textContent?.trim() === label,
+      );
     const reads = () => callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get");
     const moves = () =>
       callWS.mock.calls
@@ -2719,9 +2760,9 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     );
   const calls = (type: string) => callWS.mock.calls.filter(([request]) => request.type === type);
   const checkDetails = (open: boolean) => {
-    const tables = root.querySelectorAll("details table");
+    const tables = root.querySelectorAll('ha-expansion-panel:has(> [slot="header"]) table');
     expect(tables).toHaveLength(1);
-    expect(tables[0]!.closest("details")).toHaveProperty("open", open);
+    expect(tables[0]!.closest("ha-expansion-panel")).toHaveProperty("expanded", open);
     expect(Array.from(tables[0]!.querySelectorAll("td"), (cell) => cell.textContent)).toEqual([
       "0.5",
       "0.1",
@@ -2742,7 +2783,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     expect(references).toHaveLength(1);
     const target = references[0]!;
     expect(Boolean(target.closest("form"))).toBe(inEditor);
-    expect(target.querySelector("summary")?.textContent).toContain("mg/l");
+    expect((target as ExpansionPanel).header).toContain("mg/l");
     expect([...target.querySelectorAll("dd")].map((cell) => cell.textContent?.trim())).toEqual([
       "50",
       "0",
@@ -2805,7 +2846,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     config: { time_zone: "UTC" },
   };
   await vi.waitFor(() =>
-    expect(root.querySelector(".water-targets summary")?.textContent).toContain("мг/л"),
+    expect(root.querySelector<ExpansionPanel>(".water-targets")?.header).toContain("мг/л"),
   );
   expect(root.querySelectorAll(".water-targets")).toHaveLength(1);
   expect(
@@ -3168,7 +3209,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         expect(button("Preview mineralization")).toHaveProperty("disabled", false),
       );
       expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
-      expect(root.querySelector("details table")).toBeNull();
+      expect(root.querySelector('ha-expansion-panel:has(> [slot="header"]) table')).toBeNull();
       expect(root.querySelector(".ions")).toBeNull();
       expect(root.querySelector(".water-warning")).toBeNull();
       expect(input("mash_water_volume").value).toBe("18.5");
@@ -3179,7 +3220,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
       await click("Preview mineralization");
       await vi.waitFor(() => checkMineralization("refreshed"));
-      expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", true);
+      expect(
+        root
+          .querySelector('ha-expansion-panel:has(> [slot="header"]) table')
+          ?.closest("ha-expansion-panel"),
+      ).toHaveProperty("expanded", true);
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(
         previewsBeforeSave + 1,
       );
@@ -3191,7 +3236,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     }
     await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
     checkMineralization("refreshed");
-    expect(root.querySelector("details table")?.closest("details")).toHaveProperty("open", false);
+    expect(
+      root
+        .querySelector('ha-expansion-panel:has(> [slot="header"]) table')
+        ?.closest("ha-expansion-panel"),
+    ).toHaveProperty("expanded", false);
     expect(root.querySelector(".water-volumes")?.textContent).toContain(
       "Sparge water reserve: 3.5 L",
     );
@@ -3767,7 +3816,9 @@ it.each([
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
-      [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
+        (item) => item.textContent?.trim() === label,
+      );
     const choices = () => [
       ...root.querySelectorAll<HTMLInputElement>(".native-grain-option input"),
     ];
@@ -4059,7 +4110,7 @@ it("preserves the uncertain create through the catalog until explicit retry", as
   await nextTick();
   expect(create).toHaveBeenCalledOnce();
 
-  [...root.querySelectorAll("button")]
+  [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")]
     .find((button) => button.textContent?.trim() === "Create again despite duplicate risk")!
     .click();
   await vi.waitFor(() => expect(root.textContent).toContain("Brew started"));
@@ -7122,8 +7173,8 @@ it("keeps the original instruments, events and unavailable reasons separate from
     expect(group?.querySelector("tbody")).toBeTruthy();
     return group!;
   });
-  const details = gravity.querySelector("details")!;
-  details.open = true;
+  const details = gravity.querySelector("ha-expansion-panel")!;
+  details.expanded = true;
   const [sample, event, invalid] = gravity.querySelectorAll("tbody tr");
   expect(sample.querySelector("td:nth-child(3)")?.textContent).toBe("11.7 °P");
   expect(sample.lastElementChild?.textContent).toContain("12.345 % · 20 °C");
@@ -7158,8 +7209,8 @@ it("keeps the original instruments, events and unavailable reasons separate from
     await fixture.click(unit);
     expect(sample.querySelector("td:nth-child(3)")?.textContent).toBe(reading);
     expect(details.querySelector("p")?.textContent).toContain(target);
-    expect(gravity.querySelector("details")).toBe(details);
-    expect(details.open).toBe(true);
+    expect(gravity.querySelector("ha-expansion-panel")).toBe(details);
+    expect(details.expanded).toBe(true);
   }
 });
 
@@ -7458,10 +7509,10 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(rows(first!)[1]!.context).toHaveLength(1);
   expect(rows(first!)).toHaveLength(2);
   expect(rows(other!)[0]?.values.at(-1)).toBe("< +0.1 °P");
-  const details = first!.querySelector("details")!;
-  const summary = details.querySelector("summary")!;
-  expect(details.open).toBe(false);
-  details.open = true;
+  const details = first!.querySelector("ha-expansion-panel")!;
+  const summary = details.shadowRoot!.querySelector("button")!;
+  expect(details.expanded).toBe(false);
+  details.expanded = true;
   summary.focus();
   expect(first!.querySelector("figure")?.textContent).toContain("Согласованность приборов");
 
@@ -7485,9 +7536,9 @@ it("renders each paired reading and invalidates only the broken link in a new re
     values: ["10.2 °P", "10.6 °Bx", "1.06", "0 °P"],
     sources: [["Исходное показание: 10.123 %", "20 °C"], ["22 °C"]],
   });
-  expect(updated!.querySelector("details")).toBe(details);
-  expect(details.open).toBe(true);
-  expect(fixture.root.activeElement).toBe(summary);
+  expect(updated!.querySelector("ha-expansion-panel")).toBe(details);
+  expect(details.expanded).toBe(true);
+  expect(details.shadowRoot?.activeElement).toBe(summary);
   expect(stats(unaffected!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
   expect(rows(unaffected!)).toHaveLength(1);
   expect(rows(unaffected!)[0]?.values.at(-1)).toBe("< +0.1 °P");
@@ -8159,10 +8210,10 @@ it("opens the same readiness program from the catalog and the current brew card"
     expect(currentButton(card, "Export batch plan as BeerJSON")).toBeUndefined();
     expect(root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 1");
     expect(currentButton(card, "Start heating mash water")).toHaveProperty("disabled", true);
-    const group = root.querySelector<HTMLDetailsElement>(".operations details")!;
-    expect(group.open).toBe(false);
-    group.querySelector("summary")!.click();
-    expect(group.open).toBe(true);
+    const group = root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+    expect(group.expanded).toBe(false);
+    group.shadowRoot!.querySelector("button")!.click();
+    expect(group.expanded).toBe(true);
     const boil = group.querySelector('table[aria-label="Boil program"]')!;
     expect(boil.querySelector("tbody tr")?.textContent).toMatch(/Whirlfloc.*50 min.*10 min/);
     expect(group.textContent).toContain("Saccharification");
@@ -8227,13 +8278,13 @@ it("collapses confirmed readiness and sends the initial charge transition once",
     throw new Error(String(action));
   });
   await fixture.open();
-  const group = fixture.root.querySelector<HTMLDetailsElement>(".operations details")!;
-  group.querySelector("summary")!.click();
+  const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  group.shadowRoot!.querySelector("button")!.click();
   await fixture.click("Brewery ready");
-  await vi.waitFor(() => expect(group.open).toBe(false));
+  await vi.waitFor(() => expect(group.expanded).toBe(false));
   expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 1");
-  group.querySelector("summary")!.click();
-  expect(group.open).toBe(true);
+  group.shadowRoot!.querySelector("button")!.click();
+  expect(group.expanded).toBe(true);
   expect(fixture.button("Brewery ready")?.getAttribute("aria-pressed")).toBe("true");
   await fixture.click("Start heating mash water");
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
@@ -8481,7 +8532,10 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
     throw new Error("Unexpected write");
   });
   await fixture.open();
-  const summary = () => fixture.root.querySelector<HTMLElement>(".operations details summary");
+  const summary = () =>
+    fixture.root
+      .querySelector(".operations ha-expansion-panel")
+      ?.shadowRoot?.querySelector("button");
   await vi.waitFor(() => expect(summary()).toBeTruthy());
   summary()!.click();
   const expected = [
@@ -8491,9 +8545,9 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
   const normalized = (value: string | null | undefined) => value?.replace(/\s+/g, " ");
   for (const [, , labels] of expected)
     for (const label of labels)
-      expect(normalized(fixture.root.querySelector(".operations details")?.textContent)).toContain(
-        label,
-      );
+      expect(
+        normalized(fixture.root.querySelector(".operations ha-expansion-panel")?.textContent),
+      ).toContain(label);
   for (const [index, [stage, additions, labels]] of expected.entries()) {
     fixture.push(
       brewSnapshot({
@@ -9338,7 +9392,7 @@ it("blocks a restored reversed pH pair until correction and writes once", async 
   const lower = 'input[id$="-mash_ph_lower"]';
   const upper = 'input[id$="-mash_ph_upper"]';
   await plan.open();
-  await vi.waitFor(() => expect(plan.input(lower)).toBeTruthy());
+  await vi.waitFor(() => expect(plan.input(lower)?.disabled).toBe(false));
   plan.enter(lower, "5.6");
   plan.enter(upper, "5.2");
   plan.replace();

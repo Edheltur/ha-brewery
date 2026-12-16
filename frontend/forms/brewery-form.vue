@@ -71,7 +71,6 @@ function draftChanged() {
 const decimal = computed(() =>
   decimalFormatter(props.hass.language, props.hass.locale?.number_format),
 );
-const nativeActions = !customElements.get("ha-button");
 
 function numberText(name: string) {
   if (Object.hasOwn(numericInput.value, name)) return numericInput.value[name];
@@ -87,7 +86,6 @@ type FormRow = {
   revision: number;
   label?: string;
   helper?: string;
-  notice?: string;
 } & (
   | { control: "number"; unit?: string; inputMode?: "decimal" }
   | { control: "date"; type: "date" | "datetime-local" }
@@ -104,8 +102,7 @@ const rows = computed<FormRow[]>((previous) =>
     const selector = field.selector;
     const label = translateDynamic(field.label_key);
     const helper = field.helper_key ? translateDynamic(field.helper_key) : undefined;
-    const notice = field.notice_key ? translateDynamic(field.notice_key) : undefined;
-    const row = { field, locale, revision: fieldRevision, label, helper, notice };
+    const row = { field, locale, revision: fieldRevision, label, helper };
     if ("number" in selector) {
       const unit = quantityUnitLabel(
         locale,
@@ -162,6 +159,18 @@ const { state: components, stateOf } = useHaComponents(
   },
   () => props.hass,
 );
+const { state: actionComponents } = useHaComponents(
+  () => ["buttons"],
+  () => props.hass,
+);
+// Keep the fallback buttons mounted until focus leaves their group.
+const fallbackFocused = shallowRef(false);
+const nativeActions = computed(() => fallbackFocused.value || actionComponents.value !== "ready");
+
+function leaveActions(event: FocusEvent) {
+  const actions = event.currentTarget as HTMLElement;
+  if (!actions.contains(event.relatedTarget as Node | null)) fallbackFocused.value = false;
+}
 const ready = computed(() => props.i18n.status === "ready" && components.value === "ready");
 const result = computed(() =>
   collectValues(props.definition.schema, draft.value, numericInput.value),
@@ -337,6 +346,7 @@ function confirm() {
             :value="numberText(row.field.name)"
             :label="row.label"
             :unit="row.unit"
+            :helper="row.helper"
             :error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
@@ -380,7 +390,6 @@ function confirm() {
               {{ datetimeTimeZone }}
             </small>
             <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
-            <small v-if="row.notice" class="field-notice">{{ row.notice }}</small>
             <div
               v-if="row.control !== 'number' && errorMessage(row.field.name)"
               class="error"
@@ -389,10 +398,6 @@ function confirm() {
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
-          <details v-if="row.control === 'number' && row.helper" class="field-info">
-            <summary>{{ t("ui.form.field_information", { field: row.label ?? "" }) }}</summary>
-            <small>{{ row.helper }}</small>
-          </details>
           <slot name="after-field" :field-name="row.field.name" />
         </div>
       </div>
@@ -400,7 +405,7 @@ function confirm() {
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
       <slot name="before-actions" />
     </template>
-    <div class="actions">
+    <div class="actions" @focusin="fallbackFocused = nativeActions" @focusout="leaveActions">
       <button
         v-if="nativeActions"
         type="button"
@@ -445,17 +450,6 @@ function confirm() {
   margin-bottom: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.field-notice {
-  display: block;
-  margin-block-start: 4px;
-}
-.field-info {
-  color: var(--secondary-text-color);
-  margin-block-start: 4px;
-}
-.field-info summary {
-  cursor: pointer;
 }
 label {
   display: block;

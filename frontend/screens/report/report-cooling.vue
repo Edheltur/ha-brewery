@@ -92,14 +92,13 @@ const chiller = computed(() =>
         )
       "
     />
-    <details v-if="points.length">
-      <summary>{{ text("brew.report.chart_values") }}</summary>
+    <ha-expansion-panel v-if="points.length" :header="text('brew.report.chart_values') ?? ''">
       <dl>
         <template v-for="(reading, index) in report.cooling" :key="index">
           <dt>{{ display.duration(points[index].x) }} · {{ display.time(reading.occurred_at) }}</dt>
           <dd>{{ display.quantity({ value: reading.temperature_c, unit: "C" }) }}</dd>
         </template>
       </dl>
-    </details>
+    </ha-expansion-panel>
   </section>
 </template>

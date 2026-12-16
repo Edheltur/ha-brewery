@@ -175,8 +175,7 @@ const chartGroups = computed(() =>
         :y-annotations="zeroLine"
       />
       <p class="hint">{{ i18n.t("brew.report.metrology.sign") }}</p>
-      <details>
-        <summary>{{ i18n.t("brew.report.metrology.pairs") }}</summary>
+      <ha-expansion-panel :header="i18n.t('brew.report.metrology.pairs') ?? ''">
         <ul class="pairs" role="list">
           <li v-for="row in rows" :key="row.key">
             <p class="pair-heading">
@@ -221,7 +220,7 @@ const chartGroups = computed(() =>
             </dl>
           </li>
         </ul>
-      </details>
+      </ha-expansion-panel>
     </div>
   </section>
 </template>

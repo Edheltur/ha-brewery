@@ -41,8 +41,8 @@
       "additionalProperties": {
         "$ref": "#/$defs/message_map",
         "required": ["title", "description"],
-        "maxProperties": 3,
-        "propertyNames": { "enum": ["title", "description", "notice"] }
+        "maxProperties": 2,
+        "propertyNames": { "enum": ["title", "description"] }
       }
     },
     "units": {
@@ -1002,8 +1002,8 @@
         },
         "form": {
           "$ref": "#/$defs/message_map",
-          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition", "field_information"],
-          "maxProperties": 15
+          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
+          "maxProperties": 14
         },
         "shopping": {
           "$ref": "#/$defs/message_map",

@@ -18,8 +18,7 @@ const { i18n } = useRecipeScreenUi();
 </script>
 
 <template>
-  <details v-if="facts.length">
-    <summary>{{ i18n.t("brew.report.chart_values") }}</summary>
+  <ha-expansion-panel v-if="facts.length" :header="i18n.t('brew.report.chart_values') ?? ''">
     <div class="table-region" tabindex="0" role="region" :aria-label="title">
       <table>
         <thead>
@@ -47,7 +46,7 @@ const { i18n } = useRecipeScreenUi();
       </table>
     </div>
     <slot />
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>

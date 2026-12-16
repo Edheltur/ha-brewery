@@ -10,27 +10,25 @@ const props = defineProps<{
   status?: string;
 }>();
 defineEmits<{ toggle: [] }>();
-const group = useTemplateRef<HTMLDetailsElement>("group");
+const group = useTemplateRef<HTMLElementTagNameMap["ha-expansion-panel"]>("group");
 watch(
   () => props.checked,
   (checked) => {
-    if (checked && group.value?.open) {
-      group.value.open = false;
-      group.value.querySelector("summary")?.focus();
+    if (checked && group.value?.expanded) {
+      group.value.expanded = false;
+      group.value.shadowRoot?.querySelector<HTMLElement>('[part="summary"]')?.focus();
     }
   },
 );
 </script>
 
 <template>
-  <details ref="group">
-    <summary>
-      <ha-icon
-        :icon="checked ? 'mdi:check-circle-outline' : 'mdi:circle-outline'"
-        aria-hidden="true"
-      />
-      {{ label }}
-    </summary>
+  <ha-expansion-panel ref="group" outlined :header="label">
+    <ha-icon
+      slot="leading-icon"
+      :icon="checked ? 'mdi:check-circle-outline' : 'mdi:circle-outline'"
+      aria-hidden="true"
+    />
     <div class="content">
       <slot />
       <BrewOperationRow
@@ -43,24 +41,10 @@ watch(
         >{{ label }}</BrewOperationRow
       >
     </div>
-  </details>
+  </ha-expansion-panel>
 </template>
 
 <style scoped>
-details {
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-card-border-radius, 12px);
-}
-summary {
-  min-height: 48px;
-  align-content: center;
-  padding-inline: 12px;
-  cursor: pointer;
-}
-summary ha-icon {
-  margin-inline: 4px;
-  vertical-align: middle;
-}
 .content {
   display: grid;
   gap: 8px;

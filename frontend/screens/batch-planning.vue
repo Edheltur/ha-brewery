@@ -1030,6 +1030,7 @@ function start(values: FormValues) {
   <RecipeScreen
     :title="recipeName ?? i18n.t('ui.planning.title')"
     :pending="pending"
+    :requires="['expansion']"
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
@@ -1052,13 +1053,14 @@ function start(values: FormValues) {
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
-    <button
+    <ha-button
       v-if="reloadRequired && !running && !pending"
       type="button"
+      appearance="plain"
       @click="run(hasEditableDraft ? refresh : read, hasEditableDraft)"
     >
       {{ i18n.t("ui.actions.retry") }}
-    </button>
+    </ha-button>
     <RecipeExportActions
       v-if="batch && !reloadRequired"
       source="batch"
@@ -1082,9 +1084,15 @@ function start(values: FormValues) {
     >
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
-        <button v-if="hass?.user?.is_admin" type="button" :disabled="pending" @click="repeatCreate">
+        <ha-button
+          v-if="hass?.user?.is_admin"
+          type="button"
+          appearance="filled"
+          :disabled.prop="pending"
+          @click="repeatCreate"
+        >
           {{ i18n.t("ui.planning.repeat_create") }}
-        </button>
+        </ha-button>
       </div>
       <section v-if="batch && entry !== 'date'" :aria-label="i18n.t('brew.fields.planned_at')">
         <p v-if="batch.batch.brew?.planned_at && hass" class="planned-start">
@@ -1093,14 +1101,15 @@ function start(values: FormValues) {
             {{ formatDateTime(batch.batch.brew.planned_at, hass) }}
           </time>
         </p>
-        <button
+        <ha-button
           v-if="!entry && dateForm"
           type="button"
-          :disabled="pending || reloadRequired"
+          appearance="plain"
+          :disabled.prop="pending || reloadRequired"
           @click="entry = 'date'"
         >
           {{ i18n.t("ui.planning.reschedule") }}
-        </button>
+        </ha-button>
       </section>
       <BreweryForm
         v-if="entry === 'date' && dateForm && hass"
@@ -1215,24 +1224,25 @@ function start(values: FormValues) {
                     {{ formatter.quantity(scaling.original.beerjson.batch_size, "waterPlan") }} →
                     {{ formatter.quantity(scaling.effective.beerjson.batch_size, "waterPlan") }}
                   </p>
-                  <details>
-                    <summary>{{ i18n.t("ui.planning.original_recipe") }}</summary>
+                  <ha-expansion-panel :header="i18n.t('ui.planning.original_recipe') ?? ''">
                     <RecipeIngredients
                       :recipe="scaling.original.beerjson"
                       :language="hass.language"
                       :number-format="hass.locale?.number_format"
                       :i18n="i18n"
                     />
-                  </details>
-                  <details open>
-                    <summary>{{ i18n.t("ui.planning.effective_recipe") }}</summary>
+                  </ha-expansion-panel>
+                  <ha-expansion-panel
+                    :expanded.prop="true"
+                    :header="i18n.t('ui.planning.effective_recipe') ?? ''"
+                  >
                     <RecipeIngredients
                       :recipe="scaling.effective.beerjson"
                       :language="hass.language"
                       :number-format="hass.locale?.number_format"
                       :i18n="i18n"
                     />
-                  </details>
+                  </ha-expansion-panel>
                 </div>
               </div>
               <WaterTargets v-if="hasTargets" :targets="targets" />
@@ -1311,14 +1321,15 @@ function start(values: FormValues) {
           :plan="displayVolumes"
           :targets="targets"
         />
-        <button
+        <ha-button
           v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
           type="button"
-          :disabled="pending || reloadRequired"
+          appearance="plain"
+          :disabled.prop="pending || reloadRequired"
           @click="editVolumes"
         >
           {{ i18n.t("ui.planning.edit_volumes") }}
-        </button>
+        </ha-button>
       </section>
       <section
         v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
@@ -1341,27 +1352,29 @@ function start(values: FormValues) {
           @reload="run((client) => read(client, entry === 'grain'))"
         />
         <template v-if="entry === 'grain'">
-          <button
+          <ha-button
             type="button"
-            :disabled="pending || reloadRequired || !grainReady"
+            appearance="filled"
+            :disabled.prop="pending || reloadRequired || !grainReady"
             @click="saveGrain"
           >
             {{
               i18n.t(grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save")
             }}
-          </button>
-          <button type="button" :disabled="pending" @click="cancelForm">
+          </ha-button>
+          <ha-button type="button" appearance="plain" :disabled.prop="pending" @click="cancelForm">
             {{ i18n.t("ui.actions.cancel") }}
-          </button>
+          </ha-button>
         </template>
-        <button
+        <ha-button
           v-else-if="!entry && hass?.user?.is_admin"
           type="button"
-          :disabled="pending || reloadRequired"
+          appearance="plain"
+          :disabled.prop="pending || reloadRequired"
           @click="entry = 'grain'"
         >
           {{ i18n.t("batch.actions.select_milling_grain") }}
-        </button>
+        </ha-button>
       </section>
       <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
         <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
@@ -1396,14 +1409,15 @@ function start(values: FormValues) {
                 : i18n.t("ui.planning.unknown")
             }}
           </p>
-          <button
+          <ha-button
             v-if="mashPhForm && !entry && hass?.user?.is_admin"
             type="button"
-            :disabled="pending || reloadRequired"
+            appearance="plain"
+            :disabled.prop="pending || reloadRequired"
             @click="editMashPh"
           >
             {{ i18n.t("ui.planning.edit_mash_ph") }}
-          </button>
+          </ha-button>
         </template>
       </section>
       <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
@@ -1432,14 +1446,15 @@ function start(values: FormValues) {
             </li>
             <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
           </ul>
-          <button
+          <ha-button
             v-if="batch.edit_form && !entry && hass?.user?.is_admin"
             type="button"
-            :disabled="pending || reloadRequired"
+            appearance="plain"
+            :disabled.prop="pending || reloadRequired"
             @click="editCooling"
           >
             {{ i18n.t("ui.planning.edit_cooling") }}
-          </button>
+          </ha-button>
         </template>
       </section>
       <ha-button
@@ -1503,14 +1518,15 @@ function start(values: FormValues) {
           @cancel="cancelForm"
         />
       </template>
-      <button
+      <ha-button
         v-else-if="batch?.edit_form && !entry && hass?.user?.is_admin"
         type="button"
-        :disabled="pending || reloadRequired || !canStart"
+        appearance="filled"
+        :disabled.prop="pending || reloadRequired || !canStart"
         @click="entry = 'start'"
       >
         {{ i18n.t("ui.planning.start") }}
-      </button>
+      </ha-button>
     </template>
   </RecipeScreen>
 </template>
@@ -1531,18 +1547,5 @@ function start(values: FormValues) {
 .cooling-values {
   list-style: none;
   padding: 0;
-}
-
-button {
-  background: var(--secondary-background-color);
-  color: var(--primary-text-color);
-  border: 1px solid var(--divider-color);
-  border-radius: 8px;
-  min-height: 44px;
-  padding: 0 12px;
-  font: inherit;
-}
-button:disabled {
-  color: var(--disabled-text-color);
 }
 </style>

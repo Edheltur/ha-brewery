@@ -50,7 +50,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   const paragraphs = () => Array.from(root.querySelectorAll("p"), (p) => p.textContent);
   const masses = () =>
     Array.from(root.querySelectorAll(".grain-summary dd"), (dd) => dd.textContent);
-  const retry = () => root.querySelector<HTMLButtonElement>("[role=alert] button")!;
+  const retry = () => root.querySelector<HTMLButtonElement>("[role=alert] ha-button")!;
 
   function enterConditioning(value: string) {
     conditioning().value = value;

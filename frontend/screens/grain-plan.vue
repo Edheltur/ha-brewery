@@ -210,14 +210,15 @@ watch(
         </ha-checkbox>
       </template>
     </fieldset>
-    <button
+    <ha-button
       v-if="needsConfirmation && ready"
       type="button"
-      :disabled="disabled"
+      appearance="plain"
+      :disabled.prop="disabled"
       @click="confirmSelection"
     >
       {{ i18n.t("batch.actions.confirm_milling_selection") }}
-    </button>
+    </ha-button>
     <DecimalInput
       v-if="editing && (checked.length || needsConfirmation)"
       class="conditioning"
@@ -249,9 +250,14 @@ watch(
     </p>
     <p v-if="error" role="alert">
       {{ i18n.t("ui.planning.grain_preview_error") }}
-      <button type="button" :disabled="disabled" @click="stale ? emit('reload') : retry++">
+      <ha-button
+        type="button"
+        appearance="plain"
+        :disabled.prop="disabled"
+        @click="stale ? emit('reload') : retry++"
+      >
         {{ i18n.t("ui.actions.retry") }}
-      </button>
+      </ha-button>
     </p>
   </div>
 </template>

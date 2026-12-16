@@ -2457,13 +2457,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             {
-                option["value"]: option["field"].get("notice_key")
+                option["value"]: option["field"]["helper_key"]
                 for option in hydrometer["alternatives"]
             },
             {
-                "hydrometer_sg_20c": "instruments.hydrometer_sg_20c.notice",
-                "stevenson_reeves_s1500": "instruments.stevenson_reeves_s1500.notice",
-                "as3_0_25": None,
+                "hydrometer_sg_20c": "instruments.hydrometer_sg_20c.description",
+                "stevenson_reeves_s1500": "instruments.stevenson_reeves_s1500.description",
+                "as3_0_25": "instruments.as3_0_25.description",
             },
         )
 

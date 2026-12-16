@@ -789,7 +789,7 @@ it.each(["correct_entry", "execute"] as const)(
     const writes = () =>
       view.callWS.mock.calls.map(([r]) => r).filter((r) => r.type === `brewery/brews/${operation}`);
     expect(source.value).toBe(history ? "12.54321" : "");
-    expect(view.root.querySelector("form details summary")?.textContent).toContain("AS-3");
+    expect(view.root.querySelector("form .helper")?.textContent).toContain("meniscus");
     edit(source, "12,543219");
     edit(temperature, "");
     view.callWS.mockRejectedValueOnce({
@@ -806,6 +806,7 @@ it.each(["correct_entry", "execute"] as const)(
     expect(view.root.querySelector("form [role=alert]")?.textContent).toContain(
       "sample temperature",
     );
+    expect(view.root.querySelector("form .helper")?.textContent).toContain("meniscus");
     expect(source.value).toBe("12,543219");
     if (history) expect(find("occurred_at").value).toBe("2026-12-14T08:30:07");
     expect(writes()).toHaveLength(1);
