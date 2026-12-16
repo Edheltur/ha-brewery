@@ -3431,7 +3431,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "planned_at": moved,
             "expected_revision": 1,
         }
-        connect = sqlite3.connect
         with self._denied_sqlite_commit():
             self.assertFalse(
                 (await self._batch_command("reschedule", **reschedule))["success"]
@@ -3592,6 +3591,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )["success"]
         )
         await changed("recipes", "batches")
+
+        connect = sqlite3.connect
 
         def deny_payload(*args, **kwargs):
             connection = connect(*args, **kwargs)

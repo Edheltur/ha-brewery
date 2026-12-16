@@ -1,8 +1,10 @@
 """Exercise the brew journal against a real SQLite document store."""
 
 import json
+import sqlite3
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -353,6 +355,65 @@ class BrewJournalTest(TestCase):
                     occurred_at=_FIRST,
                 )
             self.assertEqual(store.read("batch", self.batch_id), invalid)
+
+    def test_sqlite_numeric_literals_survive_command_validation(self) -> None:
+        key = ("batch", self.batch_id)
+        select = (
+            "SELECT payload, revision, summary FROM documents"
+            " WHERE document_type = ? AND document_id = ?"
+        )
+        update = (
+            "UPDATE documents SET payload = ?"
+            " WHERE document_type = ? AND document_id = ?"
+        )
+        with (
+            closing(sqlite3.connect(self.path, autocommit=True)) as connection,
+            open_document_store(self.path) as store,
+        ):
+            payload, revision, _ = connection.execute(select, key).fetchone()
+            batch = json.loads(payload)
+            batch["clarifications"] = {"milling_indices": ["INDEX_TOKEN"]}
+            recipe = batch["brew"]["recipe"]["beerjson"]
+            recipe["batch_size"] = {"value": "VOLUME_TOKEN", "unit": "l"}
+            raw = json.dumps(batch).replace('"VOLUME_TOKEN"', "9007199254740993.0")
+            connection.execute(
+                update, (raw.replace('"INDEX_TOKEN"', "1.0000000000000001"), *key)
+            )
+            before = connection.execute(select, key).fetchone()
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            with self.assertRaises(DocumentValidationError) as error:
+                journal.execute(
+                    self.batch_id,
+                    "add_note",
+                    {"text": "No write"},
+                    expected_revision=revision,
+                    occurred_at=_FIRST,
+                )
+            self.assertEqual(
+                error.exception.path, "$.clarifications.milling_indices[0]"
+            )
+            self.assertEqual(connection.execute(select, key).fetchone(), before)
+
+            connection.execute(update, (raw.replace('"INDEX_TOKEN"', "0"), *key))
+            loaded = journal.read(self.batch_id)
+            brew = loaded.payload["brew"]
+            assert "recipe" in brew
+            size = brew["recipe"]["beerjson"]["batch_size"]
+            self.assertEqual(size, {"value": 9007199254740993, "unit": "l"})
+            self.assertIs(type(size["value"]), int)
+
+            journal.execute(
+                self.batch_id,
+                "add_note",
+                {"text": "Valid write"},
+                expected_revision=revision,
+                occurred_at=_FIRST,
+            )
+            stored, new_revision, _ = connection.execute(select, key).fetchone()
+            self.assertEqual(new_revision, revision + 1)
+            size = json.loads(stored)["brew"]["recipe"]["beerjson"]["batch_size"]
+            self.assertEqual(size, {"value": 9007199254740993, "unit": "l"})
+            self.assertIs(type(size["value"]), int)
 
     def _preparation_journal(
         self, store: DocumentStore, *, required_equipment: bool = False
