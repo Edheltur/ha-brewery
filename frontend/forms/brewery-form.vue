@@ -28,6 +28,7 @@ const props = defineProps<{
   confirmDisabled?: boolean;
   confirmLabel?: string;
   showDatetimeTimeZone?: boolean | string;
+  visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
   restoreFocus?: string;
@@ -354,7 +355,9 @@ function confirm() {
             @input="numberChanged(row, $event)"
           />
           <template v-else-if="row.control === 'date'">
-            <label :for="`${id}-${row.field.name}`"
+            <label
+              :class="{ 'visually-hidden': row.field.name === visuallyHiddenDateLabel }"
+              :for="`${id}-${row.field.name}`"
               >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
             >
             <div class="input">
@@ -454,6 +457,14 @@ function confirm() {
 label {
   display: block;
   margin-bottom: 4px;
+}
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .input,
 .actions {

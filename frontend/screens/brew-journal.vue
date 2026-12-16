@@ -405,12 +405,11 @@ function rows(stage: JournalStage) {
             class="editor"
             tabindex="-1"
           >
-            <p>{{ display.time(draft.row.entry.occurred_at) }} · {{ display.label(draft.row) }}</p>
             <BrewFormContext retain-on-disconnect v-slot="{ hass: editorHass }">
               <BreweryForm
                 :definition="draft.row.form"
                 :hass="editorHass"
-                :show-datetime-time-zone="draft.zone"
+                visually-hidden-date-label="occurred_at"
                 :i18n="i18n"
                 :pending="pending || confirming"
                 :confirm-disabled="!canEdit || !live || stale"

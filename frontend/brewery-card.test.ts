@@ -3131,6 +3131,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const checkDateField = () => {
     const field = input("planned_at");
+    const label = root.querySelector<HTMLLabelElement>(`label[for="${field.id}"]`);
+    expect(label).toBeTruthy();
+    expect(label?.classList.contains("visually-hidden")).toBe(false);
     const help = root.getElementById(field.getAttribute("aria-describedby")!);
     expect(help?.textContent?.trim()).toBe("Europe/Riga");
   };
@@ -5283,7 +5286,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   const moved = structuredClone(original);
   moved.revision++;
   const edited = moved.journal[0]!.entries.shift()!;
-  edited.entry.occurred_at = "2026-10-25T02:00:00Z";
+  edited.entry.occurred_at = "2026-10-25T02:00:17Z";
   moved.journal[0]!.entries.push(edited);
   const fixture = brewFixture(original, () => {
     if (reject) throw { code: "invalid_brew_input" };
@@ -5302,6 +5305,19 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   await vi.waitFor(() => expect(row()?.querySelector(".results")?.textContent).toBe("0 L80 °C"));
   row().querySelector<HTMLElement>("ha-icon-button")!.click();
   await vi.waitFor(() => expect(fixture.input("value")?.value).toBe("0"));
+  const time = fixture.input("occurred_at");
+  const label = fixture.root.querySelector<HTMLLabelElement>(`label[for="${time.id}"]`);
+  expect(label?.textContent?.trim()).toBe("Time of event*");
+  expect(label?.classList.contains("visually-hidden")).toBe(true);
+  expect(time.type).toBe("datetime-local");
+  expect(time.step).toBe("1");
+  expect(time.getAttribute("value")).toBe("2026-10-25T03:30:00");
+  expect(time.getAttribute("aria-required")).toBe("true");
+  const editor = time.closest(".editor");
+  expect(editor?.firstElementChild?.tagName).toBe("FORM");
+  expect(editor?.textContent).not.toContain("Europe/Riga");
+  const help = fixture.root.getElementById(time.getAttribute("aria-describedby")!);
+  expect(help?.textContent?.trim()).toBe("");
   expect(fixture.root.querySelector("ha-expansion-panel")?.noCollapse).toBe(true);
   fixture.enter("temperature", "81,5");
   fixture.enter("occurred_at", "2026-10-25T03:31");
@@ -5312,6 +5328,9 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   expect(
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/correct_entry"),
   ).toBe(false);
+
+  expect(time.getAttribute("aria-invalid")).toBe("true");
+  expect(help?.textContent).toContain("unambiguous");
 
   fixture.enter("occurred_at", "2026-03-29T03:30");
   await fixture.click("Save entry");
@@ -5336,14 +5355,14 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   });
 
   reject = false;
-  fixture.enter("occurred_at", "2026-10-25T04:00");
+  fixture.enter("occurred_at", "2026-10-25T04:00:17");
   await fixture.click("Save entry");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/correct_entry",
     batch_id: "batch-1",
     expected_revision: 1,
     entry_id: "zero",
-    occurred_at: "2026-10-25T04:00:00+02:00",
+    occurred_at: "2026-10-25T04:00:17+02:00",
     values: { value: 0, temperature: 81.5 },
   });
   await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
@@ -5499,6 +5518,7 @@ it.each(["completed", "cancelled"] as const)(
     };
     edit(terminal!).click();
     await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    expect(terminal!.querySelector(".editor")?.firstElementChild?.tagName).toBe("FORM");
     expect(fixture.input("occurred_at")).toBeFalsy();
     expect(fixture.button("Delete entry")).toBeUndefined();
     expect(edit(cooling!)).toHaveProperty("disabled", true);
@@ -5563,6 +5583,8 @@ it.each(["completed", "cancelled"] as const)(
     }
     expect(reads).toBe(ending === "completed" ? 1 : 2);
     await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    expect(fixture.input("occurred_at")).toBeFalsy();
+    expect(fixture.root.querySelector("form ha-selector")).toHaveProperty("label", "Text");
     text("Packaged next day");
     await fixture.click("Save entry");
     await vi.waitFor(() =>
@@ -5700,6 +5722,10 @@ it("changes transfer volume and preserves temperature, yeast and both timestamps
   expect(pencil()!.parentElement!.textContent).toContain("18 L · 53.6 °F · Lager yeast · 03:56");
   pencil()!.click();
   await vi.waitFor(() => expect(fixture.input("yeast_occurred_at")).toBeTruthy());
+  const yeastTime = fixture.input("yeast_occurred_at");
+  const yeastLabel = fixture.root.querySelector<HTMLLabelElement>(`label[for="${yeastTime.id}"]`);
+  expect(yeastLabel?.textContent).toContain("Yeast pitched at");
+  expect(yeastLabel?.classList.contains("visually-hidden")).toBe(false);
   expect(fixture.input("temperature").value).toBe("53.6");
   fixture.enter("volume", "19,25");
   await fixture.click("Save entry");
