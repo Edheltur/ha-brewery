@@ -227,13 +227,13 @@ const duration = computed(() => {
   margin-block-start: 0.5rem;
   padding-block-start: 0.5rem;
 }
-.report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics)) {
+.report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics, .sample dl)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 0.35rem 0.65rem;
   margin-block: 0.55rem;
 }
-.report :deep(dd) {
+.report :deep(dd:not(.sample dd)) {
   margin: 0;
   text-align: end;
   font-variant-numeric: tabular-nums;
