@@ -1260,6 +1260,7 @@ function start(values: FormValues) {
                   :scale="scaling?.recipe_scale ?? 1"
                   :disabled="pending || (scaleRequired && !scaling)"
                   editing
+                  :default-conditioning="2"
                   :initial-draft="grainInput"
                   :restore-focus="restored?.focus === 'grain_conditioning'"
                   @draft-change="saveGrainInput"

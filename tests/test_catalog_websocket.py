@@ -776,6 +776,71 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             flow.assert_awaited_once()
             self.assertEqual(add.await_count, 3)
 
+    async def test_created_conditioning_is_used_in_brew_preparation(self) -> None:
+        malt = self.original["ingredients"]["fermentable_additions"][0]
+        recipe = {
+            **{key: value for key, value in self.original.items() if key != "mash"},
+            "ingredients": {
+                **self.original["ingredients"],
+                "fermentable_additions": [
+                    {**malt, "name": name, "amount": {"value": mass, "unit": "kg"}}
+                    for name, mass in (("Vienna", 5), ("Pale ale", 3))
+                ],
+            },
+        }
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        fields = {
+            "recipe_id": imported["recipe"]["id"],
+            "expected_recipe_revision": imported["revision"],
+        }
+        for selection, water in (({}, 160), ({"milling_indices": [0]}, 100)):
+            with self.subTest(water=water):
+                preview = (
+                    await self._batch_command(
+                        "preview_grain", **fields, **selection, grain_conditioning=2
+                    )
+                )["result"]
+                expected = {
+                    "percentage": {"value": 2, "unit": "%"},
+                    "water_mass": {"value": water, "unit": "g"},
+                }
+                self.assertEqual(preview["grain"]["conditioning"], expected)
+                created = (
+                    await self._batch_command(
+                        "create",
+                        **fields,
+                        **selection,
+                        grain_conditioning=2,
+                        planned_at="2026-12-10T12:15:00Z",
+                        mash_water_volume=20,
+                        sparge_water_volume=0,
+                        sparge_water_reserve_volume=2,
+                    )
+                )["result"]
+                batch_id = created["batch"]["id"]
+                saved = (await self._batch_command("get", batch_id=batch_id))["result"]
+                self.assertEqual(
+                    saved["batch"]["clarifications"]["grain_conditioning"],
+                    expected["percentage"],
+                )
+                started = await self._batch_command(
+                    "start",
+                    batch_id=batch_id,
+                    expected_revision=saved["revision"],
+                    expected_recipe_revision=fields["expected_recipe_revision"],
+                    instruments=["hydrometer_sg_20c"],
+                )
+                self.assertTrue(started["success"], started)
+                state = (
+                    await self._command("get", namespace="brews", batch_id=batch_id)
+                )["result"]
+                self.assertEqual(state["stage"], "preparation")
+                self.assertEqual(
+                    state["stage_program"]["grain"]["conditioning"], expected
+                )
+
     async def test_grain_preview_uses_selected_effective_mass(self) -> None:
         recipe = {
             **{key: value for key, value in self.original.items() if key != "mash"},
@@ -829,6 +894,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         created = (await self._batch_command("create", **create_fields))["result"]
         batch_id = created["batch"]["id"]
         self.assertNotIn("milling_indices", created["batch"]["clarifications"])
+        self.assertNotIn("grain_conditioning", created["batch"]["clarifications"])
 
         for index in (1, 3):
             with self.subTest(index=index):
