@@ -1334,12 +1334,15 @@ function start(values: FormValues) {
             @cancel="cancelForm"
           >
             <template #before-actions>
-              <details v-if="startForm.labels.length" class="instrument-labels">
-                <summary>{{ i18n.t("ui.planning.instrument_labels") }}</summary>
+              <ha-expansion-panel
+                v-if="startForm.labels.length"
+                class="instrument-labels"
+                :header="i18n.t('ui.planning.instrument_labels')"
+              >
                 <ul>
                   <li v-for="option in startForm.labels" :key="option.value">{{ option.label }}</li>
                 </ul>
-              </details>
+              </ha-expansion-panel>
             </template>
           </BreweryForm>
         </template>
@@ -1858,9 +1861,6 @@ function start(values: FormValues) {
 <style scoped>
 .instrument-labels {
   overflow-wrap: anywhere;
-}
-.instrument-labels summary {
-  cursor: pointer;
 }
 .instrument-labels ul {
   margin-block: 4px 0;

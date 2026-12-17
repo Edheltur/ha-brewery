@@ -3767,15 +3767,20 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       { value: "refractometer_brix_atc_32", label: expect.stringMatching(/^Refractometer · /) },
     ]),
   );
-  const fullLabels = root.querySelector(".instrument-labels")!;
-  expect(fullLabels.querySelector("summary")?.textContent?.trim()).toBe(
-    "Instrument names and types",
-  );
+  const fullLabels = root.querySelector<ExpansionPanel>("ha-expansion-panel.instrument-labels")!;
+  expect(fullLabels.header).toBe("Instrument names and types");
+  expect(fullLabels.expanded).toBe(false);
   expect(Array.from(fullLabels.querySelectorAll("li"), (item) => item.textContent?.trim())).toEqual(
     instrumentSelect()!.selector.select.options.map(({ label }) => label),
   );
   changeSelector(instrumentSelect()!, ["hydrometer_sg_20c"]);
   await nextTick();
+  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
+  const disclosure = fullLabels.shadowRoot!.querySelector("button")!;
+  disclosure.click();
+  expect(fullLabels.expanded).toBe(true);
+  disclosure.click();
+  expect(fullLabels.expanded).toBe(false);
   expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
   await click("Cancel");
   expect(
