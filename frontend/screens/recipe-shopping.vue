@@ -18,6 +18,7 @@ const props = defineProps<{
   sourceId: string;
   draft?: ShoppingDraft;
   disabled?: boolean;
+  stale?: boolean;
 }>();
 const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
 const { hass, i18n, formatting } = useRecipeScreenUi();
@@ -126,6 +127,7 @@ const quantities = computed(() =>
 );
 const canSend = computed(
   () =>
+    !props.stale &&
     quantities.value.length > 0 &&
     quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
 );
@@ -224,7 +226,11 @@ async function send() {
 </script>
 
 <template>
-  <ha-expansion-panel v-if="rows.length" :header="i18n.t('ui.shopping.title') ?? ''">
+  <ha-expansion-panel
+    v-if="rows.length"
+    :key="source.key"
+    :header="i18n.t('ui.shopping.title') ?? ''"
+  >
     <div
       v-for="(row, index) in rows"
       :key="index"

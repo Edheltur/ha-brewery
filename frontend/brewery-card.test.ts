@@ -1317,6 +1317,7 @@ function mountShopping(
     { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
   ];
   const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
+  const beforeRead = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
       case "brewery/batches/list":
@@ -1331,7 +1332,8 @@ function mountShopping(
           },
         ];
       case "brewery/batches/get":
-        return {
+        await beforeRead();
+        return structuredClone({
           batch: planned,
           revision: batchRevision,
           effective_recipe: {
@@ -1357,11 +1359,12 @@ function mountShopping(
               },
             },
           },
-        };
+        });
       case "brewery/recipes/list":
         return [recipeEntry(recipe)];
       case "brewery/recipes/get":
-        return recipe;
+        await beforeRead();
+        return structuredClone(recipe);
       case "config/entity_registry/list":
         return registry;
       case "call_service":
@@ -1403,6 +1406,15 @@ function mountShopping(
     purchases.expanded = true;
     return purchases;
   };
+  function disconnect() {
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+  }
+  function ready() {
+    batchRevision++;
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  }
   return {
     card,
     root,
@@ -1411,13 +1423,13 @@ function mountShopping(
     addItem,
     callWS,
     setState,
+    beforeRead,
+    disconnect,
+    ready,
     reconnect: async () => {
-      connection.connected = false;
-      connection.dispatchEvent(new Event("disconnected"));
+      disconnect();
       await nextTick();
-      batchRevision++;
-      connection.connected = true;
-      connection.dispatchEvent(new Event("ready"));
+      ready();
     },
     replace: async () => {
       connection.connected = false;
@@ -1511,13 +1523,9 @@ it.each(["recipe", "batch"] as const)(
     await reconnect();
     const remounted = await vi.waitFor(() => {
       const current = root.querySelector("ha-expansion-panel");
-      expect(current).toBeTruthy();
-      if (source === "recipe") expect(current).not.toBe(purchases);
-      else {
-        expect(current).toBe(purchases);
-        expect(current?.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1");
-        expect(current?.querySelector("ha-button")?.disabled).toBe(false);
-      }
+      expect(current).toBe(purchases);
+      expect(current?.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1");
+      expect(current?.querySelector("ha-button")?.disabled).toBe(false);
       return current!;
     });
     const remaining = [...remounted.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -1545,6 +1553,85 @@ it.each(["recipe", "batch"] as const)(
       expect([...fresh].every(({ checked }) => checked)).toBe(true);
     });
     expect(addItem).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(["recipe", "batch"] as const)(
+  "keeps the %s shopping editor focused during stale reads and explicit Retry",
+  async (source) => {
+    const { root, openRecipe, openBatch, beforeRead, disconnect, ready, callWS, addItem } =
+      mountShopping("0", false, "en", undefined, compactShoppingIngredients);
+    const panel = await (source === "recipe" ? openRecipe() : openBatch());
+    const inputs = panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    const yeast = panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[4];
+    const cascade = inputs[3];
+    const send = panel.querySelector("ha-button")!;
+    cascade.value = "110,5";
+    cascade.dispatchEvent(new Event("input"));
+    yeast.click();
+    cascade.focus();
+    await nextTick();
+
+    function checkStaleEditor(focus: Element) {
+      expect(panel.isConnected).toBe(true);
+      expect(panel.expanded).toBe(true);
+      expect(root.activeElement).toBe(focus);
+      expect(cascade.value).toBe("110,5");
+      expect(cascade.disabled).toBe(false);
+      expect(yeast.checked).toBe(false);
+      expect(send.disabled).toBe(true);
+      send.click();
+      expect(addItem).not.toHaveBeenCalled();
+    }
+
+    const read = Promise.withResolvers<void>();
+    beforeRead.mockReturnValueOnce(read.promise);
+    const reads = beforeRead.mock.calls.length;
+    disconnect();
+    await nextTick();
+    expect(beforeRead).toHaveBeenCalledTimes(reads);
+    checkStaleEditor(cascade);
+    ready();
+    await vi.waitFor(() => expect(beforeRead).toHaveBeenCalledTimes(reads + 1));
+    checkStaleEditor(cascade);
+    read.resolve();
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    expect(root.activeElement).toBe(cascade);
+
+    beforeRead.mockRejectedValueOnce(new Error("Read refused"));
+    disconnect();
+    await nextTick();
+    ready();
+    await nextTick();
+    const retry = await vi.waitFor(() => {
+      const action = [...root.querySelectorAll("ha-button")].find(
+        (button) => button.textContent?.trim() === "Retry",
+      );
+      expect(action).toBeTruthy();
+      return action!;
+    });
+    checkStaleEditor(cascade);
+    const retryRead = Promise.withResolvers<void>();
+    beforeRead.mockReturnValueOnce(retryRead.promise);
+    retry.click();
+    await vi.waitFor(() => expect(beforeRead).toHaveBeenCalledTimes(reads + 3));
+    const destination =
+      source === "batch" ? root.querySelector<HTMLElement>("#batch-tab-overview")! : inputs[0];
+    destination.focus();
+    if (source === "batch") destination.click();
+    await nextTick();
+    checkStaleEditor(destination);
+    retryRead.resolve();
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    expect(root.activeElement).toBe(destination);
+    if (source === "batch") root.querySelector<HTMLElement>("#batch-tab-ingredients")!.click();
+    await nextTick();
+    expect(panel.expanded).toBe(true);
+    expect(cascade.value).toBe("110,5");
+    expect(yeast.checked).toBe(false);
+    expect(callWS.mock.calls.some(([{ type }]) => type === "config/entity_registry/list")).toBe(
+      false,
+    );
   },
 );
 
