@@ -1239,14 +1239,37 @@ it("keeps the active recipe when HA changes language", async () => {
   ]);
 });
 
-function mountShopping(state = "0", aggregate = false, language = "en", session?: string) {
+const compactShoppingIngredients = {
+  fermentable_additions: [
+    { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
+    { name: "Munich", type: "grain", amount: { value: 1, unit: "kg" } },
+  ],
+  hop_additions: [
+    {
+      name: "Northern Brewer",
+      amount: { value: 20, unit: "g" },
+      alpha_acid: { value: 8.5, unit: "%" },
+    },
+    { name: "Cascade", amount: { value: 30, unit: "g" }, alpha_acid: { value: 5.7, unit: "%" } },
+    { name: "Cascade", amount: { value: 70, unit: "g" }, alpha_acid: { value: 5.7, unit: "%" } },
+  ],
+  culture_additions: [{ name: "US-05", type: "ale", amount: { value: 11, unit: "g" } }],
+};
+
+function mountShopping(
+  state = "0",
+  aggregate = false,
+  language = "en",
+  session?: string,
+  ingredients?: typeof compactShoppingIngredients,
+) {
   const recipe = {
     ...stout,
     recipe: {
       ...stout.recipe,
       beerjson: {
         ...stout.recipe.beerjson,
-        ingredients: {
+        ingredients: ingredients ?? {
           fermentable_additions: [
             { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
             { name: "Dextrose", type: "sugar", amount: { value: 1, unit: "kg" } },
@@ -1315,7 +1338,7 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
             ...recipe.recipe,
             beerjson: {
               ...recipe.recipe.beerjson,
-              ingredients: {
+              ingredients: ingredients ?? {
                 ...recipe.recipe.beerjson.ingredients,
                 fermentable_additions: [
                   ...recipe.recipe.beerjson.ingredients.fermentable_additions,
@@ -1420,6 +1443,41 @@ function editPurchase(purchases: HTMLElement, quantity: string) {
   malt.value = quantity;
   malt.dispatchEvent(new Event("input"));
 }
+
+it.each(["recipe", "batch"] as const)(
+  "counts and sends only the four selected rows in the compact %s shopping editor",
+  async (source) => {
+    const { openRecipe, openBatch, addItem } = mountShopping(
+      "0",
+      false,
+      "ru",
+      undefined,
+      compactShoppingIngredients,
+    );
+    const purchases = await (source === "recipe" ? openRecipe() : openBatch());
+    const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const send = purchases.querySelector("ha-button")!;
+    expect(send.textContent).toContain("(5)");
+    expect([...inputs].map(({ value }) => value)).toEqual(["5", "1", "20", "100", "11"]);
+    expect(inputs[3].getAttribute("aria-label")).toContain("Cascade (5,7 % AA)");
+    choices[4].click();
+    inputs[3].value = "110,5";
+    inputs[3].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(send.textContent).toContain("(4)");
+    expect(inputs[4].disabled).toBe(true);
+    send.click();
+    await vi.waitFor(() => expect(send.textContent).toContain("(0)"));
+    expect(send.disabled).toBe(true);
+    expect(addItem.mock.calls).toEqual([
+      ["Солод Pale Ale — 5 кг"],
+      ["Солод Munich — 1 кг"],
+      ["Хмель Northern Brewer (8,5 % AA) — 20 г"],
+      ["Хмель Cascade (5,7 % AA) — 110,5 г"],
+    ]);
+  },
+);
 
 it.each(["recipe", "batch"] as const)(
   "retains only the edited failed purchase through a %s refresh",
