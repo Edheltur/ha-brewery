@@ -675,6 +675,13 @@
         "title": "Temperature"
       }
     },
+    "measurement_actions": {
+      "sample": "Measure sample",
+      "wort": "Measure wort",
+      "add_transfer": "Add transfer",
+      "destination": "Measurement purpose",
+      "intermediate": "Intermediate reading"
+    },
     "checkpoints": {
       "intermediate": {
         "title": "Intermediate"

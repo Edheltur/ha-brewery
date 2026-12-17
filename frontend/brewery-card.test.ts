@@ -5935,6 +5935,105 @@ it("saves the mash reading without showing a draft pH status", async () => {
   );
 });
 
+it("keeps measurement destinations and their drafts separate through a refused write", async () => {
+  type Action = Extract<BrewState["commands"][number], { kind: "action" }>;
+  const number = (name: string, required: boolean) => ({
+    name,
+    required,
+    label_key:
+      name === "temperature" ? "brew.measurements.temperature.title" : "brew.journal.fields.volume",
+    selector: { number: { mode: "box" as const, step: "any" as const } },
+  });
+  const action = (
+    name: string,
+    metric: string,
+    schema: Action["form"]["schema"],
+    checkpoint?: string,
+  ): Action => ({
+    kind: "action",
+    name,
+    action_type: "measurement",
+    parameters: { metric, ...(checkpoint ? { checkpoint } : {}) },
+    form: { schema, data: {} },
+    hints: [],
+    timing: [],
+  });
+  const snapshot = brewSnapshot({
+    stage: "boil",
+    commands: [
+      action(
+        "measure_end_volume",
+        "volume",
+        [number("value", true), number("temperature", true)],
+        "end",
+      ),
+      {
+        ...action("measure_end_sample", "sample", [], "end"),
+        parameters: {
+          metric: "sample",
+          checkpoint: "end",
+          unavailable_reason: "no_sample_instruments",
+        },
+      },
+      action("observe_wort", "wort_observation", [
+        number("temperature", true),
+        number("value", false),
+      ]),
+      {
+        ...action("measure_sample", "sample", []),
+        parameters: { metric: "sample", unavailable_reason: "no_sample_instruments" },
+      },
+    ],
+  });
+  const reply = Promise.withResolvers<never>();
+  let attempts = 0;
+  const fixture = brewFixture(snapshot, () =>
+    ++attempts === 1 ? reply.promise : { outcome: "applied", state: { ...snapshot, revision: 2 } },
+  );
+  const writes = () =>
+    fixture.callWS.mock.calls.flatMap(([request]) =>
+      request.type === "brewery/brews/execute" ? [request] : [],
+    );
+  await fixture.open();
+  expect(fixture.root.querySelectorAll(".commands ha-button")).toHaveLength(2);
+  await fixture.click("Measure wort");
+  const form = () => fixture.root.querySelector<HTMLFormElement>("form")!;
+  const selector = fixture.root.querySelector("ha-radio-group")!;
+  expect(selector.value).toBe("observe_wort");
+  const select = async (value: string) => {
+    selector.value = value;
+    selector.dispatchEvent(new Event("change"));
+    await nextTick();
+  };
+  fixture.enter("temperature", "99,");
+  await select("measure_end_volume");
+  expect(fixture.input("temperature").value).toBe("");
+  form().requestSubmit();
+  expect(writes()).toHaveLength(0);
+  await select("observe_wort");
+  expect(fixture.input("temperature").value).toBe("99,");
+  await select("measure_end_volume");
+  fixture.enter("value", "22");
+  fixture.enter("temperature", "100");
+  form().requestSubmit();
+  form().requestSubmit();
+  await nextTick();
+  expect(selector).toHaveProperty("disabled", true);
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toMatchObject({
+    action: "measure_end_volume",
+    expected_revision: 1,
+    values: { value: 22, temperature: 100 },
+  });
+  reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
+  await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+  expect(selector.value).toBe("measure_end_volume");
+  expect(fixture.input("value").value).toBe("22");
+  form().requestSubmit();
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  expect(writes()).toEqual([writes()[0], writes()[0]]);
+});
+
 it("shows a mash reading outside the pinned target and leaves the transition available", async () => {
   const snapshot = brewSnapshot({
     stage: "mashing",
@@ -9989,7 +10088,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       );
     await fixture.open();
     expect(yeastButton("Not pitched")).toBeNull();
-    await fixture.click("Record transfer");
+    await fixture.click("Add transfer");
     await vi.waitFor(() => expect(fixture.input("temperature")?.value).toBe("18"));
     expect(fixture.input("volume")?.value).toBe("");
     fixture.input("temperature")!.value = "";

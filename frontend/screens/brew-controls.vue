@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import FermentationAction from "./fermentation-action.vue";
 import { useFermentations } from "./fermentation-data";
-import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
 import {
   actionFocusAvailable,
   confirmBrewTransition,
   restoreDeletionFocus,
 } from "../ha-confirm-deletion";
+import { useHaComponents } from "../ha-components";
+import type { FormDraft } from "../forms/form-values";
 import { forwardHaptic } from "../ha-haptic";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
@@ -36,6 +38,8 @@ const props = defineProps<{
 const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
 const emit = defineEmits<{ openReport: []; openJournal: [] }>();
+const id = useId();
+const commandRowId = (key: string) => `${id}-${key}`;
 const surface = useTemplateRef<HTMLElement>("surface");
 
 const inFlight = shallowRef<string>();
@@ -57,6 +61,55 @@ const secondaryCommands = computed(() =>
       command.action_type !== "transfer_yeast" &&
       !(props.state.additions?.length && command.action_type === "recipe_addition"),
   ),
+);
+type MeasurementGroup = "sample" | "wort";
+function measurementGroup(
+  command: BrewAction,
+  hasWortObservation: boolean,
+): MeasurementGroup | undefined {
+  if (command.action_type !== "measurement") return;
+  const { metric, checkpoint } = command.parameters;
+  if (metric === "sample") return "sample";
+  // A control-point volume measures the same wort as the intermediate observation.
+  if (metric === "wort_observation" || (hasWortObservation && metric === "volume" && checkpoint))
+    return "wort";
+}
+
+const commandRows = computed(() => {
+  const commands = secondaryCommands.value;
+  const hasWortObservation = commands.some(
+    ({ action_type, parameters }) =>
+      action_type === "measurement" && parameters.metric === "wort_observation",
+  );
+  const rows = new Map<string, { key: string; group?: MeasurementGroup; actions: BrewAction[] }>();
+  for (const command of commands) {
+    const group = measurementGroup(command, hasWortObservation);
+    const key = group ? `measurement:${group}` : command.name;
+    const row = rows.get(key);
+    if (row) row.actions.push(command);
+    else rows.set(key, { key, group, actions: [command] });
+  }
+  return [...rows.values()];
+});
+
+function availableAction(command: BrewAction) {
+  return !command.parameters.unavailable_reason;
+}
+
+function defaultAction(actions: BrewAction[]) {
+  return (
+    actions.find((command) => availableAction(command) && !command.parameters.checkpoint) ??
+    actions.find(availableAction)
+  );
+}
+
+const { state: destinationControl } = useHaComponents(
+  () =>
+    commandRows.value.some(({ actions }) => actions.filter(availableAction).length > 1)
+      ? ["radios"]
+      : [],
+  () => hass.value,
+  () => surface.value,
 );
 const kettle = computed(() => {
   const values = secondaryCommands.value.find((command) => command.action_type === "top_up_water")
@@ -146,7 +199,78 @@ const draft = shallowRef<{
   revision: number;
   action: BrewAction;
   transfer?: { id: string; label: string };
+  row?: (typeof commandRows.value)[number];
+  inputs?: Map<string, FormDraft>;
+  useRadio?: boolean;
 }>();
+const emptyFormDraft: FormDraft = { edits: {}, numbers: {} };
+const draftHeading = useTemplateRef<HTMLElement>("draftHeading");
+const draftForm = useTemplateRef<InstanceType<typeof BreweryForm>>("draftForm");
+const disabledDraft = computed(
+  () =>
+    pending.value || !props.live || !admin.value || draft.value?.revision !== props.state.revision,
+);
+const destinations = computed(() => draft.value?.row?.actions.filter(availableAction) ?? []);
+
+function rowTitle(row: (typeof commandRows.value)[number]) {
+  const first = row.actions[0];
+  if (row.group && (row.actions.length > 1 || !first.parameters.checkpoint))
+    return i18n.value.t(`brew.measurement_actions.${row.group}`) ?? title(first);
+  if (first.action_type === "wort_transfer")
+    return i18n.value.t("brew.measurement_actions.add_transfer") ?? title(first);
+  return title(first);
+}
+
+function destinationTitle(command: BrewAction) {
+  return command.parameters.checkpoint
+    ? title(command)
+    : i18n.value.t("brew.measurement_actions.intermediate");
+}
+
+function openRow(row: (typeof commandRows.value)[number], target: EventTarget | null) {
+  const action = defaultAction(row.actions);
+  if (!action || disabled.value) return;
+  choose(action, target);
+  if (!draft.value) return;
+  draft.value = {
+    ...draft.value,
+    row,
+    inputs: row.actions.length > 1 ? new Map() : undefined,
+    useRadio: destinationControl.value === "ready",
+  };
+  void nextTick(() => draftHeading.value?.focus());
+}
+
+function selectDestination(name: string) {
+  const current = draft.value;
+  if (!current || disabledDraft.value) return;
+  const action = destinations.value.find((command) => command.name === name);
+  if (!action || current.action === action) return;
+  failure.value = undefined;
+  draft.value = { ...current, action };
+}
+
+function saveDraftInput(input: FormDraft) {
+  const current = draft.value;
+  current?.inputs?.set(current.action.name, input);
+}
+
+function returnToRow(key: string) {
+  void nextTick(() => {
+    const trigger = [
+      ...(surface.value?.querySelectorAll<HTMLElement>(".command ha-button") ?? []),
+    ].find((button) => button.id === commandRowId(key));
+    if (trigger)
+      void restoreDeletionFocus(trigger, () => !disabled.value && actionFocusAvailable(trigger));
+  });
+}
+
+function cancelDraft() {
+  const row = draft.value?.row;
+  draft.value = undefined;
+  failure.value = undefined;
+  if (row) returnToRow(row.key);
+}
 const latestMashPh = computed(() => {
   const mash = props.state.journal.findLast(({ stage }) => stage === "mashing");
   for (const { entry } of [...(mash?.entries ?? [])].reverse()) {
@@ -276,10 +400,17 @@ function actionIcon(command: BrewAction) {
       if (command.parameters.ingredient_kind === "malt") return "mdi:barley";
       if (command.parameters.ingredient_kind === "hop") return "mdi:hops";
       return;
+    case "wort_transfer":
+      return "mdi:plus";
+    case "transfer_readings":
+      return "mdi:beaker-outline";
     case "measurement":
-      return ["temperature", "volume", "mash_water_volume"].includes(
-        String(command.parameters.metric),
+      if (
+        command.parameters.metric === "wort_observation" ||
+        command.parameters.metric === "volume"
       )
+        return "mdi:beaker-outline";
+      return ["temperature", "mash_water_volume"].includes(String(command.parameters.metric))
         ? "mdi:thermometer-water"
         : "mdi:flask-outline";
     case "portioned_addition":
@@ -326,7 +457,9 @@ async function commit(
     } else {
       confirmation.value = undefined;
       if (result.outcome === "applied") {
+        const row = draft.value?.row;
         draft.value = undefined;
+        if (row) returnToRow(row.key);
         if (haptic) forwardHaptic(surface.value, haptic);
       } else {
         failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
@@ -351,6 +484,18 @@ async function commit(
     }
   } finally {
     inFlight.value = undefined;
+    if (draft.value?.row && failure.value && props.live) {
+      void nextTick(() => {
+        const confirm = (
+          draftForm.value?.$el as HTMLElement | undefined
+        )?.querySelector<HTMLElement>(".confirm");
+        if (confirm)
+          void restoreDeletionFocus(
+            confirm,
+            () => !disabledDraft.value && actionFocusAvailable(confirm),
+          );
+      });
+    }
   }
 }
 
@@ -675,13 +820,48 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     </template>
 
     <template v-if="draft">
-      <h4>
-        {{ display.command(draft.stage, draft.action.name) }}
+      <h4 ref="draftHeading" tabindex="-1">
+        {{
+          draft.row && (destinations.length > 1 || draft.action.action_type === "wort_transfer")
+            ? rowTitle(draft.row)
+            : display.command(draft.stage, draft.action.name)
+        }}
         <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
       </h4>
+      <template v-if="destinations.length > 1">
+        <ha-radio-group
+          v-if="draft.useRadio"
+          class="measurement-destination"
+          :label="i18n.t('brew.measurement_actions.destination')"
+          orientation="vertical"
+          :value.prop="draft.action.name"
+          :disabled.prop="disabledDraft"
+          @change="selectDestination($event.currentTarget.value)"
+        >
+          <ha-radio-option v-for="action in destinations" :key="action.name" :value="action.name">
+            {{ destinationTitle(action) }}
+          </ha-radio-option>
+        </ha-radio-group>
+        <label v-else class="measurement-destination">
+          {{ i18n.t("brew.measurement_actions.destination") }}
+          <select
+            :value="draft.action.name"
+            :disabled="disabledDraft"
+            @change="selectDestination(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="action in destinations" :key="action.name" :value="action.name">
+              {{ destinationTitle(action) }}
+            </option>
+          </select>
+        </label>
+      </template>
       <BrewFormContext retain-on-disconnect v-slot="{ hass }">
         <BreweryForm
+          :key="draft.action.name"
+          ref="draftForm"
           :definition="draft.action.form"
+          :initial-draft="draft.inputs && (draft.inputs.get(draft.action.name) ?? emptyFormDraft)"
+          @draft-change="saveDraftInput"
           :hass="hass"
           :i18n="i18n"
           :pending="pending"
@@ -694,10 +874,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           @number-text-change="failure = undefined"
           :confirm-disabled="!admin || !live || draft.revision !== state.revision"
           @confirm="submitDraft"
-          @cancel="
-            draft = undefined;
-            failure = undefined;
-          "
+          @cancel="cancelDraft"
         />
       </BrewFormContext>
       <p v-if="draft.revision !== state.revision" role="status">
@@ -787,89 +964,112 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       @toggle="toggleAddition"
     />
     <BrewMeasurements :state="state" />
-    <div v-if="!draft && secondaryCommands.length" class="commands">
-      <div v-for="command in secondaryCommands" :key="command.name" class="command">
+    <div v-if="!draft && commandRows.length" class="commands">
+      <div v-for="row in commandRows" :key="row.key" class="command">
         <ha-button
           v-if="admin"
-          appearance="outlined"
-          :disabled="disabled || Boolean(command.parameters.unavailable_reason)"
-          :aria-busy="inFlight === command.name"
-          @click="choose(command, $event.currentTarget)"
+          appearance="plain"
+          :id="commandRowId(row.key)"
+          :disabled="disabled || !row.actions.some(availableAction)"
+          :aria-busy="row.actions.some(({ name }) => name === inFlight)"
+          @click="openRow(row, $event.currentTarget)"
         >
           <ha-icon
-            v-if="actionIcon(command)"
-            :icon="actionIcon(command)!"
+            v-if="actionIcon(row.actions[0])"
+            :icon="actionIcon(row.actions[0])!"
             slot="start"
             aria-hidden="true"
           />
-          {{ title(command) }}
+          {{ rowTitle(row) }}
           <span
-            v-if="!command.form.schema.length"
+            v-if="!row.actions[0].form.schema.length"
             slot="end"
             class="command-indicator"
             aria-hidden="true"
           >
-            <ha-spinner v-if="inFlight === command.name" />
+            <ha-spinner v-if="inFlight === row.actions[0].name" />
           </span>
         </ha-button>
-        <p v-if="command.parameters.unavailable_reason === 'no_density_instruments'">
-          {{ i18n.t("ui.density.no_density_instruments") }}
-        </p>
-        <p v-else-if="command.parameters.unavailable_reason === 'no_sample_instruments'">
-          {{ i18n.t("brew.sample.no_instruments") }}
-        </p>
-        <p
-          v-if="
-            command.action_type === 'portioned_addition' &&
-            isTemperedVolume(command.parameters.volume)
-          "
-        >
-          {{ display.quantity(command.parameters.volume.temperature) }}
-        </p>
-        <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
-          {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
-        </p>
-        <p v-if="state.stage === 'lautering' && command.name === 'measure_start_volume'">
-          {{ i18n.t("brew.messages.pre_boil_volume_hint") }}
-        </p>
-        <p v-for="({ key, args }, index) in command.hints" :key="index">
-          {{ display.hint(key, args) }}
-        </p>
-        <p
-          v-if="
-            command.action_type === 'top_up_water' &&
-            isTemperedVolume(command.parameters.recommended_top_up_volume)
-          "
-        >
-          {{
-            i18n.t("brew.messages.recommended_top_up", {
-              amount:
-                display.temperedVolume(
-                  command.parameters.recommended_top_up_volume,
-                  "calculatedWater",
-                ) ?? "",
-            })
-          }}
-        </p>
-        <p
-          v-else-if="
-            command.action_type === 'top_up_water' && (kettle?.estimated || kettle?.densityStale)
-          "
-        >
-          {{ i18n.t("brew.messages.missing_dilution_inputs") }}
-        </p>
-        <p v-if="typeof command.parameters.density_unavailable === 'string'" role="status">
-          {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
-        </p>
-        <p v-for="(row, index) in command.timing" :key="index">
-          <span v-if="display.timing(command, row)"
-            >{{ display.timing(command, row) }}<template v-if="row.due_at"> · </template></span
+        <template v-for="(command, actionIndex) in row.actions" :key="command.name">
+          <p
+            v-if="
+              command.parameters.unavailable_reason === 'no_density_instruments' &&
+              !row.actions
+                .slice(0, actionIndex)
+                .some(
+                  ({ parameters }) =>
+                    parameters.unavailable_reason === command.parameters.unavailable_reason,
+                )
+            "
           >
-          <time v-if="row.due_at" :datetime="row.due_at">{{
-            display.plannedTime(row.due_at)
-          }}</time>
-          <span v-else-if="!row.timing">{{ i18n.t("process.timing.unscheduled") }}</span>
-        </p>
+            {{ i18n.t("ui.density.no_density_instruments") }}
+          </p>
+          <p
+            v-else-if="
+              command.parameters.unavailable_reason === 'no_sample_instruments' &&
+              !row.actions
+                .slice(0, actionIndex)
+                .some(
+                  ({ parameters }) =>
+                    parameters.unavailable_reason === command.parameters.unavailable_reason,
+                )
+            "
+          >
+            {{ i18n.t("brew.sample.no_instruments") }}
+          </p>
+          <p
+            v-if="
+              command.action_type === 'portioned_addition' &&
+              isTemperedVolume(command.parameters.volume)
+            "
+          >
+            {{ display.quantity(command.parameters.volume.temperature) }}
+          </p>
+          <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
+            {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
+          </p>
+          <p v-if="state.stage === 'lautering' && command.name === 'measure_start_volume'">
+            {{ i18n.t("brew.messages.pre_boil_volume_hint") }}
+          </p>
+          <p v-for="({ key, args }, index) in command.hints" :key="index">
+            {{ display.hint(key, args) }}
+          </p>
+          <p
+            v-if="
+              command.action_type === 'top_up_water' &&
+              isTemperedVolume(command.parameters.recommended_top_up_volume)
+            "
+          >
+            {{
+              i18n.t("brew.messages.recommended_top_up", {
+                amount:
+                  display.temperedVolume(
+                    command.parameters.recommended_top_up_volume,
+                    "calculatedWater",
+                  ) ?? "",
+              })
+            }}
+          </p>
+          <p
+            v-else-if="
+              command.action_type === 'top_up_water' && (kettle?.estimated || kettle?.densityStale)
+            "
+          >
+            {{ i18n.t("brew.messages.missing_dilution_inputs") }}
+          </p>
+          <p v-if="typeof command.parameters.density_unavailable === 'string'" role="status">
+            {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
+          </p>
+          <p v-for="(row, index) in command.timing" :key="index">
+            <span v-if="display.timing(command, row)"
+              >{{ display.timing(command, row) }}<template v-if="row.due_at"> · </template></span
+            >
+            <time v-if="row.due_at" :datetime="row.due_at">{{
+              display.plannedTime(row.due_at)
+            }}</time>
+            <span v-else-if="!row.timing">{{ i18n.t("process.timing.unscheduled") }}</span>
+          </p>
+        </template>
       </div>
     </div>
     <ha-alert
@@ -995,6 +1195,21 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.25;
+}
+.command ha-button::part(base) {
+  justify-content: flex-start;
+  text-align: start;
+}
+.measurement-destination {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.measurement-destination select {
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
 }
 .command-indicator {
   display: grid;

@@ -675,6 +675,13 @@
         "title": "Температура"
       }
     },
+    "measurement_actions": {
+      "sample": "Измерить пробу",
+      "wort": "Измерить сусло",
+      "add_transfer": "Добавить перелив",
+      "destination": "Назначение замера",
+      "intermediate": "Промежуточный замер"
+    },
     "checkpoints": {
       "intermediate": {
         "title": "Промежуточный"
