@@ -42,6 +42,8 @@ just build check-package
 
 `just check` не меняет исходники. В общем графе `just check build check-package` Python-модели генерируются один раз; каждый новый `just build` заново генерирует модели и собирает карточку с очисткой каталога вывода. Подробнее — [T16](docs/adr/T16-build-orchestration.md).
 
+В PR **Build brewery** и **Hassfest** пропускаются, если весь diff PR содержит только файлы `.md` в любых каталогах. При наличии других файлов запускаются обе проверки; отдельный Markdown-коммит в PR с изменениями кода не отменяет их. Push в `master`, ручные запуски и проверки при выпуске выполняются как обычно.
+
 ### Карточка Lovelace
 
 Исходники карточки на Vue 3 находятся в [frontend/](frontend/). `just build-frontend` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. HACS ZIP включает эти файлы.
