@@ -26,7 +26,17 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
     };
   };
   const callWS = vi.fn().mockResolvedValue(preview("Vienna", 4));
-  const client: HomeAssistant = { language: "en", callWS };
+  const events = new EventTarget();
+  const client: HomeAssistant = {
+    language: "en",
+    callWS,
+    connection: {
+      connected: true,
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      subscribeMessage: vi.fn(),
+    },
+  };
   const hass = shallowRef<HomeAssistant | undefined>(client);
   const props = reactive({ recipeId: "vienna", recipeRevision: 1, scale: 1 });
   const saved = { milling_indices: [0] };
@@ -47,9 +57,9 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   onTestFinished(() => app.unmount());
   const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
   const option = () => root.querySelector(".native-grain-option");
-  const paragraphs = () => Array.from(root.querySelectorAll("p"), (p) => p.textContent);
-  const masses = () =>
-    Array.from(root.querySelectorAll(".grain-summary dd"), (dd) => dd.textContent);
+  const mass = () => root.querySelector(".grain-summary dd")?.textContent;
+  const water = () => root.querySelector(".grain-conditioning dd")?.textContent;
+  const status = () => root.querySelector('[role="status"]:not([aria-hidden])');
   const retry = () => root.querySelector<HTMLButtonElement>("[role=alert] ha-button")!;
 
   function enterConditioning(value: string) {
@@ -57,7 +67,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
     conditioning().dispatchEvent(new Event("input"));
   }
 
-  await vi.waitFor(() => expect(masses()).toEqual(["4 kg", "4 kg"]));
+  await vi.waitFor(() => expect(mass()).toBe("4 of 4 kg"));
   expect(
     Array.from(
       option()?.querySelectorAll(".grain-option > span") ?? [],
@@ -77,7 +87,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
       ),
     ).toEqual(["Vienna", "8 kg"]),
   );
-  expect(masses()).toEqual(["8 kg", "8 kg"]);
+  expect(mass()).toBe("8 of 8 kg");
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ recipe_scale: 2 });
 
   callWS.mockRejectedValueOnce(new Error("offline"));
@@ -91,7 +101,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   );
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ grain_conditioning: 0 });
   expect(conditioning().value).toBe("0");
-  expect(masses()).toEqual(["8 kg", "8 kg"]);
+  expect(mass()).toBe("8 of 8 kg");
 
   const old = Promise.withResolvers<unknown>();
   const fresh = Promise.withResolvers<unknown>();
@@ -99,24 +109,25 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   enterConditioning("2");
   const draft = { ...saved, grain_conditioning: 2 };
   expect(callWS.mock.lastCall?.[0]).toMatchObject(draft);
-  hass.value = undefined;
+  events.dispatchEvent(new Event("disconnected"));
   await nextTick();
   expect(renderError).not.toHaveBeenCalled();
-  expect(option()).toBeNull();
-  expect(paragraphs()).toEqual([]);
+  expect(option()).toBeTruthy();
+  expect(mass()).toBe("8 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
   expect(onChange).toHaveBeenLastCalledWith(draft, false, []);
 
-  hass.value = { ...client };
+  events.dispatchEvent(new Event("ready"));
   await nextTick();
-  expect(option()).toBeNull();
-  expect(paragraphs()).toEqual([]);
+  expect(option()).toBeTruthy();
+  expect(mass()).toBe("8 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
   expect(onChange).toHaveBeenLastCalledWith(draft, false, []);
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ ...draft, recipe_scale: 2 });
 
   fresh.resolve(preview("Fresh Vienna", 6, 120));
-  await vi.waitFor(() =>
-    expect(paragraphs()[0]).toMatch(/For 6 kg of grain at 2\s?%, use 120 g of water/),
-  );
+  await vi.waitFor(() => expect(water()).toBe("120 g"));
+  expect(status()).toBeNull();
   expect(
     Array.from(
       option()?.querySelectorAll(".grain-option > span") ?? [],
@@ -137,7 +148,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
       (cell) => cell.textContent,
     ),
   ).toEqual(["Fresh Vienna", "6 kg"]);
-  expect(paragraphs()[0]).toContain("120 g");
+  expect(water()).toBe("120 g");
   expect(onChange.mock.calls).toHaveLength(changes);
 
   callWS.mockRejectedValueOnce({ code: "planning_conflict" });
@@ -156,7 +167,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
       ),
     ).toEqual(["Munich", "5 kg"]),
   );
-  expect(paragraphs()[0]).toContain("100 g");
+  expect(water()).toBe("100 g");
   expect(onChange).toHaveBeenLastCalledWith(draft, true, [0]);
   expect(callWS.mock.lastCall?.[0]).toMatchObject({
     recipe_id: "vienna",

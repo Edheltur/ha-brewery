@@ -2,6 +2,8 @@
 import { computed } from "vue";
 import type { BrewState } from "../websocket/models.jsonschema";
 import { brewDisplay } from "./brew-display";
+import GrainConditioning from "./grain-conditioning.vue";
+import GrainSummary from "./grain-summary.vue";
 import WaterSaltTable from "./water-salt-table.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
@@ -29,6 +31,10 @@ function time(seconds: number | null) {
         )
       }}
     </h4>
+    <GrainSummary
+      :total="program.grain.total_mass"
+      :milling="program.grain.requires_milling ? program.grain.milling_mass : undefined"
+    />
     <table>
       <tbody>
         <tr v-for="(grain, index) in program.grain.items" :key="index">
@@ -44,21 +50,11 @@ function time(seconds: number | null) {
         </tr>
       </tbody>
     </table>
-    <dl>
-      <dt>{{ i18n.t("brew.preparation.total_grain") }}</dt>
-      <dd>{{ display.quantity(program.grain.total_mass) }}</dd>
-      <template v-if="program.grain.requires_milling">
-        <dt>{{ i18n.t("brew.preparation.milling_mass") }}</dt>
-        <dd>{{ display.quantity(program.grain.milling_mass) }}</dd>
-      </template>
-    </dl>
-    <p v-if="program.grain.conditioning">
-      {{
-        i18n.t("brew.preparation.conditioning", {
-          water: display.quantity(program.grain.conditioning.water_mass) ?? "",
-        })
-      }}
-    </p>
+    <GrainConditioning
+      v-if="program.grain.conditioning"
+      :percentage="program.grain.conditioning.percentage"
+      :water="program.grain.conditioning.water_mass"
+    />
   </template>
 
   <WaterSaltTable

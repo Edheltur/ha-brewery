@@ -4150,7 +4150,7 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
     root.querySelector(".native-grain-option")?.closest("fieldset")?.parentElement;
   await vi.waitFor(() => {
     expect(choices()).toHaveLength(2);
-    expect(summary()?.querySelectorAll(".grain-summary dd")).toHaveLength(2);
+    expect(summary()?.querySelector(".grain-summary dd")?.textContent).toBe("8 of 8 kg");
   });
   const textBefore = summary()!.textContent;
 
@@ -4169,30 +4169,52 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   expect(create).not.toHaveBeenCalled();
 
   previewGrain.mockReset().mockReturnValueOnce(changed.promise).mockReturnValueOnce(empty.promise);
-  choices()[0].click();
+  const mass = () => summary()?.querySelector(".grain-summary dd");
+  const status = () => summary()?.querySelector('[role="status"]:not([aria-hidden])');
+  const massNode = mass();
+  choices()[1].click();
   await nextTick();
   expect(confirm().disabled).toBe(true);
   expect(previewGrain).toHaveBeenNthCalledWith(
     1,
-    expect.objectContaining({ milling_indices: [1] }),
+    expect.objectContaining({ milling_indices: [0] }),
   );
-  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  expect(mass()).toBe(massNode);
+  expect(mass()?.textContent).toBe("8 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
+  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: vienna } });
   await vi.waitFor(() => {
-    expect(summary()?.querySelectorAll(".grain-summary dd")[1]?.textContent).toContain("3 kg");
+    expect(mass()?.textContent).toBe("5 of 8 kg");
     expect(confirm().disabled).toBe(false);
   });
-  expect(choices().map(({ checked }) => checked)).toEqual([false, true]);
+  expect(status()).toBeNull();
+  expect(choices().map(({ checked }) => checked)).toEqual([true, false]);
 
+  const late = Promise.withResolvers<unknown>();
+  previewGrain.mockReset().mockReturnValueOnce(late.promise).mockReturnValueOnce(empty.promise);
+  choices()[1].click();
+  choices()[0].click();
+  const latest = Promise.withResolvers<unknown>();
+  previewGrain.mockReturnValueOnce(latest.promise);
   choices()[1].click();
   await nextTick();
-  expect(previewGrain).toHaveBeenNthCalledWith(2, expect.objectContaining({ milling_indices: [] }));
+  expect(mass()).toBe(massNode);
+  expect(mass()?.textContent).toBe("5 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(create).not.toHaveBeenCalled();
+  expect(previewGrain).toHaveBeenNthCalledWith(3, expect.objectContaining({ milling_indices: [] }));
   expect(confirm().disabled).toBe(true);
-  empty.resolve({
+  latest.resolve({
     ...initial,
     grain: { ...initial.grain, milling_mass: { value: 0, unit: "kg" } },
   });
   await vi.waitFor(() => expect(confirm().disabled).toBe(false));
-  expect(summary()?.textContent).toContain("0 kg");
+  late.resolve(initial);
+  empty.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  await nextTick();
+  expect(mass()?.textContent).toBe("0 of 8 kg");
+  expect(status()).toBeNull();
   expect(root.querySelector(".conditioning")).toBeNull();
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
@@ -9810,7 +9832,12 @@ it("restores creation only for the same user and discards it on Cancel", async (
   await vi.waitFor(() => expect(input(third)?.value).toBe("20"));
 });
 
-function planningReviewFixture(user: string, batchId?: string, originalSparge = 15) {
+function planningReviewFixture(
+  user: string,
+  batchId?: string,
+  originalSparge = 15,
+  previewGrain?: (request: Record<string, unknown>) => unknown,
+) {
   const planned_at = "2026-12-10T12:15:00";
   const { form } = batchCreateForm({
     schema: [
@@ -9858,6 +9885,7 @@ function planningReviewFixture(user: string, batchId?: string, originalSparge = 
           original_water_volumes: { mash: 23, sparge: originalSparge },
         };
       case "brewery/batches/preview_grain": {
+        if (previewGrain) return previewGrain(request);
         const mass = { value: 2, unit: "kg" };
         const labels = state.revision % 2 ? ["Pale", "Vienna"] : ["Vienna", "Pale"];
         return {
@@ -9951,6 +9979,113 @@ function planningReviewFixture(user: string, batchId?: string, originalSparge = 
     },
   };
 }
+
+it.each(["button", "submit"])(
+  "blocks grain creation via %s until the current scale and grain are confirmed",
+  async (action) => {
+    const grain = (scale: number) => {
+      const mass = { value: 8 * scale, unit: "kg" };
+      return {
+        options: [{ index: 0, name: "Vienna", mass }],
+        grain: { has_grain: true, total_mass: mass, milling_mass: mass },
+      };
+    };
+    const atScaleTwo = Promise.withResolvers<unknown>();
+    const previousGrain = Promise.withResolvers<unknown>();
+    const atScaleThree = Promise.withResolvers<unknown>();
+    const previewGrain = vi
+      .fn()
+      .mockResolvedValueOnce(grain(1))
+      .mockReturnValueOnce(atScaleTwo.promise)
+      .mockReturnValueOnce(previousGrain.promise)
+      .mockReturnValueOnce(atScaleThree.promise);
+    const plan = planningReviewFixture(
+      `review-grain-current-scale-${action}`,
+      undefined,
+      15,
+      previewGrain,
+    );
+    const mash = 'input[id$="-mash_water_volume"]';
+    const reply = (scale: number) => ({
+      recipe_revision: 1,
+      recipe_scale: scale,
+      volumes: { mash: 23 * scale, sparge: 15 * scale },
+      original: stout.recipe,
+      effective: stout.recipe,
+    });
+    const mass = () => plan.root().querySelector(".grain-summary dd")?.textContent;
+    const outdated = () =>
+      plan.root().querySelector('.grain-summary + [role="status"]:not([aria-hidden])')?.textContent;
+    const scales = () =>
+      plan.requests("brewery/batches/preview_grain").map(({ recipe_scale }) => recipe_scale);
+    const submit = () =>
+      plan
+        .root()
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { cancelable: true }));
+    const blocked = (text: string, requests: number[]) => {
+      expect(mass()).toBe(text);
+      expect(outdated()).toContain("Calculation outdated");
+      expect(scales()).toEqual(requests);
+      expect(plan.confirm().disabled).toBe(true);
+      plan.confirm().click();
+      submit();
+      expect(plan.writes()).toHaveLength(0);
+    };
+
+    await plan.open();
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    plan.scaling(true);
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    plan.previews[0]!.resolve(reply(1));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(scales()).toEqual([1]);
+
+    plan.enter(mash, "46");
+    await nextTick();
+    blocked("8 of 8 kg", [1]);
+    plan.previews[1]!.resolve(reply(2));
+    await vi.waitFor(() => expect(scales()).toEqual([1, 2]));
+    blocked("8 of 8 kg", [1, 2]);
+    atScaleTwo.resolve(grain(2));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+
+    plan.enter(".conditioning input", "3");
+    await vi.waitFor(() => expect(scales()).toEqual([1, 2, 2]));
+    plan.enter(mash, "69");
+    await nextTick();
+    previousGrain.resolve(grain(99));
+    await nextTick();
+    blocked("16 of 16 kg", [1, 2, 2]);
+    plan.enter(mash, "69.5");
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(4));
+    plan.previews[3]!.reject(new Error("preview failed"));
+    await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
+    blocked("16 of 16 kg", [1, 2, 2]);
+    plan.button("Retry")!.click();
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(5));
+    blocked("16 of 16 kg", [1, 2, 2]);
+    plan.previews[4]!.resolve(reply(3));
+    await vi.waitFor(() => expect(scales()).toEqual([1, 2, 2, 3]));
+    plan.previews[2]!.resolve(reply(2.5));
+    await nextTick();
+    blocked("16 of 16 kg", [1, 2, 2, 3]);
+
+    atScaleThree.resolve(grain(3));
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(mass()).toBe("24 of 24 kg");
+    expect(outdated()).toBeUndefined();
+    if (action === "button") plan.confirm().click();
+    else submit();
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        type: "brewery/batches/create",
+        recipe_scale: 3,
+        grain_conditioning: 3,
+      }),
+    ]);
+  },
+);
 
 it("blocks a restored reversed pH pair until correction and writes once", async () => {
   const plan = planningReviewFixture("review-ph");
