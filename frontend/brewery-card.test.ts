@@ -8402,7 +8402,7 @@ it.each([
       expect(content).toContain(label);
       expect(content).not.toContain(otherLabel);
     }
-    const completeness = section("Analysis limitations")?.textContent;
+    const completeness = fixture.root.querySelector(".report-limitations")?.textContent;
     expect(completeness).toContain(label);
     expect(completeness).not.toContain(otherLabel);
     expect(completeness).toContain(readings);
@@ -8490,12 +8490,11 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   });
   await fixture.openBatch();
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(12));
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
     "Results",
-    "Analysis limitations",
     "Timing",
     "Volume balance",
     "Efficiency",
@@ -8514,11 +8513,17 @@ it("opens a completed catalog batch as an analytical report and returns to the c
   ];
   const cells = [...results.querySelectorAll("dd")].map((cell) => cell.textContent?.trim());
   expect(cells.slice(0, 4)).toEqual(["0 L", "Plan · 19 L", "—", "Plan · 12.9 °P"]);
+  const limitations = completeness.querySelector("ha-expansion-panel")!;
+  expect(limitations.header).toBe("Analysis limitations");
+  expect(limitations.secondary).toContain("1 reason");
+  expect(limitations.expanded).toBeFalsy();
   expect(completeness.querySelectorAll("li")).toHaveLength(1);
   expect(completeness.textContent).toContain("Missing data (mash water)");
   expect(volumes.textContent).not.toContain("-1 L");
   expect(extract.textContent).toContain("120 %");
-  const stage = fixture.root.querySelector("ha-expansion-panel")!;
+  const stage = fixture.root.querySelector<HTMLElementTagNameMap["ha-expansion-panel"]>(
+    ".report-chronology ha-expansion-panel",
+  )!;
   expect(stage.expanded).toBe(false);
   stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
   await vi.waitFor(() => expect(stage.expanded).toBe(true));
@@ -8667,14 +8672,11 @@ it("keeps the original instruments, events and unavailable reasons separate from
 
   const pair = fixture.root.querySelector(".metrology .pairs > li")!;
   expect(pair.querySelector(".pair-heading span")?.textContent).toContain("Transfer");
-  expect(pair.querySelector(".pair-context")).toBeNull();
+  expect(pair.querySelector(".pair-heading")?.textContent).not.toContain("2026");
   const sources = [...pair.querySelectorAll(".pair-source")].map((source) =>
-    [...source.children].map((item) => item.textContent?.trim()),
+    source.textContent?.trim().replace(/\s+/g, " "),
   );
-  expect(sources).toEqual([
-    ["Original reading: 12.345 %", "20 °C"],
-    ["Original reading: 13.987 °Bx"],
-  ]);
+  expect(sources).toEqual(["12.345 % · 20 °C", "13.987 °Bx"]);
 
   const ph = fixture.root.querySelector('[aria-label="pH"] tbody')!;
   expect(ph.textContent).toContain("5.43");
@@ -8963,7 +8965,12 @@ it("renders each paired reading and invalidates only the broken link in a new re
       heading: text(row.querySelector(".pair-heading strong")!),
       values: Array.from(row.querySelectorAll(".pair-value"), text),
       sources: Array.from(row.querySelectorAll(".pair-source"), (source) =>
-        Array.from(source.children, text),
+        Array.from(source.childNodes)
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent)
+          .join("")
+          .replace(/\s+/g, " ")
+          .trim(),
       ),
       context: Array.from(row.querySelectorAll(".pair-heading span, .pair-context"), text),
     }));
@@ -8976,14 +8983,10 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(rows(first!)[0]).toMatchObject({
     heading: "Пара #1",
     values: ["12.4 °P", "12.9 °Bx", "1.09", "> -0.1 °P"],
-    sources: [
-      ["Исходное показание: 12.345 %", "20 °C"],
-      ["Исходное показание: 13.987 °Bx", "22 °C"],
-    ],
+    sources: ["12.345 % · 20 °C", "13.987 °Bx · 22 °C"],
   });
   const distinctContexts = rows(first!)[0]!.context;
-  expect(distinctContexts).toHaveLength(2);
-  expect(distinctContexts[0]).not.toBe(distinctContexts[1]);
+  expect(distinctContexts).toEqual(["Кипячение", "Кипячение · Конец"]);
   expect(rows(first!)[1]!.context).toHaveLength(1);
   expect(rows(first!)).toHaveLength(2);
   expect(rows(other!)[0]?.values.at(-1)).toBe("< +0.1 °P");
@@ -8992,7 +8995,9 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(details.expanded).toBe(false);
   details.expanded = true;
   summary.focus();
-  expect(first!.querySelector("figure")?.textContent).toContain("Согласованность приборов");
+  expect(first!.querySelector("figure")?.getAttribute("aria-label")).toContain(
+    "Согласованность приборов",
+  );
 
   const unlink = (row: (typeof observations)[number]) => {
     if (row.entry.type !== "measurement" || !("paired_with" in row.entry)) return row;
@@ -9012,7 +9017,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(rows(updated!)[0]).toMatchObject({
     heading: "Пара #1",
     values: ["10.2 °P", "10.6 °Bx", "1.06", "0 °P"],
-    sources: [["Исходное показание: 10.123 %", "20 °C"], ["22 °C"]],
+    sources: ["10.123 % · 20 °C", "22 °C"],
   });
   expect(updated!.querySelector("ha-expansion-panel")).toBe(details);
   expect(details.expanded).toBe(true);
@@ -9039,7 +9044,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   await vi.waitFor(() => expect(groups()).toHaveLength(1));
   expect(rows(groups()[0]!)[0]).toMatchObject({
     values: ["14.5 °P", "15.1 °Bx", "1.02", "+0.2 °P"],
-    sources: [["Исходное показание: 14.456 %", "20 °C"], ["Исходное показание: —"]],
+    sources: ["14.456 % · 20 °C", "—"],
   });
 
   report = brewReport(4);
@@ -9307,15 +9312,25 @@ it("isolates an outstanding report read after navigating to another batch", asyn
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-2" }),
   );
   reportB.resolve(b.report);
-  await vi.waitFor(() => expect(root.querySelector(".report ha-expansion-panel")).toBeTruthy());
-  const stage = root.querySelector(".report ha-expansion-panel")!;
+  await vi.waitFor(() =>
+    expect(
+      root.querySelector<HTMLElementTagNameMap["ha-expansion-panel"]>(
+        ".report-chronology ha-expansion-panel",
+      ),
+    ).toBeTruthy(),
+  );
+  const stage = root.querySelector<HTMLElementTagNameMap["ha-expansion-panel"]>(
+    ".report-chronology ha-expansion-panel",
+  )!;
   stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
   function expectBatchB() {
     const view = root.querySelector(".report");
     expect(view?.querySelector("header h3")?.textContent).toBe("Batch B");
     expect(view?.textContent).toContain("31 L");
     expect(view?.textContent).toContain("78 %");
-    const timeline = view?.querySelector("ha-expansion-panel");
+    const timeline = view?.querySelector<HTMLElementTagNameMap["ha-expansion-panel"]>(
+      ".report-chronology ha-expansion-panel",
+    );
     expect(timeline?.expanded).toBe(true);
     expect(timeline?.textContent).toContain("Batch B boil note");
     expect(view?.textContent).not.toContain("27 L");

@@ -176,7 +176,7 @@ const duration = computed(() => {
       <ReportBoil :report="snapshot.report" :state="snapshot.state" />
       <ReportCooling :report="snapshot.report" :state="snapshot.state" />
       <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
-      <section>
+      <section class="report-chronology">
         <h3>{{ i18n.t("brew.report.chronology") }}</h3>
         <BrewJournal :state="snapshot.state" read-only />
       </section>
@@ -211,6 +211,9 @@ const duration = computed(() => {
 }
 .report-status > [aria-hidden] {
   visibility: hidden;
+}
+.report > :deep(.summary) {
+  margin-block-start: 0.35rem;
 }
 .report header {
   color: var(--secondary-text-color);

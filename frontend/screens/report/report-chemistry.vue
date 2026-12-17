@@ -163,7 +163,10 @@ const target = computed(() =>
     props.report.extract.target_density,
     props.report.extract.fermenters_estimate.density,
     scale.value,
-  ).map((point) => ({ ...point, label: `OG · ${value(point.y, scale.value)}` })),
+  ).map((point) => ({
+    ...point,
+    label: `${text("brew.report.og_target")} · ${value(point.y, scale.value)}`,
+  })),
 );
 </script>
 
@@ -252,7 +255,8 @@ const target = computed(() =>
       :unit="unit"
     >
       <p v-if="target.length">
-        OG · {{ display.duration(target[0].x) }} · {{ value(target[0].y, scale) }}
+        {{ text("brew.report.og_target") }} · {{ display.duration(target[0].x) }} ·
+        {{ value(target[0].y, scale) }}
       </p>
     </ReportChemistryFacts>
   </section>

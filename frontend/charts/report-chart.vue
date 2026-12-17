@@ -16,6 +16,7 @@ const props = withDefaults(
     numberFormat?: string;
     dark: boolean;
     title: string;
+    showCaption?: boolean;
     xLabel: string;
     yLabel: string;
     yUnit?: string;
@@ -247,7 +248,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
           x: mark.x,
           y: mark.y,
           label: annotationLabel(mark),
-          marker: { size: 5, fillColor: "transparent", strokeColor: foreground },
+          marker: { size: 5, fillColor: "var(--card-background-color)", strokeColor: foreground },
         })) ?? [],
     },
   };
@@ -389,8 +390,8 @@ watch(
 </script>
 
 <template>
-  <figure class="report-chart">
-    <figcaption>{{ title }} · {{ yLabel }}</figcaption>
+  <figure class="report-chart" :aria-label="`${title} · ${yLabel}`">
+    <figcaption v-if="showCaption">{{ title }} · {{ yLabel }}</figcaption>
     <div v-if="structure" class="chart-area">
       <div ref="host" class="plot" aria-hidden="true"></div>
       <p v-if="failed" class="chart-error" role="status">{{ unavailableLabel }}</p>
