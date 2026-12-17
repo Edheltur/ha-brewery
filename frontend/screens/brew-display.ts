@@ -249,6 +249,39 @@ export function brewDisplay(
     return durationParts(elapsed, Math.floor(elapsed) % 60, seconds);
   }
 
+  const programMinutes = new Intl.NumberFormat(preferences.language, {
+    style: "unit",
+    unit: "minute",
+    unitDisplay: "short",
+  });
+
+  const programMinuteUnit = programMinutes
+    .formatToParts(0)
+    .find(({ type }) => type === "unit")!.value;
+  const programSecondUnit = seconds.formatToParts(0).find(({ type }) => type === "unit")!.value;
+  const clockSeconds = createRegionalNumberFormatter(
+    preferences.language,
+    preferences.numberFormat,
+    {
+      minimumIntegerDigits: 2,
+      useGrouping: false,
+    },
+  );
+
+  function programTime(elapsed: number | null) {
+    if (elapsed === null) return { compact: "—", label: "—" };
+    // Program timings are whole seconds. A clock remainder avoids a repeating decimal in minutes.
+    const minute = format.number(Math.floor(elapsed / 60), "min", "source");
+    const second = elapsed % 60;
+    const label = `${minute} ${programMinuteUnit}`;
+    return second
+      ? {
+          compact: `${minute}:${clockSeconds.format(second)}`,
+          label: `${label} ${format.number(second, "sec", "source")} ${programSecondUnit}`,
+        }
+      : { compact: minute, label };
+  }
+
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
     const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
     if (phase === "cooling" && start !== null) {
@@ -257,9 +290,11 @@ export function brewDisplay(
         .join(" · ");
     }
     if (phase === "boil" && (start !== null || end !== null)) {
+      const time =
+        start !== null && end !== null ? (elapsed: number) => programTime(elapsed).label : duration;
       return [
-        start === null ? undefined : `${i18n.t("brew.preparation.from_start")} ${duration(start)}`,
-        end === null ? undefined : `${i18n.t("brew.preparation.to_end")} ${duration(end)}`,
+        start === null ? undefined : `${i18n.t("brew.preparation.from_start")} ${time(start)}`,
+        end === null ? undefined : `${i18n.t("brew.preparation.to_end")} ${time(end)}`,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -294,6 +329,8 @@ export function brewDisplay(
     timer: (elapsed: number) =>
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration,
+    programTime,
+    programMinuteUnit,
     additionCondition,
   };
 }

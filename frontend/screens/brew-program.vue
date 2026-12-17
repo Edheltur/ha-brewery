@@ -15,10 +15,6 @@ const props = defineProps<{
 }>();
 const { i18n, formatting } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.timeZone));
-
-function time(seconds: number | null) {
-  return seconds === null ? "—" : display.value.duration(seconds);
-}
 </script>
 
 <template>
@@ -70,7 +66,7 @@ function time(seconds: number | null) {
     source-precision
   />
 
-  <p v-if="section === 'brewery'">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
+  <p v-if="section === 'brewery'" class="hint">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
   <dl v-if="section === 'brewery' || section === 'heating'">
     <template v-if="program.mash_water">
       <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
@@ -97,14 +93,14 @@ function time(seconds: number | null) {
   <template v-if="(section === 'brewery' || !section) && program.mash?.rests.length">
     <h4>
       {{ i18n.t("brew.preparation.rests") }}
-      <span>{{ time(program.mash.seconds) }}</span>
+      <span>{{ display.programTime(program.mash.seconds).label }}</span>
     </h4>
     <table :aria-label="i18n.t('brew.preparation.rests')">
       <tbody>
         <tr v-for="(rest, index) in program.mash.rests" :key="index">
           <td>{{ rest.name }}</td>
           <td class="quantity">{{ display.quantity(rest.temperature) }}</td>
-          <td class="quantity">{{ time(rest.seconds) }}</td>
+          <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
         </tr>
       </tbody>
     </table>
@@ -113,18 +109,57 @@ function time(seconds: number | null) {
   <template v-if="section === 'brewery' && program.boil">
     <h4>
       {{ i18n.t("brew.preparation.boil") }}
-      <span>{{ time(program.boil.seconds) }}</span>
+      <span>{{ display.programTime(program.boil.seconds).label }}</span>
     </h4>
-    <table v-if="program.boil.additions.length" :aria-label="i18n.t('brew.preparation.boil')">
-      <tbody>
-        <tr v-for="addition in program.boil.additions" :key="`${addition.kind}:${addition.index}`">
-          <td>
-            {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }}
-          </td>
-          <td>{{ display.additionCondition(addition) }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-if="program.boil.additions.length" class="boil-layout">
+      <table role="table" class="boil-program" :aria-label="i18n.t('brew.preparation.boil')">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader" colspan="2">
+              {{ i18n.t("brew.preparation.additions") }}, {{ display.programMinuteUnit }}
+            </th>
+            <th
+              v-for="direction in ['from_start', 'to_end'] as const"
+              :key="direction"
+              scope="col"
+              role="columnheader"
+              class="quantity"
+              :aria-label="`${i18n.t(`brew.preparation.${direction}`)}, ${display.programMinuteUnit}`"
+            >
+              {{ i18n.t(`brew.preparation.${direction}`) }}
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          <tr
+            role="row"
+            v-for="addition in program.boil.additions"
+            :key="`${addition.kind}:${addition.index}`"
+          >
+            <th scope="row" role="rowheader">{{ addition.number }}. {{ addition.name }}</th>
+            <td role="cell" class="quantity">
+              {{ display.quantity(addition.amount)?.replace(/ (?=\S+$)/, " ") }}
+            </td>
+            <template
+              v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
+            >
+              <td
+                v-for="(elapsed, index) in [addition.from_start_seconds, addition.to_end_seconds]"
+                :key="index"
+                role="cell"
+                class="quantity elapsed"
+                :aria-label="display.programTime(elapsed).label"
+              >
+                {{ display.programTime(elapsed).compact }}
+              </td>
+            </template>
+            <td v-else role="cell" colspan="2" class="condition">
+              {{ display.additionCondition(addition) }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     <template v-for="group in program.other_additions" :key="group.stage">
       <h4>{{ display.stage(group.stage) }}</h4>
       <ul>
@@ -138,8 +173,7 @@ function time(seconds: number | null) {
   </template>
 
   <template v-if="section === 'instruments'">
-    <p>{{ i18n.t("brew.preparation.instrument_hint") }}</p>
-    <ul class="instruments">
+    <ul class="instruments" role="list">
       <li v-for="instrument in program.instruments" :key="instrument">
         {{ i18n.translateDynamic(`instruments.${instrument}.title`) ?? instrument }}
         <small v-if="instrumentType(i18n, instrument)">{{
@@ -148,6 +182,7 @@ function time(seconds: number | null) {
       </li>
       <li>{{ i18n.t("brew.preparation.common_instruments") }}</li>
     </ul>
+    <p class="hint">{{ i18n.t("brew.preparation.instrument_hint") }}</p>
   </template>
 </template>
 
@@ -160,9 +195,13 @@ ul {
 }
 h4 {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
+}
+h4 span {
+  white-space: nowrap;
 }
 table {
   font: inherit;
@@ -172,7 +211,7 @@ table {
 }
 td,
 th {
-  padding: 4px;
+  padding: 0.125em 0.25em;
 }
 td:first-child,
 th:first-child {
@@ -188,6 +227,68 @@ td.quantity {
 .milling {
   width: 24px;
 }
+th {
+  text-align: start;
+}
+.boil-layout {
+  container-type: inline-size;
+}
+.boil-program thead th,
+.boil-program .condition {
+  overflow-wrap: normal;
+}
+.boil-program th.quantity {
+  width: 1%;
+  white-space: nowrap;
+}
+.boil-program tbody th {
+  font-weight: normal;
+}
+@container (max-width: 17em) {
+  .boil-program,
+  .boil-program thead,
+  .boil-program tbody {
+    display: block;
+  }
+  .boil-program tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+  }
+  .boil-program thead th:first-child {
+    grid-column: 1 / -1;
+  }
+  .boil-program th.quantity {
+    width: auto;
+    white-space: normal;
+    font-size: 0.875em;
+    padding-inline: 0;
+  }
+  .boil-program th.quantity:nth-child(2) {
+    grid-column: 2;
+  }
+  .boil-program tbody th {
+    grid-column: 1 / -1;
+  }
+  .boil-program .condition {
+    grid-column: span 2;
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+  .boil-program td.quantity {
+    padding-inline: 0;
+    white-space: normal;
+  }
+  .boil-program td.elapsed {
+    white-space: nowrap;
+  }
+}
+.boil-program td:last-child,
+.boil-program th:last-child {
+  padding-inline-end: 0;
+}
+.hint {
+  color: var(--secondary-text-color);
+}
 dl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -198,6 +299,10 @@ dd {
   text-align: end;
 }
 .instruments {
+  display: grid;
+  gap: 0.25em;
+  list-style: none;
+  padding-inline-start: 0;
   overflow-wrap: anywhere;
 }
 .instruments small {
