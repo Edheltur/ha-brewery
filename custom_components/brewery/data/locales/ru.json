@@ -847,6 +847,11 @@
   },
   "recipe": {
     "title": "Рецепт",
+    "targets": {
+      "alcohol_by_volume": "Алкоголь",
+      "ibu": "Горечь",
+      "approximate_color": "Ориентировочный цвет"
+    },
     "fields": {
       "name": "Название",
       "style": "Стиль",
