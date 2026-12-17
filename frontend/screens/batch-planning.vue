@@ -95,11 +95,6 @@ async function readCreationRecipe(client: HomeAssistant, expected: number) {
   }
 }
 
-function retryRecipePreview() {
-  const client = hass.value;
-  const expected = creationPlan.value?.recipe_revision;
-  if (client && expected !== undefined) void readCreationRecipe(client, expected);
-}
 const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
@@ -317,6 +312,7 @@ const quote = shallowRef<{
 const mineralization = shallowRef<MineralizationDraft>();
 const mineralizationFailure = shallowRef<CatalogFailure>();
 const mineralizationStale = ref(false);
+const mineralizationPending = ref(false);
 const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger");
 const mineralizationCancel = useTemplateRef<HTMLElement>("mineralizationCancel");
 
@@ -1199,7 +1195,10 @@ function previewMineralization() {
       invalidateMineralization();
       mineralizationFailure.value = undefined;
       const epoch = connectionEpoch;
-      const preview = await callBreweryWS(client, { ...request });
+      mineralizationPending.value = true;
+      const preview = await callBreweryWS(client, { ...request }).finally(() => {
+        mineralizationPending.value = false;
+      });
       if (
         !disposed &&
         epoch === connectionEpoch &&
@@ -1357,6 +1356,7 @@ function start(values: FormValues) {
   <RecipeScreen
     :title="recipeName ?? i18n.t('ui.planning.title')"
     :pending="pending"
+    :inline-pending="mineralizationPending"
     :requires="id ? ['expansion', 'dropdown'] : ['expansion']"
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
@@ -1804,7 +1804,7 @@ function start(values: FormValues) {
                     type="button"
                     appearance="plain"
                     :disabled.prop="pending || reloadRequired"
-                    @click="retryRecipePreview"
+                    @click="retryReload"
                   >
                     {{ i18n.t("ui.actions.retry") }}
                   </ha-button>
@@ -1844,6 +1844,10 @@ function start(values: FormValues) {
                         )
                       }}
                     </ha-button>
+                    <p v-if="mineralizationPending" class="mineralization-progress" role="status">
+                      <ha-spinner aria-hidden="true" />
+                      {{ i18n.t("ui.states.loading") }}
+                    </p>
                     <ha-button
                       ref="mineralizationCancel"
                       type="button"
@@ -2174,6 +2178,9 @@ function start(values: FormValues) {
 .mineralization {
   margin-block-start: 16px;
   border-block-start: 1px solid var(--divider-color);
+}
+.mineralization-progress ha-spinner {
+  vertical-align: middle;
 }
 .mineralization ha-button::part(base) {
   height: auto;

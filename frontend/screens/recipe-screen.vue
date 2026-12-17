@@ -5,6 +5,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
   pending: boolean;
+  inlinePending?: boolean;
   title?: string;
   failure?: CatalogFailure;
   canBack?: boolean;
@@ -44,7 +45,7 @@ const loading = computed(
     <div v-if="components === 'ready'" :inert="blockActions">
       <slot />
     </div>
-    <div v-if="loading" role="status" class="status">
+    <div v-if="loading && !inlinePending" role="status" class="status">
       <ha-spinner aria-hidden="true" />
       {{ i18n.t("ui.states.loading") }}
     </div>
