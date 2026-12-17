@@ -1474,7 +1474,6 @@ function start(values: FormValues) {
           :i18n="i18n"
           :pending="pending"
           :confirm-disabled="reloadRequired"
-          show-datetime-time-zone
           @confirm="submit"
           @cancel="cancelForm"
         />
@@ -1696,7 +1695,6 @@ function start(values: FormValues) {
             :hass="hass"
             :i18n="i18n"
             :pending="pending || Boolean(uncertainCreate)"
-            :show-datetime-time-zone="!id"
             :confirm-label="i18n.t('ui.actions.save')"
             :confirm-disabled="
               reloadRequired ||
