@@ -73,25 +73,66 @@ async function actionGeometry(page, button, expected, large, checkPending = fals
   assert.deepEqual(await geometry(button, expected), before);
 }
 
-async function checkMenu(page, menu, mode, language, dark, width) {
-  const trigger = menu.locator('ha-icon-button[slot="trigger"]');
-  const box = await trigger.boundingBox();
+const triggerSelector = 'ha-icon-button[slot="trigger"]';
+const order = {
+  brew: ["note", "report", "journal", "hr", "cancel"],
+  recipe: ["reimport", "export"],
+  planned: ["export", "reschedule", "hr", "delete"],
+  active: ["export", "journal"],
+  completed: ["export", "create", "journal"],
+  cancelled: ["export", "report", "journal"],
+};
+
+async function menuOrder(menu, expected) {
+  assert.deepEqual(
+    await menu.evaluate((element) =>
+      [...element.children]
+        .filter((child) => child.localName !== "ha-icon-button")
+        .map((child) => child.value ?? child.localName),
+    ),
+    expected,
+  );
+}
+
+async function triggerGeometry(menu, primaryCount) {
+  const box = await menu.locator(triggerSelector).boundingBox();
   assert.equal(box.width, 44, JSON.stringify(box));
   assert.ok(box.height >= 44, JSON.stringify(box));
-  const actionRow = await menu.evaluate((element) => {
+  const row = await menu.evaluate((element) => {
     const row = element.closest(".batch-actions, .transition-actions, .planning-actions");
     return {
       right: row.getBoundingClientRect().right,
-      buttons: row.querySelectorAll(":scope > ha-button").length,
+      buttons: row.querySelectorAll("ha-button[appearance=filled]").length,
     };
   });
-  assert.ok(Math.abs(actionRow.right - box.x - box.width) <= 1, JSON.stringify({ actionRow, box }));
-  assert.equal(actionRow.buttons, mode === "cancelled" ? 0 : mode === "brew" ? 0 : 1);
+  assert.equal(row.buttons, primaryCount);
+  assert.ok(Math.abs(row.right - box.x - box.width) <= 1, JSON.stringify({ row, box }));
+}
+
+async function openMenu(page, menu, key) {
+  const dropdown = await menu.elementHandle();
+  await dropdown.evaluate((element) => {
+    element.testShown = new Promise((resolve) =>
+      element.addEventListener("wa-after-show", () => resolve(true), { once: true }),
+    );
+  });
+  await menu.locator(triggerSelector).getByRole("button").press(key);
+  await page.waitForFunction((element) => element.testShown, dropdown);
+  await menu.locator("ha-dropdown-item").first().waitFor();
+}
+
+async function originalFocus(page, trigger) {
+  await page.waitForFunction((element) => element.getRootNode().activeElement === element, trigger);
+}
+
+async function checkMenu(page, menu, mode, language, dark, width) {
+  await triggerGeometry(menu, mode === "cancelled" ? 0 : 1);
+  const trigger = menu.locator(triggerSelector);
+  const original = await trigger.elementHandle();
   const items = menu.locator("ha-dropdown-item");
   await page.mouse.move(0, 0);
   for (const key of ["Enter", "Space"]) {
-    await trigger.getByRole("button").press(key);
-    await items.first().waitFor({ state: "visible" });
+    await openMenu(page, menu, key);
     if (menus[language][mode]) {
       assert.deepEqual(
         (await items.allTextContents()).map((label) => label.trim()),
@@ -124,22 +165,12 @@ async function checkMenu(page, menu, mode, language, dark, width) {
       }, width);
       assert.ok(fits, await item.textContent());
     }
-    const children = await menu.evaluate((element) =>
-      [...element.children]
-        .filter((child) => child.localName !== "ha-icon-button")
-        .map((child) => child.value ?? child.localName),
-    );
+    await menuOrder(menu, order[mode]);
     const dangerAction = mode === "brew" ? "cancel" : mode === "planned" ? "delete" : undefined;
-    if (mode === "brew") {
-      assert.deepEqual(children, ["note", "report", "journal", "hr", "cancel"]);
-    } else if (mode === "recipe") {
-      assert.deepEqual(children, ["reimport", "export"]);
-    }
     const divider = menu.locator("hr");
     assert.equal(await divider.count(), dangerAction ? 1 : 0);
     assert.equal(await items.locator("ha-icon").count(), dangerAction ? 1 : 0);
     if (dangerAction) {
-      assert.deepEqual(children.slice(-2), ["hr", dangerAction]);
       const cancel = items.last();
       await divider.waitFor({ state: "visible" });
       const line = await divider.evaluate((element) => {
@@ -175,12 +206,152 @@ async function checkMenu(page, menu, mode, language, dark, width) {
     }
     await page.keyboard.press("Escape");
     await items.first().waitFor({ state: "hidden" });
-    await page.waitForFunction(() =>
-      document
-        .querySelector("brewery-card")
-        .shadowRoot.activeElement?.matches('ha-icon-button[slot="trigger"]'),
-    );
+    await originalFocus(page, original);
   }
+}
+
+async function openSurface(page, mode, options = {}) {
+  const params = new URLSearchParams(options);
+  if (mode === "brew") params.set("brew", "");
+  else if (mode !== "recipe") params.set("batch", mode);
+  await page.goto(`${url}?${params}`);
+  const card = page.locator("brewery-card");
+  await card.locator(`.${mode === "recipe" ? "recipes" : "batches"} ha-list-item-button`).click();
+  if (mode === "brew") await card.getByText("Open brew", { exact: true }).click();
+  return { card, menu: card.locator("ha-dropdown").last() };
+}
+
+async function activeItem(menu, value) {
+  await menu.evaluate((element, expected) => {
+    const active = element.getRootNode().activeElement;
+    if (active?.closest("ha-dropdown") !== element || active.value !== expected) {
+      throw Error(`Expected focus on ${expected}, got ${active?.localName} ${active?.value}`);
+    }
+  }, value);
+  const vertical = await menu.evaluate((element) => {
+    const item = element.getRootNode().activeElement.getBoundingClientRect();
+    const popup = element.shadowRoot.querySelector("#menu");
+    const clip = popup.getBoundingClientRect();
+    return {
+      top: item.top,
+      bottom: item.bottom,
+      visibleTop: Math.max(0, clip.top),
+      visibleBottom: Math.min(innerHeight, clip.bottom),
+      scrolled: popup.scrollTop > 0,
+    };
+  });
+  assert.ok(
+    vertical.top >= vertical.visibleTop - 1 && vertical.bottom <= vertical.visibleBottom + 1,
+    JSON.stringify(vertical),
+  );
+  return vertical.scrolled;
+}
+
+async function directed(page) {
+  await page.setViewportSize({ width: 344, height: 900 });
+  for (const [mode, options, expected, primaries] of [
+    ["recipe", { viewer: "" }, ["export"], 0],
+    ["planned", { viewer: "" }, ["export"], 0],
+    ["brew", { viewer: "" }, ["report", "journal"], 0],
+    ["brew", { noCancel: "" }, ["note", "report", "journal"], 1],
+  ]) {
+    const { menu } = await openSurface(page, mode, options);
+    const trigger = menu.locator(triggerSelector);
+    const original = await trigger.elementHandle();
+    await triggerGeometry(menu, primaries);
+    await openMenu(page, menu, "Enter");
+    await menuOrder(menu, expected);
+    await page.keyboard.press("Escape");
+    await originalFocus(page, original);
+    console.log("PASS directed menu", mode, options);
+  }
+
+  for (const [viewportWidth, cardWidth, zoom] of [
+    [320, 296, 100],
+    [360, 336, 200],
+    [344, 320, 100],
+    [344, 320, 200],
+    [384, 360, 100],
+    [384, 360, 200],
+  ]) {
+    await page.setViewportSize({ width: viewportWidth, height: 900 });
+    const { card, menu } = await openSurface(page, "planned", zoom === 200 ? { large: "" } : {});
+    const trigger = menu.locator(triggerSelector);
+    const original = await trigger.elementHandle();
+    await openMenu(page, menu, "Enter");
+    const item = menu.locator("ha-dropdown-item").first();
+    const width = (await card.boundingBox()).width;
+    const font = await item.evaluate((element) =>
+      parseFloat(getComputedStyle(element.shadowRoot.querySelector('[part="label"]')).fontSize),
+    );
+    assert.equal(width, cardWidth);
+    assert.equal(font, (16 * zoom) / 100);
+    console.log("PASS dimensions", width, zoom, font);
+    await page.keyboard.press("Escape");
+    await originalFocus(page, original);
+  }
+
+  // Force the large-font menu to scroll while keeping a real HA popup and key handlers.
+  await page.setViewportSize({ width: 344, height: 230 });
+  const { menu } = await openSurface(page, "brew", { large: "" });
+  const trigger = menu.locator(triggerSelector);
+  const original = await trigger.elementHandle();
+  await openMenu(page, menu, "Enter");
+  await menuOrder(menu, order.brew);
+  let scrolled = false;
+  for (const value of ["note", "report", "journal", "cancel"]) {
+    if (value !== "note") await page.keyboard.press("ArrowDown");
+    scrolled = (await activeItem(menu, value)) || scrolled;
+  }
+  assert.ok(scrolled, "The constrained popup must exercise vertical scrolling");
+  await page.keyboard.press("ArrowUp");
+  await activeItem(menu, "journal");
+  await page.keyboard.press("ArrowDown");
+  await activeItem(menu, "cancel");
+  await page.keyboard.press("Enter");
+  const dialog = page.locator("brewery-transition-dialog");
+  await dialog.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await originalFocus(page, original);
+  assert.equal(
+    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute").length),
+    0,
+  );
+  console.log("PASS directed scroll and cancel brew");
+
+  await page.setViewportSize({ width: 344, height: 900 });
+  const planned = await openSurface(page, "planned");
+  const plannedTrigger = planned.menu.locator(triggerSelector);
+  const plannedOriginal = await plannedTrigger.elementHandle();
+  await openMenu(page, planned.menu, "Space");
+  await activeItem(planned.menu, "export");
+  const download = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => typeof accept === "function");
+  await page.evaluate(() => accept());
+  assert.equal((await download).suggestedFilename(), "Dry stout.json");
+  await originalFocus(page, plannedOriginal);
+  assert.deepEqual(
+    await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
+    [{ type: "brewery/batches/export", batch_id: "batch-1" }],
+  );
+  console.log("PASS directed keyboard export");
+
+  await openMenu(page, planned.menu, "Enter");
+  for (const value of ["reschedule", "delete"]) {
+    await page.keyboard.press("ArrowDown");
+    await activeItem(planned.menu, value);
+  }
+  await page.keyboard.press("Enter");
+  const deletion = page.locator("brewery-delete-dialog");
+  await deletion.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await deletion.waitFor({ state: "detached" });
+  await originalFocus(page, plannedOriginal);
+  assert.equal(
+    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/batches/delete").length),
+    0,
+  );
+  console.log("PASS directed cancel batch deletion");
 }
 
 async function main() {
@@ -196,6 +367,11 @@ async function main() {
     console.error(error);
   });
   try {
+    if (process.argv.includes("--directed")) {
+      await directed(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     for (const width of [320, 360])
       for (const lang of ["en", "ru"])
         for (const dark of [false, true])

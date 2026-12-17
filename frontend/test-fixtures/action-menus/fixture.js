@@ -60,7 +60,7 @@ function snapshot(stage) {
     transferred_l: null,
     residual_l: null,
     journal: [],
-    commands,
+    commands: params.has("noCancel") ? commands.filter(({ to }) => to !== "cancelled") : commands,
   };
 }
 let state = snapshot("lautering");
@@ -130,9 +130,19 @@ const callWS = async (msg) => {
                 },
         },
         revision: 5,
+        recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
         ...(batchStatus === "planned" && {
-          edit_form: { schema: [], data: {} },
+          edit_form: {
+            schema: [
+              {
+                name: "planned_at",
+                label_key: "brew.fields.planned_at",
+                selector: { datetime: {} },
+              },
+            ],
+            data: { planned_at: "2026-10-25T02:00:00" },
+          },
           start_form: { schema: [], data: {} },
         }),
       };
@@ -172,6 +182,7 @@ const callWS = async (msg) => {
       });
     case "brewery/recipes/get":
       return { recipe, revision: 1, water: { targets: { calcium: 55 }, author: [], catalog: [] } };
+    case "brewery/batches/export":
     case "brewery/recipes/export":
       return new Promise((resolve, reject) => {
         window.refuse = () => reject({ code: "unauthorized" });
@@ -191,7 +202,7 @@ el.hass = {
   callWS,
   connection,
   language,
-  user: { is_admin: true },
+  user: { is_admin: !params.has("viewer") },
   config: { time_zone: "Europe/Riga" },
   themes: { darkMode: params.has("dark") },
 };

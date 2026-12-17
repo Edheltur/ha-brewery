@@ -7158,6 +7158,13 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
         fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/recipes/get"),
       ).toBe(false);
       await fixture.click("Batch details");
+      await vi.waitFor(() =>
+        expect(
+          [...fixture.root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
+            item.getAttribute("value"),
+          ),
+        ).toEqual(["export", "recipe", "journal"]),
+      );
       await fixture.click("Open recipe");
     } else if (outcome === "rejection") {
       reply.reject({ code: "invalid_recipe_name" });
