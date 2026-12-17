@@ -871,8 +871,24 @@ async function read(client: HomeAssistant, preserveForm = false) {
 }
 
 const showReloadRetry = computed(() => reloadRequired.value && !running.value && !pending.value);
-const retryAfterTechnology = computed(() =>
-  Boolean(id && batch.value && tab.value === "technology" && !entry.value),
+const retryAfterContent = computed(
+  () =>
+    (!id && Boolean(formView.value)) ||
+    entry.value === "grain" ||
+    Boolean(batch.value && tab.value === "technology" && !entry.value),
+);
+const reloadRetry = useTemplateRef<HTMLElement>("reloadRetry");
+const grainHeading = useTemplateRef<HTMLElement>("grainHeading");
+watch(
+  showReloadRetry,
+  (visible) => {
+    if (visible || !reloadRetry.value?.matches(":focus-within")) return;
+    const target =
+      (!id || tab.value === "technology" ? grainHeading.value : undefined) ??
+      tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]');
+    target?.focus();
+  },
+  { flush: "sync" },
 );
 
 const hasEditableDraft = computed(
@@ -940,6 +956,11 @@ async function run(action: (client: HomeAssistant) => Promise<void>, loading = f
       void run(refresh, true);
     }
   }
+}
+
+function retryReload() {
+  const preserveDraft = hasEditableDraft.value;
+  void run(preserveDraft ? refresh : read, preserveDraft);
 }
 
 async function refresh(client: HomeAssistant) {
@@ -1222,10 +1243,10 @@ function start(values: FormValues) {
     </ha-alert>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
-      v-if="showReloadRetry && !retryAfterTechnology"
+      v-if="showReloadRetry && !retryAfterContent"
       type="button"
       appearance="plain"
-      @click="run(hasEditableDraft ? refresh : read, hasEditableDraft)"
+      @click="retryReload"
     >
       {{ i18n.t("ui.actions.retry") }}
     </ha-button>
@@ -1589,7 +1610,9 @@ function start(values: FormValues) {
                 class="planning-group"
               >
                 <template v-if="!id && grainRecipeRevision !== undefined">
-                  <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+                  <h3 ref="grainHeading" tabindex="-1">
+                    {{ i18n.t("ui.planning.grain_preparation") }}
+                  </h3>
                   <GrainPlan
                     ref="creationGrainPlan"
                     :key="grainRecipeRevision"
@@ -1676,7 +1699,7 @@ function start(values: FormValues) {
           v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
           :aria-label="i18n.t('ui.planning.grain_preparation')"
         >
-          <h3>{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+          <h3 ref="grainHeading" tabindex="-1">{{ i18n.t("ui.planning.grain_preparation") }}</h3>
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
@@ -1852,10 +1875,11 @@ function start(values: FormValues) {
     </template>
     <template #after-status>
       <ha-button
-        v-if="showReloadRetry && retryAfterTechnology"
+        v-if="showReloadRetry && retryAfterContent"
+        ref="reloadRetry"
         type="button"
         appearance="plain"
-        @click="run(read)"
+        @click="retryReload"
       >
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
