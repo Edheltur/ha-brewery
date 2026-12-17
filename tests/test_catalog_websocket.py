@@ -1466,6 +1466,158 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         preserved = await self._batch_command("get", batch_id=started_id)
         self.assertEqual(preserved["result"]["batch"], started["result"]["batch"])
 
+    async def test_delete_cancelled_batch_rolls_back_then_removes_payload_and_summary(
+        self,
+    ) -> None:
+        await self._delete_cancelled_batch(confirmed=True)
+
+    async def test_delete_cancelled_batch_with_prepared_fermentation(self) -> None:
+        await self._delete_cancelled_batch(confirmed=False)
+
+    async def _delete_cancelled_batch(self, *, confirmed: bool) -> None:
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+        for action in (
+            *_START_MASH,
+            "finish_mashing",
+            "measure_start_volume",
+            "finish_lautering",
+            "start_boil",
+            "finish_boil",
+            "prepare_fermenter",
+            "finish_cooling",
+            "record_transfer",
+        ):
+            values = (
+                {"name": "Synthetic", "yeast_index": "0"}
+                if action == "record_transfer"
+                else {"value": 20, "temperature": 20}
+                if action == "measure_start_volume"
+                else {}
+            )
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            revision = reply["result"]["state"]["revision"]
+
+        def link_synthetic_entry(store: DocumentStore) -> int:
+            current = store.read("batch", batch_id)
+            assert current is not None
+            batch = current.payload
+            transfer = next(
+                row for row in batch["brew"]["journal"] if row["type"] == "transfer"
+            )
+            if confirmed:
+                transfer["fermentation_entry_id"] = "synthetic-entry"
+            transfer["fermentation_batch_id"] = "4644432a-d3f5-4db4-b4b2-6dc9a29515f6"
+            with store.transaction():
+                return store.replace(
+                    "batch",
+                    batch_id,
+                    batch,
+                    expected_revision=current.revision,
+                    summary=batch_summary(batch),
+                )
+
+        linked_revision = await self.hass.data[STORAGE].async_run(link_synthetic_entry)
+        cancelled = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="cancel_brew",
+            expected_revision=linked_revision,
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        target = {
+            "batch_id": batch_id,
+            "expected_revision": cancelled["result"]["state"]["revision"],
+        }
+        original = (await self._batch_command("get", batch_id=batch_id))["result"]
+        catalog = (await self._batch_command("list"))["result"]
+        [transfer] = catalog[0]["transfers"]
+        self.assertEqual(
+            transfer["fermentation_batch_id"], "4644432a-d3f5-4db4-b4b2-6dc9a29515f6"
+        )
+        self.assertEqual(
+            transfer.get("fermentation_entry_id"),
+            "synthetic-entry" if confirmed else None,
+        )
+        self.assertEqual(catalog[0]["status"], "cancelled")
+        recipes = (await self._command("list"))["result"]
+
+        self.client = self._connect(admin=False)
+        self.assertEqual(
+            (await self._batch_command("delete", **target))["error"]["code"],
+            "unauthorized",
+        )
+        self.client = self._connect(admin=True)
+        self.assertEqual(
+            (
+                await self._batch_command(
+                    "delete", batch_id=batch_id, expected_revision=started["revision"]
+                )
+            )["error"]["code"],
+            "planning_conflict",
+        )
+        admin, admin_replies = self.client, self.replies
+        reader = self._connect(admin=False)
+        reader_replies = self.replies
+        reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
+
+        async def receive():
+            reply = await asyncio.wait_for(reader_replies.get(), 5)
+            return reply if isinstance(reply, dict) else json.loads(reply)
+
+        self.assertTrue((await receive())["success"])
+        self.client, self.replies = admin, admin_replies
+        with self._denied_sqlite_commit(), self.assertLogs(__name__, level="ERROR"):
+            failed = await self._batch_command("delete", **target)
+        self.assertEqual(failed["error"]["code"], "unknown_error")
+        self.assertEqual(
+            (await self._batch_command("get", batch_id=batch_id))["result"], original
+        )
+        self.assertEqual((await self._batch_command("list"))["result"], catalog)
+
+        await self.hass.async_block_till_done()
+        self.assertTrue(reader_replies.empty())
+
+        config_entries = Mock()
+        with (
+            patch.object(self.hass, "config_entries", config_entries),
+            patch.object(
+                type(self.hass.services), "async_call", new_callable=AsyncMock
+            ) as call,
+        ):
+            deleted = await self._batch_command("delete", **target)
+        call.assert_not_called()
+        self.assertEqual(config_entries.mock_calls, [])
+        self.assertTrue(deleted["success"], deleted)
+        event = await receive()
+        self.assertEqual(
+            (event["type"], event["event"]), ("event", {"catalogs": ["batches"]})
+        )
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        self.assertEqual(
+            (await self._batch_command("get", batch_id=batch_id))["error"]["code"],
+            "batch_not_found",
+        )
+        self.assertEqual(
+            (await self._batch_command("delete", **target))["error"]["code"],
+            "batch_not_found",
+        )
+        self.assertEqual((await self._command("list"))["result"], recipes)
+        await self.hass.async_block_till_done()
+        self.assertTrue(reader_replies.empty())
+        reader.async_handle_close()
+
     async def test_delete_storage_failure_rolls_back(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         delete = DocumentStore.delete
@@ -2294,6 +2446,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("finish_brew")
         snapshot = (await batch_command("get"))["result"]
         self.assertTrue(snapshot["completed_brew"])
+        refused = await batch_command("delete", expected_revision=snapshot["revision"])
+        self.assertEqual(refused["error"]["code"], "batch_started")
+        self.assertEqual((await batch_command("get"))["result"], snapshot)
         entries = snapshot["batch"]["brew"]["journal"]
         [first_transfer, _] = [
             entry for entry in entries if entry["type"] == "transfer"

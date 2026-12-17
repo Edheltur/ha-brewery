@@ -80,7 +80,7 @@ const order = {
   planned: ["export", "reschedule", "hr", "delete"],
   active: ["export", "journal"],
   completed: ["export", "create", "journal"],
-  cancelled: ["export", "report", "journal"],
+  cancelled: ["export", "report", "journal", "hr", "delete"],
 };
 
 async function menuOrder(menu, expected) {
@@ -166,7 +166,8 @@ async function checkMenu(page, menu, mode, language, dark, width) {
       assert.ok(fits, await item.textContent());
     }
     await menuOrder(menu, order[mode]);
-    const dangerAction = mode === "brew" ? "cancel" : mode === "planned" ? "delete" : undefined;
+    const dangerAction =
+      mode === "brew" ? "cancel" : ["planned", "cancelled"].includes(mode) ? "delete" : undefined;
     const divider = menu.locator("hr");
     assert.equal(await divider.count(), dangerAction ? 1 : 0);
     assert.equal(await items.locator("ha-icon").count(), dangerAction ? 1 : 0);
@@ -252,6 +253,7 @@ async function directed(page) {
   for (const [mode, options, expected, primaries] of [
     ["recipe", { viewer: "" }, ["export"], 0],
     ["planned", { viewer: "" }, ["export"], 0],
+    ["cancelled", { viewer: "" }, ["export", "report", "journal"], 0],
     ["brew", { viewer: "" }, ["report", "journal"], 0],
     ["brew", { noCancel: "" }, ["note", "report", "journal"], 1],
   ]) {
@@ -352,6 +354,39 @@ async function directed(page) {
     0,
   );
   console.log("PASS directed cancel batch deletion");
+
+  for (const [width, lang, message, warning] of [
+    [320, "ru", "журнал и измерения", "связать созданное устройство с удалённой партией"],
+    [360, "en", "journal and measurements", "cannot be linked to the deleted batch"],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { menu } = await openSurface(page, "cancelled", {
+      lang,
+      large: "",
+      preparedFermentation: "",
+    });
+    await triggerGeometry(menu, 0);
+    const original = await menu.locator(triggerSelector).elementHandle();
+    await openMenu(page, menu, "Enter");
+    await menuOrder(menu, order.cancelled);
+    for (const value of ["report", "journal", "delete"]) {
+      await page.keyboard.press("ArrowDown");
+      await activeItem(menu, value);
+    }
+    await page.keyboard.press("Enter");
+    await deletion.getByText(message, { exact: false }).waitFor();
+    await deletion.getByText(warning, { exact: false }).waitFor();
+    await deletion.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+    await deletion.waitFor({ state: "detached" });
+    await originalFocus(page, original);
+    assert.equal(
+      await page.evaluate(
+        () => calls.filter(({ type }) => type === "brewery/batches/delete").length,
+      ),
+      0,
+    );
+    console.log("PASS directed cancel cancelled batch deletion", width, lang);
+  }
 }
 
 async function main() {

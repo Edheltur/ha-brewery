@@ -28,6 +28,7 @@ from ..domain.calculations.recipe_scaling import (
 from ..domain.calculations.salt_optimization import suggest_mineralization
 from ..domain.calculations.water_volumes import liters, water_volume_defaults
 from ..domain.efsm import InvalidProcess
+from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import Volume
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from ..domain.tempered_volumes import (
@@ -735,9 +736,11 @@ class BatchPlanning:
             return self._update(batch, expected_revision)
 
     def delete(self, batch_id: str, *, expected_revision: int) -> None:
-        """Remove a planned batch before the brew starts."""
+        """Remove a planned or cancelled batch at the reviewed revision."""
         with self._store.transaction():
-            self._planned(batch_id, expected_revision)
+            brew = self._at_revision(batch_id, expected_revision)["brew"]
+            if "recipe_id" not in brew and restore_stage(brew).stage != "cancelled":
+                raise BatchStartedError(batch_id)
             self._store.delete(_BATCH, batch_id, expected_revision=expected_revision)
 
     def _recipe(self, recipe_id: str) -> Recipe:
@@ -762,14 +765,17 @@ class BatchPlanning:
     def _planned(
         self, batch_id: str, expected_revision: int
     ) -> tuple[Batch, PlannedBrew]:
-        current = self._store.read(_BATCH, batch_id)
-        if current is None or current.revision != expected_revision:
-            raise RevisionConflictError(expected_revision, current)
-        batch = self._loader.batch_payload(current.payload)
+        batch = self._at_revision(batch_id, expected_revision)
         brew = batch["brew"]
         if "recipe_id" not in brew:
             raise BatchStartedError(batch_id)
         return batch, brew
+
+    def _at_revision(self, batch_id: str, expected_revision: int) -> Batch:
+        current = self._store.read(_BATCH, batch_id)
+        if current is None or current.revision != expected_revision:
+            raise RevisionConflictError(expected_revision, current)
+        return self._loader.batch_payload(current.payload)
 
     def _update(self, batch: Batch, expected_revision: int) -> StoredDocument[Batch]:
         batch = self._loader.batch_payload(batch)

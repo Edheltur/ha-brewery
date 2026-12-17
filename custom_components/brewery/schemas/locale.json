@@ -1037,6 +1037,8 @@
             "delete": {"type": "string"},
             "recipe_prompt": {"type": "string"},
             "batch_prompt": {"type": "string"},
+            "cancelled_batch_prompt": {"type": "string"},
+            "prepared_fermentation_warning": {"type": "string"},
             "uncertain": {"type": "string"},
             "absent": {"type": "string"},
             "conflict": {"type": "string"},
@@ -1044,7 +1046,7 @@
             "batch_started": {"type": "string"},
             "unauthorized": {"type": "string"}
           },
-          "required": ["recipe", "batch", "delete", "recipe_prompt", "batch_prompt", "uncertain", "absent", "conflict", "recipe_in_use", "batch_started", "unauthorized"],
+          "required": ["recipe", "batch", "delete", "recipe_prompt", "batch_prompt", "cancelled_batch_prompt", "prepared_fermentation_warning", "uncertain", "absent", "conflict", "recipe_in_use", "batch_started", "unauthorized"],
           "additionalProperties": false
         },
         "planning": {
