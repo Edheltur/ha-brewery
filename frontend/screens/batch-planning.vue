@@ -6,6 +6,7 @@ import saltCatalog from "../../custom_components/brewery/data/salts.json";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
 import BreweryForm from "../forms/brewery-form.vue";
+import { startInstrumentForm } from "./instrument-display";
 import { visibleFields } from "../forms/form-values";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter, createRegionalNumberFormatter } from "../quantity-format";
@@ -63,6 +64,9 @@ const emit = defineEmits<{
 const { hass, i18n } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
+const startForm = computed(
+  () => batch.value?.start_form && startInstrumentForm(batch.value.start_form, i18n.value),
+);
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
 const createForm = computed(() => creationPlan.value?.form);
 const attempt = useStore(props.creation.state);
@@ -1317,10 +1321,10 @@ function start(values: FormValues) {
           @stale="reloadPreparation"
         />
         <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
-        <template v-if="entry === 'start' && batch?.start_form && hass?.user?.is_admin">
+        <template v-if="entry === 'start' && startForm && hass?.user?.is_admin">
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
           <BreweryForm
-            :definition="batch.start_form"
+            :definition="startForm"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"

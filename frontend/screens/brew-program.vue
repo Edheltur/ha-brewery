@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { instrumentType } from "./instrument-display";
 import { computed } from "vue";
 import type { BrewState } from "../websocket/models.jsonschema";
 import { brewDisplay } from "./brew-display";
@@ -142,9 +143,12 @@ function time(seconds: number | null) {
 
   <template v-if="section === 'instruments'">
     <p>{{ i18n.t("brew.preparation.instrument_hint") }}</p>
-    <ul>
+    <ul class="instruments">
       <li v-for="instrument in program.instruments" :key="instrument">
         {{ i18n.translateDynamic(`instruments.${instrument}.title`) ?? instrument }}
+        <small v-if="instrumentType(i18n, instrument)">{{
+          instrumentType(i18n, instrument)
+        }}</small>
       </li>
       <li>{{ i18n.t("brew.preparation.common_instruments") }}</li>
     </ul>
@@ -196,5 +200,12 @@ dl {
 dd {
   margin: 0;
   text-align: end;
+}
+.instruments {
+  overflow-wrap: anywhere;
+}
+.instruments small {
+  display: block;
+  color: var(--secondary-text-color);
 }
 </style>
