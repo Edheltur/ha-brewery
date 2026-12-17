@@ -2965,9 +2965,10 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
   const calculation = { doses_g_l: { [salt]: 0.05 } };
   const concentrations = { calcium: 13.63, chloride: 24.115, sulfate: 0 };
   const projected = { concentrations_mg_l: concentrations, deviations_mg_l: { sulfate: -50 } };
+  const additionalSalt = "calcium_sulfate_dihydrate";
   const preview = {
     confirmation: "creation-quote",
-    mash: { ...projected, masses_g: { [salt]: 0.5 } },
+    mash: { ...projected, masses_g: { [salt]: 0.5, [additionalSalt]: 0 } },
     sparge: { ...projected, masses_g: { [salt]: 0.1 } },
   };
   const volume = (value: number) => ({
@@ -2984,6 +2985,7 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
       sparge_water_reserve_volume: volume(2),
       salt_additions: {
         [salt]: { mash: { value: 0.5, unit: "g" }, sparge: { value: 0.1, unit: "g" } },
+        [additionalSalt]: { mash: { value: 0, unit: "g" } },
       },
       calculated_profiles_mg_l: { mash: concentrations, sparge: concentrations },
     },
@@ -3042,10 +3044,9 @@ it("shows one mineralization preview on creation and opens the confirmed plan", 
     const tables = root.querySelectorAll('ha-expansion-panel:has(> [slot="header"]) table');
     expect(tables).toHaveLength(1);
     expect(tables[0]!.closest("ha-expansion-panel")).toHaveProperty("expanded", open);
-    expect(Array.from(tables[0]!.querySelectorAll("td"), (cell) => cell.textContent)).toEqual([
-      "0.5",
-      "0.1",
-    ]);
+    expect(
+      Array.from(tables[0]!.querySelectorAll("td span:last-child"), (cell) => cell.textContent),
+    ).toEqual(["0.5", "0.1", "0", "—"]);
     expect(Array.from(root.querySelectorAll(".ions dd"), (cell) => cell.textContent)).toEqual([
       "14",
       "—",
@@ -3432,7 +3433,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     ).toEqual(["Salt", "Mash", "Sparge"]);
     expect(
       Array.from(tables[0]!.querySelectorAll("tbody tr"), (row) =>
-        Array.from(row.children, (cell) => cell.textContent?.trim()),
+        Array.from(row.children, (cell) => (cell.lastElementChild ?? cell).textContent?.trim()),
       ),
     ).toEqual([
       [
@@ -8809,6 +8810,26 @@ function preparationSnapshot() {
 
 it("opens the same readiness program from the catalog and the current brew card", async () => {
   const snapshot = preparationSnapshot();
+  const program = snapshot.stage_program!;
+  program.mash!.seconds = 5400;
+  program.mash!.rests[0]!.seconds = 5400;
+  program.boil!.seconds = 4500;
+  const base = program.boil!.additions[0]!;
+  program.boil!.additions = [
+    { name: "Magnum", mass: 12.5, start: 15, end: 60 },
+    { name: "Cascade", mass: 18.75, start: 45, end: 30 },
+    { name: "Centennial", mass: 43.75, start: 70, end: 5 },
+  ].map(({ name, mass, start, end }, index) => ({
+    ...base,
+    kind: "hop",
+    command: "add_hop",
+    index,
+    number: index + 1,
+    name,
+    amount: { value: mass, unit: "g" },
+    from_start_seconds: start * 60,
+    to_end_seconds: end * 60,
+  }));
   const catalog = brewFixture(snapshot, () => {
     throw new Error("Unexpected write");
   });
@@ -8828,7 +8849,22 @@ it("opens the same readiness program from the catalog and the current brew card"
     group.shadowRoot!.querySelector("button")!.click();
     expect(group.expanded).toBe(true);
     const boil = group.querySelector('table[aria-label="Boil program"]')!;
-    expect(boil.querySelector("tbody tr")?.textContent).toMatch(/Whirlfloc.*50 min.*10 min/);
+    expect(
+      [...boil.querySelectorAll("thead .quantity")].map((cell) => cell.textContent?.trim()),
+    ).toEqual(["From start", "To end"]);
+    expect(
+      [...boil.querySelectorAll("tbody tr")].map((row) =>
+        [...row.children].map((cell) => cell.textContent?.trim().replace(/\s/g, " ")),
+      ),
+    ).toEqual([
+      ["1. Magnum", "12.5 g", "15", "60"],
+      ["2. Cascade", "18.75 g", "45", "30"],
+      ["3. Centennial", "43.75 g", "70", "5"],
+    ]);
+    expect([...group.querySelectorAll("h4 span")].map((item) => item.textContent)).toEqual([
+      "90 min",
+      "75 min",
+    ]);
     expect(group.textContent).toContain("Saccharification");
   }
 });
@@ -8878,27 +8914,63 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   });
   const mashing = brewSnapshot({
     ...snapshot,
-    revision: 4,
+    revision: 6,
     stage: "mashing",
     stage_program: { mash: snapshot.stage_program!.mash },
     commands: [],
   });
   const result = Promise.withResolvers<unknown>();
-  const fixture = brewFixture(snapshot, ({ action }) => {
-    if (action === operation.name) return { outcome: "applied", state: preparing };
-    if (action === transition.name) return { outcome: "applied", state: heating };
+  const confirm = Promise.withResolvers<unknown>();
+  const reopened = brewSnapshot({ ...snapshot, revision: 3 });
+  const heatingAfterReconfirm = { ...heating, revision: 5 };
+  const fixture = brewFixture(snapshot, ({ action, type, expected_revision }) => {
+    if (action === operation.name)
+      return expected_revision === 1
+        ? confirm.promise
+        : { outcome: "applied", state: { ...preparing, revision: 4 } };
+    if (type === "brewery/brews/delete_entry") return { outcome: "applied", state: reopened };
+    if (action === transition.name) return { outcome: "applied", state: heatingAfterReconfirm };
     if (action === "start_mashing") return result.promise;
     throw new Error(String(action));
   });
   await fixture.open();
   const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
-  group.shadowRoot!.querySelector("button")!.click();
-  await fixture.click("Brewery ready");
+  const summary = group.shadowRoot!.querySelector("button")!;
+  summary.click();
+  const confirmLabel = "Confirm readiness";
+  const clearLabel = "Clear readiness";
+  const button = fixture.button(confirmLabel)!;
+  button.focus();
+  button.click();
+  button.click();
+  await nextTick();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.action === operation.name),
+  ).toHaveLength(1);
+  confirm.resolve({ outcome: "applied", state: preparing });
   await vi.waitFor(() => expect(group.expanded).toBe(false));
+  expect(group.shadowRoot!.activeElement).toBe(summary);
   expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 1");
-  group.shadowRoot!.querySelector("button")!.click();
+  summary.click();
   expect(group.expanded).toBe(true);
-  expect(fixture.button("Brewery ready")?.getAttribute("aria-pressed")).toBe("true");
+  const clear = fixture.button(clearLabel)!;
+  expect(clear.getAttribute("aria-pressed")).toBe("true");
+  clear.focus();
+  clear.click();
+  await vi.waitFor(() => expect(fixture.button(confirmLabel)).toBe(clear));
+  expect(fixture.root.activeElement).toBe(clear);
+  expect(group.expanded).toBe(true);
+  expect(clear.getAttribute("aria-pressed")).toBe("false");
+  expect(fixture.callWS).toHaveBeenCalledWith({
+    type: "brewery/brews/delete_entry",
+    batch_id: snapshot.batch_id,
+    expected_revision: 2,
+    entry_id: "brewery-ready",
+  });
+  await fixture.click(confirmLabel);
+  await vi.waitFor(() => expect(group.expanded).toBe(false));
   await fixture.click("Start heating mash water");
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
   const charge = [...fixture.root.querySelectorAll("dt")].find(
@@ -8917,7 +8989,7 @@ it("collapses confirmed readiness and sends the initial charge transition once",
       type: "brewery/brews/execute",
       action: "start_mashing",
       batch_id: snapshot.batch_id,
-      expected_revision: 3,
+      expected_revision: 5,
     },
   ]);
   result.resolve({ outcome: "applied", state: mashing });

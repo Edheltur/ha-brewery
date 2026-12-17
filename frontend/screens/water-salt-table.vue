@@ -44,8 +44,10 @@ const rows = computed(() => {
         <tr role="row">
           <th scope="col" role="columnheader">{{ i18n.t("ui.planning.salt") }}</th>
           <th v-for="vessel in vessels" :key="vessel" scope="col" role="columnheader">
-            {{ i18n.t(`ui.planning.${vessel}`) }}
-            <small v-if="volumes?.[vessel]">{{ volumes[vessel] }}</small>
+            <span>{{ i18n.t(`ui.planning.${vessel}`) }}</span>
+            <small v-if="volumes?.[vessel]">{{
+              volumes[vessel]?.replace(/(\d) (?=\S)/g, "$1 ")
+            }}</small>
           </th>
         </tr>
       </thead>
@@ -54,7 +56,12 @@ const rows = computed(() => {
           <th scope="row" role="rowheader">
             {{ i18n.translateDynamic(`salts.${salt}.title`) ?? salt }}
           </th>
-          <td role="cell" v-for="vessel in vessels" :key="vessel">{{ amounts[vessel] ?? "—" }}</td>
+          <td role="cell" v-for="vessel in vessels" :key="vessel">
+            <span class="vessel-label" aria-hidden="true">{{
+              i18n.t(`ui.planning.${vessel}`)
+            }}</span>
+            <span>{{ amounts[vessel] ?? "—" }}</span>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -68,6 +75,7 @@ const rows = computed(() => {
 }
 table {
   border-collapse: collapse;
+  font: inherit;
   width: 100%;
 }
 caption,
@@ -76,21 +84,34 @@ th:first-child {
 }
 th,
 td {
-  padding: 0.2em;
+  padding: 0.125em 0.25em;
   text-align: end;
   vertical-align: top;
 }
 tbody th {
   font-weight: normal;
-  hyphens: auto;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 td,
 small {
   font-variant-numeric: tabular-nums;
 }
+thead {
+  border-block-end: 1px solid var(--divider-color);
+}
+thead th:not(:first-child) {
+  width: 1%;
+}
+thead th span {
+  white-space: nowrap;
+}
 small {
   display: block;
+  font-weight: normal;
+  color: var(--secondary-text-color);
+}
+.vessel-label {
+  display: none;
 }
 @container (max-width: 16em) {
   table,
@@ -101,7 +122,7 @@ small {
   }
   tr {
     display: grid;
-    grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
   th,
   td {
@@ -110,11 +131,35 @@ small {
   th:first-child {
     grid-column: 1 / -1;
   }
+  thead th:not(:first-child) {
+    width: auto;
+  }
   tbody tr {
     border-block-start: 1px solid var(--divider-color);
   }
   td {
     overflow-wrap: anywhere;
+  }
+}
+@container (max-width: 8.5em) {
+  tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  thead th {
+    text-align: start;
+  }
+  td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    column-gap: 0.25em;
+  }
+  td span:last-child {
+    margin-inline-start: auto;
+  }
+  .vessel-label {
+    display: inline;
   }
 }
 </style>

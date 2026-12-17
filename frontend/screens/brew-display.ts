@@ -249,6 +249,16 @@ export function brewDisplay(
     return durationParts(elapsed, Math.floor(elapsed) % 60, seconds);
   }
 
+  const programMinutes = new Intl.NumberFormat(preferences.language, {
+    style: "unit",
+    unit: "minute",
+    unitDisplay: "short",
+  });
+
+  function programTime(seconds: number | null) {
+    return seconds === null ? "—" : programMinutes.format(seconds / 60);
+  }
+
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
     const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
     if (phase === "cooling" && start !== null) {
@@ -294,6 +304,9 @@ export function brewDisplay(
     timer: (elapsed: number) =>
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration,
+    programTime,
+    programMinuteUnit: programMinutes.formatToParts(0).find(({ type }) => type === "unit")!.value,
+    programMinuteValue: (seconds: number) => format.number(seconds / 60, "min", "source"),
     additionCondition,
   };
 }

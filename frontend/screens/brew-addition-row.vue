@@ -24,9 +24,11 @@ const { i18n } = useRecipeScreenUi();
     :status="i18n.t('ui.states.loading')"
     @toggle="$emit('toggle')"
   >
-    <ha-icon :icon="icon" aria-hidden="true" />
-    {{ label }}
-    <small v-if="detail">{{ detail }}</small>
+    <slot name="timed">
+      <ha-icon :icon="icon" aria-hidden="true" />
+      {{ label }}
+      <small v-if="detail">{{ detail }}</small>
+    </slot>
   </BrewOperationRow>
 </template>
 
