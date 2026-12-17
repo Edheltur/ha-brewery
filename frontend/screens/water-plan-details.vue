@@ -12,8 +12,17 @@ import WaterSaltTable from "./water-salt-table.vue";
 type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 type Plan = NonNullable<Commands["brewery/batches/get"]["result"]["batch"]["water_plan"]>;
 
-const props = defineProps<{ preview?: Preview; plan?: Plan; targets?: Targets }>();
+const props = defineProps<{
+  preview?: Preview;
+  plan?: Plan;
+  targets?: Targets;
+  volumes?: Partial<Record<"mash" | "sparge", string | undefined>>;
+}>();
 const { formatting, i18n } = useRecipeScreenUi();
+const concentrationHeader = computed(
+  () =>
+    `${i18n.value.t("ui.planning.actual_concentration")} · ${i18n.value.t("water.fields.concentration_unit")}`,
+);
 const vessels = ["mash", "sparge"] as const;
 const doses = computed(() =>
   vessels.flatMap((vessel) => {
@@ -75,22 +84,20 @@ const shared = computed(() => {
 </script>
 
 <template>
-  <ha-expansion-panel :expanded.prop="Boolean(preview)">
-    <div slot="header">
-      {{ i18n.t("ui.planning.water_details") }}
-      <template v-for="profile in profiles" :key="profile.vessel">
-        <span v-if="profile.outsideTolerance.length" class="water-warning">
-          {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
-          {{ i18n.t("water.messages.unreachable") }} ·
-          {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
-        </span>
-      </template>
-    </div>
-    <WaterSaltTable :doses="doses" />
-    <h4>
-      {{ i18n.t("ui.planning.actual_concentration") }},
-      <span class="unit">{{ i18n.t("water.fields.concentration_unit") }}</span>
-    </h4>
+  <p
+    v-for="profile in profiles.filter(({ outsideTolerance }) => outsideTolerance.length)"
+    :key="profile.vessel"
+    class="water-warning"
+    role="status"
+  >
+    {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
+    {{ i18n.t("water.messages.unreachable") }} ·
+    {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
+  </p>
+  <WaterSaltTable v-if="preview" :doses="doses" :volumes="volumes" />
+  <ha-expansion-panel :header="preview ? concentrationHeader : i18n.t('ui.planning.water_details')">
+    <WaterSaltTable v-if="!preview" :doses="doses" :volumes="volumes" />
+    <h4 v-if="!preview">{{ concentrationHeader }}</h4>
     <section v-for="profile in shared ? profiles.slice(0, 1) : profiles" :key="profile.vessel">
       <h5>
         {{
@@ -125,9 +132,6 @@ p {
 .water-warning {
   display: block;
   color: var(--warning-color, var(--primary-text-color));
-}
-.unit {
-  white-space: nowrap;
 }
 .ions {
   display: grid;

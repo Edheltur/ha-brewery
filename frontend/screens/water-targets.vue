@@ -5,18 +5,24 @@ import { ions, ionScales } from "../water-ions";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { Targets } from "./water-profile-selection";
 
-defineProps<{ targets: Targets }>();
+defineProps<{ targets: Targets; inline?: boolean }>();
 const { formatting, i18n } = useRecipeScreenUi();
+const title = computed(
+  () =>
+    `${i18n.value.t("ui.planning.water_targets")} · ${i18n.value.t("water.fields.concentration_unit")}`,
+);
 const formatter = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
 );
 </script>
 
 <template>
-  <ha-expansion-panel
+  <component
+    :is="inline ? 'div' : 'ha-expansion-panel'"
     class="water-targets"
-    :header="`${i18n.t('ui.planning.water_targets')} · ${i18n.t('water.fields.concentration_unit')}`"
+    :header="inline ? undefined : title"
   >
+    <h5 v-if="inline">{{ title }}</h5>
     <dl>
       <div v-for="ion in ions" :key="ion">
         <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
@@ -29,7 +35,7 @@ const formatter = computed(() =>
         </dd>
       </div>
     </dl>
-  </ha-expansion-panel>
+  </component>
 </template>
 
 <style scoped>
