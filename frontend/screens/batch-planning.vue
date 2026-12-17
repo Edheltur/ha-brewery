@@ -26,6 +26,7 @@ import type { CardDeletion } from "../card-navigation";
 import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
 import MoreActions from "./more-actions.vue";
 import WaterSaltTable from "./water-salt-table.vue";
+import { hasFermentation } from "./fermentation-data";
 import { useDeletion } from "./use-deletion";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import MashPhReference from "./mash-ph-reference.vue";
@@ -334,7 +335,25 @@ let disposed = false;
 let connectionEpoch = 0;
 let refreshOnIdle = false;
 onScopeDispose(() => (disposed = true));
-const canDelete = computed(() => Boolean(id && !reloadRequired.value && batch.value?.edit_form));
+const brew = computed(() => batch.value?.batch.brew);
+const terminal = computed(() => {
+  const current = brew.value;
+  if (!current || !("recipe" in current)) return undefined;
+  const last = current.journal?.findLast((entry) => entry.type === "transition");
+  return last?.type === "transition" && (last.to === "completed" || last.to === "cancelled")
+    ? last
+    : undefined;
+});
+const batchState = computed(() => {
+  if (batch.value?.completed_brew) return "completed";
+  if (terminal.value?.to === "cancelled") return "cancelled";
+  return brew.value && "recipe" in brew.value ? "active" : "planned";
+});
+const canDelete = computed(
+  () =>
+    Boolean(id && batch.value && !reloadRequired.value) &&
+    (batchState.value === "planned" || batchState.value === "cancelled"),
+);
 const {
   ask,
   components: dialog,
@@ -362,13 +381,27 @@ const {
 function askDelete(trigger: HTMLElement) {
   const current = batch.value;
   const client = hass.value;
-  const plannedAt = current?.batch.brew.planned_at;
-  if (!current || !client || current.recipe_name === undefined || !plannedAt) return;
-  const text = i18n.value.t("ui.deletion.batch_prompt", {
-    name: current.recipe_name,
-    date: formatDateTime(plannedAt, client) ?? plannedAt,
-  });
-  ask(trigger, text, (client) =>
+  if (!current || !client) return;
+  const cancelled = batchState.value === "cancelled";
+  const currentBrew = current.batch.brew;
+  const date =
+    cancelled && "started_at" in currentBrew ? currentBrew.started_at : currentBrew.planned_at;
+  const name = "recipe" in currentBrew ? currentBrew.recipe.beerjson.name : current.recipe_name;
+  if (name === undefined) return;
+  const text = i18n.value.t(
+    cancelled ? "ui.deletion.cancelled_batch_prompt" : "ui.deletion.batch_prompt",
+    { name, date: formatDateTime(date, client) ?? date },
+  );
+  const preparedFermentation =
+    cancelled &&
+    currentBrew.journal?.some(
+      (entry) =>
+        entry.type === "transfer" && entry.fermentation_batch_id && !hasFermentation(entry),
+    );
+  const prompt = preparedFermentation
+    ? `${text} ${i18n.value.t("ui.deletion.prepared_fermentation_warning")}`
+    : text;
+  ask(trigger, prompt, (client) =>
     callBreweryWS(client, {
       type: "brewery/batches/delete",
       ...revision(current),
@@ -398,20 +431,6 @@ async function selectTabFromKey(event: KeyboardEvent, index: number) {
   tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
 }
 
-const brew = computed(() => batch.value?.batch.brew);
-const terminal = computed(() => {
-  const current = brew.value;
-  if (!current || !("recipe" in current)) return undefined;
-  const last = current.journal?.findLast((entry) => entry.type === "transition");
-  return last?.type === "transition" && (last.to === "completed" || last.to === "cancelled")
-    ? last
-    : undefined;
-});
-const batchState = computed(() => {
-  if (batch.value?.completed_brew) return "completed";
-  if (terminal.value?.to === "cancelled") return "cancelled";
-  return brew.value && "recipe" in brew.value ? "active" : "planned";
-});
 const brewDates = computed<
   {
     label: "brew.fields.planned_at" | "brew.fields.started_at" | "brew.report.ended_at";

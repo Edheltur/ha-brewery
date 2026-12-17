@@ -4836,62 +4836,119 @@ it("reconfirms an updated recipe revision after a delete conflict and refreshes 
   );
 });
 
-it("checks a batch after a lost delete response and reports confirmed absence without retrying", async ({
-  onTestFinished,
-}) => {
-  const dialog = manageDeleteDialog(onTestFinished);
-  let absent = false;
-  const planned = {
-    batch_id: "b2",
-    recipe_id: "stout",
-    recipe_name: "Dry stout",
-    planned_at: "2090-12-09T14:00:00Z",
-    status: "planned",
-    revision: 1,
-  };
-  const callWS = vi.fn(async ({ type }: { type: string }) => {
-    switch (type) {
-      case "brewery/recipes/list":
-        return [recipeEntry(stout)];
-      case "brewery/batches/list":
-        return absent ? [] : [planned];
-      case "brewery/batches/get":
-        if (absent) throw { code: "batch_not_found" };
-        return {
-          batch: { id: planned.batch_id, brew: { planned_at: planned.planned_at } },
-          recipe_name: planned.recipe_name,
-          edit_form: { data: {}, schema: [] },
-          revision: 3,
-        };
-      case "brewery/batches/delete":
-        absent = true;
-        throw new Error("Connection lost");
+it.each([
+  { status: "planned", link: "none" },
+  { status: "cancelled", link: "none" },
+  { status: "cancelled", link: "prepared" },
+  { status: "cancelled", link: "confirmed" },
+] as const)(
+  "checks $status batch deletion with $link fermentation after a lost response",
+  async ({ status, link }) => {
+    const dialog = manageDeleteDialog(onTestFinished);
+    let absent = false;
+    const planned = {
+      batch_id: "b2",
+      recipe_id: "stout",
+      recipe_name: "Dry stout",
+      planned_at: "2090-12-09T14:00:00Z",
+      status,
+      revision: 1,
+    };
+    const callWS = vi.fn(async ({ type }: { type: string }) => {
+      switch (type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/batches/list":
+          return absent ? [] : [planned];
+        case "brewery/batches/get":
+          if (absent) throw { code: "batch_not_found" };
+          return {
+            batch: {
+              id: planned.batch_id,
+              brew:
+                status === "cancelled"
+                  ? {
+                      recipe: stout.recipe,
+                      planned_at: planned.planned_at,
+                      started_at: "2091-01-03T10:00:00Z",
+                      journal: [
+                        ...(link === "none"
+                          ? []
+                          : [
+                              {
+                                type: "transfer",
+                                fermentation_batch_id: "synthetic-request",
+                                ...(link === "confirmed"
+                                  ? { fermentation_entry_id: "synthetic-entry" }
+                                  : {}),
+                              },
+                            ]),
+                        {
+                          type: "transition",
+                          to: "cancelled",
+                          occurred_at: "2091-01-03T11:00:00Z",
+                        },
+                      ],
+                    }
+                  : { planned_at: planned.planned_at },
+            },
+            recipe_name: planned.recipe_name,
+            ...(status === "planned" ? { edit_form: { data: {}, schema: [] } } : {}),
+            revision: 3,
+          };
+        case "brewery/batches/delete":
+          absent = true;
+          throw new Error("Connection lost");
+      }
+    });
+    const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+    const root = card.shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    await vi.waitFor(() =>
+      expect(root.querySelector('ha-dropdown-item[value="delete"]')).toMatchObject({
+        disabled: false,
+      }),
+    );
+    selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="delete"]')!);
+    await vi.waitFor(() => expect(dialog()).toBeTruthy());
+    expect(dialog()!.shadowRoot!.textContent).toContain("Dry stout");
+    expect(dialog()!.shadowRoot!.textContent).toContain(status === "cancelled" ? "2091" : "2090");
+    if (status === "cancelled") {
+      expect(dialog()!.shadowRoot!.textContent).toContain("journal and measurements");
     }
-  });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
-  const root = card.shadowRoot!;
-  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
-  root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector('ha-dropdown-item[value="delete"]')).toMatchObject({
-      disabled: false,
-    }),
-  );
-  selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="delete"]')!);
-  await vi.waitFor(() => expect(dialog()).toBeTruthy());
-  expect(dialog()!.shadowRoot!.textContent).toContain("Dry stout");
-  expect(dialog()!.shadowRoot!.textContent).toContain("2090");
-  dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
-  await vi.waitFor(() =>
-    expect(root.textContent).toContain(
-      "Home Assistant did not confirm the deletion. The item is now absent.",
-    ),
-  );
-  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/delete")).toEqual([
-    [{ type: "brewery/batches/delete", batch_id: "b2", expected_revision: 3 }],
-  ]);
-  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeNull());
-});
+    const externalWarning = "the resulting device cannot be linked to the deleted batch";
+    expect(dialog()!.shadowRoot!.textContent?.includes(externalWarning)).toBe(link === "prepared");
+    if (link === "prepared") {
+      const callsBeforeCancel = callWS.mock.calls.length;
+      dialog()!.shadowRoot!.querySelector<HTMLElement>('[slot="secondaryAction"]')!.click();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+      expect(callWS.mock.calls).toHaveLength(callsBeforeCancel);
+      selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="delete"]')!);
+      await vi.waitFor(() => expect(dialog()!.shadowRoot!.textContent).toContain(externalWarning));
+    }
+    dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain(
+        "Home Assistant did not confirm the deletion. The item is now absent.",
+      ),
+    );
+    expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/delete")).toEqual([
+      [{ type: "brewery/batches/delete", batch_id: "b2", expected_revision: 3 }],
+    ]);
+    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeNull());
+    expect(
+      callWS.mock.calls.every(([{ type }]) =>
+        [
+          "brewery/recipes/list",
+          "brewery/batches/list",
+          "brewery/batches/get",
+          "brewery/batches/delete",
+        ].includes(type),
+      ),
+    ).toBe(true);
+  },
+);
 
 it.each([
   { kind: "recipe", result: "success" },

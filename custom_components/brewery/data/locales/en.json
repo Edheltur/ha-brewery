@@ -1153,6 +1153,8 @@
       "delete": "Delete",
       "recipe_prompt": "Delete “{name}”? This cannot be undone.",
       "batch_prompt": "Delete the “{name}” batch scheduled for {date}? This cannot be undone.",
+      "cancelled_batch_prompt": "Delete the cancelled “{name}” batch (brew started {date})? The batch, its journal and measurements will be permanently deleted.",
+      "prepared_fermentation_warning": "If the ha-fermentation form is still open, it can still be submitted, but the resulting device cannot be linked to the deleted batch.",
       "uncertain": "Home Assistant did not confirm the deletion. Check the current data before trying again.",
       "absent": "Home Assistant did not confirm the deletion. The item is now absent.",
       "conflict": "The item has changed. Check the current details before confirming again.",

@@ -125,7 +125,12 @@ const callWS = async (msg) => {
                   started_at: date,
                   journal:
                     batchStatus === "cancelled"
-                      ? [{ type: "transition", to: "cancelled", occurred_at: date }]
+                      ? [
+                          ...(params.has("preparedFermentation")
+                            ? [{ type: "transfer", fermentation_batch_id: "synthetic-request" }]
+                            : []),
+                          { type: "transition", to: "cancelled", occurred_at: date },
+                        ]
                       : [],
                 },
         },
