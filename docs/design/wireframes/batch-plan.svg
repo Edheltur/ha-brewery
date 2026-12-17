@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1134" height="1850" viewBox="0 0 1134 1850" role="img" aria-labelledby="title desc">
   <title id="title">Партия — обзор, технология, состав</title>
-  <desc id="desc">Три вкладки сохранённой запланированной партии, единая шапка без меню, внизу обзора одна строка с основным действием и горизонтальным многоточием дополнительных действий, компактные технологические сводки и строки ингредиентов, пример объединённой строки покупок с AA и контекстный редактор водоподготовки с компактным итогом и вкладками минерализации; отдельно показаны фрагменты не начатого расчёта, выбора форм и прямого расчёта. Значения и альфа-кислоты условны; состояния и поведение определяются UX-15.</desc>
+  <desc id="desc">Три вкладки сохранённой запланированной партии, единая шапка без меню, внизу обзора одна строка с основным действием и горизонтальным многоточием дополнительных действий, сетка плановых показателей 2+3 с плотностью °P/SG и ориентировочным образцом SRM, компактные технологические сводки и строки ингредиентов, пример объединённой строки покупок с AA и контекстный редактор водоподготовки с компактным итогом и вкладками минерализации; отдельно показаны фрагменты не начатого расчёта, выбора форм и прямого расчёта. Значения и альфа-кислоты условны; состояния и поведение определяются UX-15.</desc>
   <style>
     text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
     .heading { font-size: 18px; font-weight: 700; }
@@ -17,7 +17,7 @@
   <text x="16" y="23" class="muted">Обзор · сохранённый план</text>
   <text x="394" y="23" class="muted">Технология · сохранённый план</text>
   <g transform="translate(8 34)">
-    <rect x="0" y="0" width="362" height="464" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <rect x="0" y="0" width="362" height="500" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="26" class="link">‹ Назад к каталогу</text>
     <text x="16" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Blonde Ale · BJCP 18A</text>
@@ -28,26 +28,30 @@
     <text x="291" y="139" class="tab" text-anchor="middle">Состав</text>
     <path d="M16 152H126" stroke="#009ac7" stroke-width="3"/>
     <path d="M16 155H346" class="rule"/>
-    <text x="16" y="181" class="group">Плановые показатели</text>
-    <text x="16" y="205" class="muted">OG</text>
-    <text x="16" y="224" class="value">1,049 SG</text>
-    <text x="126" y="205" class="muted">FG</text>
-    <text x="126" y="224" class="value">1,013 SG</text>
-    <text x="248" y="205" class="muted">ABV</text>
-    <text x="248" y="224" class="value">5,2 %</text>
-    <text x="16" y="257" class="muted">IBU</text>
-    <text x="16" y="276" class="value">25</text>
-    <text x="126" y="257" class="muted">Цвет</text>
-    <text x="126" y="276" class="value">4,5 SRM</text>
-    <path d="M16 292H346" class="rule"/>
-    <text x="16" y="315" class="muted">Плановое начало</text>
-    <text x="16" y="337" class="value">19 декабря, 10:00</text>
-    <rect x="16" y="350" width="330" height="44" rx="5" fill="#f3f3f3"/>
-    <text x="28" y="377" class="value">Задачи подготовки</text><text x="334" y="377" text-anchor="end">⌄</text>
-    <rect x="16" y="405" width="278" height="44" rx="22" fill="#009ac7"/>
-    <text x="155" y="432" class="action" text-anchor="middle">Начать варку</text>
-    <rect x="302" y="405" width="44" height="44" rx="22" fill="#f3f3f3"/>
-    <g fill="#5e5e5e" aria-label="Дополнительные действия"><circle cx="316" cy="427" r="2"/><circle cx="324" cy="427" r="2"/><circle cx="332" cy="427" r="2"/></g>
+    <text x="16" y="181" class="group">Показатели по рецепту</text>
+    <text x="16" y="207" class="muted">Начальная плотность</text>
+    <text x="181" y="207" class="muted">Конечная плотность</text>
+    <text x="16" y="234" class="heading">12,2 °P</text>
+    <text x="181" y="234" class="heading">3,3 °P</text>
+    <text x="16" y="252" class="muted">1,049 SG</text>
+    <text x="181" y="252" class="muted">1,013 SG</text>
+    <path d="M16 266H346" class="rule"/>
+    <text x="16" y="285" class="muted">Алкоголь</text>
+    <text x="126" y="285" class="muted">Горечь</text>
+    <text x="236" y="285" class="muted">Цвет</text>
+    <text x="16" y="309" class="group">5,2 %</text>
+    <text x="126" y="309" class="group">25 IBU</text>
+    <rect x="236" y="295" width="16" height="16" rx="2" fill="#e9a32d" stroke="#808080"/>
+    <text x="258" y="309" class="value">4,5 SRM</text>
+    <path d="M16 328H346" class="rule"/>
+    <text x="16" y="351" class="muted">Плановое начало</text>
+    <text x="16" y="373" class="value">19 декабря, 10:00</text>
+    <rect x="16" y="386" width="330" height="44" rx="5" fill="#f3f3f3"/>
+    <text x="28" y="413" class="value">Задачи подготовки</text><text x="334" y="413" text-anchor="end">⌄</text>
+    <rect x="16" y="441" width="278" height="44" rx="22" fill="#009ac7"/>
+    <text x="155" y="468" class="action" text-anchor="middle">Начать варку</text>
+    <rect x="302" y="441" width="44" height="44" rx="22" fill="#f3f3f3"/>
+    <g fill="#5e5e5e" aria-label="Дополнительные действия"><circle cx="316" cy="463" r="2"/><circle cx="324" cy="463" r="2"/><circle cx="332" cy="463" r="2"/></g>
   </g>
   <g transform="translate(386 34)">
     <rect x="0" y="0" width="362" height="658" rx="12" fill="#fff" stroke="#e0e0e0"/>
