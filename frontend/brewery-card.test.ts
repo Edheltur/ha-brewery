@@ -5979,6 +5979,67 @@ function measurementAction(
   };
 }
 
+it.each([false, true])(
+  "handles a resolved measurement revision conflict with focus moved by the user (%s)",
+  async (moveFocus) => {
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      commands: [
+        measurementAction("observe_wort", "wort_observation", [measurementNumber("value", false)]),
+        measurementAction(
+          "measure_end_volume",
+          "volume",
+          [measurementNumber("value", true)],
+          "end",
+        ),
+      ],
+    });
+    const reply = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
+    const fixture = brewFixture(snapshot, () => reply.promise);
+    const writes = () =>
+      fixture.callWS.mock.calls.flatMap(([request]) =>
+        request.type === "brewery/brews/execute" ? [request] : [],
+      );
+    await fixture.open();
+    await fixture.click("Measure wort");
+    const selector = fixture.root.querySelector("ha-radio-group")!;
+    selector.value = "measure_end_volume";
+    selector.dispatchEvent(new Event("change"));
+    await nextTick();
+    fixture.enter("value", "22,5");
+    fixture.input("value").focus();
+    const form = fixture.root.querySelector("form")!;
+    const confirm = form.querySelector<HTMLElement>(".confirm")!;
+    const heading = fixture.root.querySelector("h4")!;
+    const other = fixture.root.querySelector("h3")!;
+    expect(fixture.root.activeElement).toBe(fixture.input("value"));
+    form.requestSubmit();
+    if (moveFocus) {
+      other.focus();
+      expect(fixture.root.activeElement).toBe(other);
+    }
+    reply.resolve({ outcome: "revision_conflict", state: { ...snapshot, revision: 2 } });
+    await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+    await vi.waitFor(() => expect(fixture.root.activeElement).toBe(moveFocus ? other : heading));
+    expect(selector.textContent).toContain("Record post-boil volume");
+    expect(selector.value).toBe("measure_end_volume");
+    expect(fixture.input("value").value).toBe("22,5");
+    expect(selector).toHaveProperty("disabled", true);
+    expect(confirm).toHaveProperty("disabled", true);
+    form.requestSubmit();
+    await nextTick();
+    expect(writes()).toEqual([
+      {
+        type: "brewery/brews/execute",
+        batch_id: snapshot.batch_id,
+        expected_revision: 1,
+        action: "measure_end_volume",
+        values: { value: 22.5 },
+      },
+    ]);
+  },
+);
+
 it.each([1, 2])(
   "keeps measurement drafts through a refused offline write and revision %s",
   async (revision) => {

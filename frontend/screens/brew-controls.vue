@@ -542,6 +542,7 @@ async function commit(
         if (haptic) forwardHaptic(surface.value, haptic);
       } else {
         failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
+        finishDraftFocus("retry");
         if (haptic) forwardHaptic(surface.value, "failure");
       }
     }
