@@ -1234,6 +1234,7 @@
       "enter_doses": "Enter salt dosages",
       "start": "Start brew",
       "instruments": "Measuring instruments",
+      "instrument_labels": "Instrument names and types",
       "instruments_notice": "The selected instruments are fixed for this brew. Without instruments, wort samples are unavailable.",
       "started": "Brew started",
       "status": {

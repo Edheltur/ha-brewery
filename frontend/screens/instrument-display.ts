@@ -10,11 +10,9 @@ export function instrumentType(i18n: BreweryLocalization, id: string) {
   return i18n.translateOptional(`brew.sample.${principle === "ph_meter" ? "ph" : principle}`);
 }
 
-export function startInstrumentForm(
-  form: FormDefinition,
-  i18n: BreweryLocalization,
-): FormDefinition {
-  return {
+export function startInstrumentForm(form: FormDefinition, i18n: BreweryLocalization) {
+  const labels: { value: string; label: string }[] = [];
+  const definition: FormDefinition = {
     ...form,
     schema: form.schema.map((field) => {
       if (field.name !== "instruments" || !("selector" in field) || !("select" in field.selector)) {
@@ -28,13 +26,15 @@ export function startInstrumentForm(
             ...select,
             options: select.options.map((option) => {
               const type = instrumentType(i18n, option.value);
-              if (!type) return option;
               const title = option.label ?? i18n.translateDynamic(option.label_key) ?? option.value;
-              return { ...option, label: `${title} · ${type}` };
+              const label = type ? `${type} · ${title}` : title;
+              labels.push({ value: option.value, label });
+              return { ...option, label };
             }),
           },
         },
       };
     }),
   };
+  return { definition, labels };
 }

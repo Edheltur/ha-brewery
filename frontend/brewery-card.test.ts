@@ -3763,9 +3763,16 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     >("ha-selector");
   await vi.waitFor(() =>
     expect(instrumentSelect()?.selector.select.options).toEqual([
-      { value: "hydrometer_sg_20c", label: expect.stringMatching(/ · Hydrometer$/) },
-      { value: "refractometer_brix_atc_32", label: expect.stringMatching(/ · Refractometer$/) },
+      { value: "hydrometer_sg_20c", label: expect.stringMatching(/^Hydrometer · /) },
+      { value: "refractometer_brix_atc_32", label: expect.stringMatching(/^Refractometer · /) },
     ]),
+  );
+  const fullLabels = root.querySelector(".instrument-labels")!;
+  expect(fullLabels.querySelector("summary")?.textContent?.trim()).toBe(
+    "Instrument names and types",
+  );
+  expect(Array.from(fullLabels.querySelectorAll("li"), (item) => item.textContent?.trim())).toEqual(
+    instrumentSelect()!.selector.select.options.map(({ label }) => label),
   );
   changeSelector(instrumentSelect()!, ["hydrometer_sg_20c"]);
   await nextTick();
