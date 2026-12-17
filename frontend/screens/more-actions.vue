@@ -15,24 +15,42 @@ function select(event: CustomEvent<{ item: { value: string } }>) {
 </script>
 
 <template>
-  <ha-dropdown placement="top-end" @wa-select="select">
-    <ha-icon-button
-      ref="trigger"
-      slot="trigger"
-      :label="i18n.t('brew.messages.more_actions')"
-      :path="pending ? '' : moreIcon"
-      :aria-busy="Boolean(pending)"
-      :disabled="disabled"
-    >
-      <ha-spinner v-if="pending" aria-hidden="true" />
-    </ha-icon-button>
-    <slot />
-  </ha-dropdown>
+  <div class="more-actions">
+    <ha-dropdown placement="top-end" @wa-select="select">
+      <ha-icon-button
+        ref="trigger"
+        slot="trigger"
+        :label="i18n.t('brew.messages.more_actions')"
+        :path="pending ? '' : moreIcon"
+        :aria-busy="Boolean(pending)"
+        :disabled="disabled"
+      >
+        <ha-spinner v-if="pending" aria-hidden="true" />
+      </ha-icon-button>
+      <slot />
+      <template v-if="$slots.danger">
+        <hr />
+        <slot name="danger" />
+      </template>
+    </ha-dropdown>
+  </div>
 </template>
 
 <style scoped>
-ha-icon-button {
+.more-actions {
+  /* HA renders the dropdown host with display: contents. */
   --ha-icon-button-size: 44px;
+  grid-column: 2;
+  justify-self: end;
+  inline-size: var(--ha-icon-button-size);
+}
+hr {
+  align-self: stretch;
+  min-block-size: 0;
+  block-size: 0;
+  margin: var(--ha-space-1, 4px) 0;
+  border: 0;
+  border-block-start: 1px solid var(--divider-color, currentColor);
 }
 ha-spinner {
   display: block;

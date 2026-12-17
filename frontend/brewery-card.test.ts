@@ -6054,6 +6054,7 @@ it.each(["completed", "cancelled"] as const)(
     edit(cooling!).click();
     await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
     fixture.enter("value", "2,12547");
+    expect(fixture.button("Delete entry")?.getAttribute("variant")).toBe("danger");
     await fixture.click("Delete entry");
     await vi.waitFor(() => expect(showDialog()).toBeTruthy());
     expect(showDialog()!.shadowRoot!.textContent).toContain("23:45");
@@ -7157,6 +7158,13 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
         fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/recipes/get"),
       ).toBe(false);
       await fixture.click("Batch details");
+      await vi.waitFor(() =>
+        expect(
+          [...fixture.root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
+            item.getAttribute("value"),
+          ),
+        ).toEqual(["export", "recipe", "journal"]),
+      );
       await fixture.click("Open recipe");
     } else if (outcome === "rejection") {
       reply.reject({ code: "invalid_recipe_name" });

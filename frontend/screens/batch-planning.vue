@@ -1423,8 +1423,7 @@ function start(values: FormValues) {
                   :disabled="menuDisabled"
                   >{{ i18n.t("brew.actions.open_journal") }}</ha-dropdown-item
                 >
-                <template v-if="canDelete && hass?.user?.is_admin">
-                  <hr />
+                <template v-if="canDelete && hass?.user?.is_admin" #danger>
                   <ha-dropdown-item
                     value="delete"
                     variant="danger"
@@ -1874,9 +1873,6 @@ function start(values: FormValues) {
 .batch-actions {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-}
-.batch-actions > ha-dropdown {
-  grid-column: 2;
 }
 .batch-actions > ha-button {
   --ha-button-height: 44px;

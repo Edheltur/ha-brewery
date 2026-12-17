@@ -424,6 +424,7 @@ function rows(stage: JournalStage) {
             <ha-button
               v-if="draft.row.can_delete && draft.row.entry.type !== 'transition'"
               appearance="plain"
+              variant="danger"
               :disabled="pending || confirming || !canEdit || !live || stale"
               @click="remove"
             >
