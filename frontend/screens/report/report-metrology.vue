@@ -84,19 +84,13 @@ function context(row: JournalEntry | undefined) {
   if (!row) return;
   const { entry } = row;
   const checkpoint = "checkpoint" in entry ? entry.checkpoint : undefined;
-  const timestamp = Date.parse(entry.occurred_at);
   return {
-    key: JSON.stringify([
-      entry.stage,
-      checkpoint ?? null,
-      Number.isFinite(timestamp) ? timestamp : entry.occurred_at,
-    ]),
+    key: JSON.stringify([entry.stage, checkpoint ?? null]),
     text: [
       display.value.stage(entry.stage),
       checkpoint
         ? (i18n.value.translateDynamic(`brew.checkpoints.${checkpoint}.title`) ?? checkpoint)
         : undefined,
-      display.value.time(entry.occurred_at),
     ]
       .filter(Boolean)
       .join(" · "),
@@ -189,12 +183,6 @@ const chartGroups = computed(() =>
             <dl class="pair-values">
               <div v-for="kind in instrumentKinds" :key="kind">
                 <dt>{{ i18n.t(`brew.report.metrology.${kind}`) }}</dt>
-                <dd v-if="!row.sharedContext" class="hint pair-context">
-                  {{
-                    (kind === "hydrometer" ? row.hydrometerContext : row.refractometerContext)
-                      ?.text ?? "—"
-                  }}
-                </dd>
                 <dd class="pair-value">
                   {{
                     kind === "hydrometer"
@@ -202,11 +190,16 @@ const chartGroups = computed(() =>
                       : value(row.sample.refractometer_brix_before_wcf, "brix")
                   }}
                 </dd>
-                <dd v-if="row[kind].original || row[kind].temperature" class="hint pair-source">
-                  <span v-if="row[kind].original"
-                    >{{ i18n.t("brew.report.metrology.source") }}: {{ row[kind].original }}</span
-                  >
-                  <span v-if="row[kind].temperature">{{ row[kind].temperature }}</span>
+                <dd class="hint pair-source">
+                  <template v-if="row[kind].original">{{ row[kind].original }}</template>
+                  <template v-if="row[kind].original && row[kind].temperature"> · </template>
+                  {{ row[kind].temperature }}
+                  <div v-if="!row.sharedContext" class="pair-context">
+                    {{
+                      (kind === "hydrometer" ? row.hydrometerContext : row.refractometerContext)
+                        ?.text ?? "—"
+                    }}
+                  </div>
                 </dd>
               </div>
               <div>
@@ -214,12 +207,13 @@ const chartGroups = computed(() =>
                 <dd class="pair-value">{{ factor(row.sample.wcf) }}</dd>
               </div>
               <div>
-                <dt>{{ i18n.t("brew.report.metrology.difference") }}</dt>
+                <dt>{{ i18n.t("brew.report.metrology.pair_difference") }}</dt>
                 <dd class="pair-value">{{ value(row.coordinates.y, "plato", true) }}</dd>
               </div>
             </dl>
           </li>
         </ul>
+        <p class="hint pair-method">{{ i18n.t("brew.report.metrology.pair_method") }}</p>
       </ha-expansion-panel>
     </div>
   </section>
@@ -245,27 +239,39 @@ const chartGroups = computed(() =>
   container-type: inline-size;
   list-style: none;
   padding: 0;
-  margin: 0.75rem 0 0;
+  margin: 0;
 }
 .pairs li {
   border-block-start: 1px solid var(--divider-color);
-  padding-block: 0.75rem;
+  padding-block: 0.35em;
 }
 .pair-heading {
   display: flex;
   flex-wrap: wrap;
   column-gap: 0.75em;
-  margin: 0 0 0.5em;
+  margin: 0 0 0.2em;
 }
 .pair-values {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6em 1em;
+  gap: 0 0.75em;
   margin: 0;
 }
 .pair-values dd {
   margin: 0;
-  text-align: start;
+}
+.pair-values > div {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+}
+.pair-values > div:nth-child(-n + 2) {
+  grid-row: span 3;
+  padding-block-end: 0.25em;
+}
+.pair-values dt {
+  color: var(--secondary-text-color);
+  font-size: 0.875em;
 }
 .pair-value {
   color: var(--primary-text-color);
@@ -273,9 +279,12 @@ const chartGroups = computed(() =>
   font-variant-numeric: tabular-nums;
 }
 .pair-source {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 0.5em;
+  line-height: 1.25;
+}
+.pair-method {
+  border-block-start: 1px solid var(--divider-color);
+  margin: 0;
+  padding-block-start: 0.35em;
 }
 .pairs {
   overflow-wrap: break-word;

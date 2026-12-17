@@ -45,6 +45,7 @@ function age(elapsed: number | undefined) {
       {{ value(state.cooling_c_per_minute, text("brew.report.c_per_min")) }}
     </p>
     <ReportChart
+      show-caption
       v-if="points.length > 1"
       :points="points"
       mode="pchip"

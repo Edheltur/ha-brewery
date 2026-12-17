@@ -35,7 +35,7 @@ const rows = computed(() => {
 </script>
 
 <template>
-  <section>
+  <section class="summary">
     <h3>{{ i18n.t("brew.report.summary") }}</h3>
     <dl class="summary-grid">
       <div v-for="row in rows" :key="row.label">

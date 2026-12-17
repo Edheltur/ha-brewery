@@ -329,8 +329,8 @@ it("updates the existing density plot with the new scale and tooltip data", asyn
   chart.rendering.resolve();
   await flush();
   for (const [unit, y, label, og] of [
-    ["sg", 1.05, "1.050 SG", 1.06],
-    ["plato", 12.5, "12.5 °P", 13.1],
+    ["sg", 1.05, "1.050 SG", 1.05],
+    ["plato", 12.5, "12.5 °P", 12.6],
   ] as const) {
     const target = { x: 1, y: og, label: "OG" };
     card.change(y, {
@@ -342,7 +342,11 @@ it("updates the existing density plot with the new scale and tooltip data", asyn
     await vi.waitFor(() => {
       const updated = chart.updateOptions.mock.lastCall?.[0];
       expect(updated?.series).toEqual([{ name: "Cooling", data: [{ x: 1, y }] }]);
-      expect(updated?.annotations?.points?.[0]).toMatchObject({ x: target.x, y: og });
+      expect(updated?.annotations?.points?.[0]).toMatchObject({
+        x: target.x,
+        y: og,
+        marker: { fillColor: "transparent" },
+      });
       const tooltip = updated?.tooltip?.custom;
       if (typeof tooltip !== "function") throw new Error("Missing custom tooltip");
       expect(
