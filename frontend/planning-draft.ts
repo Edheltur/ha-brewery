@@ -1,5 +1,7 @@
 import type { FormDraft } from "./forms/form-values";
 
+import type { MineralizationDraft } from "./screens/mineralization-draft";
+
 export type ScaleIntent = "preview" | "restore";
 type ScalePreview = { intent: ScaleIntent; phase: "pending" | "failed" | "invalid" | "ready" };
 export type GrainInput = {
@@ -16,6 +18,7 @@ export type PlanningDraft = {
   restoreVolumes?: boolean;
   scalePreview?: ScalePreview;
   grain?: GrainInput;
+  mineralization?: MineralizationDraft | null;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -60,6 +63,16 @@ function validDraft(value: unknown): value is PlanningDraft {
     optional(
       value.anchor,
       (anchor) => anchor === "mash_water_volume" || anchor === "sparge_water_volume",
+    ) &&
+    optional(
+      value.mineralization,
+      (draft) =>
+        draft === null ||
+        (record(draft) &&
+          (draft.mode === "direct" || draft.mode === "inverse") &&
+          Array.isArray(draft.forms) &&
+          draft.forms.every(string) &&
+          map(draft.doses, string)),
     ) &&
     optional(value.focus, string) &&
     optional(value.restoreVolumes, (restore) => typeof restore === "boolean") &&

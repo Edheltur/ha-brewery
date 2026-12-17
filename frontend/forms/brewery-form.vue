@@ -403,6 +403,7 @@ function confirm() {
           </div>
           <slot name="after-field" :field-name="row.field.name" />
         </div>
+        <slot name="after-group" :field-name="group.key" />
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
