@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useTemplateRef, watch } from "vue";
 import type { BrewReport } from "../use-brew-report";
 import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport }>();
+const emit = defineEmits<{ focusedPanelRemoved: [] }>();
+const section = useTemplateRef<HTMLElement>("section");
 const { i18n, checkpointText } = useReportFormat();
 const groups = computed(() => {
   type Issue = BrewReport["conclusion_issues"][number];
@@ -20,6 +22,16 @@ const groups = computed(() => {
   }
   return [...grouped];
 });
+watch(
+  () => groups.value.length > 0,
+  (visible) => {
+    const panel = section.value;
+    if (visible || !panel) return;
+    const root = panel.getRootNode() as Document | ShadowRoot;
+    if (panel.contains(root.activeElement)) emit("focusedPanelRemoved");
+  },
+  { flush: "pre" },
+);
 const summary = computed(() => {
   const subjects = [...new Set(groups.value.map(([, { subject }]) => subject))];
   return i18n.value.t("brew.report.completeness_summary", {
@@ -32,7 +44,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <section v-if="groups.length" class="report-limitations">
+  <section v-if="groups.length" ref="section" class="report-limitations">
     <ha-expansion-panel
       :header="i18n.t('brew.report.completeness') ?? ''"
       :secondary="summary ?? ''"

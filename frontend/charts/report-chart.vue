@@ -248,7 +248,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
           x: mark.x,
           y: mark.y,
           label: annotationLabel(mark),
-          marker: { size: 5, fillColor: "var(--card-background-color)", strokeColor: foreground },
+          marker: { size: 8, fillColor: "transparent", strokeColor: foreground, strokeWidth: 2 },
         })) ?? [],
     },
   };
@@ -463,6 +463,9 @@ td {
   padding: 0.25rem;
   text-align: start;
   overflow-wrap: anywhere;
+}
+.plot :deep(.apexcharts-point-annotation-marker) {
+  pointer-events: none;
 }
 .plot :deep(.point-details) {
   padding: 0.4rem 0.55rem;

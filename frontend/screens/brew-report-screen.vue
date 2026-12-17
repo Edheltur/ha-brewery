@@ -42,6 +42,7 @@ const readError = computed(
         }
       : undefined),
 );
+const reportHeading = useTemplateRef<HTMLElement>("reportHeading");
 const reportStatus = useTemplateRef<HTMLElement>("reportStatus");
 function retryReport() {
   reportStatus.value?.focus({ preventScroll: true });
@@ -121,7 +122,7 @@ const duration = computed(() => {
   >
     <article v-if="snapshot && display" class="report">
       <header>
-        <h3>{{ recipe?.name ?? recipeName ?? batchId }}</h3>
+        <h3 ref="reportHeading" tabindex="-1">{{ recipe?.name ?? recipeName ?? batchId }}</h3>
         <div v-if="styleName">
           {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
         </div>
@@ -168,7 +169,10 @@ const duration = computed(() => {
           </FermentationAction>
         </div>
       </section>
-      <ReportCompleteness :report="snapshot.report" />
+      <ReportCompleteness
+        :report="snapshot.report"
+        @focused-panel-removed="reportHeading?.focus({ preventScroll: true })"
+      />
       <ReportTiming :report="snapshot.report" :state="snapshot.state" />
       <ReportVolumes :report="snapshot.report" />
       <ReportExtract :report="snapshot.report" />

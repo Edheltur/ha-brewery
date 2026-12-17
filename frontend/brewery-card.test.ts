@@ -9090,6 +9090,41 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
   await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
 });
 
+it.each([true, false])(
+  "restores report focus when its focused limitations panel disappears (left: %s)",
+  async (left) => {
+    const reports: ReturnType<typeof Promise.withResolvers<BrewReport>>[] = [];
+    const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+      if (type !== "brewery/brews/report") throw new Error(String(type));
+      const reply = Promise.withResolvers<BrewReport>();
+      reports.push(reply);
+      return reply.promise;
+    });
+    await fixture.open();
+    await fixture.click("Open report");
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    reports[0]!.resolve(brewReport(1));
+    const panel = await vi.waitFor(() => {
+      const current = fixture.root.querySelector(".report-limitations ha-expansion-panel");
+      expect(current).toBeTruthy();
+      return current!;
+    });
+    const nested = panel.shadowRoot!.querySelector("button")!;
+    nested.focus();
+    expect(panel.shadowRoot!.activeElement).toBe(nested);
+    fixture.push(brewSnapshot({ revision: 2 }));
+    await vi.waitFor(() => expect(reports).toHaveLength(2));
+    expect(fixture.root.querySelector(".report-limitations ha-expansion-panel")).toBe(panel);
+    expect(panel.shadowRoot!.activeElement).toBe(nested);
+    const heading = fixture.root.querySelector(".report header h3");
+    const back = fixture.button("‹ Back")!;
+    if (left) back.focus();
+    reports[1]!.resolve(brewReport(2, { conclusion_issues: [] }));
+    await vi.waitFor(() => expect(fixture.root.querySelector(".report-limitations")).toBeNull());
+    expect(fixture.root.activeElement).toBe(left ? back : heading);
+  },
+);
+
 it("system Back restores the brew screen after its interim report becomes final", async ({
   onTestFinished,
 }) => {
