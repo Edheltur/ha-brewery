@@ -1317,7 +1317,7 @@
       "malt": "Malt: {name}",
       "hop": "Hops: {name}",
       "yeast": "Yeast: {name}",
-      "send": "Add selected items to Shopping list",
+      "send": "Add to shopping list ({count})",
       "sending": "Adding items…",
       "unavailable": "Shopping list is unavailable. Enable the Shopping List integration and its to-do entity in Home Assistant.",
       "added": "Added: {added}",

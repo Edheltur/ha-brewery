@@ -7,6 +7,7 @@ const props = defineProps<{
   fieldId?: string;
   value: string;
   label?: string;
+  accessibleLabel?: string;
   unit?: string;
   helper?: string;
   error?: string;
@@ -36,7 +37,7 @@ let restored = false;
 
 <template>
   <div v-if="native" class="native" v-bind="{ ...$attrs, 'data-draft-focus': draftFocusName }">
-    <label :for="fieldId ?? id">{{ label }}</label>
+    <label v-if="label" :for="fieldId ?? id">{{ label }}</label>
     <div class="input">
       <input
         ref="control"
@@ -45,6 +46,7 @@ let restored = false;
         :inputmode="signed ? undefined : 'decimal'"
         :value="value"
         :disabled="disabled"
+        :aria-label="accessibleLabel"
         :aria-required="required"
         :aria-invalid="Boolean(error)"
         :aria-describedby="
@@ -60,7 +62,11 @@ let restored = false;
   <ha-input
     v-else
     ref="control"
-    v-bind="{ ...$attrs, 'data-draft-focus': draftFocusName }"
+    v-bind="{
+      ...$attrs,
+      'data-draft-focus': draftFocusName,
+      'accessible-label': accessibleLabel,
+    }"
     type="text"
     appearance="outlined"
     :inputmode="signed ? undefined : 'decimal'"

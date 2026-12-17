@@ -43,6 +43,11 @@ const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const load = shallowRef<Load>({ phase: "idle" });
 const recipe = computed(() => (load.value.phase === "ready" ? load.value.recipe : undefined));
+const shoppingRecipe = computed<RecipeResult | undefined>((previous) => {
+  if (recipe.value) return recipe.value;
+  // Preserve the editor during reads, while keeping the existing disposal path for an in-flight write.
+  return !sending.value && previous?.recipe.id === props.id ? previous : undefined;
+});
 const {
   ask,
   components: dialog,
@@ -123,14 +128,14 @@ watch(
       connection?.removeEventListener("disconnected", invalidate);
       invalidate();
     });
-    read();
+    if (connection?.connected !== false) read();
   },
   { immediate: true, flush: "sync" },
 );
 
 async function loadRecipe() {
   const client = hass.value;
-  if (!client) return;
+  if (!client || client.connection?.connected === false) return;
 
   const request = { phase: "loading" } as const;
   load.value = request;
@@ -169,6 +174,7 @@ function waterSaved(result: RecipeResult) {
     :title="recipe?.recipe.beerjson.name"
     :pending="load.phase === 'loading' || deletePending"
     :block-actions="deletePending"
+    :retain-content="Boolean(shoppingRecipe)"
     :failure="deleteFailure ?? (load.phase === 'failed' ? load.failure : undefined)"
     :can-back="canBack"
     :back-disabled="pending"
@@ -202,10 +208,11 @@ function waterSaved(result: RecipeResult) {
       @sending="savingWater = $event"
     />
     <RecipeShopping
-      v-if="load.phase === 'ready'"
-      :recipe="load.recipe.recipe.beerjson"
+      v-if="shoppingRecipe"
+      :recipe="shoppingRecipe.recipe.beerjson"
       v-model:draft="shoppingDraft"
       :source-id="id"
+      :stale="!recipe || !hass || hass.connection?.connected === false"
     />
     <RecipeExportActions
       v-if="recipe"

@@ -18,6 +18,7 @@ const props = defineProps<{
   sourceId: string;
   draft?: ShoppingDraft;
   disabled?: boolean;
+  stale?: boolean;
 }>();
 const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
 const { hass, i18n, formatting } = useRecipeScreenUi();
@@ -126,15 +127,20 @@ const quantities = computed(() =>
 );
 const canSend = computed(
   () =>
+    !props.stale &&
     quantities.value.length > 0 &&
     quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
 );
+function alphaAcidSuffix(row: (typeof rows.value)[number]) {
+  return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
+}
+
 function rowLabel(row: (typeof rows.value)[number]) {
-  const name =
-    row.alphaAcid === undefined
-      ? row.name
-      : `${row.name} (${decimal.value.format(row.alphaAcid)} % AA)`;
-  return i18n.value.t(`ui.shopping.${row.kind}`, { name });
+  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name + alphaAcidSuffix(row) });
+}
+
+function ingredientLabel(row: (typeof rows.value)[number]) {
+  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
 }
 
 function currentDisconnected() {
@@ -220,7 +226,11 @@ async function send() {
 </script>
 
 <template>
-  <ha-expansion-panel v-if="rows.length" :header="i18n.t('ui.shopping.title') ?? ''">
+  <ha-expansion-panel
+    v-if="rows.length"
+    :key="source.key"
+    :header="i18n.t('ui.shopping.title') ?? ''"
+  >
     <div
       v-for="(row, index) in rows"
       :key="index"
@@ -234,26 +244,34 @@ async function send() {
         :disabled.prop="Boolean(disabled || sending || row.unconfirmed)"
         @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
       >
-        {{ rowLabel(row) }}
+        <span>
+          <span>{{ ingredientLabel(row) }}</span>
+          <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
+        </span>
       </ha-checkbox>
-      <label v-else>
+      <label v-else class="native-choice">
         <input
           v-model="row.selected"
           type="checkbox"
           :disabled="disabled || sending || row.unconfirmed"
         />
-        {{ rowLabel(row) }}
+        <span>
+          <span>{{ ingredientLabel(row) }}</span>
+          <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
+        </span>
       </label>
-      <DecimalInput
-        :value="row.quantity"
-        :label="i18n.t('ui.fields.amount')"
-        :unit="quantityUnitLabel(i18n, row.unit)"
-        :disabled="disabled || sending || row.unconfirmed || !row.selected"
-        @input="row.quantity = $event"
-      />
+      <div class="quantity">
+        <DecimalInput
+          :value="row.quantity"
+          :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
+          :unit="quantityUnitLabel(i18n, row.unit)"
+          :disabled="disabled || sending || row.unconfirmed || !row.selected"
+          @input="row.quantity = $event"
+        />
+      </div>
     </div>
     <ha-button :disabled="disabled || sending || !canSend" @click="send">
-      {{ i18n.t("ui.shopping.send") }}
+      <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
     </ha-button>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
     <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
@@ -268,18 +286,38 @@ ha-expansion-panel {
   margin-block: 16px;
 }
 .row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   overflow-wrap: anywhere;
-  gap: 8px;
-  margin-block: 8px;
+  gap: 4px 8px;
+  margin-block: 4px;
 }
-ha-checkbox {
-  display: block;
+ha-checkbox,
+.native-choice {
+  flex: 1 1 19ch;
+  max-width: 100%;
   min-width: 0;
 }
 ha-checkbox::part(label) {
   min-width: 0;
+  white-space: normal;
+}
+.native-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aa {
+  color: var(--secondary-text-color);
+  font-size: 0.875em;
+}
+.quantity {
+  flex: 0 1 14ch;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.send-label {
   white-space: normal;
 }
 </style>

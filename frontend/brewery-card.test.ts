@@ -1239,14 +1239,37 @@ it("keeps the active recipe when HA changes language", async () => {
   ]);
 });
 
-function mountShopping(state = "0", aggregate = false, language = "en", session?: string) {
+const compactShoppingIngredients = {
+  fermentable_additions: [
+    { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
+    { name: "Munich", type: "grain", amount: { value: 1, unit: "kg" } },
+  ],
+  hop_additions: [
+    {
+      name: "Northern Brewer",
+      amount: { value: 20, unit: "g" },
+      alpha_acid: { value: 8.5, unit: "%" },
+    },
+    { name: "Cascade", amount: { value: 30, unit: "g" }, alpha_acid: { value: 5.7, unit: "%" } },
+    { name: "Cascade", amount: { value: 70, unit: "g" }, alpha_acid: { value: 5.7, unit: "%" } },
+  ],
+  culture_additions: [{ name: "US-05", type: "ale", amount: { value: 11, unit: "g" } }],
+};
+
+function mountShopping(
+  state = "0",
+  aggregate = false,
+  language = "en",
+  session?: string,
+  ingredients?: typeof compactShoppingIngredients,
+) {
   const recipe = {
     ...stout,
     recipe: {
       ...stout.recipe,
       beerjson: {
         ...stout.recipe.beerjson,
-        ingredients: {
+        ingredients: ingredients ?? {
           fermentable_additions: [
             { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
             { name: "Dextrose", type: "sugar", amount: { value: 1, unit: "kg" } },
@@ -1294,6 +1317,7 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
     { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
   ];
   const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
+  const beforeRead = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
       case "brewery/batches/list":
@@ -1308,14 +1332,15 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
           },
         ];
       case "brewery/batches/get":
-        return {
+        await beforeRead();
+        return structuredClone({
           batch: planned,
           revision: batchRevision,
           effective_recipe: {
             ...recipe.recipe,
             beerjson: {
               ...recipe.recipe.beerjson,
-              ingredients: {
+              ingredients: ingredients ?? {
                 ...recipe.recipe.beerjson.ingredients,
                 fermentable_additions: [
                   ...recipe.recipe.beerjson.ingredients.fermentable_additions,
@@ -1334,11 +1359,12 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
               },
             },
           },
-        };
+        });
       case "brewery/recipes/list":
         return [recipeEntry(recipe)];
       case "brewery/recipes/get":
-        return recipe;
+        await beforeRead();
+        return structuredClone(recipe);
       case "config/entity_registry/list":
         return registry;
       case "call_service":
@@ -1380,6 +1406,15 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
     purchases.expanded = true;
     return purchases;
   };
+  function disconnect() {
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+  }
+  function ready() {
+    batchRevision++;
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  }
   return {
     card,
     root,
@@ -1388,13 +1423,13 @@ function mountShopping(state = "0", aggregate = false, language = "en", session?
     addItem,
     callWS,
     setState,
+    beforeRead,
+    disconnect,
+    ready,
     reconnect: async () => {
-      connection.connected = false;
-      connection.dispatchEvent(new Event("disconnected"));
+      disconnect();
       await nextTick();
-      batchRevision++;
-      connection.connected = true;
-      connection.dispatchEvent(new Event("ready"));
+      ready();
     },
     replace: async () => {
       connection.connected = false;
@@ -1420,6 +1455,41 @@ function editPurchase(purchases: HTMLElement, quantity: string) {
   malt.value = quantity;
   malt.dispatchEvent(new Event("input"));
 }
+
+it.each(["recipe", "batch"] as const)(
+  "counts and sends only the four selected rows in the compact %s shopping editor",
+  async (source) => {
+    const { openRecipe, openBatch, addItem } = mountShopping(
+      "0",
+      false,
+      "ru",
+      undefined,
+      compactShoppingIngredients,
+    );
+    const purchases = await (source === "recipe" ? openRecipe() : openBatch());
+    const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const send = purchases.querySelector("ha-button")!;
+    expect(send.textContent).toContain("(5)");
+    expect([...inputs].map(({ value }) => value)).toEqual(["5", "1", "20", "100", "11"]);
+    expect(inputs[3].getAttribute("aria-label")).toContain("Cascade (5,7 % AA)");
+    choices[4].click();
+    inputs[3].value = "110,5";
+    inputs[3].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(send.textContent).toContain("(4)");
+    expect(inputs[4].disabled).toBe(true);
+    send.click();
+    await vi.waitFor(() => expect(send.textContent).toContain("(0)"));
+    expect(send.disabled).toBe(true);
+    expect(addItem.mock.calls).toEqual([
+      ["Солод Pale Ale — 5 кг"],
+      ["Солод Munich — 1 кг"],
+      ["Хмель Northern Brewer (8,5 % AA) — 20 г"],
+      ["Хмель Cascade (5,7 % AA) — 110,5 г"],
+    ]);
+  },
+);
 
 it.each(["recipe", "batch"] as const)(
   "retains only the edited failed purchase through a %s refresh",
@@ -1453,13 +1523,9 @@ it.each(["recipe", "batch"] as const)(
     await reconnect();
     const remounted = await vi.waitFor(() => {
       const current = root.querySelector("ha-expansion-panel");
-      expect(current).toBeTruthy();
-      if (source === "recipe") expect(current).not.toBe(purchases);
-      else {
-        expect(current).toBe(purchases);
-        expect(current?.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1");
-        expect(current?.querySelector("ha-button")?.disabled).toBe(false);
-      }
+      expect(current).toBe(purchases);
+      expect(current?.querySelector('[role="alert"]')?.textContent).toContain("Failed: 1");
+      expect(current?.querySelector("ha-button")?.disabled).toBe(false);
       return current!;
     });
     const remaining = [...remounted.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -1487,6 +1553,85 @@ it.each(["recipe", "batch"] as const)(
       expect([...fresh].every(({ checked }) => checked)).toBe(true);
     });
     expect(addItem).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(["recipe", "batch"] as const)(
+  "keeps the %s shopping editor focused during stale reads and explicit Retry",
+  async (source) => {
+    const { root, openRecipe, openBatch, beforeRead, disconnect, ready, callWS, addItem } =
+      mountShopping("0", false, "en", undefined, compactShoppingIngredients);
+    const panel = await (source === "recipe" ? openRecipe() : openBatch());
+    const inputs = panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    const yeast = panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[4];
+    const cascade = inputs[3];
+    const send = panel.querySelector("ha-button")!;
+    cascade.value = "110,5";
+    cascade.dispatchEvent(new Event("input"));
+    yeast.click();
+    cascade.focus();
+    await nextTick();
+
+    function checkStaleEditor(focus: Element) {
+      expect(panel.isConnected).toBe(true);
+      expect(panel.expanded).toBe(true);
+      expect(root.activeElement).toBe(focus);
+      expect(cascade.value).toBe("110,5");
+      expect(cascade.disabled).toBe(false);
+      expect(yeast.checked).toBe(false);
+      expect(send.disabled).toBe(true);
+      send.click();
+      expect(addItem).not.toHaveBeenCalled();
+    }
+
+    const read = Promise.withResolvers<void>();
+    beforeRead.mockReturnValueOnce(read.promise);
+    const reads = beforeRead.mock.calls.length;
+    disconnect();
+    await nextTick();
+    expect(beforeRead).toHaveBeenCalledTimes(reads);
+    checkStaleEditor(cascade);
+    ready();
+    await vi.waitFor(() => expect(beforeRead).toHaveBeenCalledTimes(reads + 1));
+    checkStaleEditor(cascade);
+    read.resolve();
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    expect(root.activeElement).toBe(cascade);
+
+    beforeRead.mockRejectedValueOnce(new Error("Read refused"));
+    disconnect();
+    await nextTick();
+    ready();
+    await nextTick();
+    const retry = await vi.waitFor(() => {
+      const action = [...root.querySelectorAll("ha-button")].find(
+        (button) => button.textContent?.trim() === "Retry",
+      );
+      expect(action).toBeTruthy();
+      return action!;
+    });
+    checkStaleEditor(cascade);
+    const retryRead = Promise.withResolvers<void>();
+    beforeRead.mockReturnValueOnce(retryRead.promise);
+    retry.click();
+    await vi.waitFor(() => expect(beforeRead).toHaveBeenCalledTimes(reads + 3));
+    const destination =
+      source === "batch" ? root.querySelector<HTMLElement>("#batch-tab-overview")! : inputs[0];
+    destination.focus();
+    if (source === "batch") destination.click();
+    await nextTick();
+    checkStaleEditor(destination);
+    retryRead.resolve();
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    expect(root.activeElement).toBe(destination);
+    if (source === "batch") root.querySelector<HTMLElement>("#batch-tab-ingredients")!.click();
+    await nextTick();
+    expect(panel.expanded).toBe(true);
+    expect(cascade.value).toBe("110,5");
+    expect(yeast.checked).toBe(false);
+    expect(callWS.mock.calls.some(([{ type }]) => type === "config/entity_registry/list")).toBe(
+      false,
+    );
   },
 );
 

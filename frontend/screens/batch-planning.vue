@@ -342,6 +342,7 @@ const targets = computed<Targets>(() => {
 const hasTargets = computed(() => Object.keys(targets.value).length > 0);
 const running = ref(false);
 const refreshing = ref(false);
+const refreshingShopping = ref(false);
 const shoppingDraft = (id && props.shoppingSession?.draft) || createShoppingDraft();
 const shopping = computed(() => shoppingDraft.value?.sending ?? false);
 const preparationPending = ref(false);
@@ -1063,6 +1064,7 @@ async function run(
   if (!client || running.value || (!loading && pending.value)) return;
   running.value = true;
   refreshing.value = loading && hasEditableDraft.value;
+  refreshingShopping.value = reloadRequired.value || loading;
   const epoch = connectionEpoch;
   failure.value = undefined;
   reason.value = undefined;
@@ -1109,6 +1111,7 @@ async function run(
   } finally {
     running.value = false;
     refreshing.value = false;
+    refreshingShopping.value = false;
     if (refreshOnIdle && !disposed) {
       refreshOnIdle = false;
       void run(refresh, true);
@@ -2083,13 +2086,13 @@ function start(values: FormValues) {
             :recipe="savedRecipe.beerjson"
             v-model:draft="shoppingDraft"
             :source-id="`batch:${batch.batch.id}:${savedRecipe.id}`"
+            :stale="reloadRequired || refreshingShopping || hass.connection?.connected === false"
             :disabled="
-              running ||
+              (running && !refreshingShopping) ||
               preparationPending ||
               exportPending ||
               deletePending ||
               confirming ||
-              reloadRequired ||
               Boolean(entry)
             "
           />
