@@ -4,6 +4,8 @@
 
 ## Источники и способ сверки
 
+[Аннотированный список исследований](hops-studies.md) описывает условия опытов, доступные измерения и ограничения их применения.
+
 - **M** — [Malowicki & Shellhammer, 2005, DOI 10.1021/jf0481296](https://pubmed.ncbi.nlm.nih.gov/15913306/). Экспериментальная кинетика в буфере pH 5,2 при 90–130 °C. Применение ниже 90 °C при охлаждении уже экстраполяция.
 - **H** — [Hosom, A Summary of Factors Affecting IBUs](https://jphosom.github.io/alchemyoverlord/blog/11-a-summary-of-factors-affecting-ibus/alchemyoverlord-blog-content11.html). Номера в квадратных скобках относятся к уравнениям. Для пяти подобранных параметров более поздний § 4.3 уточняет предварительные оценки § 3.
 - **S** — [обзор модели и проверка на 18 образцах](https://jphosom.github.io/alchemyoverlord/blog/31-ibus-and-the-smph-model/alchemyoverlord-blog-content31.html). **Q** — [FAQ автора](https://jphosom.github.io/alchemyoverlord/ibu_SMPH_FAQ.html), в частности гранулы и охлаждение.
