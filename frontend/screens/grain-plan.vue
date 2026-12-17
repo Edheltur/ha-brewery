@@ -18,7 +18,7 @@ type Draft = Pick<
 const props = defineProps<{
   recipeId: string;
   recipeRevision: number;
-  scale: number;
+  scale: number | undefined;
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
@@ -75,6 +75,7 @@ const validPercentage = computed(() => {
 });
 const preview = shallowRef<Preview>();
 const ready = ref(false);
+let previewKey: string | undefined;
 const pending = ref(false);
 const error = ref(false);
 const retry = ref(0);
@@ -148,7 +149,7 @@ watch(
     retry,
     connectionReady,
   ],
-  async ([recipeId, revision], previous, onCleanup) => {
+  async ([recipeId, revision, scale], previous, onCleanup) => {
     const client = hass.value;
     ready.value = false;
     pending.value = false;
@@ -162,22 +163,29 @@ watch(
       if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
       else emit("change", payload(), false, [], true);
     }
-    if (!client || !connectionReady.value || invalid) return;
+    if (!connectionReady.value) previewKey = undefined;
+    if (!client || !connectionReady.value || scale === undefined || invalid) return;
+    const request = {
+      type: "brewery/batches/preview_grain",
+      recipe_id: recipeId,
+      expected_recipe_revision: revision,
+      recipe_scale: scale,
+      ...payload(),
+    } as const;
+    const key = JSON.stringify(request);
     pending.value = true;
     let active = true;
     onCleanup(() => {
       active = false;
     });
     try {
-      const result = await callBreweryWS(client, {
-        type: "brewery/batches/preview_grain",
-        recipe_id: props.recipeId,
-        expected_recipe_revision: props.recipeRevision,
-        recipe_scale: props.scale,
-        ...payload(),
-      });
-      if (!active) return;
-      preview.value = result;
+      // A new water preview can confirm the same scale (for example after a reserve edit).
+      if (!preview.value || previous?.[2] !== undefined || key !== previewKey) {
+        const result = await callBreweryWS(client, request);
+        if (!active) return;
+        preview.value = result;
+        previewKey = key;
+      }
       ready.value = true;
       if (props.editing) {
         const draft = payload();
@@ -211,7 +219,7 @@ watch(
     <GrainSummary
       :total="preview?.grain.total_mass"
       :milling="preview?.grain.milling_mass"
-      :reserve-status="editing"
+      reserve-status
       :outdated="outdated"
       :pending="pending"
     />

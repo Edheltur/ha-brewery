@@ -594,7 +594,12 @@ const scaleError = shallowRef<CatalogFailure>();
 const failedScale = ref<ScaleIntent | "invalid">();
 const activeScale = ref<ScaleIntent>();
 const scaleWaiting = computed(() => activeScale.value !== undefined);
-const scaleRequired = ref(false);
+const scaleRequired = ref(
+  Boolean(draft?.scalePreview || draft?.restoreVolumes || draft?.form?.edits?.scale_recipe),
+);
+const creationGrainScale = computed(
+  () => scaling.value?.recipe_scale ?? (scaleRequired.value ? undefined : 1),
+);
 const planningVolumes = computed(() => !id || entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
 const lastWaterField = computed(() => {
@@ -864,6 +869,11 @@ async function read(client: HomeAssistant, preserveForm = false) {
   }
   reloadRequired.value = false;
 }
+
+const showReloadRetry = computed(() => reloadRequired.value && !running.value && !pending.value);
+const retryAfterTechnology = computed(() =>
+  Boolean(id && batch.value && tab.value === "technology" && !entry.value),
+);
 
 const hasEditableDraft = computed(
   () =>
@@ -1212,7 +1222,7 @@ function start(values: FormValues) {
     </ha-alert>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
-      v-if="reloadRequired && !running && !pending"
+      v-if="showReloadRetry && !retryAfterTechnology"
       type="button"
       appearance="plain"
       @click="run(hasEditableDraft ? refresh : read, hasEditableDraft)"
@@ -1585,8 +1595,8 @@ function start(values: FormValues) {
                     :key="grainRecipeRevision"
                     :recipe-id="props.recipeId"
                     :recipe-revision="grainRecipeRevision"
-                    :scale="scaling?.recipe_scale ?? 1"
-                    :disabled="pending || (scaleRequired && !scaling)"
+                    :scale="creationGrainScale"
+                    :disabled="pending || creationGrainScale === undefined"
                     editing
                     :default-conditioning="2"
                     :initial-draft="grainInput"
@@ -1839,6 +1849,16 @@ function start(values: FormValues) {
           {{ i18n.t("ui.planning.scaling_outdated") }}
         </p>
       </div>
+    </template>
+    <template #after-status>
+      <ha-button
+        v-if="showReloadRetry && retryAfterTechnology"
+        type="button"
+        appearance="plain"
+        @click="run(read)"
+      >
+        {{ i18n.t("ui.actions.retry") }}
+      </ha-button>
     </template>
   </RecipeScreen>
 </template>
