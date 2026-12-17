@@ -22,43 +22,41 @@
 <g transform="translate(0 798)"><rect x="0" y="0" width="350" height="264" rx="12" class="panel"/><text x="14" y="27" class="heading">Хронология</text><rect x="14" y="39" width="7" height="7" rx="2" fill="#666B73"/><text x="28" y="47">Подготовка</text><text x="310" y="47" class="muted" text-anchor="end">42 мин</text><text x="336" y="47" class="muted" text-anchor="end">⌄</text><rect x="14" y="62" width="7" height="7" rx="2" fill="#007E76"/><text x="28" y="70">Нагрев воды</text><text x="310" y="70" class="muted" text-anchor="end">28 мин</text><text x="336" y="70" class="muted" text-anchor="end">⌄</text><rect x="14" y="85" width="7" height="7" rx="2" fill="#8C6335"/><text x="28" y="93">Затирание</text><text x="310" y="93" class="muted" text-anchor="end">1 ч 30 мин</text><text x="336" y="93" class="muted" text-anchor="end">⌄</text><rect x="14" y="108" width="7" height="7" rx="2" fill="#607B20"/><text x="28" y="116">Фильтрация</text><text x="310" y="116" class="muted" text-anchor="end">45 мин</text><text x="336" y="116" class="muted" text-anchor="end">⌄</text><rect x="14" y="131" width="7" height="7" rx="2" fill="#B23C70"/><text x="28" y="139">Нагрев сусла</text><text x="310" y="139" class="muted" text-anchor="end">25 мин</text><text x="336" y="139" class="muted" text-anchor="end">⌄</text><rect x="14" y="154" width="7" height="7" rx="2" fill="#B23C70"/><text x="28" y="162">Кипячение</text><text x="310" y="162" class="muted" text-anchor="end">1 ч</text><text x="336" y="162" class="muted" text-anchor="end">⌄</text><rect x="14" y="177" width="7" height="7" rx="2" fill="#3B51A9"/><text x="28" y="185">Охлаждение</text><text x="310" y="185" class="muted" text-anchor="end">1 ч 15 мин</text><text x="336" y="185" class="muted" text-anchor="end">⌄</text><rect x="14" y="200" width="7" height="7" rx="2" fill="#8956AA"/><text x="28" y="208">Перелив</text><text x="310" y="208" class="muted" text-anchor="end">28 мин</text><text x="336" y="208" class="muted" text-anchor="end">⌄</text><rect x="14" y="223" width="7" height="7" rx="2" fill="#00883c"/><text x="28" y="231">Завершена</text><text x="310" y="231" class="muted" text-anchor="end">16:33</text><text x="336" y="231" class="muted" text-anchor="end">⌄</text></g></g>
 <text x="1464" y="24" class="muted">Деталь · парные замеры (раскрыто)</text>
 <g transform="translate(1464 40)">
-  <rect width="350" height="445" rx="12" class="panel"/>
+  <rect width="350" height="409" rx="12" class="panel"/>
   <text x="14" y="26" class="heading">Парные замеры</text>
   <text x="336" y="26" class="muted" text-anchor="end">⌃</text>
   <path d="M14 40H336" class="rule"/>
   <text x="14" y="61" class="b">Пара №1</text>
-  <text x="336" y="61" class="muted" text-anchor="end">17.12.2026 · 14:53:30</text>
-  <text x="14" y="79" class="muted">Затирание</text>
-  <text x="14" y="102" class="muted">Ареометр</text>
-  <text x="182" y="102" class="muted">Рефрактометр</text>
-  <text x="14" y="126" class="big">12,2 °P</text>
-  <text x="182" y="126" class="big">13,3 °Bx</text>
-  <text x="14" y="144" class="muted">12 % · 23 °C</text>
-  <text x="14" y="168" class="muted">Наблюдаемый WCF</text>
-  <text x="182" y="168" class="muted">Расхождение</text>
-  <text x="14" y="189" class="b">1,09</text>
-  <text x="182" y="189" class="b">+0,6 °P</text>
-  <path d="M14 201H336" class="rule"/>
-  <text x="14" y="222" class="b">Пара №2</text>
-  <text x="336" y="222" class="muted" text-anchor="end">17.12.2026 · 15:03:03</text>
-  <text x="14" y="240" class="muted">Подготовка к кипячению</text>
-  <text x="14" y="263" class="muted">Ареометр</text>
-  <text x="182" y="263" class="muted">Рефрактометр</text>
-  <text x="14" y="287" class="big">12 °P</text>
-  <text x="182" y="287" class="big">13,2 °Bx</text>
-  <text x="14" y="305" class="muted">12 % · 20 °C</text>
-  <text x="14" y="329" class="muted">Наблюдаемый WCF</text>
-  <text x="182" y="329" class="muted">Расхождение</text>
-  <text x="14" y="350" class="b">1,10</text>
-  <text x="182" y="350" class="b">+0,7 °P</text>
-  <path d="M14 362H336" class="rule"/>
-  <text x="14" y="379" class="muted">Ареометр — после температурной поправки.</text>
-  <text x="14" y="395" class="muted">Рефрактометр — после применимой</text>
-  <text x="14" y="411" class="muted">температурной компенсации, до WCF.</text>
-  <text x="14" y="427" class="muted">Расхождение: рефрактометр минус ареометр</text>
-  <text x="14" y="440" class="muted">после рабочей поправки WCF.</text>
+  <text x="336" y="61" class="muted" text-anchor="end">Затирание</text>
+  <text x="14" y="84" class="muted">Ареометр</text>
+  <text x="182" y="84" class="muted">Рефрактометр</text>
+  <text x="14" y="108" class="big">12,2 °P</text>
+  <text x="182" y="108" class="big">13,3 °Bx</text>
+  <text x="14" y="126" class="muted">12 % · 23 °C</text>
+  <text x="14" y="150" class="muted">Наблюдаемый WCF</text>
+  <text x="182" y="150" class="muted">Расхождение</text>
+  <text x="14" y="171" class="b">1,09</text>
+  <text x="182" y="171" class="b">+0,6 °P</text>
+  <path d="M14 183H336" class="rule"/>
+  <text x="14" y="204" class="b">Пара №2</text>
+  <text x="336" y="204" class="muted" text-anchor="end">Подготовка к кипячению</text>
+  <text x="14" y="227" class="muted">Ареометр</text>
+  <text x="182" y="227" class="muted">Рефрактометр</text>
+  <text x="14" y="251" class="big">12 °P</text>
+  <text x="182" y="251" class="big">13,2 °Bx</text>
+  <text x="14" y="269" class="muted">12 % · 20 °C</text>
+  <text x="14" y="293" class="muted">Наблюдаемый WCF</text>
+  <text x="182" y="293" class="muted">Расхождение</text>
+  <text x="14" y="314" class="b">1,10</text>
+  <text x="182" y="314" class="b">+0,7 °P</text>
+  <path d="M14 326H336" class="rule"/>
+  <text x="14" y="343" class="muted">Ареометр — после температурной поправки.</text>
+  <text x="14" y="359" class="muted">Рефрактометр — после применимой</text>
+  <text x="14" y="375" class="muted">температурной компенсации, до WCF.</text>
+  <text x="14" y="391" class="muted">Расхождение: рефрактометр минус ареометр</text>
+  <text x="14" y="404" class="muted">после рабочей поправки WCF.</text>
 </g>
-<text x="1464" y="505" class="muted">Отдельный пример данных приёмки v0.6.0.</text>
-<text x="1464" y="521" class="muted">Не продолжение данных предыдущих колонок.</text>
+<text x="1464" y="469" class="muted">Отдельный пример данных приёмки v0.6.0.</text>
+<text x="1464" y="485" class="muted">Не продолжение данных предыдущих колонок.</text>
 <text x="8" y="1147" class="muted">Один вертикальный экран → продолжение в соседней колонке · примерные данные · графики и контролы условны</text>
 </svg>
