@@ -2,6 +2,8 @@ name: Build brewery
 
 on:
   pull_request:
+    paths-ignore:
+      - '**.md'
   push:
     branches: [master]
   workflow_dispatch:
