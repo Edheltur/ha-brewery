@@ -4,6 +4,7 @@
 from typing import TYPE_CHECKING, cast
 
 from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, UnknownStep
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from ..documents.brew_journal import BrewJournal
 from ..domain.density import density_profiles
@@ -38,6 +39,37 @@ def _proposals(brew: StartedBrew, name: str) -> dict[str, object]:
     return result
 
 
+async def _async_transfer_status(
+    hass: HomeAssistant, user_id: str, identity: str | None
+) -> dict[str, str | float | None]:
+    try:
+        integration = await async_get_integration(hass, "fermentation")
+    except IntegrationNotFound:
+        return {"status": "unavailable"}
+    if not integration.config_flow:
+        return {"status": "unavailable"}
+    if identity is None:
+        return {"status": "new"}
+
+    entries = hass.config_entries
+    entry = entries.async_entry_for_domain_unique_id("fermentation", identity)
+    if entry is not None:
+        return {
+            "status": "entry_exists" if entry.source == "prefill" else "unconfirmed"
+        }
+    flows = entries.flow.async_progress_by_handler(
+        "fermentation",
+        match_context={"source": "prefill", "unique_id": identity, "user_id": user_id},
+    )
+    if flows:
+        return {
+            "status": "form",
+            "flow_id": flows[0]["flow_id"],
+            "request_code": identity.replace("-", "")[:12],
+        }
+    return {"status": "unconfirmed"}
+
+
 async def async_transfer_flow(
     hass: HomeAssistant,
     storage: BreweryStorage,
@@ -59,7 +91,7 @@ async def async_transfer_flow(
             )
         )
 
-    if action not in {"open", "cancel", "recover"}:
+    if action not in {"open", "cancel", "recover", "status"}:
         raise ValueError("Unknown fermentation action")
     brew, transfer = await target()
     if "fermentation_device_id" in transfer or "fermentation_entry_id" in transfer:
@@ -70,6 +102,8 @@ async def async_transfer_flow(
         }
 
     identity = transfer.get("fermentation_batch_id")
+    if action == "status":
+        return await _async_transfer_status(hass, user_id, identity)
     if identity is None:
         return {"status": "unconfirmed"}
     request_code = identity.replace("-", "")[:12]

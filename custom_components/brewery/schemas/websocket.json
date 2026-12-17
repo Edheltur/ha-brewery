@@ -751,7 +751,7 @@
             "result": {
               "type": "object",
               "properties": {
-                "status": {"enum": ["form", "linked", "unavailable", "unconfirmed"]},
+                "status": {"enum": ["new", "form", "entry_exists", "linked", "unavailable", "unconfirmed"]},
                 "flow_id": {"type": "string"},
                 "request_code": {"type": "string"},
                 "entry_id": {"type": ["string", "null"]},
