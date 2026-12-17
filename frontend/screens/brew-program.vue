@@ -93,14 +93,14 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   <template v-if="(section === 'brewery' || !section) && program.mash?.rests.length">
     <h4>
       {{ i18n.t("brew.preparation.rests") }}
-      <span>{{ display.programTime(program.mash.seconds) }}</span>
+      <span>{{ display.programTime(program.mash.seconds).label }}</span>
     </h4>
     <table :aria-label="i18n.t('brew.preparation.rests')">
       <tbody>
         <tr v-for="(rest, index) in program.mash.rests" :key="index">
           <td>{{ rest.name }}</td>
           <td class="quantity">{{ display.quantity(rest.temperature) }}</td>
-          <td class="quantity">{{ display.programTime(rest.seconds) }}</td>
+          <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
         </tr>
       </tbody>
     </table>
@@ -109,7 +109,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   <template v-if="section === 'brewery' && program.boil">
     <h4>
       {{ i18n.t("brew.preparation.boil") }}
-      <span>{{ display.programTime(program.boil.seconds) }}</span>
+      <span>{{ display.programTime(program.boil.seconds).label }}</span>
     </h4>
     <div v-if="program.boil.additions.length" class="boil-layout">
       <table role="table" class="boil-program" :aria-label="i18n.t('brew.preparation.boil')">
@@ -143,11 +143,14 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
             <template
               v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
             >
-              <td role="cell" class="quantity">
-                {{ display.programMinuteValue(addition.from_start_seconds) }}
-              </td>
-              <td role="cell" class="quantity">
-                {{ display.programMinuteValue(addition.to_end_seconds) }}
+              <td
+                v-for="(elapsed, index) in [addition.from_start_seconds, addition.to_end_seconds]"
+                :key="index"
+                role="cell"
+                class="quantity elapsed"
+                :aria-label="display.programTime(elapsed).label"
+              >
+                {{ display.programTime(elapsed).compact }}
               </td>
             </template>
             <td v-else role="cell" colspan="2" class="condition">
@@ -274,6 +277,9 @@ th {
   .boil-program td.quantity {
     padding-inline: 0;
     white-space: normal;
+  }
+  .boil-program td.elapsed {
+    white-space: nowrap;
   }
 }
 .boil-program td:last-child,

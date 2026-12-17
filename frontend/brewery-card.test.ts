@@ -8861,10 +8861,9 @@ it("opens the same readiness program from the catalog and the current brew card"
       ["2. Cascade", "18.75 g", "45", "30"],
       ["3. Centennial", "43.75 g", "70", "5"],
     ]);
-    expect([...group.querySelectorAll("h4 span")].map((item) => item.textContent)).toEqual([
-      "90 min",
-      "75 min",
-    ]);
+    expect(
+      [...group.querySelectorAll("h4 span")].map((item) => item.textContent?.replace(/\s/g, " ")),
+    ).toEqual(["90 min", "75 min"]);
     expect(group.textContent).toContain("Saccharification");
   }
 });
@@ -9189,6 +9188,59 @@ it.each([
     expect(pencil()!.parentElement!.textContent).toContain(`${amount} ${label}`);
   },
 );
+
+it("keeps the seconds of known boil times compact with regional formatting", async () => {
+  const snapshot = preparationSnapshot();
+  const program = snapshot.stage_program!;
+  const boil = program.boil!;
+  boil.seconds = 4500;
+  program.mash!.seconds = 60001;
+  program.mash!.rests[0]!.seconds = 60001;
+  const [base] = boil.additions;
+  const addition = {
+    ...base!,
+    amount: { value: 12.5, unit: "g" as const },
+    from_start_seconds: 901,
+    to_end_seconds: 3599,
+  };
+  boil.additions = [addition];
+  const fixture = brewFixture(
+    snapshot,
+    () => {
+      throw new Error("Unexpected write");
+    },
+    "en",
+    "decimal_comma",
+  );
+  const normalize = (text: string | null | undefined) => text?.trim().replace(/\s+/g, " ");
+  await fixture.open();
+  const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  group.shadowRoot!.querySelector("button")!.click();
+  const table = group.querySelector(".boil-program")!;
+  const cells = [...table.querySelectorAll("tbody td")];
+  expect(cells.map((cell) => normalize(cell.textContent))).toEqual(["12,5 g", "15:01", "59:59"]);
+  expect(cells.slice(1).map((cell) => normalize(cell.getAttribute("aria-label")))).toEqual([
+    "15 min 1 sec",
+    "59 min 59 sec",
+  ]);
+  expect([...group.querySelectorAll("h4 span")].map((el) => normalize(el.textContent))).toContain(
+    "1.000 min 1 sec",
+  );
+
+  fixture.push(
+    brewSnapshot({ stage: "boil", revision: snapshot.revision + 1, additions: [addition] }),
+  );
+  await vi.waitFor(() => {
+    const row = fixture.root.querySelector(".additions button.operation");
+    expect(normalize(row?.getAttribute("aria-label"))).toContain(
+      "12,5 g · From start 15 min 1 sec · To end 59 min 59 sec",
+    );
+    expect([...row!.querySelectorAll(".elapsed")].map((el) => el.textContent)).toEqual([
+      "15:01",
+      "59:59",
+    ]);
+  });
+});
 
 it("shows the same recipe conditions in preparation and on the active brew", async () => {
   const preparation = preparationSnapshot();

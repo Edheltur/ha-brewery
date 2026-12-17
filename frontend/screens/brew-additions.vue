@@ -28,7 +28,7 @@ const { i18n } = useRecipeScreenUi();
 function boilTime(position: Position) {
   const { phase, from_start_seconds: start, to_end_seconds: end } = position;
   if (phase !== "boil" || start === null || end === null) return;
-  return [props.display.programMinuteValue(start), props.display.programMinuteValue(end)];
+  return [props.display.programTime(start).compact, props.display.programTime(end).compact];
 }
 
 const entries = computed(() =>
@@ -70,7 +70,7 @@ const entries = computed(() =>
             </span>
             <span class="amount">{{ amount?.replace(/ (?=\S+$)/, " ") }}</span>
           </span>
-          <span v-for="(value, index) in times" :key="index">{{ value }}</span>
+          <span v-for="(value, index) in times" :key="index" class="elapsed">{{ value }}</span>
         </span>
       </template>
     </BrewAdditionRow>
@@ -100,6 +100,9 @@ const entries = computed(() =>
 }
 .heading > :first-child {
   grid-column: 2;
+}
+.elapsed {
+  white-space: nowrap;
 }
 .addition {
   display: flex;
