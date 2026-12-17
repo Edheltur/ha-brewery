@@ -847,6 +847,11 @@
   },
   "recipe": {
     "title": "Recipe",
+    "targets": {
+      "alcohol_by_volume": "Alcohol",
+      "ibu": "Bitterness",
+      "approximate_color": "Approximate color"
+    },
     "fields": {
       "name": "Name",
       "style": "Style",

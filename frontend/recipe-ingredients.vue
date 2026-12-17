@@ -27,20 +27,88 @@ const styleCode = computed(() => {
   }
   return undefined;
 });
-const targets = computed(() => {
+type Amount = { value: number; unit: string };
+
+// Match extract_from_sg and gravity_sg in brewery/domain/density.py.
+// Reverse the same unrounded polynomial for recipe extract without a wort correction factor.
+function extractFromSg(sg: number) {
+  return ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868;
+}
+
+function gravityDisplay(amount: Amount): { primary: Amount; secondary?: Amount } {
+  const { value, unit } = amount;
+  if (unit === "sg" && value > 0) {
+    const plato = value === 1 ? 0 : extractFromSg(value);
+    if (Number.isFinite(plato)) {
+      return { primary: { value: plato, unit: "plato" }, secondary: amount };
+    }
+  }
+  if ((unit === "plato" || unit === "brix") && value >= 0 && value <= extractFromSg(1.5)) {
+    let low = 1;
+    let high = 1.5;
+    for (let iteration = 0; value !== 0 && iteration < 52; iteration++) {
+      const middle = (low + high) / 2;
+      if (extractFromSg(middle) < value) low = middle;
+      else high = middle;
+    }
+    return {
+      primary: { value, unit: "plato" },
+      secondary: { value: value === 0 ? 1 : (low + high) / 2, unit: "sg" },
+    };
+  }
+  return { primary: amount };
+}
+
+function colorSwatch({ value, unit }: Amount) {
+  if (value < 0 || (unit !== "SRM" && unit !== "EBC")) return undefined;
+  // Same EBC/SRM ratio as BJCP recipe ranges. Grain Lovibond has no wort swatch.
+  const srm = unit === "EBC" ? value / 1.97 : value;
+  // Illustrative sRGB attenuation. Blue and green fade faster than red as SRM rises.
+  const channels = [0.975, 0.88, 0.7].map((factor) => Math.round(255 * factor ** srm));
+  return `rgb(${channels.join(" ")})`;
+}
+
+const targetGroups = computed(() => {
   const recipe = props.recipe;
-  const values = [
-    ["original_gravity", recipe.original_gravity],
-    ["final_gravity", recipe.final_gravity],
-    ["ibu", recipe.ibu_estimate?.value],
-    ["color", recipe.color_estimate],
-    ["alcohol_by_volume", recipe.alcohol_by_volume],
+  const groups = [
+    {
+      key: "density",
+      values: [
+        ["original_gravity", recipe.original_gravity],
+        ["final_gravity", recipe.final_gravity],
+      ],
+    },
+    {
+      key: "other",
+      values: [
+        ["alcohol_by_volume", recipe.alcohol_by_volume],
+        ["ibu", recipe.ibu_estimate?.value],
+        ["color", recipe.color_estimate],
+      ],
+    },
   ] as const;
-  return values.flatMap(([field, amount]) =>
-    amount
-      ? [{ field, amount, range: props.styleRanges?.find((range) => range.metric === field) }]
-      : [],
-  );
+  return groups
+    .map(({ key, values }) => ({
+      key,
+      targets: values.flatMap(([field, amount]) => {
+        if (!amount || !Number.isFinite(amount.value)) return [];
+        const display = key === "density" ? gravityDisplay(amount) : { primary: amount };
+        return [
+          {
+            field,
+            label:
+              field === "alcohol_by_volume" || field === "ibu"
+                ? props.i18n.t(`recipe.targets.${field}`)
+                : props.i18n.t(`recipe.fields.${field}`),
+            amount,
+            ...display,
+            swatch: field === "color" ? colorSwatch(amount) : undefined,
+            range: props.styleRanges?.find((range) => range.metric === field),
+          },
+        ];
+      }),
+    }))
+    .filter(({ targets }) => targets.length);
 });
 const ingredientGroups = [
   ["ui.catalog.fermentables", "fermentable_additions", "fermentable"],
@@ -84,19 +152,33 @@ const format = computed(() =>
     </a>
     <span v-else-if="styleCode">BJCP {{ styleCode }}</span>
   </p>
-  <h3 v-if="part === 'targets' && targets.length">{{ i18n.t("ui.planning.recipe_targets") }}</h3>
-  <dl v-if="(!part || part === 'targets') && targets.length" class="targets">
-    <div v-for="target in targets" :key="target.field">
-      <dt>{{ i18n.t(`recipe.fields.${target.field}`) }}</dt>
-      <dd>
-        {{ format.quantity(target.amount, "recipeTarget") }}
-      </dd>
-      <dd v-if="target.range" class="range" :class="{ outside: target.range.outside }">
-        {{ format.range(target.range.min, target.range.max, target.amount.unit, "recipeTarget") }}
-        <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
-      </dd>
-    </div>
-  </dl>
+  <h3 v-if="part === 'targets' && targetGroups.length">
+    {{ i18n.t("ui.planning.recipe_targets") }}
+  </h3>
+  <div v-if="(!part || part === 'targets') && targetGroups.length" class="targets">
+    <dl v-for="group in targetGroups" :key="group.key" class="target-group" :class="group.key">
+      <div v-for="target in group.targets" :key="target.field">
+        <dt>{{ target.label }}</dt>
+        <dd class="target-primary">
+          <span>{{ format.quantity(target.primary, "recipeTarget") }}</span>
+          <span
+            v-if="target.swatch"
+            class="swatch"
+            :style="{ backgroundColor: target.swatch }"
+            :title="i18n.t('recipe.targets.approximate_color')"
+            aria-hidden="true"
+          ></span>
+        </dd>
+        <dd v-if="target.secondary" class="target-secondary">
+          <span>{{ format.quantity(target.secondary, "recipeTarget") }}</span>
+        </dd>
+        <dd v-if="target.range" class="target-secondary" :class="{ outside: target.range.outside }">
+          {{ format.range(target.range.min, target.range.max, target.amount.unit, "recipeTarget") }}
+          <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
+        </dd>
+      </div>
+    </dl>
+  </div>
   <template v-if="!part || part === 'ingredients'">
     <p v-if="!groups.length && !authorWaterTreatment?.length">{{ i18n.t("ui.catalog.empty") }}</p>
     <section v-for="group in groups" :key="group.key">
@@ -162,9 +244,25 @@ const format = computed(() =>
   color: var(--secondary-text-color, inherit);
 }
 .targets {
+  margin-block: 1em;
+}
+.target-group {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--target-width), 100%), 1fr));
+  gap: 0.65em;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.density {
+  --target-width: 8em;
+}
+.other {
+  --target-width: 5.5em;
+}
+.target-group + .target-group {
+  border-block-start: 1px solid var(--divider-color, currentColor);
+  margin-block-start: 0.65em;
+  padding-block-start: 0.65em;
 }
 .targets dt {
   font-weight: 500;
@@ -172,7 +270,30 @@ const format = computed(() =>
 .targets dd {
   margin: 0;
 }
-.range {
+.target-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.35em;
+}
+.density .target-primary {
+  font-size: 1.15em;
+}
+.target-primary span {
+  min-width: 0;
+}
+.swatch {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--secondary-text-color, #767676);
+  border-radius: 2px;
+}
+.target-secondary span {
+  display: inline-block;
+  max-width: 100%;
+}
+.target-secondary {
   color: var(--secondary-text-color, inherit);
 }
 .outside {
