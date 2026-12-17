@@ -3557,7 +3557,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     );
   const chiller = () => selector("chiller_type");
   const prechiller = () => selector("use_prechiller");
-  const changeSelector = (element: HTMLElement, value: string | boolean) => {
+  const changeSelector = (element: HTMLElement, value: string | boolean | string[]) => {
     element.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
   };
   expect(chiller()?.value).toBe("unspecified");
@@ -3754,6 +3754,34 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
+  const instrumentSelect = () =>
+    root.querySelector<
+      HTMLElement & {
+        selector: { select: { options: { value: string; label: string }[] } };
+        value: string[];
+      }
+    >("ha-selector");
+  await vi.waitFor(() =>
+    expect(instrumentSelect()?.selector.select.options).toEqual([
+      { value: "hydrometer_sg_20c", label: expect.stringMatching(/^Hydrometer · /) },
+      { value: "refractometer_brix_atc_32", label: expect.stringMatching(/^Refractometer · /) },
+    ]),
+  );
+  const fullLabels = root.querySelector<ExpansionPanel>("ha-expansion-panel.instrument-labels")!;
+  expect(fullLabels.header).toBe("Instrument names and types");
+  expect(fullLabels.expanded).toBe(false);
+  expect(Array.from(fullLabels.querySelectorAll("li"), (item) => item.textContent?.trim())).toEqual(
+    instrumentSelect()!.selector.select.options.map(({ label }) => label),
+  );
+  changeSelector(instrumentSelect()!, ["hydrometer_sg_20c"]);
+  await nextTick();
+  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
+  const disclosure = fullLabels.shadowRoot!.querySelector("button")!;
+  disclosure.click();
+  expect(fullLabels.expanded).toBe(true);
+  disclosure.click();
+  expect(fullLabels.expanded).toBe(false);
+  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
   await click("Cancel");
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
