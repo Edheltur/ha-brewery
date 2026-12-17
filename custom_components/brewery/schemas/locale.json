@@ -298,7 +298,7 @@
     "brew": {
       "type": "object",
       "properties": {
-        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable"], "maxProperties": 23},
+        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 27},
         "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness"], "maxProperties": 23, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",

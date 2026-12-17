@@ -153,19 +153,19 @@ const duration = computed(() => {
       <section v-if="transfers.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
         <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
-          <FermentationSummary
-            v-if="hasFermentation(link)"
-            :link="link"
-            :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-            :data="fermentationData"
-            anchor
-          />
-          <template v-else>
-            <strong>{{
-              link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
-            }}</strong>
-            <FermentationAction :batch-id="batchId" :link="link" :data="fermentationData" />
-          </template>
+          <strong v-if="!hasFermentation(link)">{{
+            link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
+          }}</strong>
+          <FermentationAction :batch-id="batchId" :link="link" :data="fermentationData">
+            <template #linked>
+              <FermentationSummary
+                :link="link"
+                :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
+                :data="fermentationData"
+                anchor
+              />
+            </template>
+          </FermentationAction>
         </div>
       </section>
       <ReportCompleteness :report="snapshot.report" />

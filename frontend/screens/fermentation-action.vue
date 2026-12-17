@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from "vue";
+import {
+  computed,
+  onBeforeUpdate,
+  onScopeDispose,
+  onUpdated,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { callBreweryWS } from "../websocket/home-assistant";
 import {
   hasFermentation,
@@ -22,6 +30,34 @@ const pending = ref<Action>();
 const online = ref(false);
 const failed = ref(false);
 const readFailed = ref(false);
+const reading = ref(false);
+const busy = computed(() => reading.value || Boolean(pending.value));
+const blocked = computed(() => !online.value || busy.value || readFailed.value);
+const row = useTemplateRef<HTMLElement>("row");
+const primaryButton = useTemplateRef<HTMLElement>("primaryButton");
+let previousFocus: Element | null = null;
+
+onBeforeUpdate(() => {
+  const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const active = root?.activeElement ?? null;
+  previousFocus = row.value?.contains(active) ? active : null;
+});
+
+onUpdated(() => {
+  const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const active = root?.activeElement;
+  const document = row.value?.ownerDocument;
+  if (
+    !previousFocus ||
+    (active && active !== document?.body) ||
+    (document?.activeElement && document.activeElement !== document.body)
+  )
+    return;
+  const target = primaryButton.value;
+  (target?.getAttribute("aria-disabled") === "false" ? target : row.value)?.focus({
+    preventScroll: true,
+  });
+});
 const canReopen = ref(false);
 let readGeneration = 0;
 let actionGeneration = 0;
@@ -40,52 +76,60 @@ async function refresh() {
   const generation = ++readGeneration;
   if (!client || !admin.value || !online.value || linked.value || !props.link.name || pending.value)
     return;
-  flow.value = undefined;
-  readFailed.value = false;
+  reading.value = true;
   try {
     const result = await requestStatus(client);
     if (generation === readGeneration) {
       flow.value = result;
+      readFailed.value = false;
       if (result.status !== "unconfirmed") canReopen.value = false;
     }
   } catch {
     if (generation === readGeneration) readFailed.value = true;
+  } finally {
+    if (generation === readGeneration) reading.value = false;
   }
 }
 
 function invalidate() {
   readGeneration++;
-  flow.value = undefined;
-  readFailed.value = false;
+  reading.value = false;
+}
+
+function disconnect() {
+  online.value = false;
+  actionGeneration++;
+  pending.value = undefined;
+  canReopen.value = false;
+  invalidate();
 }
 
 watch(
-  [
-    () => hass.value?.connection,
-    () => hass.value?.user?.id,
-    admin,
-    () => props.batchId,
-    () => props.link.id,
-  ],
-  ([connection], _, onCleanup) => {
+  [() => hass.value?.user?.id, admin, () => props.batchId, () => props.link.id],
+  () => {
+    flow.value = undefined;
+    readFailed.value = false;
+    failed.value = false;
+    disconnect();
+    online.value = Boolean(hass.value && hass.value.connection?.connected !== false);
+    void refresh();
+  },
+  { flush: "sync" },
+);
+
+watch(
+  () => hass.value?.connection,
+  (connection, _, onCleanup) => {
     const ready = () => {
       online.value = true;
       void refresh();
     };
-    const disconnected = () => {
-      online.value = false;
-      actionGeneration++;
-      pending.value = undefined;
-      canReopen.value = false;
-      invalidate();
-    };
     connection?.addEventListener("ready", ready);
-    connection?.addEventListener("disconnected", disconnected);
+    connection?.addEventListener("disconnected", disconnect);
     onCleanup(() => {
-      disconnected();
-      failed.value = false;
+      disconnect();
       connection?.removeEventListener("ready", ready);
-      connection?.removeEventListener("disconnected", disconnected);
+      connection?.removeEventListener("disconnected", disconnect);
     });
     if (connection?.connected !== false) ready();
   },
@@ -140,6 +184,15 @@ watch(
 watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);
 onScopeDispose(invalidate);
 
+const feedback = computed(() => {
+  if (!online.value) return "offline";
+  if (pending.value) return "working";
+  if (reading.value) return "checking";
+  if (readFailed.value) return "status_failed";
+  if (failed.value) return "failed";
+  return undefined;
+});
+
 const primary = computed(() => {
   switch (status.value) {
     case "new":
@@ -154,10 +207,15 @@ const primary = computed(() => {
   }
 });
 
+function selectMoreAction(value: string) {
+  if (value === "cancel" && status.value === "form") void act("cancel");
+  if (value === "open" && status.value === "unconfirmed" && canReopen.value) void act("open");
+}
+
 async function act(action: Action) {
   const client = hass.value;
   const origin = window.location.href;
-  if (!client || !online.value || !admin.value || pending.value || linked.value) return;
+  if (!client || blocked.value || !admin.value || linked.value) return;
   const applicable =
     action === "cancel"
       ? status.value === "form"
@@ -207,50 +265,64 @@ async function act(action: Action) {
 </script>
 
 <template>
-  <template v-if="linked || status === 'linked'">
-    <a v-if="admin && device" :href="`/config/devices/device/${encodeURIComponent(device)}`">{{
-      i18n.t("brew.fermentation.created")
-    }}</a>
-    <span v-else
-      >{{ i18n.t("brew.fermentation.created") }} · {{ i18n.t("brew.fermentation.no_data") }}</span
-    >
-  </template>
-  <template v-else-if="admin">
-    <span v-if="!link.name">{{ i18n.t("brew.fermentation.name_first") }}</span>
-    <template v-else>
-      <div v-if="primary" class="flow-actions">
-        <ha-button appearance="plain" :disabled="Boolean(pending)" @click="act(primary.action)">
-          {{ i18n.t(`brew.fermentation.${primary.label}`) }}
-        </ha-button>
-        <MoreActions
-          v-if="status === 'form' || (status === 'unconfirmed' && canReopen)"
-          :disabled="Boolean(pending)"
-          @select="act($event === 'cancel' ? 'cancel' : 'open')"
-        >
-          <ha-dropdown-item v-if="status === 'form'" value="cancel" :disabled="Boolean(pending)">
-            {{ i18n.t("brew.fermentation.cancel") }}
-          </ha-dropdown-item>
-          <ha-dropdown-item v-else value="open" :disabled="Boolean(pending)">
-            {{ i18n.t("brew.fermentation.reopen") }}
-          </ha-dropdown-item>
-        </MoreActions>
-      </div>
-      <p v-if="status === 'form'" class="flow-hint">{{ i18n.t("brew.fermentation.next_step") }}</p>
-      <p v-else-if="status === 'entry_exists'" class="flow-hint">
-        {{ i18n.t("brew.fermentation.awaiting_link") }}
-      </p>
-      <p v-else-if="status === 'unconfirmed'" class="flow-hint">
-        {{ i18n.t("brew.fermentation.unknown") }}
-      </p>
-      <span v-else-if="status === 'unavailable'">{{
-        i18n.t("brew.fermentation.unavailable")
-      }}</span>
-      <ha-button v-else-if="readFailed" appearance="plain" @click="refresh()">
-        {{ i18n.t("ui.actions.retry") }}
-      </ha-button>
-      <span v-if="failed || readFailed" role="alert">{{ i18n.t("brew.fermentation.failed") }}</span>
+  <div ref="row" class="fermentation-action" tabindex="-1">
+    <template v-if="linked || status === 'linked'">
+      <slot v-if="linked && $slots.linked" name="linked" />
+      <a
+        v-else-if="admin && device"
+        :href="`/config/devices/device/${encodeURIComponent(device)}`"
+        >{{ i18n.t("brew.fermentation.created") }}</a
+      >
+      <span v-else>
+        {{ i18n.t("brew.fermentation.created") }} · {{ i18n.t("brew.fermentation.no_data") }}
+      </span>
     </template>
-  </template>
+    <template v-else-if="admin">
+      <span v-if="!link.name">{{ i18n.t("brew.fermentation.name_first") }}</span>
+      <template v-else>
+        <div v-if="primary || readFailed" class="flow-actions">
+          <ha-button
+            ref="primaryButton"
+            appearance="plain"
+            :aria-disabled="readFailed ? !online || busy : blocked"
+            @click="readFailed ? online && !busy && refresh() : primary && act(primary.action)"
+          >
+            {{
+              readFailed
+                ? i18n.t("ui.actions.retry")
+                : primary && i18n.t(`brew.fermentation.${primary.label}`)
+            }}
+          </ha-button>
+          <MoreActions
+            v-if="status === 'form' || (status === 'unconfirmed' && canReopen)"
+            :disabled="false"
+            @select="selectMoreAction"
+          >
+            <ha-dropdown-item v-if="status === 'form'" value="cancel" :disabled="blocked">
+              {{ i18n.t("brew.fermentation.cancel") }}
+            </ha-dropdown-item>
+            <ha-dropdown-item v-else value="open" :disabled="blocked">
+              {{ i18n.t("brew.fermentation.reopen") }}
+            </ha-dropdown-item>
+          </MoreActions>
+        </div>
+        <div class="flow-feedback" role="status">
+          <ha-spinner v-if="busy" aria-hidden="true" />
+          <span v-if="feedback">{{ i18n.t(`brew.fermentation.${feedback}`) }}</span>
+          <span v-else-if="status === 'form'">{{ i18n.t("brew.fermentation.next_step") }}</span>
+          <span v-else-if="status === 'entry_exists'">
+            {{ i18n.t("brew.fermentation.awaiting_link") }}
+          </span>
+          <span v-else-if="status === 'unconfirmed'">{{
+            i18n.t("brew.fermentation.unknown")
+          }}</span>
+          <span v-else-if="status === 'unavailable'">{{
+            i18n.t("brew.fermentation.unavailable")
+          }}</span>
+        </div>
+      </template>
+    </template>
+  </div>
 </template>
 
 <style scoped>
@@ -273,8 +345,19 @@ async function act(action: Action) {
   overflow-wrap: anywhere;
   line-height: 1.25;
 }
-.flow-hint {
-  margin: 0;
+.flow-feedback {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
   overflow-wrap: anywhere;
+}
+.flow-feedback > ha-spinner {
+  flex: none;
+  align-self: center;
+  --ha-spinner-size: 1em;
+}
+.flow-actions > ha-button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
 }
 </style>

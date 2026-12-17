@@ -9,7 +9,7 @@ import { provideRecipeScreenUi } from "./recipe-screen-ui";
 let dispose: (() => void) | undefined;
 afterEach(() => dispose?.());
 
-it("reads on reconnect and ignores a late form status after HA creates the entry", async () => {
+it("keeps focused actions during status checks and only recovers a link explicitly", async () => {
   const events = new Map<string, () => void>();
   const updates = new Map<string, (event: unknown) => void>();
   const requests: { action: string; resolve: (value: unknown) => void }[] = [];
@@ -37,6 +37,7 @@ it("reads on reconnect and ignores a late form status after HA creates the entry
     },
   };
   const root = document.createElement("div");
+  document.body.append(root);
   const app = createApp({
     setup() {
       provideRecipeScreenUi(() => client);
@@ -49,7 +50,10 @@ it("reads on reconnect and ignores a late form status after HA creates the entry
     },
   });
   app.mount(root);
-  dispose = () => app.unmount();
+  dispose = () => {
+    app.unmount();
+    root.remove();
+  };
 
   const settle = async (index: number, result: unknown) => {
     requests[index]!.resolve(result);
@@ -57,26 +61,60 @@ it("reads on reconnect and ignores a late form status after HA creates the entry
     await nextTick();
   };
 
+  const primary = () => root.querySelector<HTMLElement>("ha-button")!;
+  const checking = () => root.querySelectorAll("ha-spinner").length;
+
   expect(requests.map(({ action }) => action)).toEqual(["status"]);
+  expect(checking()).toBe(1);
+  const form = { status: "form", flow_id: "original" };
+  await settle(0, form);
+  const original = primary();
+  original.tabIndex = 0;
+  original.focus();
+
+  const entryChanged = () =>
+    updates.get("config_entries/subscribe")!([{ entry: { domain: "fermentation" } }]);
+  entryChanged();
+  await nextTick();
+  expect(checking()).toBe(1);
+  expect(primary()).toBe(original);
+  expect(document.activeElement).toBe(original);
+  expect(original.getAttribute("aria-disabled")).toBe("true");
+  original.click();
+  expect(callApi).not.toHaveBeenCalled();
+  await settle(1, form);
+  expect(original.getAttribute("aria-disabled")).toBe("false");
+  expect(document.activeElement).toBe(original);
+
+  entryChanged();
   connection.connected = false;
   events.get("disconnected")!();
+  await nextTick();
+  expect(checking()).toBe(0);
+  expect(document.activeElement).toBe(original);
+  expect(original.getAttribute("aria-disabled")).toBe("true");
   connection.connected = true;
   events.get("ready")!();
-  updates.get("config_entries/subscribe")!([{ entry: { domain: "fermentation" } }]);
-
-  await settle(2, { status: "entry_exists" });
-  await settle(0, { status: "form", flow_id: "old-flow" });
-  await settle(1, { status: "unconfirmed" });
-  await vi.waitFor(() =>
-    expect(root.querySelector("ha-button")?.textContent?.trim()).toBe("Recover link"),
-  );
+  await settle(3, { status: "entry_exists" });
+  await settle(2, form);
+  await vi.waitFor(() => expect(primary().textContent?.trim()).toBe("Recover link"));
+  expect(document.activeElement).toBe(original);
   expect(root.querySelector("ha-dropdown")).toBeNull();
-  expect(requests.map(({ action }) => action)).toEqual(["status", "status", "status"]);
-  expect(callApi).not.toHaveBeenCalled();
+  expect(requests.map(({ action }) => action)).toEqual(["status", "status", "status", "status"]);
 
-  root.querySelector<HTMLElement>("ha-button")!.click();
-  expect(requests[3]?.action).toBe("recover");
-  await settle(3, { status: "linked" });
+  original.click();
+  await nextTick();
+  expect(checking()).toBe(1);
+  expect(requests[4]?.action).toBe("recover");
   await settle(4, { status: "linked" });
+  await settle(5, { status: "linked" });
   expect(root.textContent).toContain("Fermentation created");
+  expect(document.activeElement).toBe(root.querySelector(".fermentation-action"));
+
+  const neighbor = document.createElement("input");
+  root.append(neighbor);
+  neighbor.focus();
+  entryChanged();
+  await settle(6, { status: "linked" });
+  expect(document.activeElement).toBe(neighbor);
 });
