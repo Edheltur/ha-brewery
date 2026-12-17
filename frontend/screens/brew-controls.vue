@@ -917,8 +917,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <ha-dropdown-item value="journal" :disabled="blocked">
           {{ i18n.t("brew.actions.open_journal") }}
         </ha-dropdown-item>
-        <template v-if="admin && cancelTransition">
-          <hr />
+        <template v-if="admin && cancelTransition" #danger>
           <ha-dropdown-item value="cancel" variant="danger" :disabled="disabled">
             <ha-icon slot="icon" icon="mdi:cancel" aria-hidden="true" />
             {{ title(cancelTransition) }}
@@ -980,9 +979,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 0.5rem;
-}
-.transition-actions > ha-dropdown {
-  grid-column: 2;
 }
 .command ha-button,
 .transition ha-button {

@@ -6,6 +6,7 @@ document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
 const brew = params.has("brew");
+const batchStatus = params.get("batch") ?? "active";
 const date = "2026-10-25T02:00:00Z";
 const recipe = {
   id: "stout",
@@ -63,6 +64,7 @@ function snapshot(stage) {
   };
 }
 let state = snapshot("lautering");
+if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
 window.fixture = {
   stages: activeStages.map(({ name }) => name),
@@ -98,22 +100,72 @@ const callWS = async (msg) => {
     case "brewery/recipes/list":
       return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1 }];
     case "brewery/batches/list":
-      return brew
+      return brew || params.has("batch")
         ? [
             {
               batch_id: "batch-1",
               recipe_id: "stout",
               recipe_name: "Dry stout",
               planned_at: date,
-              status: "active",
+              status: batchStatus,
               revision: 5,
             },
           ]
         : [];
     case "brewery/batches/get":
-      return { batch: { id: "batch-1", brew: { recipe, started_at: date } }, revision: 5 };
+      return {
+        batch: {
+          id: "batch-1",
+          brew:
+            batchStatus === "planned"
+              ? { recipe_id: recipe.id, planned_at: date }
+              : {
+                  recipe,
+                  planned_at: date,
+                  started_at: date,
+                  journal:
+                    batchStatus === "cancelled"
+                      ? [{ type: "transition", to: "cancelled", occurred_at: date }]
+                      : [],
+                },
+        },
+        revision: 5,
+        completed_brew: batchStatus === "completed",
+        ...(batchStatus === "planned" && {
+          edit_form: { schema: [], data: {} },
+          start_form: { schema: [], data: {} },
+        }),
+      };
     case "brewery/brews/get":
       return state;
+    case "brewery/brews/report": {
+      const unknownExtract = {
+        density: null,
+        mass_kg: null,
+        potential_kg: null,
+        efficiency_pct: null,
+      };
+      return {
+        batch_id: state.batch_id,
+        revision: state.revision,
+        stage: state.stage,
+        elapsed_seconds: 0,
+        stages: [],
+        cooling: [],
+        ph: [],
+        density: [],
+        additions: [],
+        boil_conditions: [],
+        wcf: [],
+        conclusion_issues: [],
+        volumes: {},
+        extract: {
+          boil_start: unknownExtract,
+          boil_end: unknownExtract,
+          fermenters_estimate: unknownExtract,
+        },
+      };
+    }
     case "brewery/brews/execute":
       return new Promise((resolve) => {
         window.fixture.settle = () => resolve({ outcome: "applied", state });

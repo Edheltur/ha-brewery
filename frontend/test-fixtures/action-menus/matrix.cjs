@@ -76,16 +76,28 @@ async function actionGeometry(page, button, expected, large, checkPending = fals
 async function checkMenu(page, menu, mode, language, dark, width) {
   const trigger = menu.locator('ha-icon-button[slot="trigger"]');
   const box = await trigger.boundingBox();
-  assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  assert.equal(box.width, 44, JSON.stringify(box));
+  assert.ok(box.height >= 44, JSON.stringify(box));
+  const actionRow = await menu.evaluate((element) => {
+    const row = element.closest(".batch-actions, .transition-actions, .planning-actions");
+    return {
+      right: row.getBoundingClientRect().right,
+      buttons: row.querySelectorAll(":scope > ha-button").length,
+    };
+  });
+  assert.ok(Math.abs(actionRow.right - box.x - box.width) <= 1, JSON.stringify({ actionRow, box }));
+  assert.equal(actionRow.buttons, mode === "cancelled" ? 0 : mode === "brew" ? 0 : 1);
   const items = menu.locator("ha-dropdown-item");
   await page.mouse.move(0, 0);
   for (const key of ["Enter", "Space"]) {
     await trigger.getByRole("button").press(key);
     await items.first().waitFor({ state: "visible" });
-    assert.deepEqual(
-      (await items.allTextContents()).map((label) => label.trim()),
-      menus[language][mode],
-    );
+    if (menus[language][mode]) {
+      assert.deepEqual(
+        (await items.allTextContents()).map((label) => label.trim()),
+        menus[language][mode],
+      );
+    }
     for (const item of await items.all()) {
       const fits = await item.evaluate((element, viewport) => {
         const rect = element.getBoundingClientRect();
@@ -117,15 +129,32 @@ async function checkMenu(page, menu, mode, language, dark, width) {
         .filter((child) => child.localName !== "ha-icon-button")
         .map((child) => child.value ?? child.localName),
     );
-    const brew = mode === "brew";
-    assert.deepEqual(
-      children,
-      brew ? ["note", "report", "journal", "hr", "cancel"] : ["reimport", "export"],
-    );
-    assert.equal(await items.locator("ha-icon").count(), brew ? 1 : 0);
-    if (brew) {
+    const dangerAction = mode === "brew" ? "cancel" : mode === "planned" ? "delete" : undefined;
+    if (mode === "brew") {
+      assert.deepEqual(children, ["note", "report", "journal", "hr", "cancel"]);
+    } else if (mode === "recipe") {
+      assert.deepEqual(children, ["reimport", "export"]);
+    }
+    const divider = menu.locator("hr");
+    assert.equal(await divider.count(), dangerAction ? 1 : 0);
+    assert.equal(await items.locator("ha-icon").count(), dangerAction ? 1 : 0);
+    if (dangerAction) {
+      assert.deepEqual(children.slice(-2), ["hr", dangerAction]);
       const cancel = items.last();
-      await menu.locator("hr").waitFor({ state: "visible" });
+      await divider.waitFor({ state: "visible" });
+      const line = await divider.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const next = element.nextElementSibling.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          width: rect.width,
+          height: rect.height,
+          itemWidth: next.width,
+          color: style.borderBlockStartColor,
+        };
+      });
+      assert.ok(line.height === 1 && line.width >= line.itemWidth - 2, JSON.stringify(line));
+      assert.equal(line.color, dark ? "rgb(85, 85, 85)" : "rgb(187, 187, 187)");
       const danger = dark ? "rgb(255, 137, 137)" : "rgb(171, 21, 21)";
       assert.equal(
         await cancel.evaluate(
@@ -134,7 +163,10 @@ async function checkMenu(page, menu, mode, language, dark, width) {
         danger,
       );
       assert.equal(await cancel.getAttribute("variant"), "danger");
-      assert.equal(await cancel.locator("ha-icon").evaluate((icon) => icon.icon), "mdi:cancel");
+      assert.equal(
+        await cancel.locator("ha-icon").evaluate((icon) => icon.icon),
+        `mdi:${dangerAction}`,
+      );
       await cancel.locator("ha-icon ha-svg-icon svg path").waitFor({ state: "attached" });
       assert.equal(
         await cancel.locator("ha-icon").evaluate((icon) => getComputedStyle(icon).color),
@@ -168,12 +200,13 @@ async function main() {
       for (const lang of ["en", "ru"])
         for (const dark of [false, true])
           for (const large of [false, true])
-            for (const mode of ["brew", "recipe"]) {
+            for (const mode of ["brew", "recipe", "planned", "active", "completed", "cancelled"]) {
               await page.setViewportSize({ width, height: 900 });
               const params = new URLSearchParams({ lang });
               if (dark) params.set("dark", "");
               if (large) params.set("large", "");
               if (mode === "brew") params.set("brew", "");
+              else if (mode !== "recipe") params.set("batch", mode);
               await page.goto(`${url}?${params}`);
               const card = page.locator("brewery-card");
               const menu = card.locator("ha-dropdown").last();
@@ -213,7 +246,7 @@ async function main() {
                   ),
                   ["finish_lautering", "add_sparge_water"],
                 );
-              } else {
+              } else if (mode === "recipe") {
                 await card.locator(".recipes ha-list-item-button").click();
                 const panels = card.locator("ha-expansion-panel");
                 await panels.last().waitFor();
@@ -240,6 +273,12 @@ async function main() {
                   const box = await panel.boundingBox();
                   assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);
                 }
+              }
+              if (params.has("batch")) await card.locator(".batches ha-list-item-button").click();
+              if (mode === "completed") {
+                await card
+                  .getByText(lang === "en" ? "Batch details" : "Детали партии", { exact: true })
+                  .click();
               }
               await checkMenu(page, menu, mode, lang, dark, width);
               assert.ok(

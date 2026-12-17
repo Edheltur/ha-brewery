@@ -64,7 +64,7 @@ declare module "vue" {
       type?: "button" | "submit";
       disabled?: boolean;
       appearance?: "filled" | "outlined" | "plain";
-      variant?: "brand";
+      variant?: "brand" | "danger";
       onClick?: (event: MouseEvent) => void;
     }>;
     "ha-dropdown": Element<{

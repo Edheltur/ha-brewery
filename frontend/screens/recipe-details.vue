@@ -278,7 +278,4 @@ function waterSaved(result: RecipeResult) {
   overflow-wrap: anywhere;
   line-height: 1.25;
 }
-.planning-actions > ha-dropdown {
-  grid-column: 2;
-}
 </style>

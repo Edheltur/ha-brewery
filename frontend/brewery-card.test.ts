@@ -6054,6 +6054,7 @@ it.each(["completed", "cancelled"] as const)(
     edit(cooling!).click();
     await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
     fixture.enter("value", "2,12547");
+    expect(fixture.button("Delete entry")?.getAttribute("variant")).toBe("danger");
     await fixture.click("Delete entry");
     await vi.waitFor(() => expect(showDialog()).toBeTruthy());
     expect(showDialog()!.shadowRoot!.textContent).toContain("23:45");
