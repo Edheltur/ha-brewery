@@ -27,7 +27,6 @@ const props = defineProps<{
   pending?: boolean;
   confirmDisabled?: boolean;
   confirmLabel?: string;
-  showDatetimeTimeZone?: boolean | string;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
@@ -45,13 +44,6 @@ const t: BreweryLocalization["t"] = (key, values) => props.i18n.t(key, values);
 const translateDynamic: BreweryLocalization["translateDynamic"] = (key, values) =>
   props.i18n.translateDynamic(key, values);
 const id = useId();
-const datetimeTimeZone = computed(() =>
-  typeof props.showDatetimeTimeZone === "string"
-    ? props.showDatetimeTimeZone
-    : props.showDatetimeTimeZone
-      ? props.hass.config?.time_zone
-      : undefined,
-);
 const validDefinition = computed(() => validFormDefinition(props.definition));
 // Revisions invalidate events from controls replaced by a selection change or reset.
 const revisions = shallowRef<Record<string, number>>({});
@@ -110,7 +102,19 @@ const rows = computed<FormRow[]>((previous) =>
         selector.number.unit_of_measurement,
         selector.number.unit_label_key,
       );
-      const inputMode = (selector.number.min ?? -1) < 0 ? undefined : "decimal";
+      const { unit_of_measurement: unitId, min } = selector.number;
+      // Journal corrections carry the temperature unit in a separate selector.
+      const unitField = props.definition.schema.find(({ name }) => name === field.name + "_unit");
+      const unitSelector = unitField && "selector" in unitField ? unitField.selector : undefined;
+      const temperature =
+        unitId === "C" ||
+        unitId === "F" ||
+        (unitSelector &&
+          "select" in unitSelector &&
+          unitSelector.select.options.some(({ label_key }) =>
+            label_key.startsWith("units.temperature."),
+          ));
+      const inputMode = temperature || (min ?? -1) >= 0 ? "decimal" : undefined;
       return { ...row, control: "number", unit, inputMode };
     }
     if ("date" in selector || "datetime" in selector) {
@@ -369,7 +373,11 @@ function confirm() {
                 :disabled="pending"
                 :aria-required="row.field.required"
                 :aria-invalid="Boolean(errorMessage(row.field.name))"
-                :aria-describedby="`${id}-${row.field.name}-help`"
+                :aria-describedby="
+                  row.helper || errorMessage(row.field.name)
+                    ? `${id}-${row.field.name}-help`
+                    : undefined
+                "
                 @input="dateChanged(row, $event)"
               />
             </div>
@@ -386,18 +394,16 @@ function confirm() {
             :required.prop="row.field.required ?? false"
             @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
           />
-          <div :id="`${id}-${row.field.name}-help`" class="field-help">
-            <small
-              v-if="datetimeTimeZone && row.control === 'date' && row.type === 'datetime-local'"
-            >
-              {{ datetimeTimeZone }}
-            </small>
+          <div
+            v-if="
+              (row.control === 'date' && row.helper) ||
+              (row.control !== 'number' && errorMessage(row.field.name))
+            "
+            :id="`${id}-${row.field.name}-help`"
+            class="field-help"
+          >
             <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
-            <div
-              v-if="row.control !== 'number' && errorMessage(row.field.name)"
-              class="error"
-              role="alert"
-            >
+            <div v-if="errorMessage(row.field.name)" class="error" role="alert">
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
@@ -495,6 +501,18 @@ input {
 input,
 .error {
   width: 100%;
+}
+/* Keep the native date and time segments visible when the text grows. */
+input[type="datetime-local"]::-webkit-datetime-edit,
+input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
+  white-space: normal;
+}
+input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+input[type="datetime-local"]::-webkit-datetime-edit-text {
+  white-space: pre;
 }
 .input input {
   flex: 1;

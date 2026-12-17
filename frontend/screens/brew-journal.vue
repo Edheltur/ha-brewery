@@ -539,16 +539,4 @@ time {
   overflow-wrap: anywhere;
   padding-block: 0.5rem;
 }
-/* Keep the native date and time segments visible when the text grows. */
-.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit),
-.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper) {
-  white-space: normal;
-}
-.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper) {
-  display: inline-flex;
-  flex-wrap: wrap;
-}
-.entry .editor :deep(input[type="datetime-local"]::-webkit-datetime-edit-text) {
-  white-space: pre;
-}
 </style>

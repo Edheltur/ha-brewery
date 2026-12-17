@@ -155,7 +155,6 @@ function rejectSubmission() {
       :i18n="i18n"
       :errors="errors"
       :pending="pending"
-      show-datetime-time-zone
       @change="change"
       @confirm="confirm"
       @cancel="selected = undefined"

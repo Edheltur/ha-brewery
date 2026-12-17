@@ -3491,8 +3491,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const label = root.querySelector<HTMLLabelElement>(`label[for="${field.id}"]`);
     expect(label).toBeTruthy();
     expect(label?.classList.contains("visually-hidden")).toBe(false);
-    const help = root.getElementById(field.getAttribute("aria-describedby")!);
-    expect(help?.textContent?.trim()).toBe("Europe/Riga");
+    expect(field.step).toBe("1");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+    expect(field.closest("form")?.textContent).not.toContain("Europe/Riga");
   };
   const checkMineralization = (variant: "2.5" | "3.5" | "refreshed") => {
     const tables = root.querySelectorAll("#batch-panel-technology table");
@@ -6263,8 +6264,8 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   const editor = time.closest(".editor");
   expect(editor?.firstElementChild?.tagName).toBe("FORM");
   expect(editor?.textContent).not.toContain("Europe/Riga");
-  const help = fixture.root.getElementById(time.getAttribute("aria-describedby")!);
-  expect(help?.textContent?.trim()).toBe("");
+  expect(time.getAttribute("aria-describedby")).toBeNull();
+  expect(fixture.input("temperature").inputMode).toBe("decimal");
   expect(fixture.root.querySelector("ha-expansion-panel")?.noCollapse).toBe(true);
   fixture.enter("temperature", "81,5");
   fixture.enter("occurred_at", "2026-10-25T03:31");
@@ -6277,6 +6278,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   ).toBe(false);
 
   expect(time.getAttribute("aria-invalid")).toBe("true");
+  const help = fixture.root.getElementById(time.getAttribute("aria-describedby")!);
   expect(help?.textContent).toContain("unambiguous");
 
   fixture.enter("occurred_at", "2026-03-29T03:30");
@@ -6675,6 +6677,7 @@ it("changes transfer volume and preserves temperature, yeast and both timestamps
   expect(yeastLabel?.textContent).toContain("Yeast pitched at");
   expect(yeastLabel?.classList.contains("visually-hidden")).toBe(false);
   expect(fixture.input("temperature").value).toBe("53.6");
+  expect(fixture.input("temperature").inputMode).toBe("decimal");
   fixture.enter("volume", "19,25");
   await fixture.click("Save entry");
   expect(fixture.callWS).toHaveBeenLastCalledWith({

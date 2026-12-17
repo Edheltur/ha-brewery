@@ -77,6 +77,66 @@ it("submits grouped fields in schema order and omits a hidden member", async ({
   expect(confirm).toHaveBeenCalledWith({ mash: 26.5, reserve: 2 });
 });
 
+it("uses decimal input for signed temperatures and keeps range errors and help", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const confirm = vi.fn();
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const app = createApp(BreweryForm, {
+    definition: {
+      schema: [
+        {
+          name: "temperature",
+          label_key: "brew.journal.fields.temperature",
+          helper_key: "ui.form.celsius",
+          required: true,
+          selector: { number: { mode: "box", step: "any", max: 30, unit_of_measurement: "C" } },
+        },
+        {
+          name: "value",
+          label_key: "brew.journal.fields.value",
+          selector: { number: { mode: "box", step: "any" } },
+        },
+      ],
+      data: { temperature: 20 },
+    },
+    i18n: state.get(),
+    hass: { language: "en", callWS: vi.fn() },
+    onConfirm: confirm,
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const [temperature, reading] = root.querySelectorAll("input");
+  expect(temperature.inputMode).toBe("decimal");
+  expect(reading.hasAttribute("inputmode")).toBe(false);
+  const submit = async (value: string) => {
+    temperature.value = value;
+    temperature.dispatchEvent(new Event("input"));
+    await nextTick();
+    root.querySelector("form")!.requestSubmit();
+    await nextTick();
+  };
+
+  await submit("-");
+  expect(temperature.value).toBe("-");
+  await submit("30,01");
+  expect(temperature.getAttribute("aria-invalid")).toBe("true");
+  expect(temperature.closest(".field")?.querySelector(".helper")?.textContent).toBe("°C");
+  expect(temperature.closest(".field")?.querySelector("[role=alert]")).toBeTruthy();
+  expect(confirm).not.toHaveBeenCalled();
+
+  await submit("-2,12547");
+  await submit("-1.8125");
+  expect(confirm.mock.calls).toEqual([[{ temperature: -2.12547 }], [{ temperature: -1.8125 }]]);
+});
+
 it("updates PoC form labels without replacing the input or losing the draft", async ({
   onTestFinished,
 }) => {
