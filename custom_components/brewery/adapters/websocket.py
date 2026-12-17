@@ -929,6 +929,9 @@ async def _async_fermentation(
     except ValueError as error:
         _send_error(connection, msg["id"], "invalid_brew_input", str(error))
         return
+    if msg["action"] == "status":
+        connection.send_result(msg["id"], result)
+        return
     state = await storage.async_run(
         lambda store: run_brew_command(
             store,

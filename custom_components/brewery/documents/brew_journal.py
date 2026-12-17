@@ -122,8 +122,13 @@ class BrewJournal:
         confirmed: tuple[str, str, float | None] | None = None,
         reserve: bool = True,
     ) -> tuple[StartedBrew, Transfer]:
-        """Reserve a stable identity or record the confirmed native flow result."""
-        with self._store.transaction():
+        """Read a transfer, reserve its identity or record its confirmed flow result."""
+        transaction = (
+            self._store.transaction
+            if reserve or confirmed
+            else self._store.read_transaction
+        )
+        with transaction():
             document = self.read(batch_id)
             batch = document.payload
             brew = self._started_brew(batch)

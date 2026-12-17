@@ -116,7 +116,7 @@ const duration = computed(() => {
     :pending="loading && !snapshot"
     :failure="snapshot ? undefined : readError"
     :retain-content="Boolean(snapshot)"
-    :requires="['expansion']"
+    :requires="['expansion', 'dropdown']"
     @back="emit('back')"
   >
     <article v-if="snapshot && display" class="report">
@@ -149,24 +149,25 @@ const duration = computed(() => {
           }}</ha-button>
         </ha-alert>
       </header>
+      <ReportSummary :report="snapshot.report" :duration="duration" />
       <section v-if="transfers.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
         <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
-          <FermentationSummary
-            :link="link"
-            :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-            :data="fermentationData"
-            anchor
-          />
-          <FermentationAction
-            v-if="!hasFermentation(link)"
-            :batch-id="batchId"
-            :link="link"
-            :data="fermentationData"
-          />
+          <strong v-if="!hasFermentation(link)">{{
+            link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
+          }}</strong>
+          <FermentationAction :batch-id="batchId" :link="link" :data="fermentationData">
+            <template #linked>
+              <FermentationSummary
+                :link="link"
+                :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
+                :data="fermentationData"
+                anchor
+              />
+            </template>
+          </FermentationAction>
         </div>
       </section>
-      <ReportSummary :report="snapshot.report" :duration="duration" />
       <ReportCompleteness :report="snapshot.report" />
       <ReportTiming :report="snapshot.report" :state="snapshot.state" />
       <ReportVolumes :report="snapshot.report" />

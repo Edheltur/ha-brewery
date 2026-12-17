@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.loader import IntegrationNotFound
 from test_brew_report import _batch
 
 from custom_components.brewery.adapters.fermentation import async_transfer_flow
@@ -63,6 +64,20 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
                 action=action,
             )
 
+        manifest = self.enterContext(
+            patch(
+                "custom_components.brewery.adapters.fermentation.async_get_integration",
+                return_value=SimpleNamespace(config_flow=True),
+            )
+        )
+        self.assertEqual(await send("status"), {"status": "new"})
+        manifest.side_effect = IntegrationNotFound("fermentation")
+        self.assertEqual(await send("status"), {"status": "unavailable"})
+        manifest.side_effect = None
+        flow.assert_not_awaited()
+        stored = await storage.async_run(lambda store: store.read("batch", batch["id"]))
+        self.assertEqual(stored.revision, 1)
+
         flow.return_value = {"type": FlowResultType.FORM, "flow_id": "original"}
         opened = await send("open")
         request = flow.call_args.kwargs
@@ -88,6 +103,22 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         entries.flow.async_progress_by_handler.return_value = [opened]
         self.assertEqual(await send("open"), opened)
         self.assertEqual(flow.call_args.kwargs["data"], {"batch_id": identity})
+
+        flow.reset_mock()
+        self.assertEqual(await send("status"), opened)
+        entries.flow.async_progress_by_handler.assert_called_with(
+            "fermentation",
+            match_context={
+                "source": "prefill",
+                "unique_id": identity,
+                "user_id": "admin",
+            },
+        )
+        entries.flow.async_progress_by_handler.return_value = []
+        self.assertEqual(await send("status"), {"status": "unconfirmed"})
+        flow.assert_not_awaited()
+        entries.flow.async_abort.assert_not_called()
+        entries.flow.async_progress_by_handler.return_value = [opened]
 
         def correct_og(store: DocumentStore) -> None:
             current = store.read("batch", batch["id"])
@@ -116,7 +147,19 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertEqual((await send("open"))["flow_id"], "reopened")
         self.assertEqual(flow.call_args.kwargs["data"]["initial_sg"], 1.06)
 
-        entries.async_entry_for_domain_unique_id.return_value = object()
+        entries.async_entry_for_domain_unique_id.return_value = SimpleNamespace(
+            source="user"
+        )
+        self.assertEqual(await send("status"), {"status": "unconfirmed"})
+        entries.async_entry_for_domain_unique_id.return_value = SimpleNamespace(
+            source="prefill"
+        )
+        flow.reset_mock()
+        self.assertEqual(await send("status"), {"status": "entry_exists"})
+        entries.async_entry_for_domain_unique_id.assert_called_with(
+            "fermentation", identity
+        )
+        flow.assert_not_awaited()
         flow.return_value = {
             "type": FlowResultType.ABORT,
             "reason": "already_created",
@@ -146,6 +189,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             await send("recover")
         stored = await storage.async_run(lambda store: store.read("batch", batch["id"]))
         self.assertEqual(stored.revision, 3)
+        self.assertEqual(await send("status"), {"status": "entry_exists"})
         with patch(
             "custom_components.brewery.adapters.fermentation._proposals",
             side_effect=AssertionError("Recovery must not select measurements"),
@@ -165,6 +209,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         entries.async_entry_for_domain_unique_id.return_value = None
         flow.reset_mock()
         self.assertEqual(await send("open"), linked)
+        self.assertEqual(await send("status"), linked)
         flow.assert_not_awaited()
         stored = await storage.async_run(lambda store: store.read("batch", batch["id"]))
         self.assertEqual(stored.revision, 4)
