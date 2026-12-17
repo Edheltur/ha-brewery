@@ -4150,7 +4150,7 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
     root.querySelector(".native-grain-option")?.closest("fieldset")?.parentElement;
   await vi.waitFor(() => {
     expect(choices()).toHaveLength(2);
-    expect(summary()?.querySelectorAll(".grain-summary dd")).toHaveLength(2);
+    expect(summary()?.querySelector(".grain-summary dd")?.textContent).toBe("8 of 8 kg");
   });
   const textBefore = summary()!.textContent;
 
@@ -4169,30 +4169,52 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   expect(create).not.toHaveBeenCalled();
 
   previewGrain.mockReset().mockReturnValueOnce(changed.promise).mockReturnValueOnce(empty.promise);
-  choices()[0].click();
+  const mass = () => summary()?.querySelector(".grain-summary dd");
+  const status = () => summary()?.querySelector('[role="status"]:not([aria-hidden])');
+  const massNode = mass();
+  choices()[1].click();
   await nextTick();
   expect(confirm().disabled).toBe(true);
   expect(previewGrain).toHaveBeenNthCalledWith(
     1,
-    expect.objectContaining({ milling_indices: [1] }),
+    expect.objectContaining({ milling_indices: [0] }),
   );
-  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  expect(mass()).toBe(massNode);
+  expect(mass()?.textContent).toBe("8 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
+  changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: vienna } });
   await vi.waitFor(() => {
-    expect(summary()?.querySelectorAll(".grain-summary dd")[1]?.textContent).toContain("3 kg");
+    expect(mass()?.textContent).toBe("5 of 8 kg");
     expect(confirm().disabled).toBe(false);
   });
-  expect(choices().map(({ checked }) => checked)).toEqual([false, true]);
+  expect(status()).toBeNull();
+  expect(choices().map(({ checked }) => checked)).toEqual([true, false]);
 
+  const late = Promise.withResolvers<unknown>();
+  previewGrain.mockReset().mockReturnValueOnce(late.promise).mockReturnValueOnce(empty.promise);
+  choices()[1].click();
+  choices()[0].click();
+  const latest = Promise.withResolvers<unknown>();
+  previewGrain.mockReturnValueOnce(latest.promise);
   choices()[1].click();
   await nextTick();
-  expect(previewGrain).toHaveBeenNthCalledWith(2, expect.objectContaining({ milling_indices: [] }));
+  expect(mass()).toBe(massNode);
+  expect(mass()?.textContent).toBe("5 of 8 kg");
+  expect(status()?.textContent).toContain("Calculation outdated");
+  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(create).not.toHaveBeenCalled();
+  expect(previewGrain).toHaveBeenNthCalledWith(3, expect.objectContaining({ milling_indices: [] }));
   expect(confirm().disabled).toBe(true);
-  empty.resolve({
+  latest.resolve({
     ...initial,
     grain: { ...initial.grain, milling_mass: { value: 0, unit: "kg" } },
   });
   await vi.waitFor(() => expect(confirm().disabled).toBe(false));
-  expect(summary()?.textContent).toContain("0 kg");
+  late.resolve(initial);
+  empty.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
+  await nextTick();
+  expect(mass()?.textContent).toBe("0 of 8 kg");
+  expect(status()).toBeNull();
   expect(root.querySelector(".conditioning")).toBeNull();
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
