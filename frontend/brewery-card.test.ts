@@ -5593,12 +5593,13 @@ function brewFixture(
   timeFormat: NonNullable<HomeAssistant["locale"]>["time_format"] = "24",
 ) {
   let snapshot = initial;
+  let holdSnapshot = false;
   const connection = new EventTarget();
   const subscribers: ((value: BrewState) => void)[] = [];
   const unsubscribe = vi.fn(async () => {});
   const subscribeMessage = vi.fn(async (callback: (value: BrewState) => void) => {
     subscribers.push(callback);
-    callback(snapshot);
+    if (!holdSnapshot) callback(snapshot);
     return unsubscribe;
   });
   const socket = Object.assign(connection, {
@@ -5634,7 +5635,7 @@ function brewFixture(
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
-  card.hass = {
+  const client: HomeAssistant = {
     callWS: callWS as HomeAssistant["callWS"],
     user: { is_admin: true },
     language,
@@ -5642,6 +5643,7 @@ function brewFixture(
     config: { time_zone: "Europe/Riga" },
     locale: { number_format: numberFormat, time_format: timeFormat },
   };
+  card.hass = client;
   const root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
@@ -5667,6 +5669,17 @@ function brewFixture(
     snapshot = state;
     if (publish) subscribers.at(-1)?.(state);
   }
+  function disconnect() {
+    socket.connected = false;
+    socket.dispatchEvent(new Event("disconnected"));
+  }
+  async function readyWithoutSnapshot() {
+    holdSnapshot = true;
+    const count = subscribers.length;
+    socket.connected = true;
+    socket.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => expect(subscribers).toHaveLength(count + 1));
+  }
   function enter(name: string, value: string) {
     const field = input(name);
     field.value = value;
@@ -5682,7 +5695,10 @@ function brewFixture(
     open,
     openBatch,
     push,
+    disconnect,
+    readyWithoutSnapshot,
     socket,
+    client,
     subscribers,
     unsubscribe,
     input,
@@ -5935,21 +5951,24 @@ it("saves the mash reading without showing a draft pH status", async () => {
   );
 });
 
-it("keeps measurement destinations and their drafts separate through a refused write", async () => {
-  type Action = Extract<BrewState["commands"][number], { kind: "action" }>;
-  const number = (name: string, required: boolean) => ({
+type MeasurementAction = Extract<BrewState["commands"][number], { kind: "action" }>;
+function measurementNumber(name: string, required: boolean) {
+  return {
     name,
     required,
     label_key:
       name === "temperature" ? "brew.measurements.temperature.title" : "brew.journal.fields.volume",
     selector: { number: { mode: "box" as const, step: "any" as const } },
-  });
-  const action = (
-    name: string,
-    metric: string,
-    schema: Action["form"]["schema"],
-    checkpoint?: string,
-  ): Action => ({
+  };
+}
+
+function measurementAction(
+  name: string,
+  metric: string,
+  schema: MeasurementAction["form"]["schema"],
+  checkpoint?: string,
+): MeasurementAction {
+  return {
     kind: "action",
     name,
     action_type: "measurement",
@@ -5957,82 +5976,236 @@ it("keeps measurement destinations and their drafts separate through a refused w
     form: { schema, data: {} },
     hints: [],
     timing: [],
-  });
-  const snapshot = brewSnapshot({
-    stage: "boil",
-    commands: [
-      action(
-        "measure_end_volume",
-        "volume",
-        [number("value", true), number("temperature", true)],
-        "end",
-      ),
-      {
-        ...action("measure_end_sample", "sample", [], "end"),
-        parameters: {
-          metric: "sample",
-          checkpoint: "end",
-          unavailable_reason: "no_sample_instruments",
+  };
+}
+
+it.each([1, 2])(
+  "keeps measurement drafts through a refused offline write and revision %s",
+  async (revision) => {
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      commands: [
+        measurementAction(
+          "measure_end_volume",
+          "volume",
+          [measurementNumber("value", true), measurementNumber("temperature", true)],
+          "end",
+        ),
+        {
+          ...measurementAction("measure_end_sample", "sample", [], "end"),
+          parameters: {
+            metric: "sample",
+            checkpoint: "end",
+            unavailable_reason: "no_sample_instruments",
+          },
         },
-      },
-      action("observe_wort", "wort_observation", [
-        number("temperature", true),
-        number("value", false),
-      ]),
-      {
-        ...action("measure_sample", "sample", []),
-        parameters: { metric: "sample", unavailable_reason: "no_sample_instruments" },
-      },
-    ],
-  });
-  const reply = Promise.withResolvers<never>();
-  let attempts = 0;
-  const fixture = brewFixture(snapshot, () =>
-    ++attempts === 1 ? reply.promise : { outcome: "applied", state: { ...snapshot, revision: 2 } },
-  );
-  const writes = () =>
-    fixture.callWS.mock.calls.flatMap(([request]) =>
-      request.type === "brewery/brews/execute" ? [request] : [],
+        measurementAction("observe_wort", "wort_observation", [
+          measurementNumber("temperature", true),
+          measurementNumber("value", false),
+        ]),
+        {
+          ...measurementAction("measure_sample", "sample", []),
+          parameters: { metric: "sample", unavailable_reason: "no_sample_instruments" },
+        },
+      ],
+    });
+    const reply = Promise.withResolvers<never>();
+    let attempts = 0;
+    const fixture = brewFixture(snapshot, () =>
+      ++attempts === 1
+        ? reply.promise
+        : { outcome: "applied", state: { ...snapshot, revision: 2 } },
     );
-  await fixture.open();
-  expect(fixture.root.querySelectorAll(".commands ha-button")).toHaveLength(2);
-  await fixture.click("Measure wort");
-  const form = () => fixture.root.querySelector<HTMLFormElement>("form")!;
-  const selector = fixture.root.querySelector("ha-radio-group")!;
-  expect(selector.value).toBe("observe_wort");
-  const select = async (value: string) => {
-    selector.value = value;
+    const writes = () =>
+      fixture.callWS.mock.calls.flatMap(([request]) =>
+        request.type === "brewery/brews/execute" ? [request] : [],
+      );
+    await fixture.open();
+    expect(fixture.root.querySelectorAll(".commands ha-button")).toHaveLength(2);
+    await fixture.click("Measure wort");
+    const form = () => fixture.root.querySelector<HTMLFormElement>("form")!;
+    const selector = fixture.root.querySelector("ha-radio-group")!;
+    expect(selector.value).toBe("observe_wort");
+    const select = async (value: string) => {
+      selector.value = value;
+      selector.dispatchEvent(new Event("change"));
+      await nextTick();
+    };
+    fixture.enter("temperature", "99,");
+    await select("measure_end_volume");
+    expect(fixture.input("temperature").value).toBe("");
+    form().requestSubmit();
+    expect(writes()).toHaveLength(0);
+    await select("observe_wort");
+    expect(fixture.input("temperature").value).toBe("99,");
+    await select("measure_end_volume");
+    fixture.enter("value", "22");
+    fixture.enter("temperature", "100");
+    form().requestSubmit();
+    form().requestSubmit();
+    await nextTick();
+    expect(selector).toHaveProperty("disabled", true);
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({
+      action: "measure_end_volume",
+      expected_revision: 1,
+      values: { value: 22, temperature: 100 },
+    });
+    fixture.disconnect();
+    reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
+    await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+    expect(selector.value).toBe("measure_end_volume");
+    expect(fixture.input("value").value).toBe("22");
+    const confirm = form().querySelector<HTMLElement>(".confirm")!;
+    confirm.tabIndex = 0;
+    form().requestSubmit();
+    await fixture.readyWithoutSnapshot();
+    form().requestSubmit();
+    expect(writes()).toHaveLength(1);
+    fixture.push({ ...snapshot, revision });
+    await vi.waitFor(() =>
+      expect(fixture.root.activeElement).toBe(
+        revision === 1 ? confirm : fixture.root.querySelector("h4"),
+      ),
+    );
+    expect(selector.value).toBe("measure_end_volume");
+    expect(fixture.input("value").value).toBe("22");
+    expect(writes()).toHaveLength(1);
+    form().requestSubmit();
+    if (revision === 1) {
+      await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+      expect(writes()).toEqual([writes()[0], writes()[0]]);
+    } else {
+      await nextTick();
+      expect(writes()).toHaveLength(1);
+    }
+  },
+);
+
+it.each([
+  {
+    group: "Measure sample",
+    metric: "sample",
+    intermediate: "measure_sample",
+    end: "measure_end_sample",
+    label: "Measure end-of-boil sample",
+    next: "boil",
+  },
+  {
+    group: "Measure wort",
+    metric: "volume",
+    intermediate: "observe_wort",
+    end: "measure_end_volume",
+    label: "Record post-boil volume",
+    next: "cooling",
+  },
+])(
+  "pins $end through delayed snapshots and reopens fresh commands at $next",
+  async ({ group, metric, intermediate, end, label, next }) => {
+    const reading = [measurementNumber("value", true)];
+    const current = measurementAction(
+      intermediate,
+      metric === "volume" ? "wort_observation" : metric,
+      reading,
+    );
+    const checkpoint = measurementAction(end, metric, reading, "end");
+    const snapshot = brewSnapshot({ stage: "boil", commands: [current, checkpoint] });
+    const fixture = brewFixture(snapshot, () => undefined);
+    const writes = () =>
+      fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
+    await fixture.open();
+    await fixture.click(group);
+    const selector = fixture.root.querySelector("ha-radio-group")!;
+    selector.value = end;
     selector.dispatchEvent(new Event("change"));
     await nextTick();
-  };
-  fixture.enter("temperature", "99,");
-  await select("measure_end_volume");
-  expect(fixture.input("temperature").value).toBe("");
-  form().requestSubmit();
-  expect(writes()).toHaveLength(0);
-  await select("observe_wort");
-  expect(fixture.input("temperature").value).toBe("99,");
-  await select("measure_end_volume");
-  fixture.enter("value", "22");
-  fixture.enter("temperature", "100");
-  form().requestSubmit();
-  form().requestSubmit();
-  await nextTick();
-  expect(selector).toHaveProperty("disabled", true);
-  expect(writes()).toHaveLength(1);
-  expect(writes()[0]).toMatchObject({
-    action: "measure_end_volume",
-    expected_revision: 1,
-    values: { value: 22, temperature: 100 },
-  });
-  reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
-  await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
-  expect(selector.value).toBe("measure_end_volume");
-  expect(fixture.input("value").value).toBe("22");
-  form().requestSubmit();
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
-  expect(writes()).toEqual([writes()[0], writes()[0]]);
-});
+    fixture.enter("value", "22,5");
+    fixture.disconnect();
+    Object.assign(fixture.card, { hass: undefined });
+    await nextTick();
+    expect(fixture.input("value").value).toBe("22,5");
+    fixture.card.hass = fixture.client;
+    await nextTick();
+    await fixture.readyWithoutSnapshot();
+    expect(selector).toHaveProperty("disabled", true);
+    expect(fixture.input("value").value).toBe("22,5");
+    fixture.push(snapshot);
+    await vi.waitFor(() => expect(selector).toHaveProperty("disabled", false));
+    expect(selector.value).toBe(end);
+    expect(fixture.input("value").value).toBe("22,5");
+    expect(writes()).toHaveLength(0);
+
+    fixture.disconnect();
+    await fixture.readyWithoutSnapshot();
+    const cooling = next === "cooling";
+    const fresh = {
+      ...current,
+      form: { ...current.form, data: { value: 18 } },
+    };
+    fixture.push({
+      ...snapshot,
+      stage: next,
+      revision: 2,
+      commands: cooling ? [fresh] : [fresh, checkpoint],
+    });
+    await vi.waitFor(() => expect(selector).toHaveProperty("disabled", true));
+    expect(selector.textContent).toContain(label);
+    expect(selector.value).toBe(end);
+    expect(fixture.input("value").value).toBe("22,5");
+    fixture.root.querySelector("form")!.requestSubmit();
+    expect(writes()).toHaveLength(0);
+
+    const focus = vi.spyOn(HaButton.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    await fixture.click("Cancel");
+    if (cooling) {
+      await vi.waitFor(() =>
+        expect(fixture.root.activeElement).toBe(fixture.root.querySelector("h3")),
+      );
+      expect(focus).not.toHaveBeenCalled();
+    } else {
+      await vi.waitFor(() => expect(focus.mock.instances).toContain(fixture.button(group)));
+    }
+    await fixture.click(group);
+    expect(fixture.input("value").value).toBe("18");
+    expect(fixture.root.querySelector("ha-radio-group")?.value).toBe(
+      cooling ? undefined : intermediate,
+    );
+    expect(writes()).toHaveLength(0);
+  },
+);
+
+it.each([false, true])(
+  "restores focus after offline cancellation only if the user did not move it (%s)",
+  async (moveFocus) => {
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      commands: [
+        measurementAction("observe_wort", "wort_observation", [measurementNumber("value", true)]),
+      ],
+    });
+    const fixture = brewFixture(snapshot, () => undefined);
+    await fixture.open();
+    await fixture.click("Measure wort");
+    fixture.disconnect();
+    await nextTick();
+    await fixture.click("Cancel");
+    const row = fixture.button("Measure wort")!;
+    row.tabIndex = 0;
+    if (moveFocus) {
+      const other = fixture.root.querySelector<HTMLElement>("h3")!;
+      other.focus();
+      expect(fixture.root.activeElement).toBe(other);
+      other.blur();
+    }
+    await fixture.readyWithoutSnapshot();
+    expect(fixture.root.activeElement).not.toBe(row);
+    fixture.push(snapshot);
+    await vi.waitFor(() => expect(row).toHaveProperty("disabled", false));
+    if (moveFocus) expect(fixture.root.activeElement).not.toBe(row);
+    else await vi.waitFor(() => expect(fixture.root.activeElement).toBe(row));
+  },
+);
 
 it("shows a mash reading outside the pinned target and leaves the transition available", async () => {
   const snapshot = brewSnapshot({

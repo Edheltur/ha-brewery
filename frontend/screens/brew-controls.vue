@@ -200,10 +200,12 @@ const draft = shallowRef<{
   action: BrewAction;
   transfer?: { id: string; label: string };
   row?: (typeof commandRows.value)[number];
+  stageStartedAt?: string;
   inputs?: Map<string, FormDraft>;
   useRadio?: boolean;
 }>();
 const emptyFormDraft: FormDraft = { edits: {}, numbers: {} };
+const stageHeading = useTemplateRef<HTMLElement>("stageHeading");
 const draftHeading = useTemplateRef<HTMLElement>("draftHeading");
 const draftForm = useTemplateRef<InstanceType<typeof BreweryForm>>("draftForm");
 const disabledDraft = computed(
@@ -212,18 +214,18 @@ const disabledDraft = computed(
 );
 const destinations = computed(() => draft.value?.row?.actions.filter(availableAction) ?? []);
 
-function rowTitle(row: (typeof commandRows.value)[number]) {
+function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.stage) {
   const first = row.actions[0];
   if (row.group && (row.actions.length > 1 || !first.parameters.checkpoint))
-    return i18n.value.t(`brew.measurement_actions.${row.group}`) ?? title(first);
+    return i18n.value.t(`brew.measurement_actions.${row.group}`) ?? title(first, stage);
   if (first.action_type === "wort_transfer")
-    return i18n.value.t("brew.measurement_actions.add_transfer") ?? title(first);
-  return title(first);
+    return i18n.value.t("brew.measurement_actions.add_transfer") ?? title(first, stage);
+  return title(first, stage);
 }
 
-function destinationTitle(command: BrewAction) {
+function destinationTitle(command: BrewAction, stage: string) {
   return command.parameters.checkpoint
-    ? title(command)
+    ? title(command, stage)
     : i18n.value.t("brew.measurement_actions.intermediate");
 }
 
@@ -235,6 +237,7 @@ function openRow(row: (typeof commandRows.value)[number], target: EventTarget | 
   draft.value = {
     ...draft.value,
     row,
+    stageStartedAt: props.state.stage_started_at,
     inputs: row.actions.length > 1 ? new Map() : undefined,
     useRadio: destinationControl.value === "ready",
   };
@@ -255,21 +258,49 @@ function saveDraftInput(input: FormDraft) {
   current?.inputs?.set(current.action.name, input);
 }
 
-function returnToRow(key: string) {
-  void nextTick(() => {
-    const trigger = [
-      ...(surface.value?.querySelectorAll<HTMLElement>(".command ha-button") ?? []),
-    ].find((button) => button.id === commandRowId(key));
-    if (trigger)
-      void restoreDeletionFocus(trigger, () => !disabled.value && actionFocusAvailable(trigger));
-  });
+type Draft = NonNullable<typeof draft.value>;
+type RowDraft = Draft & { row: NonNullable<Draft["row"]> };
+type DraftFocus = "pending" | "retry" | "row";
+const focusRequest = shallowRef<{ editor: RowDraft; destination: DraftFocus }>();
+let focusListener: AbortController | undefined;
+
+function clearFocusRequest() {
+  focusListener?.abort();
+  focusListener = undefined;
+  focusRequest.value = undefined;
+}
+
+onScopeDispose(clearFocusRequest);
+
+function requestDraftFocus(destination: DraftFocus) {
+  const editor = draft.value;
+  const form = draftForm.value?.$el as HTMLElement | undefined;
+  if (!editor?.row || !form?.isConnected) return;
+  const root = form.getRootNode();
+  const active = root instanceof ShadowRoot ? root.activeElement : form.ownerDocument.activeElement;
+  if (active !== draftHeading.value && !actionFocusAvailable(form) && !form.contains(active))
+    return;
+
+  clearFocusRequest();
+  const listener = (focusListener = new AbortController());
+  for (const target of new Set([root, form.ownerDocument])) {
+    target.addEventListener("focusin", clearFocusRequest, {
+      capture: true,
+      signal: listener.signal,
+    });
+  }
+  focusRequest.value = { editor: { ...editor, row: editor.row }, destination };
+}
+
+function finishDraftFocus(destination: "retry" | "row") {
+  const request = focusRequest.value;
+  if (request?.destination === "pending") focusRequest.value = { ...request, destination };
 }
 
 function cancelDraft() {
-  const row = draft.value?.row;
+  requestDraftFocus("row");
   draft.value = undefined;
   failure.value = undefined;
-  if (row) returnToRow(row.key);
 }
 const latestMashPh = computed(() => {
   const mash = props.state.journal.findLast(({ stage }) => stage === "mashing");
@@ -312,6 +343,55 @@ const confirmation = shallowRef<{
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
 const disabled = computed(() => blocked.value || !props.live || !admin.value);
+watch(
+  [focusRequest, () => props.live, () => props.state, pending, draft, disabled],
+  async ([request, live, state, saving, currentDraft, rowDisabled], _, onCleanup) => {
+    if (!request || request.destination === "pending") return;
+    const { editor } = request;
+    const retry = request.destination === "retry";
+    if (retry ? currentDraft?.action !== editor.action : currentDraft) {
+      clearFocusRequest();
+      return;
+    }
+    if (!live || saving) return;
+
+    let active = true;
+    onCleanup(() => (active = false));
+    const current = () => active && focusRequest.value === request && props.live && !pending.value;
+    let target: HTMLElement | null | undefined;
+    if (retry) {
+      const form = draftForm.value?.$el as HTMLElement | undefined;
+      target = disabledDraft.value
+        ? draftHeading.value
+        : form?.querySelector<HTMLElement>(".confirm");
+    } else {
+      const sameRow =
+        !rowDisabled &&
+        editor.stage === state.stage &&
+        editor.stageStartedAt === state.stage_started_at &&
+        commandRows.value.find(
+          (row) =>
+            row.key === editor.row.key &&
+            row.actions.some(
+              (action) =>
+                action.name === editor.action.name &&
+                action.action_type === editor.action.action_type &&
+                action.parameters.metric === editor.action.parameters.metric &&
+                action.parameters.checkpoint === editor.action.parameters.checkpoint &&
+                availableAction(action),
+            ),
+        );
+      if (sameRow)
+        target = surface.value?.querySelector<HTMLElement>(
+          `#${CSS.escape(commandRowId(sameRow.key))}`,
+        );
+      target ??= stageHeading.value;
+    }
+    if (target) await restoreDeletionFocus(target, current);
+    if (current()) clearFocusRequest();
+  },
+  { flush: "post" },
+);
 watch(
   [cancelling, () => props.live, blocked],
   async ([request, live, busy], _, onCleanup) => {
@@ -384,14 +464,14 @@ watch(
 );
 defineExpose({ blocked });
 
-function title(command: BrewCommand) {
+function title(command: BrewCommand, stage = props.state.stage) {
   let amount: string | undefined;
   if (command.kind === "action") {
     const portion = command.parameters.volume;
     if (portion && typeof portion === "object" && "volume" in portion)
       amount = display.value.quantity(portion.volume, "spargeRemainder");
   }
-  return display.value.command(props.state.stage, command.name, amount);
+  return display.value.command(stage, command.name, amount);
 }
 
 function actionIcon(command: BrewAction) {
@@ -457,9 +537,8 @@ async function commit(
     } else {
       confirmation.value = undefined;
       if (result.outcome === "applied") {
-        const row = draft.value?.row;
+        finishDraftFocus("row");
         draft.value = undefined;
-        if (row) returnToRow(row.key);
         if (haptic) forwardHaptic(surface.value, haptic);
       } else {
         failure.value = { message: i18n.value.t("brew.messages.revision_conflict") };
@@ -477,25 +556,15 @@ async function commit(
         code === "invalid_format")
     ) {
       failure.value = await breweryWsError(hass.value, error);
+      finishDraftFocus("retry");
       if (haptic) forwardHaptic(surface.value, "failure");
     } else {
       failure.value = { message: i18n.value.t("brew.messages.mutation_uncertain") };
       if (surface.value?.isConnected) props.refresh();
     }
   } finally {
+    if (focusRequest.value?.destination === "pending") clearFocusRequest();
     inFlight.value = undefined;
-    if (draft.value?.row && failure.value && props.live) {
-      void nextTick(() => {
-        const confirm = (
-          draftForm.value?.$el as HTMLElement | undefined
-        )?.querySelector<HTMLElement>(".confirm");
-        if (confirm)
-          void restoreDeletionFocus(
-            confirm,
-            () => !disabledDraft.value && actionFocusAvailable(confirm),
-          );
-      });
-    }
   }
 }
 
@@ -681,7 +750,8 @@ function toggleYeast(row: (typeof transfers.value)[number], label: string) {
 
 function submitDraft(values: FormValues) {
   const current = draft.value;
-  if (!current || current.revision !== props.state.revision) return;
+  if (!current || disabledDraft.value) return;
+  requestDraftFocus("pending");
   if (current.transfer) {
     void executeYeast(current.action, current.revision, current.transfer.id, values);
   } else {
@@ -714,7 +784,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   <div ref="surface" class="brew-controls" :aria-busy="!live">
     <header class="stage" :style="{ color: stageColor }">
       <ha-icon v-if="appearance" :icon="appearance.icon" aria-hidden="true" />
-      <h3>{{ display.stage(state.stage) }}</h3>
+      <h3 ref="stageHeading" tabindex="-1">{{ display.stage(state.stage) }}</h3>
       <BrewClock v-slot="{ elapsed }">
         <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
           {{ display.timer(elapsed) }}
@@ -823,7 +893,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <h4 ref="draftHeading" tabindex="-1">
         {{
           draft.row && (destinations.length > 1 || draft.action.action_type === "wort_transfer")
-            ? rowTitle(draft.row)
+            ? rowTitle(draft.row, draft.stage)
             : display.command(draft.stage, draft.action.name)
         }}
         <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
@@ -839,7 +909,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           @change="selectDestination($event.currentTarget.value)"
         >
           <ha-radio-option v-for="action in destinations" :key="action.name" :value="action.name">
-            {{ destinationTitle(action) }}
+            {{ destinationTitle(action, draft.stage) }}
           </ha-radio-option>
         </ha-radio-group>
         <label v-else class="measurement-destination">
@@ -850,7 +920,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             @change="selectDestination(($event.target as HTMLSelectElement).value)"
           >
             <option v-for="action in destinations" :key="action.name" :value="action.name">
-              {{ destinationTitle(action) }}
+              {{ destinationTitle(action, draft.stage) }}
             </option>
           </select>
         </label>
