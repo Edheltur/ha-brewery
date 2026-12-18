@@ -3,6 +3,7 @@ import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
 import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
+import { sameLovelaceView } from "./lovelace-view";
 import { watchFrontendUpdate } from "./frontend-update";
 import { stylesheetUrl } from "./stylesheet-url";
 
@@ -67,7 +68,9 @@ class BreweryCard extends HTMLElement {
     const isCurrent = () =>
       this.isConnected &&
       this.#preview === false &&
-      view?.location.pathname === path &&
+      view !== null &&
+      path !== undefined &&
+      sameLovelaceView(this, path, view.location.pathname) &&
       this.#client?.connection === connection &&
       this.#client?.user?.id === user;
 
