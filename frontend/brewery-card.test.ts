@@ -3386,7 +3386,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     },
   };
   const salt = "calcium_chloride_dihydrate";
-  const targets = { sulfate: 50, chloride: 34 };
+  let targets = { sulfate: 50, chloride: 34 };
   const mash = {
     masses_g: { [salt]: 1.3 },
     concentrations_mg_l: { calcium: 19.1557, chloride: 33.8914, sulfate: 0 },
@@ -3505,7 +3505,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
                         temperature: { value: 20, unit: "C" },
                       },
                     }),
-                ...(accepted && status === "accepted"
+                ...(accepted
                   ? {
                       salt_additions: {
                         [salt]: {
@@ -3594,6 +3594,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         }
         case "brewery/batches/start":
           if (recipeRevision === 1) {
+            targets = { ...targets, sulfate: 51 };
             status = "outdated";
             recipeRevision++;
             throw { code: "planning_conflict" };
@@ -3702,8 +3703,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       "Sparge water · Outside tolerance · SO₄²⁻",
     ]);
   };
-  const calculateAndAccept = async (rejected = false) => {
-    await click(status === "accepted" ? "Edit water preparation" : "Add water preparation");
+  const calculateAndAccept = async (action: string, rejected = false) => {
+    await click(action);
     await click("Set up mineralization");
     await click("By dosage");
     enter("calcium_chloride_dihydrate", "0,07");
@@ -3888,7 +3889,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await confirm();
   await vi.waitFor(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
   expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
-  await calculateAndAccept(true);
+  await calculateAndAccept("Add water preparation", true);
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
     batch_id: "batch-1",
@@ -4025,15 +4026,33 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
   );
   await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
-  expect(root.textContent).toContain("The water plan is out of date.");
-  expect((button("Start brew") as HTMLButtonElement).disabled).toBe(true);
+  const confirmStart = root.querySelector("form .confirm");
+  expect(confirmStart).toHaveProperty("disabled", true);
+  expect(root.querySelector('form [role="status"]')?.textContent).toContain(
+    "The water plan is out of date.",
+  );
+  await click("Cancel");
+  const expectStaleStart = () => {
+    const reasons = root.querySelector(".start-reasons");
+    expect(reasons?.querySelector('[role="status"]')?.textContent).toContain(
+      "The water plan is out of date.",
+    );
+    expect(reasons?.nextElementSibling).toBe(button("Start brew"));
+    expect(button("Start brew")).toHaveProperty("disabled", true);
+    expect(button("Edit water preparation")).toBeDefined();
+    expect(button("Add water preparation")).toBeUndefined();
+  };
+  expectStaleStart();
   expect(root.textContent).not.toContain("Brew started");
 
   root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   await vi.waitFor(() => expect(batchRow()).toBeTruthy());
   batchRow()!.click();
-  await calculateAndAccept();
+  await vi.waitFor(expectStaleStart);
+  await calculateAndAccept("Edit water preparation");
+  expect(root.querySelector(".start-reasons")).toBeNull();
+  expect(button("Start brew")).toHaveProperty("disabled", false);
   await click("Start brew");
   const instrument = root.querySelector("ha-selector")!;
   instrument.dispatchEvent(
@@ -4340,6 +4359,8 @@ it.each([
     ["Confirm the water volumes against the current recipe before starting."],
   ],
   ["manual", false, true, ["The grain selection is out of date."]],
+  ["manual", false, false, []],
+  ["accepted", false, false, []],
   ["outdated", false, false, []],
   ["required", false, false, ["Water mineralization has not been saved."]],
   [
@@ -4356,6 +4377,11 @@ it.each([
   "shows server start reasons for %s / scale %s / grain %s",
   async (status, scale, grain, reasons) => {
     const planned_at = "2026-12-09T12:00:00Z";
+    const savedPlan = status === "accepted" || status === "outdated";
+    const waterVolume = {
+      volume: { value: 20, unit: "l" },
+      temperature: { value: 20, unit: "C" },
+    };
     const callWS = vi.fn(async ({ type }: { type: string }) => {
       switch (type) {
         case "brewery/recipes/list":
@@ -4377,6 +4403,14 @@ it.each([
               id: "batch-1",
               brew: { recipe_id: "stout", planned_at },
               clarifications: { milling_selection_outdated: grain },
+              water_plan: {
+                mash_water_volume: waterVolume,
+                sparge_water_volume: waterVolume,
+                ...(status === "volumes_required"
+                  ? {}
+                  : { sparge_water_reserve_volume: waterVolume }),
+                ...(savedPlan ? { salt_additions: {} } : {}),
+              },
             },
             revision: 1,
             recipe_revision: 1,
@@ -4384,6 +4418,14 @@ it.each([
             water_plan_status: status,
             scaling_outdated: scale,
             start_form: { data: {}, schema: [] },
+            edit_form: {
+              schema: [],
+              data: {
+                mash_water_volume: 20,
+                sparge_water_volume: 20,
+                ...(status === "volumes_required" ? {} : { sparge_water_reserve_volume: 20 }),
+              },
+            },
           };
         default:
           throw new Error(type);
@@ -4399,6 +4441,8 @@ it.each([
         row.textContent?.trim(),
       ),
     ).toEqual(reasons);
+    expect(action(savedPlan ? "Edit water preparation" : "Add water preparation")).toBeDefined();
+    expect(action(savedPlan ? "Add water preparation" : "Edit water preparation")).toBeUndefined();
   },
 );
 
