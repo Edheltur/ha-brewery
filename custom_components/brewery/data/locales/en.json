@@ -854,6 +854,8 @@
       "stale_measurement": "The measurement may be out of date.",
       "incomplete_timing": "Timing data is incomplete.",
       "missing_sparge_plan": "No sparge water plan.",
+      "missing_dilution_target": "A target gravity is required to calculate dilution.",
+      "dilution_not_needed": "Wort gravity is at or below target.",
       "missing_dilution_inputs": "More measurements are needed to calculate dilution.",
       "manual_volume_entry": "Enter the volume manually.",
       "revision_conflict": "The brew changed since you opened it. Reload and try again.",

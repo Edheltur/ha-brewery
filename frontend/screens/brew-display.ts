@@ -13,6 +13,13 @@ export type JournalEntry = JournalStage["entries"][number];
 export type BrewCommand = BrewState["commands"][number];
 export type BrewAction = Extract<BrewCommand, { kind: "action" }>;
 
+export type BrewActionDetail = {
+  text?: string;
+  due?: { datetime: string; label: string };
+  status?: boolean;
+  warning?: boolean;
+};
+
 type Quantity = { value: number; unit: string };
 const secondsPerUnit = { sec: 1, min: 60, hr: 3600, day: 86400, week: 604800 };
 

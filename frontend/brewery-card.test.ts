@@ -6317,7 +6317,7 @@ function brewFixture(
   const root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
-      (item) => item.textContent?.trim() === label,
+      (item) => (item.querySelector(".command-label") ?? item).textContent?.trim() === label,
     );
   async function click(label: string) {
     await vi.waitFor(() => expect(button(label), label).toBeDefined());
@@ -11515,7 +11515,7 @@ it.each([
     const root = fixture.root;
     for (const rows of [
       root.querySelectorAll(".operations .operation-detail"),
-      root.querySelectorAll(".command > p"),
+      root.querySelectorAll(".command .command-detail"),
     ]) {
       const [dated, ...undated] = [...rows];
       expect(dated.querySelector("time")?.getAttribute("datetime")).toBe(due);
