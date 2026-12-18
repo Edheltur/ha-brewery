@@ -3109,7 +3109,7 @@ it.each([
 it("keeps local mineralization drafts and accepts only the current preview on creation", async () => {
   const salt = "calcium_chloride_dihydrate";
   const water = { mash_water_volume: 10, sparge_water_volume: 0, sparge_water_reserve_volume: 2 };
-  const calculation = { doses_g_l: { [salt]: 0.05 } };
+  const calculation = { doses_g_l: { [salt]: 0.05, calcium_sulfate_dihydrate: 0 } };
   const concentrations = { calcium: 13.63, chloride: 24.115, sulfate: 0 };
   const projected = { concentrations_mg_l: concentrations, deviations_mg_l: { sulfate: -50 } };
   const additionalSalt = "calcium_sulfate_dihydrate";
@@ -3247,7 +3247,7 @@ it("keeps local mineralization drafts and accepts only the current preview on cr
   await vi.waitFor(() => expect(root.querySelector('input[id$="-planned_at"]')).toBeTruthy());
   enter("planned_at", "2026-12-09T12:00");
   const click = async (label: string) => {
-    await vi.waitFor(() => expect(button(label)).toBeDefined());
+    await vi.waitFor(() => expect(button(label), label).toHaveProperty("disabled", false));
     button(label)!.click();
     await nextTick();
   };
@@ -3256,9 +3256,13 @@ it("keeps local mineralization drafts and accepts only the current preview on cr
   await click("Set up mineralization");
   expect(forms()).toHaveLength(6);
   expect(forms().every((form) => form.checked)).toBe(true);
+  expect(root.querySelector(".forms span.preference")?.textContent?.trim()).toBe("Preferred form");
+  button("Prefer this form")!.tabIndex = 0;
+  button("Prefer this form")!.focus();
   await click("Prefer this form");
+  expect(root.activeElement).toBe(forms()[1]);
   const firstForms = forms().map(({ value }) => value);
-  await click("Preview mineralization");
+  await click("Find salt amounts");
   await vi.waitFor(() => expect(button("Retry")).toBeDefined());
   expect(previews()[0]?.[0]).toMatchObject({
     calculation: { preferred_forms: [firstForms[1], firstForms[0], ...firstForms.slice(2)] },
@@ -3266,7 +3270,10 @@ it("keeps local mineralization drafts and accepts only the current preview on cr
   await click("Retry");
   await vi.waitFor(() => checkDetails(true));
   expect(previews()[1]?.[0]).toMatchObject(previews()[0]![0]);
-  for (const form of forms()) {
+  forms()[0]!.click();
+  await nextTick();
+  expect(root.querySelector(".forms .preference")).toBeNull();
+  for (const form of forms().slice(1)) {
     form.click();
     await nextTick();
   }
@@ -3276,17 +3283,19 @@ it("keeps local mineralization drafts and accepts only the current preview on cr
   expect(forms().every((form) => !form.checked)).toBe(true);
   await click("By dosage");
   expect(root.querySelector<HTMLInputElement>(`input[id$="-${salt}"]`)?.value).toBe("0,");
-  expect(button("Preview mineralization")).toHaveProperty("disabled", true);
+  expect(button("Calculate composition")).toHaveProperty("disabled", true);
   expect(previews()).toHaveLength(2);
   await click("By profile");
-  await click("Preview mineralization");
+  await click("Find salt amounts");
   await vi.waitFor(() => expect(previews()).toHaveLength(3));
   expect(previews()[2]?.[0]).toMatchObject({ calculation: { preferred_forms: [] } });
   await click("By dosage");
   enter(salt, "0.05");
   await nextTick();
+  enter(additionalSalt, "0");
+  await nextTick();
   expect(button("Save")).toHaveProperty("disabled", true);
-  await click("Preview mineralization");
+  await click("Calculate composition");
   await vi.waitFor(() => checkDetails(true));
   checkTargets(true);
   expect(previews().at(-1)?.[0]).toMatchObject({
@@ -3296,6 +3305,7 @@ it("keeps local mineralization drafts and accepts only the current preview on cr
     ...water,
     calculation,
   });
+  expect(previews().at(-1)?.[0]).toHaveProperty("calculation", calculation);
   expect(calls("brewery/batches/create")).toHaveLength(0);
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
@@ -3687,14 +3697,14 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     await click("Set up mineralization");
     await click("By dosage");
     enter("calcium_chloride_dihydrate", "0,07");
-    await click("Preview mineralization");
+    await click("Calculate composition");
     await vi.waitFor(() => checkMineralization(rejected ? "2.5" : "refreshed"));
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
       expect(root.querySelector(".water-warning")).toBeNull();
       expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
-      await click("Preview mineralization");
+      await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("3.5"));
     }
     const requests = (type: string) =>
@@ -3708,11 +3718,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         expect(root.textContent).toContain("The water plan is out of date.");
         expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       });
-      expect(button("Preview mineralization")).toHaveProperty("disabled", true);
+      expect(button("Calculate composition")).toHaveProperty("disabled", true);
       rereadAfterWaterRejection.resolve();
       // Preview becomes available only once the error handler finishes rereading the batch.
       await vi.waitFor(() =>
-        expect(button("Preview mineralization")).toHaveProperty("disabled", false),
+        expect(button("Calculate composition")).toHaveProperty("disabled", false),
       );
       expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       expect(root.querySelector("#batch-panel-technology table")).toBeNull();
@@ -3724,7 +3734,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(input(salt).value).toBe("0,07");
       expect(button("Save")).toHaveProperty("disabled", true);
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
-      await click("Preview mineralization");
+      await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("refreshed"));
       expect(root.querySelector(".ions")?.closest("ha-expansion-panel")).toHaveProperty(
         "expanded",
@@ -4208,7 +4218,7 @@ it.each(["reimport", "read refusal"] as const)(
     const create = "brewery/batches/create";
     enter("mash_water_volume", "23,5");
     await click("Set up mineralization");
-    await click("Preview mineralization");
+    await click("Find salt amounts");
     await vi.waitFor(() => expect(confirm().disabled).toBe(false));
     expect(calls(preview)).toMatchObject([
       { expected_recipe_revision: 1, mash_water_volume: 23.5 },
@@ -4230,7 +4240,7 @@ it.each(["reimport", "read refusal"] as const)(
     expect(calls(preview)).toHaveLength(1);
     expect(calls("brewery/batches/preview_scaling")).toHaveLength(0);
     expect(calls(create)).toHaveLength(0);
-    await click("Preview mineralization");
+    await click("Find salt amounts");
     await vi.waitFor(() => expect(confirm().disabled).toBe(false));
     confirm().click();
     await vi.waitFor(() =>
@@ -4270,14 +4280,14 @@ it.each(["success", "failure"] as const)(
     const create = "brewery/batches/create";
     const createForm = "brewery/batches/create_form";
     await click("Set up mineralization");
-    await click("Preview mineralization");
-    expect(action("Preview mineralization").disabled).toBe(true);
+    await click("Find salt amounts");
+    expect(action("Find salt amounts").disabled).toBe(true);
     expect(action("Cancel mineralization editing").disabled).toBe(true);
     expect(action("By dosage").disabled).toBe(true);
     expect(confirm().disabled).toBe(true);
     expect(root.querySelectorAll("ha-spinner")).toHaveLength(1);
     expect(root.querySelector(".mineralization-progress ha-spinner")).toBeTruthy();
-    action("Preview mineralization").click();
+    action("Find salt amounts").click();
     root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(previews).toBe(1);
     expect(calls(create)).toHaveLength(0);
@@ -4295,12 +4305,12 @@ it.each(["success", "failure"] as const)(
     revision = 2;
     connection.connected = true;
     connection.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() => expect(action("Preview mineralization").disabled).toBe(false));
+    await vi.waitFor(() => expect(action("Find salt amounts").disabled).toBe(false));
     expect(calls(createForm)).toHaveLength(2);
     expect(confirm().disabled).toBe(true);
     expect(previews).toBe(1);
     expect(calls(create)).toHaveLength(0);
-    await click("Preview mineralization");
+    await click("Find salt amounts");
     await vi.waitFor(() => expect(confirm().disabled).toBe(false));
     confirm().click();
     await vi.waitFor(() =>
