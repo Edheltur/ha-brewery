@@ -199,14 +199,40 @@ class BeerJsonExportTest(TestCase):
             self.assertNotIn("Original mash salt dose", output["notes"])
 
     def test_completed_mash_water_export_preserves_source(self) -> None:
-        for amount, source in ((None, "plan"), (39, "recorded"), (0, "recorded")):
-            with self.subTest(amount=amount):
+        for amount, temperature, expected in (
+            (None, 20, 40),
+            (39, 20, 39),
+            (39, 65, 39),
+            (0, 20, 0),
+            (39, 20, 17),
+        ):
+            with self.subTest(
+                amount=amount, temperature=temperature, expected=expected
+            ):
                 batch = _batch_with_mash_water_on_heating()
-                journal = batch["brew"]["journal"]
+                brew = batch["brew"]
+                brew["recipe"]["beerjson"]["mash"] = {
+                    "name": "Single infusion",
+                    "grain_temperature": _quantity(20, "C"),
+                    "mash_steps": [_step("infusion", 17)],
+                }
+                journal = brew["journal"]
                 if amount is None:
                     journal.pop(1)
                 else:
-                    journal[1]["value"] = _volume(amount, 20)
+                    journal[1]["value"] = _volume(amount, temperature)
+                if expected == 17:
+                    journal.insert(
+                        2,
+                        {
+                            **journal[1],
+                            "id": "unusable_latest_reading",
+                            "value": {
+                                "volume": _quantity(1e308, "gal"),
+                                "temperature": _quantity(20, "C"),
+                            },
+                        },
+                    )
                 loader = DocumentLoader()
                 result = export_batch(
                     loader.batch_payload(batch),
@@ -215,9 +241,21 @@ class BeerJsonExportTest(TestCase):
                     observed_at=_OBSERVED,
                     loader=loader,
                 )
-                notes = result.document["beerjson"]["recipes"][0]["notes"]
-                liters = 40 if amount is None else amount
-                self.assertIn(f"Mash water at 20 °C: {liters:g} L ({source}).", notes)
+                [recipe] = result.document["beerjson"]["recipes"]
+                [step] = recipe["mash"]["mash_steps"]
+                self.assertAlmostEqual(step["amount"]["value"], expected)
+                self.assertEqual(step["amount"]["unit"], "l")
+                notes = recipe["notes"]
+                if expected == 17:
+                    self.assertIn(
+                        "Recorded mash water volume unavailable at 20 °C", notes
+                    )
+                    self.assertNotIn("Mash water at 20 °C:", notes)
+                else:
+                    source = "plan" if amount is None else "recorded"
+                    self.assertIn(
+                        f"Mash water at 20 °C: {expected:g} L ({source}).", notes
+                    )
 
     def test_completed_uses_pinned_recipe_and_actual_report_before_packaging(
         self,

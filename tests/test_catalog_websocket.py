@@ -4601,6 +4601,41 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(state["stage_program"]["mash_water_source"], "recorded")
         await check_report(39, "recorded")
 
+        def store_unusable_reading(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                payload = stored.payload
+                entry = next(
+                    item
+                    for item in payload["brew"]["journal"]
+                    if item["id"] == fact["id"]
+                )
+                entry["value"]["volume"] = {"value": 1e308, "unit": "gal"}
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        revision = (
+            await self.hass.data[STORAGE].async_run(store_unusable_reading)
+        ).revision
+        state = await command("get")
+        [row] = [
+            row
+            for group in state["journal"]
+            for row in group["entries"]
+            if row["entry"]["id"] == fact["id"]
+        ]
+        self.assertEqual(
+            row["entry"]["value"]["volume"], {"value": 1e308, "unit": "gal"}
+        )
+        self.assertNotIn("volume_at_20_c_l", row)
+        self.assertNotIn("mash_water_source", state["stage_program"])
+        await check_report(None, None)
+
         for amount, temperature in ((40, 65), (0, 20)):
             state = (
                 await command(

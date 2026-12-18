@@ -55,7 +55,7 @@ def stage_program(
     recipe = brew["recipe"]["beerjson"]
     steps = recipe["mash"]["mash_steps"] if "mash" in recipe else []
     if stage == "mashing":
-        liters, source = mash_water_balance(batch, brew)
+        liters, source, _ = mash_water_balance(batch, brew)
         return {
             "mash": _mash_program(steps),
             **(

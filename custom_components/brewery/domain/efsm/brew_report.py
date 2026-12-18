@@ -240,7 +240,7 @@ def _volumes(
     *,
     no_sparge_planned: bool,
 ) -> tuple[VolumeBalance, float | None]:
-    mash, mash_source = mash_water_balance(batch, brew)
+    mash, mash_source, mash_unusable = mash_water_balance(batch, brew)
     end_reading = current_end_volume(brew, "boil", invalidated_by="top_up_water_added")
     end_l, end_order = end_reading if end_reading is not None else (None, None)
     start_volume, start_order = start.latest_volume or (None, None)
@@ -312,6 +312,7 @@ def _volumes(
     return VolumeBalance(
         mash_water_l=mash,
         mash_water_source=mash_source,
+        mash_water_unusable=mash_unusable,
         sparge_water_l=sparge,
         boil_top_up_l=top_up,
         total_water_l=water,

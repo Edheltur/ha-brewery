@@ -137,6 +137,17 @@ def _project_volume_and_yeast(
         except ValueError:
             if entry.get("metric") != "mash_water_volume":
                 raise
+            # HA's JSON encoder limits integer tokens to 64 bits. Keep the
+            # original reading available for correction as a finite number.
+            value = float(pair["volume"]["value"])
+            view["entry"] = {
+                **entry,
+                "value": {
+                    **pair,
+                    "volume": {**pair["volume"], "value": value},
+                },
+            }
+            cast("FormDefinition", view["form"])["data"]["value"] = value
 
 
 def project(

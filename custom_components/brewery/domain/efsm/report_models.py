@@ -100,6 +100,7 @@ class VolumeBalance:
     evaporation_l_per_hour: float | None
     evaporation_pct_per_hour: float | None
     mash_water_source: Literal["plan", "recorded"] | None = None
+    mash_water_unusable: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -102,14 +102,14 @@ def actual_mash_water(brew: StartedBrew) -> TemperedVolume | None:
 
 def mash_water_balance(
     batch: Batch, brew: StartedBrew
-) -> tuple[float | None, MashWaterSource | None]:
+) -> tuple[float | None, MashWaterSource | None, bool]:
     """Resolve the observed volume or the plan for a brew that entered mashing."""
     if not measures_mash_water_on_heating(brew):
         actual = actual_mash_water(brew)
         return (
-            (actual.liters_at(REFERENCE_TEMPERATURE_C), None)
+            (actual.liters_at(REFERENCE_TEMPERATURE_C), None, False)
             if actual
-            else (None, None)
+            else (None, None, False)
         )
 
     source: MashWaterSource
@@ -123,14 +123,14 @@ def mash_water_balance(
     ):
         value, source = batch.get("water_plan", {}).get("mash_water_volume"), "plan"
     else:
-        return None, None
+        return None, None, False
     if value is not None:
         try:
             liters = TemperedVolume(value).liters_at(REFERENCE_TEMPERATURE_C)
         except ValueError:
-            return None, None
-        return liters, source
-    return None, None
+            return None, None, source == "recorded"
+        return liters, source, False
+    return None, None, False
 
 
 def normalize_observation(
