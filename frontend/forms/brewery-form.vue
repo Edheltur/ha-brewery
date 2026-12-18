@@ -327,6 +327,7 @@ function confirm() {
         v-for="group in layout"
         :key="group.key"
         :class="group.grouped ? 'field-row' : 'ungrouped'"
+        v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
         :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">

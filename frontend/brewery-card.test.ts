@@ -2732,7 +2732,11 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
       .filter((heading) => !heading.closest("ha-expansion-panel"))
       .map((heading) => heading.textContent?.trim()),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
-  const group = lower().closest(".field-row")?.querySelector(".planning-group");
+  const row = lower().closest('[data-form-row="mash_ph_lower"]');
+  const limits = [...row!.querySelectorAll("input")];
+  expect(limits.map((input) => input.labels?.[0]?.textContent)).toEqual(["Minimum", "Maximum"]);
+  expect(limits.map((input) => input.inputMode)).toEqual(["decimal", "decimal"]);
+  const group = row?.querySelector(".planning-group");
   expect(group?.textContent).toContain(
     "Длинная подпись паузы осахаривания с контрольным измерением кислотности",
   );
@@ -2742,7 +2746,9 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
   await vi.waitFor(() => expect(button("Save").disabled).toBe(true));
   button("Restore 5.20–5.60").click();
   await vi.waitFor(() => expect(lower().value).toBe("5.2"));
-  enter("5.35");
+  limits[1]!.value = "5,60";
+  limits[1]!.dispatchEvent(new Event("input"));
+  enter("5,35");
   await vi.waitFor(() => expect(button("Save").disabled).toBe(false));
   button("Save").click();
   await vi.waitFor(() =>
@@ -2863,6 +2869,16 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
   await vi.waitFor(() => expect(summary()?.textContent).toContain("5.31–5.60"));
   await click("Edit mash pH target");
   expect(input("lower").value).toBe("5.31");
+  await click("Restore 5.20–5.60");
+  expect(input("lower").value).toBe("5.2");
+  await click("Cancel");
+  expect(summary()?.textContent).toContain("5.31–5.60");
+  expect(writes()).toHaveLength(2);
+  await click("Edit mash pH target");
+  await click("Restore 5.20–5.60");
+  await click("Save");
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.20–5.60"));
+  expect(writes().at(-1)?.mash_ph_target).toEqual({ lower: 5.2, upper: 5.6 });
 });
 
 it.each([
