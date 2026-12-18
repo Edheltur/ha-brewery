@@ -4570,7 +4570,13 @@ it("previews and saves the proposed conditioning after a failed preview and inpu
 
 it.each(
   ["create", "edit"].flatMap((mode) =>
-    ["refusal", "disconnect", "revision conflict"].map((scenario) => ({ mode, scenario })),
+    [
+      "refusal",
+      "disconnect",
+      "revision conflict",
+      "revision reconnect",
+      ...(mode === "create" ? ["scaled reconnect", "scaled reconnect after refusal"] : []),
+    ].map((scenario) => ({ mode, scenario })),
   ),
 )("recovers grain preview in $mode after $scenario", async ({ mode, scenario }) => {
   const planned = {
@@ -4583,7 +4589,12 @@ it.each(
   };
   const editorRead = mode === "create" ? "brewery/batches/create_form" : "brewery/batches/get";
   const write = mode === "create" ? "brewery/batches/create" : "brewery/batches/set_grain";
+  const scaled = scenario.startsWith("scaled reconnect");
+  const revised = scenario === "revision reconnect";
   const first = Promise.withResolvers<unknown>();
+  const fresh = Promise.withResolvers<void>();
+  let holdFresh = false;
+  const scalingReplies: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
   const deferredRead = Promise.withResolvers<void>();
   let holdRead = false;
   let revision = 1;
@@ -4604,6 +4615,7 @@ it.each(
     async (request: {
       type: string;
       expected_recipe_revision?: number;
+      recipe_scale?: number;
       milling_indices?: number[];
     }) => {
       switch (request.type) {
@@ -4615,12 +4627,35 @@ it.each(
           return mode === "create" ? [] : [planned];
         case "brewery/batches/create_form":
           if (holdRead) await deferredRead.promise;
-          return { ...retryForm(revision), water_targets: {} };
+          const plan = retryForm(revision);
+          return {
+            ...plan,
+            water_targets: {},
+            form: scaled
+              ? {
+                  schema: [
+                    ...plan.form.schema,
+                    {
+                      name: "scale_recipe",
+                      label_key: "ui.planning.scale_recipe",
+                      selector: { boolean: {} },
+                    },
+                  ],
+                  data: { ...plan.form.data, scale_recipe: false, sparge_water_volume: 10 },
+                }
+              : plan.form,
+          };
+        case "brewery/batches/preview_scaling": {
+          const result = Promise.withResolvers<unknown>();
+          scalingReplies.push(result);
+          return result.promise;
+        }
         case "brewery/batches/get":
           if (holdRead) await deferredRead.promise;
           return {
             batch: {
               id: planned.batch_id,
+              ...(revised ? { recipe_scale: 0.5 } : {}),
               brew: { recipe_id: planned.recipe_id, planned_at: planned.planned_at },
               clarifications: {
                 milling_indices: [0, 1],
@@ -4633,8 +4668,10 @@ it.each(
           };
         case "brewery/batches/preview_grain":
           if (request.expected_recipe_revision !== revision) throw { code: "planning_conflict" };
+          if (scaled && request.recipe_scale === 1) return new Promise(() => {});
           if (editing && ++editorPreviews === 1 && scenario !== "revision conflict")
             return first.promise;
+          if (holdFresh) await fresh.promise;
           return preview(request.milling_indices);
         case "brewery/batches/create":
         case "brewery/batches/set_grain":
@@ -4676,8 +4713,23 @@ it.each(
       root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(requests(write)).toHaveLength(0);
   }
+  const scaledReply = {
+    recipe_revision: 1,
+    recipe_scale: 0.5,
+    volumes: { mash: 20, sparge: 10 },
+    original: stout.recipe,
+    effective: stout.recipe,
+  };
   if (mode === "create") {
     await openPlanFromCatalog(root);
+    if (scaled) {
+      await vi.waitFor(() => expect(root.querySelector("ha-selector")).toBeTruthy());
+      root
+        .querySelector("ha-selector")!
+        .dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
+      await vi.waitFor(() => expect(scalingReplies).toHaveLength(1));
+      scalingReplies[0]!.resolve(scaledReply);
+    }
   } else {
     await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
@@ -4689,31 +4741,64 @@ it.each(
   await vi.waitFor(() => expect(editorPreviews).toBe(1));
 
   if (scenario !== "revision conflict") {
-    if (scenario === "disconnect") {
-      connection.connected = false;
-      connection.dispatchEvent(new Event("disconnected"));
-      await nextTick();
-      first.resolve(preview());
-      await nextTick();
-      const before = grainRequests().length;
-      connection.connected = true;
-      connection.dispatchEvent(new Event("ready"));
-      await vi.waitFor(() => expect(field()?.disabled).toBe(false));
-      expect(grainRequests()).toHaveLength(before);
-    } else {
+    if (scenario === "refusal" || scenario.endsWith("after refusal")) {
       first.reject(new Error("first grain preview refused"));
       await nextTick();
     }
+    const reconnect = scenario !== "refusal";
+    const before = grainRequests().length;
+    if (reconnect) {
+      const reads = requests(editorRead).length;
+      const previousField = field();
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      if (revised) revision = 2;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() => expect(requests(editorRead)).toHaveLength(reads + 1));
+      if (scaled) {
+        await vi.waitFor(() => expect(scalingReplies).toHaveLength(2));
+        scalingReplies[1]!.resolve(scaledReply);
+      }
+      if (revised) await vi.waitFor(() => expect(field()).not.toBe(previousField));
+      await vi.waitFor(() => expect(field()?.disabled).toBe(false));
+      await nextTick();
+    }
+    expect(grainRequests()).toHaveLength(before);
     blocked();
     expect(field().disabled).toBe(false);
     expect(choices()).toHaveLength(0);
     expect(root.querySelector(".grain-conditioning dd")).toBeNull();
     expect(action("Retry")).toBeUndefined();
+    holdFresh = true;
     enter("2,5");
+    await vi.waitFor(() => expect(grainRequests()).toHaveLength(before + 1));
+    expect(grainRequests().at(-1)).toMatchObject({
+      ...(!revised ? { grain_conditioning: 2.5 } : {}),
+      expected_recipe_revision: revision,
+      recipe_scale: scaled || (revised && mode === "edit") ? 0.5 : 1,
+    });
+    first.resolve(preview());
+    await nextTick();
+    blocked();
+    expect(choices()).toHaveLength(0);
+    holdFresh = false;
+    fresh.resolve();
+    if (revised) {
+      await vi.waitFor(() => expect(root.textContent).toContain("Munich"));
+      expect(field().value).toBe("2,5");
+      expect(choices().map((choice) => choice.checked)).toEqual([false, false]);
+      expect(grainRequests().at(-1)).toHaveProperty("milling_indices", []);
+      choices()[0].click();
+      await nextTick();
+      await vi.waitFor(() => expect(action("Confirm milling selection")?.disabled).toBe(false));
+      blocked();
+      action("Confirm milling selection").click();
+    }
     await vi.waitFor(() => expect(save()?.disabled).toBe(false));
-    expect(grainRequests().at(-1)).toMatchObject({ grain_conditioning: 2.5 });
-    if (mode === "create") expect(grainRequests().at(-1)).not.toHaveProperty("milling_indices");
-    else expect(grainRequests().at(-1)).toHaveProperty("milling_indices", [0, 1]);
+    if (mode === "create" && !revised)
+      expect(grainRequests().at(-1)).not.toHaveProperty("milling_indices");
+    else expect(grainRequests().at(-1)).toHaveProperty("milling_indices", revised ? [0] : [0, 1]);
   } else {
     await vi.waitFor(() => expect(save()?.disabled).toBe(false));
     revision = 2;

@@ -141,10 +141,14 @@ type GrainDraft = Pick<
   "milling_indices" | "grain_conditioning"
 >;
 const savedGrainInput = shallowRef<GrainInput>();
+const grainPreviewPaused = ref(false);
 watch(
   entry,
   (value) => {
-    if (value !== "grain") savedGrainInput.value = undefined;
+    if (id && value !== "grain") {
+      savedGrainInput.value = undefined;
+      grainPreviewPaused.value = false;
+    }
   },
   { flush: "sync" },
 );
@@ -1783,6 +1787,8 @@ function start(values: FormValues) {
                     editing
                     :default-conditioning="2"
                     :initial-draft="grainInput"
+                    :initial-preview-paused="grainPreviewPaused"
+                    @preview-paused="grainPreviewPaused = $event"
                     require-reconfirmation
                     :restore-focus="restored?.focus === 'grain_conditioning'"
                     @draft-change="saveGrainInput"
@@ -2008,6 +2014,8 @@ function start(values: FormValues) {
             :scale="batch.batch.recipe_scale ?? 1"
             :saved="savedGrain"
             :initial-draft="entry === 'grain' ? savedGrainInput : undefined"
+            :initial-preview-paused="entry === 'grain' && grainPreviewPaused"
+            @preview-paused="grainPreviewPaused = $event"
             :require-reconfirmation="entry === 'grain'"
             @draft-change="entry === 'grain' && (savedGrainInput = $event)"
             :editing="entry === 'grain'"

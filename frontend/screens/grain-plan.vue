@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { GrainInput } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../forms/form-values";
@@ -22,6 +22,7 @@ const props = defineProps<{
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
+  initialPreviewPaused?: boolean;
   requireReconfirmation?: boolean;
   restoreFocus?: boolean;
   editing?: boolean;
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
   draftChange: [draft: GrainInput];
+  previewPaused: [paused: boolean];
 }>();
 const { hass, i18n, formatting } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
@@ -47,18 +49,27 @@ const initialConditioning = props.saved
   ? props.saved.grain_conditioning
   : props.defaultConditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
-watch(
-  [selection, conditioning, needsConfirmation],
-  ([selection, conditioning, needsConfirmation]) => {
-    emit("draftChange", {
-      selection,
-      conditioning,
-      recipeRevision: props.recipeRevision,
-      needsConfirmation,
-    });
-  },
-  { flush: "sync" },
-);
+function publishDraft() {
+  emit("draftChange", {
+    selection: selection.value,
+    conditioning: conditioning.value,
+    recipeRevision: props.recipeRevision,
+    needsConfirmation: needsConfirmation.value,
+  });
+}
+watch([selection, conditioning, needsConfirmation], publishDraft, { flush: "sync" });
+
+let initialPreviewPaused = props.initialPreviewPaused ?? false;
+let unmounting = false;
+onBeforeUnmount(() => {
+  unmounting = true;
+});
+function pauseInitialPreview() {
+  initialPreviewPaused = true;
+  // Preserve the basis for selection confirmation when the parent replaces this editor.
+  publishDraft();
+  emit("previewPaused", true);
+}
 const conditioningText = computed(() => {
   if (conditioning.value !== undefined) return conditioning.value;
   const value = initialConditioning;
@@ -151,8 +162,11 @@ watch(
     connectionReady,
   ],
   async ([recipeId, revision, scale], previous, onCleanup) => {
+    if (unmounting) return;
     const client = hass.value;
     ready.value = false;
+    if (props.editing && !connectionReady.value && pending.value && !preview.value)
+      pauseInitialPreview();
     pending.value = false;
     if (previous?.length && (recipeId !== previous[0] || revision !== previous[1])) {
       preview.value = undefined;
@@ -168,16 +182,19 @@ watch(
     if (!client || !connectionReady.value || scale === undefined || invalid) return;
     // Reconnection alone does not retry an interrupted editor preview.
     if (props.editing && previous?.at(-1) === false) return;
-    if (props.editing && stale.value) {
-      // Only a grain edit can recover a rejected recipe revision.
-      if (
-        previous &&
+    if (props.editing && (stale.value || initialPreviewPaused)) {
+      const grainChanged =
+        previous?.length &&
         (selection.value !== previous[3] ||
           conditioning.value !== previous[4] ||
-          needsConfirmation.value !== previous[5])
-      )
+          needsConfirmation.value !== previous[5]);
+      if (!grainChanged) return;
+      if (stale.value) {
         emit("reload");
-      return;
+        return;
+      }
+      initialPreviewPaused = false;
+      emit("previewPaused", false);
     }
     const request = {
       type: "brewery/batches/preview_grain",
@@ -217,6 +234,8 @@ watch(
       }
       error.value = !props.editing;
       stale.value = code === "planning_conflict";
+      if (props.editing && !preview.value && !stale.value && code !== "milling_selection_outdated")
+        pauseInitialPreview();
     } finally {
       if (active) pending.value = false;
     }
