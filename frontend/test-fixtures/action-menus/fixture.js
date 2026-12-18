@@ -23,7 +23,7 @@ const recipe = {
 const process = await fetch("./process.json").then((response) => response.json());
 const locale = await fetch(`./locales/${language}.json`).then((response) => response.json());
 const activeStages = process.stages.filter(({ commands }) => commands?.some(({ to }) => to));
-function snapshot(stage) {
+function snapshot(stage, finalPortion = false) {
   const commands = [
     ...activeStages.find(({ name }) => name === stage).commands,
     ...process.common_commands,
@@ -41,7 +41,7 @@ function snapshot(stage) {
             name === "add_sparge_water"
               ? {
                   volume: {
-                    volume: { value: 2, unit: "l" },
+                    volume: { value: finalPortion ? 0.9038775138 : 2, unit: "l" },
                     temperature: { value: 80, unit: "C" },
                   },
                 }
@@ -56,7 +56,7 @@ function snapshot(stage) {
     started_at: date,
     observed_at: date,
     time_zone: "Europe/Riga",
-    sparge: null,
+    sparge: finalPortion ? { added_l: 17.52, planned_l: 18.4, remaining_l: 0.88 } : null,
     transferred_l: null,
     residual_l: null,
     journal: [],
@@ -71,6 +71,11 @@ window.fixture = {
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
+  },
+  setLastSpargePortion() {
+    state = { ...snapshot("lautering", true), revision: state.revision + 1 };
+    publish(state);
+    return state.revision;
   },
   label(stage, command) {
     return (
@@ -98,7 +103,7 @@ const callWS = async (msg) => {
   calls.push(msg);
   switch (msg.type) {
     case "brewery/recipes/list":
-      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1 }];
+      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
     case "brewery/batches/list":
       return brew || params.has("batch")
         ? [

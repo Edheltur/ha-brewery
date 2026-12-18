@@ -30,6 +30,18 @@ async function geometry(button, expected) {
     const lines = [...range.getClientRects()];
     const labelRect = label.getBoundingClientRect();
     const indicator = element.querySelector(".command-indicator")?.getBoundingClientRect();
+    const row = element.parentElement.getBoundingClientRect();
+    const temperature = element.parentElement.matches(".sparge-portion")
+      ? element.nextElementSibling.getBoundingClientRect()
+      : null;
+    const overlaps = (a, b) =>
+      a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+    const inside = (a, b) =>
+      a.left >= b.left - 1 &&
+      a.right <= b.right + 1 &&
+      a.top >= b.top - 1 &&
+      a.bottom <= b.bottom + 1;
+    const relative = (box) => [box.left - row.left, box.top - row.top, box.width, box.height];
     return {
       width: rect.width,
       height: rect.height,
@@ -48,6 +60,18 @@ async function geometry(button, expected) {
             line.bottom <= rect.bottom + 1,
         ),
       indicator: indicator && [indicator.width, indicator.height],
+      portion: temperature && {
+        button: relative(rect),
+        temperature: relative(temperature),
+        indicator: relative(indicator),
+        fits:
+          inside(rect, row) &&
+          inside(temperature, row) &&
+          inside(indicator, rect) &&
+          !overlaps(rect, temperature) &&
+          lines.every((line) => !overlaps(line, indicator)),
+        wraps: temperature.top >= rect.bottom - 1 || lines.length > 1,
+      },
     };
   });
   assert.equal(result.label, expected);
@@ -55,16 +79,27 @@ async function geometry(button, expected) {
   return result;
 }
 
-async function actionGeometry(page, button, expected, large, checkPending = false) {
+async function actionGeometry(page, button, expected, large, checkPending = false, accessibleName) {
   const before = await geometry(button, expected);
   assert.ok(
-    before.height >= 44 && Math.abs(before.width - before.parentWidth) <= 1,
+    before.height >= 44 &&
+      (accessibleName ? before.portion?.fits : Math.abs(before.width - before.parentWidth) <= 1),
     JSON.stringify(before),
   );
   assert.deepEqual(before.indicator, [24, 24]);
   assert.ok(before.font >= (large ? 24 : 12), JSON.stringify(before));
   if (!checkPending) return;
-  await button.getByRole("button").click();
+  if (accessibleName) {
+    const native = button.getByRole("button", { name: accessibleName, exact: true });
+    assert.equal(await native.evaluate((element) => element.localName), "button");
+    await native.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(await native.evaluate((element) => element.getRootNode().activeElement === element));
+    await page.keyboard.press("Enter");
+  } else {
+    await button.getByRole("button").click();
+  }
   await button.locator("ha-spinner").waitFor();
   assert.equal(await button.getAttribute("aria-busy"), "true");
   assert.deepEqual(await geometry(button, expected), before);
@@ -95,7 +130,9 @@ async function menuOrder(menu, expected) {
 }
 
 async function triggerGeometry(menu, primaryCount) {
-  const box = await menu.locator(triggerSelector).boundingBox();
+  const trigger = menu.locator(triggerSelector);
+  await trigger.waitFor();
+  const box = await trigger.boundingBox();
   assert.equal(box.width, 44, JSON.stringify(box));
   assert.ok(box.height >= 44, JSON.stringify(box));
   const row = await menu.evaluate((element) => {
@@ -217,7 +254,9 @@ async function openSurface(page, mode, options = {}) {
   else if (mode !== "recipe") params.set("batch", mode);
   await page.goto(`${url}?${params}`);
   const card = page.locator("brewery-card");
-  await card.locator(`.${mode === "recipe" ? "recipes" : "batches"} ha-list-item-button`).click();
+  await card
+    .locator(mode === "recipe" ? ".recipes .recipe-row" : ".batches ha-list-item-button")
+    .click();
   if (mode === "brew") await card.getByText("Open brew", { exact: true }).click();
   return { card, menu: card.locator("ha-dropdown").last() };
 }
@@ -444,21 +483,60 @@ async function main() {
                   );
                 }
                 await page.evaluate(() => window.fixture.setStage("lautering"));
-                const ordinaryLabel = lang === "en" ? "Add 2 L of water" : "Внести 2 л воды";
-                const ordinary = card.locator(".commands .command > ha-button").filter({
-                  hasText: ordinaryLabel,
-                });
-                await actionGeometry(page, ordinary, ordinaryLabel, large, true);
+                const portion = card.locator(".commands .sparge-portion > ha-button");
+                const temperature = card.locator(".sparge-portion .sparge-secondary");
+                const at = lang === "en" ? "at" : "при";
+                const checkPortion = async (label) => {
+                  assert.equal((await temperature.textContent()).trim(), "80 °C");
+                  await actionGeometry(page, portion, label, large, true, `${label} ${at} 80 °C`);
+                };
+                await checkPortion(lang === "en" ? "Add 2 L" : "Внести 2 л");
+                const revision = await page.evaluate(() => window.fixture.setLastSpargePortion());
+                const progress = card.locator(".sparge-progress");
+                await progress.waitFor();
+                const expected =
+                  lang === "en"
+                    ? ["17.52/ 18.4 L", "0.88 L", "At 20 °C", "Add 0.9 L"]
+                    : ["17,52/ 18,4 л", "0,88 л", "При 20 °C", "Внести 0,9 л"];
+                assert.equal(await progress.locator(".sparge-total").textContent(), expected[0]);
+                assert.equal(await progress.locator("dd").textContent(), expected[1]);
+                assert.equal(
+                  await progress.locator(".sparge-line .sparge-end").first().textContent(),
+                  expected[2],
+                );
+                await checkPortion(expected[3]);
+                if (large && width === 320) {
+                  // Also exercise a narrower parent within the same viewport.
+                  await portion.evaluate((element) => {
+                    element.parentElement.style.maxWidth = "160px";
+                  });
+                  const wrapped = await geometry(portion, expected[3]);
+                  assert.ok(
+                    wrapped.height >= 44 && wrapped.portion?.fits && wrapped.portion.wraps,
+                    JSON.stringify(wrapped),
+                  );
+                  await portion.evaluate((element) => {
+                    element.parentElement.style.maxWidth = "";
+                  });
+                }
+                const calls = await page.evaluate(() =>
+                  window.calls.filter(({ type }) => type === "brewery/brews/execute"),
+                );
                 assert.deepEqual(
-                  await page.evaluate(() =>
-                    window.calls
-                      .filter(({ type }) => type === "brewery/brews/execute")
-                      .map(({ action }) => action),
-                  ),
-                  ["finish_lautering", "add_sparge_water"],
+                  calls.map(({ action }) => action),
+                  ["finish_lautering", "add_sparge_water", "add_sparge_water"],
+                );
+                assert.deepEqual(
+                  calls.slice(1),
+                  [revision - 1, revision].map((expected_revision) => ({
+                    type: "brewery/brews/execute",
+                    action: "add_sparge_water",
+                    batch_id: "batch-1",
+                    expected_revision,
+                  })),
                 );
               } else if (mode === "recipe") {
-                await card.locator(".recipes ha-list-item-button").click();
+                await card.locator(".recipes .recipe-row").click();
                 const panels = card.locator("ha-expansion-panel");
                 await panels.last().waitFor();
                 assert.equal(await panels.count(), 2);

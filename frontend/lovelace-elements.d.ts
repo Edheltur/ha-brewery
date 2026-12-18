@@ -66,6 +66,7 @@ declare module "vue" {
       onInput?: (event: Event) => void;
     }>;
     "ha-button": Element<{
+      accessibleLabel?: string;
       type?: "button" | "submit";
       disabled?: boolean;
       appearance?: "filled" | "outlined" | "plain";
