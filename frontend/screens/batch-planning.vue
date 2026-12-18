@@ -5,7 +5,7 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, wa
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
 import BreweryForm from "../forms/brewery-form.vue";
-import { startInstrumentForm } from "./instrument-display";
+import StartBrewForm from "./start-brew-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter, createRegionalNumberFormatter } from "../quantity-format";
 import {
@@ -73,9 +73,6 @@ const emit = defineEmits<{
 const { hass, i18n } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
-const startForm = computed(
-  () => batch.value?.start_form && startInstrumentForm(batch.value.start_form, i18n.value),
-);
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
 const createForm = computed(() => creationPlan.value?.form);
 const creationRecipe = shallowRef<RecipeRecord>();
@@ -1372,7 +1369,7 @@ function saveGrain() {
   });
 }
 
-function start(values: FormValues) {
+function start(instruments: string[]) {
   const current = batch.value;
   if (!current || current.recipe_revision === undefined || reloadRequired.value || !canStart.value)
     return;
@@ -1383,7 +1380,7 @@ function start(values: FormValues) {
       type: "brewery/batches/start",
       ...revision(current),
       expected_recipe_revision,
-      instruments: Array.isArray(values.instruments) ? values.instruments : [],
+      instruments,
     });
     batch.value = result;
     entry.value = undefined;
@@ -1521,24 +1518,21 @@ function start(values: FormValues) {
           @stale="reloadPreparation"
         />
         <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
-        <template v-if="entry === 'start' && startForm && hass?.user?.is_admin">
+        <template v-if="entry === 'start' && batch.start_form && hass?.user?.is_admin">
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
-          <BreweryForm
-            :definition="startForm"
+          <StartBrewForm
+            :definition="batch.start_form"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
             :confirm-disabled="reloadRequired || !canStart"
-            :confirm-label="i18n.t('ui.planning.start')"
             @confirm="start"
             @cancel="cancelForm"
           >
-            <template #before-actions>
-              <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
-                {{ i18n.t(reason) }}
-              </ContextMessage>
-            </template>
-          </BreweryForm>
+            <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
+              {{ i18n.t(reason) }}
+            </ContextMessage>
+          </StartBrewForm>
         </template>
         <RecipeExportActions
           ref="exporter"
