@@ -557,8 +557,8 @@
         },
         "sample": {
           "$ref": "#/$defs/message_map",
-          "required": ["hydrometer", "refractometer", "ph", "empty", "temperature_required", "no_instruments", "result_acidity", "result_readings"],
-          "maxProperties": 8
+          "required": ["hydrometer", "hydrometer_temperature", "refractometer", "refractometer_temperature", "ph", "empty", "temperature_required", "no_instruments", "result_acidity", "result_readings"],
+          "maxProperties": 10
         },
         "journal": {
           "type": "object",

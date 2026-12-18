@@ -32,6 +32,7 @@ def main():
         "frontend", type=Path, help="Installed hass_frontend package directory"
     )
     parser.add_argument("--port", type=int, default=4182)
+    parser.add_argument("--numeric-rows", action="store_true")
     args = parser.parse_args()
     fixture = Path(__file__).resolve().parent
     repo = fixture.parents[2]
@@ -56,13 +57,19 @@ def main():
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
         )
+        # Load the real input, generic/text/select selectors and radio controls.
+        components = (
+            (*_COMPONENTS, 14616, 7108, 15785, 66640, 59810, 29470)
+            if args.numeric_rows
+            else _COMPONENTS
+        )
         (root / "modules.js").write_text(
             'import {load} from "./runtime.js";\n'
             f"const chunks = {json.dumps(chunks)};\n"
             'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name)))) {\n'
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
-            f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
+            f"for (const id of {json.dumps(components)}) load(id);\n"
         )
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port), partial(SimpleHTTPRequestHandler, directory=root)

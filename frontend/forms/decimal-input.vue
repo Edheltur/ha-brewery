@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch, useId, useTemplateRef } from "vue";
+import { computed, nextTick, shallowRef, watch, watchPostEffect, useId, useTemplateRef } from "vue";
 
 defineOptions({ inheritAttrs: false });
 
@@ -10,6 +10,8 @@ const props = defineProps<{
   accessibleLabel?: string;
   unit?: string;
   helper?: string;
+  describedBy?: string;
+  compact?: boolean;
   error?: string;
   required?: boolean;
   disabled?: boolean;
@@ -19,7 +21,14 @@ const props = defineProps<{
 }>();
 defineEmits<{ input: [value: string] }>();
 const id = useId();
-const native = !customElements.get("ha-input");
+const hasHaInput = Boolean(customElements.get("ha-input"));
+const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
+const useNativeDescription = shallowRef(false);
+const native = computed(
+  () =>
+    !hasHaInput ||
+    Boolean(props.describedBy && (!canDescribeAcrossRoots || useNativeDescription.value)),
+);
 const control = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("control");
 watch(
   [control, () => props.disabled],
@@ -32,6 +41,48 @@ watch(
   },
   { flush: "post" },
 );
+// The focusable HA input lives inside two shadow roots. Element references
+// can reach the shared method text in the enclosing form's root.
+watchPostEffect(async (onCleanup) => {
+  const host = control.value;
+  const ids = props.describedBy;
+  const error = props.error;
+  if (native.value || !host || !ids) return;
+  let current = true;
+  onCleanup(() => {
+    current = false;
+  });
+  await host.updateComplete;
+  const inner = host.shadowRoot?.querySelector<
+    HTMLElement & {
+      updateComplete?: Promise<unknown>;
+    }
+  >("wa-input");
+  await inner?.updateComplete;
+  if (!current || !host.isConnected) return;
+  const input = inner?.shadowRoot?.querySelector("input");
+  if (!input || !("ariaDescribedByElements" in input)) {
+    const focused = host.matches(":focus-within");
+    useNativeDescription.value = true;
+    if (focused) {
+      await nextTick();
+      if (control.value instanceof HTMLInputElement && !props.disabled)
+        control.value.focus({ preventScroll: true });
+    }
+    return;
+  }
+  const root = host.getRootNode() as Document | ShadowRoot;
+  const method = ids.split(" ").map((id) => root.getElementById(id));
+  const validation = error ? inner?.shadowRoot?.querySelector('[part="hint"]') : null;
+  const ownDescription = input.getAttribute("aria-describedby");
+  input.ariaDescribedByElements = [validation, ...method].filter((element): element is Element =>
+    Boolean(element),
+  );
+  onCleanup(() => {
+    input.ariaDescribedByElements = null;
+    if (ownDescription !== null) input.setAttribute("aria-describedby", ownDescription);
+  });
+});
 let restored = false;
 </script>
 
@@ -50,7 +101,8 @@ let restored = false;
         :aria-required="required"
         :aria-invalid="Boolean(error)"
         :aria-describedby="
-          [helper && id + '-help', error && id + '-error'].filter(Boolean).join(' ') || undefined
+          [describedBy, helper && id + '-help', error && id + '-error'].filter(Boolean).join(' ') ||
+          undefined
         "
         @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
       />
@@ -59,18 +111,22 @@ let restored = false;
     <small v-if="helper" :id="id + '-help'" class="helper">{{ helper }}</small>
     <small v-if="error" :id="id + '-error'" role="alert">{{ error }}</small>
   </div>
+  <label v-if="!native && compact && label" class="compact-label" @click="control?.focus()">
+    {{ label }}<span v-if="required" aria-hidden="true">*</span>
+  </label>
   <ha-input
-    v-else
+    v-if="!native"
     ref="control"
     v-bind="{
       ...$attrs,
       'data-draft-focus': draftFocusName,
-      'accessible-label': accessibleLabel,
+      'accessible-label': accessibleLabel ?? (compact ? label : undefined),
     }"
     type="text"
     appearance="outlined"
     :inputmode="signed ? undefined : 'decimal'"
-    :label.prop="label"
+    :class="{ compact }"
+    :label.prop="compact ? undefined : label"
     :value.prop="value"
     :hint.prop="error ? undefined : helper"
     :invalid.prop="Boolean(error)"
@@ -96,6 +152,10 @@ ha-input {
   min-width: 0;
   max-width: 100%;
 }
+ha-input.compact::part(wa-base) {
+  min-height: 44px;
+}
+.compact-label,
 .native label {
   display: block;
   margin-bottom: 4px;

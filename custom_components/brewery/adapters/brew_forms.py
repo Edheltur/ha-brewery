@@ -91,6 +91,13 @@ def _quantity(
             form["data"][f"{name}_unit"] = original["unit"]
 
 
+def _volume_temperature_rows(form: FormDefinition, name: str, *, edit: bool) -> None:
+    if edit:
+        form["rows"] = [[name, f"{name}_unit"], ["temperature", "temperature_unit"]]
+    else:
+        form["rows"] = [[name, "temperature"]]
+
+
 def _volume(
     form: FormDefinition,
     name: str,
@@ -124,6 +131,7 @@ def _volume(
             "units.temperature",
             ("C", "F") if edit else (),
         )
+        _volume_temperature_rows(form, name, edit=edit)
 
 
 def _yeast_selector(choices: list[str], *, allow_unpitched: bool) -> FormField:
@@ -172,8 +180,7 @@ def _transfer_readings(
     for control in form["schema"]:
         if "selector" in control and control["name"] in {"volume", "temperature"}:
             control["required"] = False
-    if not edit:
-        form["rows"] = [["volume", "temperature"]]
+    _volume_temperature_rows(form, "volume", edit=edit)
 
 
 def _yeast_index(value: object, choices: list[str]) -> int | None:
@@ -218,6 +225,7 @@ def _wort_observation(form: FormDefinition, params: Mapping[str, object]) -> Non
             "required": False,
         }
     )
+    form["rows"] = [["temperature", "value"]]
 
 
 def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinition:
@@ -248,8 +256,9 @@ def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinitio
             params.get("suggested_volume"),
             temperature=params.get("default_temperature"),
         )
-        if stage == "lautering":
+        if stage == "lautering" and "rows" not in form:
             _quantity(form, "temperature", None, "C", "units.temperature")
+            _volume_temperature_rows(form, "value", edit=False)
     elif metric == "wort_observation":
         _wort_observation(form, params)
     elif metric == "temperature":
@@ -373,6 +382,35 @@ def _volume_edit_control(
         _volume(form, "volume", entry["volume"], edit=True)
 
 
+def _edit_density_form(
+    entry: Mapping[str, object], profiles: Mapping[str, InstrumentProfile]
+) -> FormDefinition:
+    """Keep the original temperature unit in a historical density reading."""
+    form = density_form(profiles.values(), selected=cast("str", entry["instrument"]))
+    temperature = form["schema"].pop() if form["schema"] else None
+    if "resets" in form:
+        form["resets"][0]["targets"].append("temperature_unit")
+    form["data"]["value"] = cast("Mapping[str, float]", entry["value"])["value"]
+    _quantity(
+        form,
+        "temperature",
+        entry["temperature"],
+        "C",
+        "units.temperature",
+        ("C", "F"),
+    )
+    reading = _number("temperature")
+    if temperature and "alternatives" in temperature:
+        for alternative in temperature["alternatives"]:
+            label_key = alternative["field"]["label_key"]
+            alternative["field"] = {**reading, "label_key": label_key}
+        form["schema"][-2] = temperature
+    elif temperature and "label_key" in temperature:
+        reading["label_key"] = temperature["label_key"]
+        form["schema"][-2] = reading
+    return form
+
+
 def edit_form(
     entry: Mapping[str, object],
     profiles: Mapping[str, InstrumentProfile],
@@ -406,25 +444,7 @@ def edit_form(
         if metric in {"volume", "mash_water_volume"}:
             _volume(form, "value", entry["value"], edit=True)
         elif metric == "density":
-            form = density_form(
-                profiles.values(), selected=cast("str", entry["instrument"])
-            )
-            form["schema"] = [
-                control
-                for control in form["schema"]
-                if control["name"] != "temperature"
-            ]
-            if "resets" in form:
-                form["resets"][0]["targets"].append("temperature_unit")
-            form["data"]["value"] = cast("Mapping[str, float]", entry["value"])["value"]
-            _quantity(
-                form,
-                "temperature",
-                entry["temperature"],
-                "C",
-                "units.temperature",
-                ("C", "F"),
-            )
+            form = _edit_density_form(entry, profiles)
         elif metric == "temperature":
             _quantity(
                 form, "value", entry["value"], "C", "units.temperature", ("C", "F")

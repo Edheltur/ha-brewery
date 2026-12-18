@@ -153,8 +153,33 @@ const layout = computed(() => {
     if (existing) existing.fields.push(row);
     else visibleGroups.set(key, { key, grouped: group !== undefined, fields: [row] });
   }
-  return [...visibleGroups.values()];
+  return [...visibleGroups.values()].flatMap((group) => {
+    // Older density forms include a temperature for optics as well.
+    if (
+      group.fields.some(({ field }) => field.label_key === "brew.sample.refractometer_temperature")
+    ) {
+      return group.fields.map((row) => ({
+        key: row.field.name,
+        grouped: false,
+        compact: false,
+        fields: [row],
+      }));
+    }
+    const compact =
+      group.grouped &&
+      group.fields.length === 2 &&
+      group.fields.some(({ control }) => control === "number") &&
+      group.fields.every((row) => row.control === "number" || row.field.name.endsWith("_unit"));
+    return [{ ...group, compact }];
+  });
 });
+const helperId = (row: FormRow) => `${id}-${row.field.name}-method`;
+const hasSharedHelper = (row: FormRow) => row.control !== "selector" && Boolean(row.helper);
+function describedBy(row: FormRow, group: FormRow[]) {
+  if (row.field.label_key === "brew.sample.hydrometer_temperature")
+    return group.filter(hasSharedHelper).map(helperId).join(" ") || undefined;
+  return row.helper ? helperId(row) : undefined;
+}
 const { state: components, stateOf } = useHaComponents(
   () => {
     const groups = rows.value.flatMap((row) => (row.control === "selector" ? [row.group] : []));
@@ -292,6 +317,15 @@ function errorMessage(name: string) {
   return key ? translateDynamic(key) : code ? t(`ui.form.${code}`) : undefined;
 }
 
+function dateDescription(row: FormRow, grouped: boolean) {
+  const local = (!grouped && row.helper) || errorMessage(row.field.name);
+  return (
+    [grouped && row.helper && helperId(row), local && `${id}-${row.field.name}-help`]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
+
 function confirm() {
   if (props.pending || props.confirmDisabled || !validDefinition.value || !ready.value) return;
   attempted.value = true;
@@ -326,7 +360,7 @@ function confirm() {
       <div
         v-for="group in layout"
         :key="group.key"
-        :class="group.grouped ? 'field-row' : 'ungrouped'"
+        :class="[group.grouped ? 'field-row' : 'ungrouped', { 'compact-row': group.compact }]"
         v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
         :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
       >
@@ -352,7 +386,9 @@ function confirm() {
             :value="numberText(row.field.name)"
             :label="row.label"
             :unit="row.unit"
-            :helper="row.helper"
+            :compact="group.compact"
+            :helper="group.grouped ? undefined : row.helper"
+            :described-by="group.grouped ? describedBy(row, group.fields) : undefined"
             :error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
@@ -374,11 +410,7 @@ function confirm() {
                 :disabled="pending"
                 :aria-required="row.field.required"
                 :aria-invalid="Boolean(errorMessage(row.field.name))"
-                :aria-describedby="
-                  row.helper || errorMessage(row.field.name)
-                    ? `${id}-${row.field.name}-help`
-                    : undefined
-                "
+                :aria-describedby="dateDescription(row, group.grouped)"
                 @input="dateChanged(row, $event)"
               />
             </div>
@@ -397,19 +429,30 @@ function confirm() {
           />
           <div
             v-if="
-              (row.control === 'date' && row.helper) ||
+              (row.control === 'date' && row.helper && !group.grouped) ||
               (row.control !== 'number' && errorMessage(row.field.name))
             "
             :id="`${id}-${row.field.name}-help`"
             class="field-help"
           >
-            <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
+            <small v-if="row.control === 'date' && row.helper && !group.grouped">{{
+              row.helper
+            }}</small>
             <div v-if="errorMessage(row.field.name)" class="error" role="alert">
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
           <slot name="after-field" :field-name="row.field.name" />
         </div>
+        <template v-if="group.grouped">
+          <small
+            v-for="row in group.fields.filter(hasSharedHelper)"
+            :id="helperId(row)"
+            :key="helperId(row)"
+            class="row-help"
+            >{{ row.helper }}</small
+          >
+        </template>
         <slot name="after-group" :field-name="group.key" />
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
@@ -538,6 +581,9 @@ form {
   --field-min-width: 13rem;
   column-gap: var(--field-gap);
 }
+.field-row.compact-row {
+  --field-min-width: 8em;
+}
 .field-row .field {
   /* Switch every field to a full line when the whole row cannot fit. */
   --row-min-width: calc(
@@ -547,7 +593,13 @@ form {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.row-intro {
+.row-help {
+  color: var(--secondary-text-color);
+  margin-block-end: 8px;
+  overflow-wrap: anywhere;
+}
+.row-intro,
+.row-help {
   flex: 0 0 100%;
   min-width: 0;
 }
