@@ -5,6 +5,7 @@ defineProps<{
   disabled: boolean;
   label: string;
   status?: string;
+  compact?: boolean;
 }>();
 defineEmits<{ toggle: [] }>();
 </script>
@@ -13,6 +14,7 @@ defineEmits<{ toggle: [] }>();
   <button
     type="button"
     class="operation"
+    :class="{ compact }"
     :aria-label="label"
     :aria-pressed="pressed"
     :aria-busy="pending"
@@ -57,6 +59,18 @@ defineEmits<{ toggle: [] }>();
 }
 .operation[aria-busy="true"] {
   border-color: var(--primary-color);
+}
+.operation.compact {
+  gap: 8px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+}
+.compact .indicator {
+  color: var(--secondary-text-color);
+}
+.compact[aria-pressed="true"] .indicator {
+  color: var(--success-color, #388e3c);
 }
 .operation:focus-visible {
   outline: 2px solid var(--primary-color);
