@@ -4322,34 +4322,35 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
-  const instrumentSelect = () =>
-    root.querySelector<
-      HTMLElement & {
-        selector: { select: { options: { value: string; label: string }[] } };
-        value: string[];
-      }
-    >("ha-selector");
-  await vi.waitFor(() =>
-    expect(instrumentSelect()?.selector.select.options).toEqual([
-      { value: "hydrometer_sg_20c", label: expect.stringMatching(/^Hydrometer · /) },
-      { value: "refractometer_brix_atc_32", label: expect.stringMatching(/^Refractometer · /) },
-    ]),
-  );
-  const fullLabels = root.querySelector<ExpansionPanel>("ha-expansion-panel.instrument-labels")!;
-  expect(fullLabels.header).toBe("Instrument names and types");
-  expect(fullLabels.expanded).toBe(false);
-  expect(Array.from(fullLabels.querySelectorAll("li"), (item) => item.textContent?.trim())).toEqual(
-    instrumentSelect()!.selector.select.options.map(({ label }) => label),
-  );
-  changeSelector(instrumentSelect()!, ["hydrometer_sg_20c"]);
-  await nextTick();
-  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
-  const disclosure = fullLabels.shadowRoot!.querySelector("button")!;
-  disclosure.click();
-  expect(fullLabels.expanded).toBe(true);
-  disclosure.click();
-  expect(fullLabels.expanded).toBe(false);
-  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
+  const instrumentOptions = () =>
+    Array.from(root.querySelectorAll<HTMLLabelElement>("form .instruments label"), (label) => ({
+      control: label.querySelector("input")!,
+      label: Array.from(label.querySelectorAll(".instrument-label > span"), (span) =>
+        span.textContent?.trim(),
+      ),
+    }));
+  const expectInstrumentLabels = () =>
+    expect(instrumentOptions().map(({ control, label }) => [control.value, label])).toEqual([
+      ["hydrometer_sg_20c", ["Vinoferm 013.007.0", "Hydrometer"]],
+      ["refractometer_brix_atc_32", ["RHB-32 ATC", "Refractometer"]],
+    ]);
+  await vi.waitFor(expectInstrumentLabels);
+  expect(root.querySelector("form ha-selector, form ha-expansion-panel")).toBeNull();
+  const checkedInstruments = () =>
+    instrumentOptions()
+      .filter(({ control }) => control.checked)
+      .map(({ control }) => control.value);
+  const toggleInstrument = async (index: number) => {
+    instrumentOptions()[index].control.click();
+    await nextTick();
+  };
+  expect(checkedInstruments()).toEqual([]);
+  await toggleInstrument(0);
+  expect(checkedInstruments()).toEqual(["hydrometer_sg_20c"]);
+  expectInstrumentLabels();
+  await toggleInstrument(0);
+  expect(checkedInstruments()).toEqual([]);
+  await toggleInstrument(1);
   await click("Cancel");
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
@@ -4388,12 +4389,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.querySelector(".start-reasons")).toBeNull();
   expect(button("Start brew")).toHaveProperty("disabled", false);
   await click("Start brew");
-  const instrument = root.querySelector("ha-selector")!;
-  instrument.dispatchEvent(
-    new CustomEvent("value-changed", {
-      detail: { value: ["hydrometer_sg_20c", "refractometer_brix_atc_32"] },
-    }),
-  );
+  await vi.waitFor(expectInstrumentLabels);
+  await toggleInstrument(0);
+  await toggleInstrument(1);
   await confirm();
   const starts = () =>
     callWS.mock.calls

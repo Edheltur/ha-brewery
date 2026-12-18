@@ -49,6 +49,7 @@ declare module "vue" {
     "ha-tab-group-tab": Element<{ panel: string; disabled: boolean }>;
     "ha-checkbox": Element<{
       checked: boolean;
+      value?: string;
       disabled: boolean;
       onChange?: (event: Event) => void;
     }>;
