@@ -181,12 +181,12 @@ flowchart TD
     s_preparation -->|Начать нагрев заторной воды| s_mash_water_heating
     s_preparation -->|Отменить варку| end_preparation_1[" "]
     style end_preparation_1 fill:none,stroke:none
-    a_mash_water_heating["Уточнить объём заторной воды<br/>Добавить заметку"]
+    a_mash_water_heating["Добавить заметку"]
     s_mash_water_heating -.- a_mash_water_heating
     s_mash_water_heating -->|Начать затирание| s_mashing
     s_mash_water_heating -->|Отменить варку| end_mash_water_heating_1[" "]
     style end_mash_water_heating_1 fill:none,stroke:none
-    a_mashing["Внести солод<br/>Внести хмель<br/>Внести специи<br/>Измерить пробу<br/>Внести кислоту<br/>Добавить заметку"]
+    a_mashing["Подтвердить заторную воду<br/>Внести солод<br/>Внести хмель<br/>Внести специи<br/>Измерить пробу<br/>Внести кислоту<br/>Добавить заметку"]
     s_mashing -.- a_mashing
     s_mashing -->|Закончить затирание| s_lautering
     s_mashing -->|Отменить варку| end_mashing_1[" "]
@@ -217,6 +217,8 @@ flowchart TD
     s_transfer -->|Отменить варку| end_transfer_1[" "]
     style end_transfer_1 fill:none,stroke:none
 ```
+
+> Диаграмма выше отражает текущую поставляемую конфигурацию. Перенос уточнения объёма заторной воды на нагрев — согласованное требование [BREW-0155](tasks/BREW-0155.md), пока не реализованное; таблица и описание ниже отражают целевой процесс. Диаграмма обновляется вместе с `process.json` и локализацией в PR реализации BREW-0155.
 
 **Штатный путь.** Запланирована → подготовка (`preparation`) → нагрев заторной воды (`mash_water_heating`) → затирание (`mashing`) → фильтрация и промывка (`lautering`) → нагрев сусла (`pre_boil`) → кипячение (`boil`) → охлаждение (`cooling`) → перелив (`transfer`) → завершена (`completed`). Отмена доступна на любом рабочем этапе. Снимки и совместимость — T01 § 3 и T05.
 
