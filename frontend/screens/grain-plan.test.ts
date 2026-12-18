@@ -5,7 +5,7 @@ import type { HomeAssistant } from "../websocket/home-assistant";
 import GrainPlan from "./grain-plan.vue";
 import { provideRecipeScreenUi } from "./recipe-screen-ui";
 
-it("recalculates the grain plan and preserves the draft through HA loss and revision reload", async () => {
+it("recalculates the grain plan and preserves the draft through HA loss", async () => {
   const preview = (name: string, value: number, water?: number) => {
     const mass = { value, unit: "kg" };
     return {
@@ -152,27 +152,5 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   expect(water()).toBe("120 g");
   expect(onChange.mock.calls).toHaveLength(changes);
 
-  callWS.mockRejectedValueOnce({ code: "planning_conflict" });
-  props.recipeRevision = 2;
-  await vi.waitFor(() =>
-    expect(callWS.mock.lastCall?.[0]).toMatchObject({ expected_recipe_revision: 2 }),
-  );
-  expect(retry()).toBeNull();
-  callWS.mockResolvedValueOnce(preview("Munich", 5, 100));
-  props.recipeRevision = 3;
-  await vi.waitFor(() =>
-    expect(
-      Array.from(
-        option()?.querySelectorAll(".grain-option > span") ?? [],
-        (cell) => cell.textContent,
-      ),
-    ).toEqual(["Munich", "5 kg"]),
-  );
-  expect(water()).toBe("100 g");
-  expect(onChange).toHaveBeenLastCalledWith(draft, true, [0]);
-  expect(callWS.mock.lastCall?.[0]).toMatchObject({
-    recipe_id: "vienna",
-    expected_recipe_revision: 3,
-  });
   expect(renderError).not.toHaveBeenCalled();
 });

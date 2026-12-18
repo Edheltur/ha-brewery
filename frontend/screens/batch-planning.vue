@@ -1009,7 +1009,7 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
   if (mass > 0) return water.mash_water_volume / mass;
 }
 
-async function read(client: HomeAssistant, preserveForm = false) {
+async function read(client: HomeAssistant, preserveForm = false, source?: "grain-preview") {
   const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
   if (id) {
@@ -1035,6 +1035,11 @@ async function read(client: HomeAssistant, preserveForm = false) {
       recipe_id: props.recipeId,
     });
     if (disposed || epoch !== connectionEpoch) return;
+    if (
+      source === "grain-preview" &&
+      result.recipe_revision !== creationPlan.value?.recipe_revision
+    )
+      scaling.value = undefined;
     creationPlan.value = result;
     if (
       result.recipe_revision !== undefined &&
@@ -1138,6 +1143,22 @@ async function run(
       void run(refresh, true);
     }
   }
+}
+
+function reloadGrainPreview() {
+  void run(
+    async (client) => {
+      const previousRevision = grainRecipeRevision.value;
+      const epoch = connectionEpoch;
+      await read(client, true, "grain-preview");
+      if (disposed || epoch !== connectionEpoch || previousRevision === grainRecipeRevision.value)
+        return;
+      invalidateMineralization();
+      if (!id && scaleRequired.value && !failedScale.value) await previewScale();
+    },
+    true,
+    () => {},
+  );
 }
 
 function retryReload() {
@@ -1762,10 +1783,11 @@ function start(values: FormValues) {
                     editing
                     :default-conditioning="2"
                     :initial-draft="grainInput"
+                    require-reconfirmation
                     :restore-focus="restored?.focus === 'grain_conditioning'"
                     @draft-change="saveGrainInput"
                     @change="changeGrain"
-                    @reload="run(read)"
+                    @reload="reloadGrainPreview"
                   />
                 </template>
                 <template v-if="!id && mashPhForm">
@@ -1991,7 +2013,7 @@ function start(values: FormValues) {
             :editing="entry === 'grain'"
             :disabled="pending || reloadRequired"
             @change="changeGrain"
-            @reload="run((client) => read(client, entry === 'grain'))"
+            @reload="entry === 'grain' ? reloadGrainPreview() : run(read)"
           />
           <template v-if="entry === 'grain'">
             <ha-button

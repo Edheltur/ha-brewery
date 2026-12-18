@@ -2760,7 +2760,7 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
       .map((heading) => heading.textContent?.trim()),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
   const row = lower().closest('[data-form-row="mash_ph_lower"]');
-  const limits = [...row!.querySelectorAll("input")];
+  const limits = [...row!.querySelectorAll<HTMLInputElement>(":scope > .field input")];
   expect(limits.map((input) => input.labels?.[0]?.textContent)).toEqual(["Minimum", "Maximum"]);
   expect(limits.map((input) => input.inputMode)).toEqual(["decimal", "decimal"]);
   const group = row?.querySelector(".planning-group");
@@ -4566,6 +4566,192 @@ it("previews and saves the proposed conditioning after a failed preview and inpu
   await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(writes()).toEqual([selected, writes()[0]]);
   expect(previewGrain).toHaveBeenCalledTimes(3);
+});
+
+it.each(
+  ["create", "edit"].flatMap((mode) =>
+    ["refusal", "disconnect", "revision conflict"].map((scenario) => ({ mode, scenario })),
+  ),
+)("recovers grain preview in $mode after $scenario", async ({ mode, scenario }) => {
+  const planned = {
+    batch_id: "grain-batch",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-12-19T12:00:00Z",
+    status: "planned",
+    revision: 1,
+  };
+  const editorRead = mode === "create" ? "brewery/batches/create_form" : "brewery/batches/get";
+  const write = mode === "create" ? "brewery/batches/create" : "brewery/batches/set_grain";
+  const first = Promise.withResolvers<unknown>();
+  const deferredRead = Promise.withResolvers<void>();
+  let holdRead = false;
+  let revision = 1;
+  let editorPreviews = 0;
+  let editing = mode === "create";
+  const preview = (indices: number[] = [0, 1]) => ({
+    options: (revision === 1 ? ["Vienna", "Pale ale"] : ["Munich", "Pale ale"]).map(
+      (name, index) => ({ index, name, mass: { value: index ? 3 : 5, unit: "kg" } }),
+    ),
+    grain: {
+      has_grain: true,
+      requires_milling: indices.length > 0,
+      total_mass: { value: 8, unit: "kg" },
+      milling_mass: { value: indices.reduce((sum, index) => sum + (index ? 3 : 5), 0), unit: "kg" },
+    },
+  });
+  const callWS = vi.fn(
+    async (request: {
+      type: string;
+      expected_recipe_revision?: number;
+      milling_indices?: number[];
+    }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/recipes/get":
+          return { ...stout, revision };
+        case "brewery/batches/list":
+          return mode === "create" ? [] : [planned];
+        case "brewery/batches/create_form":
+          if (holdRead) await deferredRead.promise;
+          return { ...retryForm(revision), water_targets: {} };
+        case "brewery/batches/get":
+          if (holdRead) await deferredRead.promise;
+          return {
+            batch: {
+              id: planned.batch_id,
+              brew: { recipe_id: planned.recipe_id, planned_at: planned.planned_at },
+              clarifications: {
+                milling_indices: [0, 1],
+                grain_conditioning: { value: 2, unit: "%" },
+              },
+            },
+            revision,
+            recipe_revision: revision,
+            edit_form: { schema: [], data: {} },
+          };
+        case "brewery/batches/preview_grain":
+          if (request.expected_recipe_revision !== revision) throw { code: "planning_conflict" };
+          if (editing && ++editorPreviews === 1 && scenario !== "revision conflict")
+            return first.promise;
+          return preview(request.milling_indices);
+        case "brewery/batches/create":
+        case "brewery/batches/set_grain":
+          return { batch: { id: planned.batch_id }, revision };
+        default:
+          throw new Error(request.type);
+      }
+    },
+  );
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  card.hass = {
+    language: "en",
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+    callWS: callWS as HomeAssistant["callWS"],
+    connection,
+  };
+  const root = card.shadowRoot!;
+  const { action } = waterEditor(root);
+  const field = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
+  const choices = () => [...root.querySelectorAll<HTMLInputElement>(".native-grain-option input")];
+  const save = () =>
+    mode === "create" ? root.querySelector<HTMLButtonElement>("form .confirm")! : action("Save");
+  const requests = (type: string) =>
+    callWS.mock.calls.map(([r]) => r).filter((r) => r.type === type);
+  const grainRequests = () => requests("brewery/batches/preview_grain");
+  function enter(value: string) {
+    field().value = value;
+    field().dispatchEvent(new Event("input"));
+  }
+  function blocked() {
+    expect(save()?.disabled).toBe(true);
+    save().click();
+    if (mode === "create")
+      root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(requests(write)).toHaveLength(0);
+  }
+  if (mode === "create") {
+    await openPlanFromCatalog(root);
+  } else {
+    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(action("Select grain for milling")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(grainRequests()).toHaveLength(1));
+    editing = true;
+    action("Select grain for milling").click();
+  }
+  await vi.waitFor(() => expect(editorPreviews).toBe(1));
+
+  if (scenario !== "revision conflict") {
+    if (scenario === "disconnect") {
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      await nextTick();
+      first.resolve(preview());
+      await nextTick();
+      const before = grainRequests().length;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() => expect(field()?.disabled).toBe(false));
+      expect(grainRequests()).toHaveLength(before);
+    } else {
+      first.reject(new Error("first grain preview refused"));
+      await nextTick();
+    }
+    blocked();
+    expect(field().disabled).toBe(false);
+    expect(choices()).toHaveLength(0);
+    expect(root.querySelector(".grain-conditioning dd")).toBeNull();
+    expect(action("Retry")).toBeUndefined();
+    enter("2,5");
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+    expect(grainRequests().at(-1)).toMatchObject({ grain_conditioning: 2.5 });
+    if (mode === "create") expect(grainRequests().at(-1)).not.toHaveProperty("milling_indices");
+    else expect(grainRequests().at(-1)).toHaveProperty("milling_indices", [0, 1]);
+  } else {
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+    revision = 2;
+    choices()[1].click();
+    await nextTick();
+    blocked();
+    const before = grainRequests().length;
+    const beforeRead = requests(editorRead).length;
+    expect(grainRequests().at(-1)).toMatchObject({ expected_recipe_revision: 1 });
+    expect(action("Retry")).toBeUndefined();
+
+    holdRead = true;
+    enter("2,500");
+    await vi.waitFor(() => expect(requests(editorRead)).toHaveLength(beforeRead + 1));
+    blocked();
+    expect(grainRequests()).toHaveLength(before);
+    deferredRead.resolve();
+    await vi.waitFor(() => expect(root.textContent).toContain("Munich"));
+    expect(field().value).toBe("2,500");
+    expect(choices().map((input) => input.checked)).toEqual([false, false]);
+    expect(grainRequests().at(-1)).toMatchObject({
+      expected_recipe_revision: 2,
+      milling_indices: [],
+    });
+    choices()[0].click();
+    await nextTick();
+    await vi.waitFor(() => expect(action("Confirm milling selection")?.disabled).toBe(false));
+    blocked();
+    action("Confirm milling selection").click();
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+  }
+  save().click();
+  await vi.waitFor(() => expect(requests(write)).toHaveLength(1));
+  expect(requests(write)[0]).toMatchObject({
+    expected_recipe_revision: revision,
+    grain_conditioning: 2.5,
+    ...(revision === 2 ? { milling_indices: [0] } : {}),
+  });
 });
 
 it("requires a successful grain preview after clearing the conditioning proposal", async () => {

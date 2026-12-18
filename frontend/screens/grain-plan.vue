@@ -97,7 +97,7 @@ const conditioningWater = computed(() => {
   if (!grain) return undefined;
   return (
     grain.conditioning?.water_mass ??
-    (grain.milling_mass.value === 0 ? { value: 0, unit: "g" } : undefined)
+    (grain.milling_mass?.value === 0 ? { value: 0, unit: "g" } : undefined)
   );
 });
 
@@ -158,7 +158,7 @@ watch(
       preview.value = undefined;
     }
     error.value = false;
-    stale.value = false;
+    if (!props.editing) stale.value = false;
     const invalid = selection.value?.length !== 0 && !validPercentage.value;
     if (props.editing) {
       if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
@@ -168,6 +168,17 @@ watch(
     if (!client || !connectionReady.value || scale === undefined || invalid) return;
     // Reconnection alone does not retry an interrupted editor preview.
     if (props.editing && previous?.at(-1) === false) return;
+    if (props.editing && stale.value) {
+      // Only a grain edit can recover a rejected recipe revision.
+      if (
+        previous &&
+        (selection.value !== previous[3] ||
+          conditioning.value !== previous[4] ||
+          needsConfirmation.value !== previous[5])
+      )
+        emit("reload");
+      return;
+    }
     const request = {
       type: "brewery/batches/preview_grain",
       recipe_id: recipeId,
@@ -280,8 +291,12 @@ watch(
         :value="conditioningText"
         :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
-        :disabled="disabled || (!checked.length && !needsConfirmation)"
-        :error="validPercentage || !checked.length ? undefined : i18n.t('ui.form.invalid')"
+        :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
+        :error="
+          validPercentage || selection?.length === 0 || (preview && !checked.length)
+            ? undefined
+            : i18n.t('ui.form.invalid')
+        "
         @input="conditioning = $event"
       />
     </GrainConditioning>
