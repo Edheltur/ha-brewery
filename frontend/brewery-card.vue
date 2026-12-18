@@ -24,6 +24,7 @@ const props = defineProps<{
   currentBrew?: boolean;
   inView?: () => boolean;
   scrollHost?: HTMLElement;
+  panelScroll?: boolean;
   planningDrafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
 }>();
@@ -34,9 +35,14 @@ const { i18n } = provideRecipeScreenUi(() => props.hass);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const inView = () => props.inView?.() ?? true;
-const restoreScroll = useCardScroll(props.scrollHost, navigation, inView);
-onMounted(() => restoreScroll(false));
-watch([() => current.value.key, screen], () => restoreScroll(true), { flush: "post" });
+const restoreScroll = useCardScroll(
+  props.scrollHost,
+  Boolean(props.panelScroll),
+  navigation,
+  inView,
+);
+onMounted(restoreScroll);
+watch([() => current.value.key, screen], restoreScroll, { flush: "post" });
 const active = useTemplateRef<{ pending: boolean }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {

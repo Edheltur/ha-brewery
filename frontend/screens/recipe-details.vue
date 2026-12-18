@@ -263,6 +263,8 @@ function waterSaved(result: RecipeResult) {
       </template>
     </RecipeExportActions>
     <template #after-status>
+      <p v-if="displayed && !recipe" role="status">{{ i18n.t("ui.catalog.recipe_stale") }}</p>
+
       <ha-alert v-if="uncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.uncertain") }}
       </ha-alert>

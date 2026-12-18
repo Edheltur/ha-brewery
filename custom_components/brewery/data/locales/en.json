@@ -1368,6 +1368,7 @@
       "choose_recipe": "Choose a recipe from the file",
       "choose_file": "Choose a BeerJSON file",
       "recipes": "Recipes",
+      "recipe_stale": "This recipe is out of date. Saving is paused until it is refreshed.",
       "request_failed": "Could not complete the request. Try again.",
       "fermentables": "Fermentables",
       "hops": "Hops",
