@@ -85,17 +85,16 @@ const shared = computed(() => {
 </script>
 
 <template>
-  <component
-    :is="preview ? ContextMessage : 'p'"
+  <ContextMessage
     v-for="profile in profiles.filter(({ outsideTolerance }) => outsideTolerance.length)"
     :key="profile.vessel"
     class="water-warning"
-    v-bind="preview ? { severity: 'warning' } : { role: 'status' }"
+    severity="warning"
   >
     {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
     {{ i18n.t("water.messages.unreachable") }} ·
     {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
-  </component>
+  </ContextMessage>
   <WaterSaltTable v-if="preview" :doses="doses" :volumes="volumes" />
   <ha-expansion-panel :header="preview ? concentrationHeader : i18n.t('ui.planning.water_details')">
     <WaterSaltTable v-if="!preview" :doses="doses" :volumes="volumes" />
@@ -130,10 +129,6 @@ h5,
 dl,
 p {
   margin-block: 0.5em;
-}
-p.water-warning {
-  display: block;
-  color: var(--warning-color, var(--primary-text-color));
 }
 .ions {
   display: grid;

@@ -587,6 +587,18 @@ const canStart = computed(
     !grainOutdated.value &&
     !waterBlock.value,
 );
+const startReasons = computed(() => {
+  const block = waterBlock.value;
+  return (
+    [
+      batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
+      block === "required"
+        ? "ui.planning.mineralization_missing"
+        : block && (`ui.planning.status.${block}` as const),
+      grainOutdated.value && "batch.messages.milling_selection_outdated",
+    ] as const
+  ).filter((reason) => reason !== false && reason !== undefined);
+});
 const volumes = [
   "mash_water_volume",
   "sparge_water_volume",
@@ -1531,23 +1543,12 @@ function start(values: FormValues) {
                   <li v-for="option in startForm.labels" :key="option.value">{{ option.label }}</li>
                 </ul>
               </ha-expansion-panel>
+              <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
+                {{ i18n.t(reason) }}
+              </ContextMessage>
             </template>
           </BreweryForm>
         </template>
-        <ul
-          v-if="
-            batchState === 'planned' &&
-            batch.start_form &&
-            hass?.user?.is_admin &&
-            (waterBlock || batch.scaling_outdated || grainOutdated) &&
-            (!entry || entry === 'start')
-          "
-          class="start-reasons"
-        >
-          <li v-if="batch.scaling_outdated">{{ i18n.t("ui.planning.scaling_outdated") }}</li>
-          <li v-if="waterBlock">{{ i18n.t(`ui.planning.status.${waterBlock}`) }}</li>
-          <li v-if="grainOutdated">{{ i18n.t("batch.messages.milling_selection_outdated") }}</li>
-        </ul>
         <RecipeExportActions
           ref="exporter"
           source="batch"
@@ -1566,6 +1567,19 @@ function start(values: FormValues) {
         >
           <template #actions="{ download, canCreate, openCreation, canOpen, openRecipe }">
             <div v-if="!entry" class="batch-actions">
+              <div
+                v-if="
+                  batchState === 'planned' &&
+                  batch.start_form &&
+                  hass?.user?.is_admin &&
+                  startReasons.length
+                "
+                class="start-reasons"
+              >
+                <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
+                  {{ i18n.t(reason) }}
+                </ContextMessage>
+              </div>
               <ha-button
                 v-if="batchState === 'completed'"
                 appearance="filled"
@@ -1688,12 +1702,19 @@ function start(values: FormValues) {
               <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
             </div>
           </dl>
-          <p v-if="batch?.scaling_outdated" role="alert">
+          <ContextMessage v-if="batch?.scaling_outdated" severity="warning">
             {{ i18n.t("ui.planning.scaling_outdated") }}
-          </p>
-          <p v-if="status && entry !== 'volumes'" role="status">
-            {{ i18n.t(`ui.planning.status.${status}`) }}
-          </p>
+          </ContextMessage>
+          <ContextMessage
+            v-if="status && entry !== 'volumes'"
+            :severity="status === 'outdated' || status === 'volumes_required' ? 'warning' : 'info'"
+          >
+            {{
+              status === "required" || status === "manual"
+                ? i18n.t("ui.planning.mineralization_not_calculated")
+                : i18n.t(`ui.planning.status.${status}`)
+            }}
+          </ContextMessage>
           <BreweryForm
             ref="formView"
             v-if="form && hass?.user?.is_admin"
@@ -1940,7 +1961,13 @@ function start(values: FormValues) {
             :disabled.prop="pending || reloadRequired"
             @click="editVolumes"
           >
-            {{ i18n.t("ui.planning.edit_volumes") }}
+            {{
+              i18n.t(
+                displayVolumes?.salt_additions
+                  ? "ui.planning.edit_volumes"
+                  : "ui.planning.add_water_preparation",
+              )
+            }}
           </ha-button>
         </section>
         <section
@@ -2210,9 +2237,12 @@ function start(values: FormValues) {
   color: var(--secondary-text-color, inherit);
 }
 .water-total,
-.water-metrics,
-.start-reasons {
+.water-metrics {
   overflow-wrap: anywhere;
+}
+.start-reasons {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 .mineralization {
   margin-block-start: 16px;
