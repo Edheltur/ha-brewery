@@ -528,17 +528,117 @@ it("recovers a refused subscription once and hands off to the failing list after
   expect(programs).toHaveBeenCalledTimes(3);
 });
 
+it.each(["recipes", "batches"] as const)(
+  "hands off a focused %s retry when reconnect loses the subscription",
+  async (failed) => {
+    const other = failed === "recipes" ? "batches" : "recipes";
+    const oldRead = Promise.withResolvers<never[]>();
+    const refused = Promise.withResolvers<never>();
+    const recovered = Promise.withResolvers<never[]>();
+    const reads = {
+      [failed]: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("list failed"))
+        .mockRejectedValueOnce(new Error("list still failed"))
+        .mockResolvedValue([]),
+      [other]: vi.fn().mockReturnValueOnce(oldRead.promise).mockReturnValueOnce(recovered.promise),
+    };
+    const subscribeMessage = vi
+      .fn()
+      .mockResolvedValueOnce(async () => {})
+      .mockRejectedValueOnce(new Error("reconnect refused"))
+      .mockImplementationOnce(() => refused.promise)
+      .mockResolvedValue(async () => {});
+    const connection = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+    const callWS = vi.fn(({ type }: { type: string }) =>
+      reads[type === "brewery/recipes/list" ? "recipes" : "batches"](),
+    );
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options,
+    ) {
+      if (this.localName === "ha-button") this.tabIndex = 0;
+      focus.call(this, options);
+    });
+    onTestFinished(() => spy.mockRestore());
+
+    const card = document.createElement("brewery-card") as CardElement;
+    card.preview = false;
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: connection as HomeAssistant["connection"],
+    };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const actions = () => [...root.querySelectorAll("ha-button")];
+    await vi.waitFor(() => expect(actions()).toHaveLength(1));
+    expect(reads[other]).toHaveBeenCalledOnce();
+    const previous = actions()[0]!;
+    previous.focus();
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+
+    await vi.waitFor(() => {
+      expect(actions()).toHaveLength(1);
+      expect(actions()[0]).not.toBe(previous);
+      expect(actions()[0]?.getAttribute("aria-disabled")).toBe("false");
+    });
+    const shared = actions()[0]!;
+    expect(root.activeElement).toBe(shared);
+    expect(callWS).toHaveBeenCalledTimes(2);
+
+    shared.click();
+    shared.click();
+    await nextTick();
+    expect(shared.getAttribute("aria-disabled")).toBe("true");
+    refused.reject(new Error("retry refused"));
+    await vi.waitFor(() => expect(shared.getAttribute("aria-disabled")).toBe("false"));
+    expect(root.activeElement).toBe(shared);
+    expect(subscribeMessage).toHaveBeenCalledTimes(3);
+
+    shared.click();
+    shared.click();
+    await vi.waitFor(() => expect(callWS).toHaveBeenCalledTimes(4));
+    oldRead.resolve([]);
+    await nextTick();
+    expect(actions()).toEqual([shared]);
+    expect(root.activeElement).toBe(shared);
+    recovered.resolve([]);
+    await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2")));
+    expect(subscribeMessage).toHaveBeenCalledTimes(4);
+
+    const listRetry = actions()[0]!;
+    expect(actions()).toHaveLength(1);
+    expect(listRetry.closest("section[aria-label]")?.getAttribute("aria-label")).toBe(
+      failed === "recipes" ? "Recipes" : "Batch catalog",
+    );
+    listRetry.click();
+    await vi.waitFor(() => expect(actions()).toHaveLength(0));
+    expect(reads[failed]).toHaveBeenCalledTimes(3);
+    expect(reads[other]).toHaveBeenCalledTimes(2);
+  },
+);
+
 it.each([
-  [0, ["B", "C"], "B"],
-  [1, ["A", "C"], "C"],
-  [2, ["A", "B"], "B"],
-  [0, [], null],
+  ["ABC", 0, "BC", "B"],
+  ["ABC", 1, "AC", "C"],
+  ["ABC", 2, "AB", "B"],
+  ["A", 0, "", null],
+  ["ABCDE", 2, "ADE", "D"],
+  ["ABCDE", 2, "XABDE", "D"],
+  ["ABCDE", 2, "AX", "A"],
+  ["ABCDE", 2, "X", "X"],
+  ["ABCDE", 2, "ADE", "outside"],
 ] as const)(
-  "moves focus from deleted recipe %s to the adjacent surviving row or heading",
-  async (index, remaining, next) => {
-    const entries = (names: readonly string[]) =>
-      names.map((name) => ({ id: name, name, revision: 1, glass: "pint" }));
-    let recipes = entries(next ? ["A", "B", "C"] : ["A"]);
+  "moves focus in %s from row %s after the list changes to %s",
+  async (initial, index, remaining, next) => {
+    const entries = (names: string) =>
+      [...names].map((name) => ({ id: name, name, revision: 1, glass: "pint" }));
+    let recipes = entries(initial);
     let publish!: (event: { catalogs: string[] }) => void;
     const callWS = vi.fn(async ({ type }: { type: string }) =>
       type === "brewery/recipes/list" ? recipes : [],
@@ -561,9 +661,23 @@ it.each([
     const rows = () => [...root.querySelectorAll<HTMLButtonElement>(".recipes button")];
     await vi.waitFor(() => expect(rows()).toHaveLength(recipes.length));
     rows()[index].focus();
+    const outside = document.createElement("button");
+    if (next === "outside") {
+      document.body.append(outside);
+      outside.focus();
+    }
     recipes = entries(remaining);
     publish({ catalogs: ["recipes"] });
-    await vi.waitFor(() => expect(rows()).toHaveLength(remaining.length));
+    await vi.waitFor(() =>
+      expect(
+        rows().map((row) => row.querySelector(".recipe-text")?.firstElementChild?.textContent),
+      ).toEqual([...remaining]),
+    );
+    if (next === "outside") {
+      expect(document.activeElement).toBe(outside);
+      outside.remove();
+      return;
+    }
     expect(root.activeElement).toBe(
       next
         ? rows().find(

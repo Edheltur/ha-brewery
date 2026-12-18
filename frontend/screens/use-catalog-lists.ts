@@ -135,7 +135,7 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
 
       retry = (catalog) => {
         if (!connected.value || starting.value) return;
-        if (!catalog && !session) void start();
+        if (!session) void start();
         else if (catalog && !lists[catalog].loading.value && lists[catalog].failure.value)
           void readers?.[catalog]();
       };

@@ -34,6 +34,7 @@ const {
 
 const descriptionId = useId();
 const catalog = useTemplateRef<HTMLElement>("catalog");
+const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
 const sources = [recipes, batches, recipeFailure, batchFailure, subscriptionFailure] as const;
 let focus:
   | {
@@ -41,7 +42,7 @@ let focus:
       host: HTMLElement;
       element: HTMLElement;
       region: HTMLElement;
-      index: number;
+      neighbors?: HTMLElement[];
     }
   | undefined;
 
@@ -53,27 +54,52 @@ watch(sources, () => {
   if (!(element instanceof HTMLElement) || !catalog.value?.contains(element)) return;
   const region = element.closest<HTMLElement>(".catalog-region");
   if (!region) return;
-  const rows = [...region.querySelectorAll(".catalog-row")];
+  const rows = [...region.querySelectorAll<HTMLElement>(".catalog-row")];
+  const index = rows.indexOf(element);
+  const neighbors =
+    index < 0 ? undefined : [...rows.slice(index + 1), ...rows.slice(0, index).reverse()];
   let inner = element;
   while (inner.shadowRoot?.activeElement instanceof HTMLElement)
     inner = inner.shadowRoot.activeElement;
-  focus = { root, host: element, element: inner, region, index: rows.indexOf(element) };
+  focus = { root, host: element, element: inner, region, neighbors };
 });
+
+function canRestoreFocus(root: Document | ShadowRoot) {
+  if (!active.value || (root.activeElement && root.activeElement !== document.body)) return false;
+  return (
+    !(root instanceof ShadowRoot) ||
+    document.activeElement === document.body ||
+    root.host.matches(":focus-within")
+  );
+}
 
 watch(
   sources,
-  () => {
+  async () => {
     const saved = focus;
     focus = undefined;
-    if (!active.value || !saved) return;
-    if (saved.root.activeElement && saved.root.activeElement !== document.body) return;
-    const rows = saved.region.querySelectorAll<HTMLElement>(".catalog-row");
-    const adjacent = saved.index >= 0 ? rows[Math.min(saved.index, rows.length - 1)] : undefined;
-    const target = saved.host.isConnected
-      ? saved.element.isConnected
-        ? saved.element
-        : saved.host
-      : (adjacent ?? saved.region.querySelector<HTMLElement>(":scope h2, :scope h3"));
+    if (!saved || !canRestoreFocus(saved.root)) return;
+
+    if (saved.host.isConnected) {
+      (saved.element.isConnected ? saved.element : saved.host).focus({ preventScroll: true });
+      return;
+    }
+    if (!saved.neighbors && saved.region !== catalog.value) {
+      const retry = subscriptionError.value?.querySelector<
+        HTMLElement & { updateComplete?: Promise<unknown> }
+      >("ha-button");
+      if (retry) {
+        // HA renders the button inside its shadow root on the first Lit update.
+        if (retry.updateComplete) await retry.updateComplete;
+        if (retry.isConnected && canRestoreFocus(saved.root)) retry.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const adjacent =
+      saved.neighbors &&
+      (saved.neighbors.find((row) => saved.region.contains(row)) ??
+        saved.region.querySelector<HTMLElement>(".catalog-row"));
+    const target = adjacent ?? saved.region.querySelector<HTMLElement>(":scope h2, :scope h3");
     target?.focus({ preventScroll: true });
   },
   { flush: "post" },
@@ -174,15 +200,16 @@ function batchDate(batch: Batch) {
       <ha-alert v-if="deleteUncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.absent") }}
       </ha-alert>
-      <CatalogReadError
-        v-if="subscriptionFailure"
-        :failure="subscriptionFailure"
-        :fallback="i18n.t('ui.catalog.subscription_failed')"
-        :stale="recipesRead || batchesRead ? i18n.t('ui.catalog.list_stale') : undefined"
-        :retry="i18n.t('ui.actions.retry')"
-        :blocked="!connected || starting"
-        @retry="retry()"
-      />
+      <div v-if="subscriptionFailure" ref="subscriptionError">
+        <CatalogReadError
+          :failure="subscriptionFailure"
+          :fallback="i18n.t('ui.catalog.subscription_failed')"
+          :stale="recipesRead || batchesRead ? i18n.t('ui.catalog.list_stale') : undefined"
+          :retry="i18n.t('ui.actions.retry')"
+          :blocked="!connected || starting"
+          @retry="retry()"
+        />
+      </div>
       <ha-button
         v-if="hass?.user?.is_admin"
         appearance="filled"
@@ -197,7 +224,7 @@ function batchDate(batch: Batch) {
       >
         <h3 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h3>
         <CatalogReadError
-          v-if="recipeFailure"
+          v-if="recipeFailure && !subscriptionFailure"
           :failure="recipeFailure"
           :fallback="i18n.t('ui.catalog.request_failed')"
           :stale="recipesRead ? i18n.t('ui.catalog.list_stale') : undefined"
@@ -242,7 +269,7 @@ function batchDate(batch: Batch) {
       >
         <h3 tabindex="-1">{{ i18n.t("ui.catalog.batches") }}</h3>
         <CatalogReadError
-          v-if="batchFailure"
+          v-if="batchFailure && !subscriptionFailure"
           :failure="batchFailure"
           :fallback="i18n.t('ui.catalog.batches_failed')"
           :stale="batchesRead ? i18n.t('ui.catalog.list_stale') : undefined"
