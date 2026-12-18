@@ -123,7 +123,7 @@ function additionProjection(stage) {
         row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
         row("hop", 4, 3, "Cascade", 35, "g", 4200, 300),
         row("miscellaneous", 1, 4, "Whirlfloc", 1, "unit", 4230, 270),
-        row("hop", 5, 5, "Unscheduled hop", 10, "g", null, null),
+        row("hop", 5, 5, "Unscheduled hop", 12.34567890123456, "g", null, null),
       ];
     case "mashing":
       return [
@@ -152,7 +152,7 @@ window.fixture = {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
   },
-  setAdditions(stage) {
+  setAdditions(stage, pitched = false) {
     const next = snapshot(stage);
     next.additions = additionProjection(stage);
     for (const command of next.commands) {
@@ -175,8 +175,10 @@ window.fixture = {
                 type: "transfer",
                 id: "transfer-1",
                 occurred_at: date,
-                yeast_index: null,
+                yeast_index: pitched ? 0 : null,
+                ...(pitched && { yeast_occurred_at: afterStart(420) }),
               },
+              ...(pitched && { yeast_name: "US-05" }),
               can_delete: true,
             },
           ],

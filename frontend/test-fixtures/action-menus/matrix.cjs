@@ -682,6 +682,7 @@ async function additionGeometry(row) {
       fits:
         rect.left >= 0 &&
         rect.right <= innerWidth + 1 &&
+        button.scrollWidth <= button.clientWidth + 1 &&
         lines.every(
           (line) =>
             line.left >= rect.left - 1 &&
@@ -689,6 +690,28 @@ async function additionGeometry(row) {
             line.top >= rect.top - 1 &&
             line.bottom <= rect.bottom + 1,
         ),
+    };
+  });
+}
+
+async function amountGeometry(row) {
+  return row.locator(".addition-amount").evaluate((amount) => {
+    const walker = document.createTreeWalker(amount, NodeFilter.SHOW_TEXT);
+    const glyphs = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const range = document.createRange();
+      for (let index = 0; index < node.length; index++) {
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const box = range.getBoundingClientRect();
+        if (box.width) glyphs.push(box.top);
+      }
+    }
+    return {
+      lines: new Set(glyphs).size,
+      unitAttached: glyphs.at(-1) === glyphs.at(-3),
+      font: parseFloat(getComputedStyle(amount).fontSize),
+      nameFont: parseFloat(getComputedStyle(amount.previousElementSibling).fontSize),
     };
   });
 }
@@ -714,6 +737,34 @@ async function plannedAdditions(page, lang, width, dark, large) {
   const revision = await setStage("boil");
   await checkRows(5);
   const ru = lang === "ru";
+  const amounts = rows.locator(".addition-amount");
+  const grams = ru ? "г" : "g";
+  const longAmount = `12${ru ? "," : "."}34567890123456 ${grams}`;
+  assert.deepEqual(
+    (await amounts.allTextContents()).map((value) => value.replace(/\s+/g, " ")),
+    [
+      `22${ru ? "," : "."}5 ${grams}`,
+      `15 ${grams}`,
+      `35 ${grams}`,
+      ru ? "1 шт." : "1 pcs",
+      longAmount,
+    ],
+  );
+  assert.ok((await rows.nth(4).getAttribute("aria-label")).includes(longAmount));
+  for (const short of (await rows.all()).slice(0, 3)) {
+    assert.equal((await amountGeometry(short)).lines, 1);
+  }
+  const longGeometry = await amountGeometry(rows.nth(4));
+  assert.equal(longGeometry.font, longGeometry.nameFont);
+  assert.ok(longGeometry.font >= (large ? 24 : 12));
+  assert.ok(longGeometry.unitAttached);
+  if (large && width <= 360) assert.ok(longGeometry.lines > 1, JSON.stringify(longGeometry));
+  const primary = card.locator(primarySelector);
+  const primaryWidth = await primary.evaluate((button) => {
+    const { width } = button.getBoundingClientRect();
+    return { width, parent: button.parentElement.clientWidth };
+  });
+  assert.ok(Math.abs(primaryWidth.width - primaryWidth.parent) <= 1);
   const prefix = ru ? "От начала" : "From start";
   const end = ru ? "До конца" : "To end";
   const unit = ru ? "мин" : "min";
@@ -749,6 +800,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await row.focus();
   const original = await row.elementHandle();
   const before = await additionGeometry(row);
+  const longBefore = await additionGeometry(rows.nth(4));
   const mutations = () =>
     page.evaluate(() =>
       window.calls.filter(({ type }) =>
@@ -759,6 +811,8 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await row.locator("ha-spinner").waitFor();
   await page.keyboard.press("Enter");
   assert.deepEqual(await additionGeometry(row), before);
+  assert.deepEqual(await additionGeometry(rows.nth(4)), longBefore);
+  assert.equal((await primary.boundingBox()).width, primaryWidth.width);
   const [request, ...duplicates] = await mutations();
   assert.equal(duplicates.length, 0);
   assert.equal(request.action, "add_hop");
@@ -785,6 +839,21 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await originalFocus(page, original);
   assert.deepEqual(await additionGeometry(row), before);
   assert.equal((await mutations()).length, 3);
+  const longRow = rows.nth(4);
+  await longRow.focus();
+  const longButton = await longRow.elementHandle();
+  await page.keyboard.press("Enter");
+  await longRow.locator("ha-spinner").waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
+  assert.deepEqual(await amountGeometry(longRow), longGeometry);
+  const longWrites = await mutations();
+  assert.equal(longWrites.length, 4);
+  assert.deepEqual(longWrites.at(-1).values, { recipe_addition_index: "5" });
+  await page.evaluate(() => window.fixture.refuse());
+  await longRow.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, longButton);
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
   await setStage("mashing");
   await checkRows(3);
   assert.match(await detail(rows.nth(1)), /2/);
@@ -795,6 +864,13 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await checkRows(1);
   assert.equal(await rows.locator(".addition-amount, .addition-detail").count(), 0);
   assert.doesNotMatch(await rows.locator(".addition-name").innerText(), /\d/);
+  await page.evaluate(() => window.fixture.setAdditions("transfer", true));
+  await rows.locator(".addition-detail").waitFor();
+  await checkRows(1);
+  assert.equal(await rows.first().getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.locator(".addition-name").innerText(), "US-05");
+  assert.equal(await rows.locator(".addition-amount").count(), 0);
+  assert.match(await detail(rows.first()), /04:07|4:07/);
   console.log("PASS additions", lang, width, dark ? "dark" : "light", large ? "200%" : "100%");
 }
 

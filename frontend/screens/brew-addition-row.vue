@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import BrewOperationRow from "./brew-operation-row.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
-defineProps<{
+const props = defineProps<{
   icon: string;
   label: string;
   accessibleLabel?: string;
@@ -14,6 +15,12 @@ defineProps<{
 }>();
 defineEmits<{ toggle: [] }>();
 const { i18n } = useRecipeScreenUi();
+
+// The formatted quantity separates its number and unit with a space.
+const amountParts = computed(() => {
+  const match = props.amount?.match(/^(.*)(\p{Decimal_Number} .+)$/u);
+  return match ? { prefix: match[1], end: match[2] } : { prefix: props.amount };
+});
 </script>
 
 <template>
@@ -31,7 +38,10 @@ const { i18n } = useRecipeScreenUi();
       <span class="addition-text">
         <span class="addition-main">
           <span class="addition-name">{{ label }}</span>
-          <span v-if="amount" class="addition-amount">{{ amount }}</span>
+          <span v-if="amount" class="addition-amount"
+            >{{ amountParts.prefix
+            }}<span v-if="amountParts.end" class="amount-end">{{ amountParts.end }}</span></span
+          >
         </span>
         <small v-if="detail" class="addition-detail">{{ detail }}</small>
       </span>
@@ -64,8 +74,14 @@ const { i18n } = useRecipeScreenUi();
 }
 .addition-amount {
   margin-inline-start: auto;
-  white-space: nowrap;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-align: end;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+.amount-end {
+  white-space: nowrap;
 }
 .addition-detail {
   font-size: 0.875em;
