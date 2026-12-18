@@ -7,7 +7,12 @@ type Catalog = CatalogEvent["catalogs"][number];
 type Load = { phase: "idle" | "loading" } | { phase: "failed"; failure: CatalogFailure };
 
 function catalogList<Result>(list: (client: HomeAssistant) => Promise<Result>, empty: Result) {
-  return { list, rows: shallowRef(empty), load: shallowRef<Load>({ phase: "idle" }) };
+  return {
+    list,
+    read: shallowRef(false),
+    rows: shallowRef(empty),
+    load: shallowRef<Load>({ phase: "idle" }),
+  };
 }
 
 export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Ref<boolean>) {
@@ -58,6 +63,7 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
                 const rows = await catalog.list(client);
                 if (session === current && !dirty) {
                   catalog.rows.value = rows;
+                  catalog.read.value = true;
                   catalog.load.value = { phase: "idle" };
                 }
               } catch (error) {

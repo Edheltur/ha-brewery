@@ -6,6 +6,8 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   pending: boolean;
   inlinePending?: boolean;
+  initialPending?: boolean;
+  scrollReady?: boolean;
   title?: string;
   failure?: CatalogFailure;
   canBack?: boolean;
@@ -26,37 +28,55 @@ const { state: components } = useHaComponents(
 const loading = computed(
   () => components.value === "loading" || (components.value === "ready" && props.pending),
 );
+const initial = computed(
+  () =>
+    i18n.value.status === "initial" ||
+    components.value === "loading" ||
+    (components.value === "ready" && props.initialPending),
+);
 </script>
 
 <template>
   <section
-    v-if="(available || retainContent) && i18n.status !== 'initial'"
+    v-if="available || retainContent"
     ref="host"
     class="card"
-    :aria-busy="loading || i18n.status === 'switching'"
+    :class="{
+      initial,
+      'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
+    }"
+    :aria-busy="initial || loading || i18n.status === 'switching'"
   >
-    <ha-button v-if="canBack" :disabled="backDisabled" appearance="plain" @click="emit('back')"
+    <ha-button
+      v-if="canBack && i18n.status !== 'initial'"
+      :disabled="backDisabled"
+      appearance="plain"
+      @click="emit('back')"
       >‹ {{ backLabel ?? i18n.t("ui.catalog.back") }}</ha-button
     >
-    <div v-if="title" class="heading">
+    <div v-if="title && !initial" class="heading">
       <h2>{{ title }}</h2>
       <slot name="heading-action" />
     </div>
-    <div v-if="components === 'ready'" :inert="blockActions">
+    <div v-if="!initial && components === 'ready'" :inert="blockActions">
       <slot />
     </div>
-    <div v-if="loading && !inlinePending" role="status" class="status">
+    <div v-if="initial || (loading && !inlinePending)" role="status" class="status loading">
       <ha-spinner aria-hidden="true" />
-      {{ i18n.t("ui.states.loading") }}
+      {{
+        i18n.status === "initial"
+          ? hass?.localize?.("ui.common.loading")
+          : i18n.t("ui.states.loading")
+      }}
     </div>
-    <ha-alert v-if="failure" alert-type="error" role="alert" class="status">
+    <ha-alert v-if="!initial && failure" alert-type="error" role="alert" class="status">
       {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </ha-alert>
     <ha-alert v-if="components === 'error'" alert-type="error" role="alert" class="status">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
-    <slot name="after-status" />
+    <slot v-if="!initial" name="after-status" />
   </section>
 </template>
 
@@ -68,6 +88,20 @@ const loading = computed(
   border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
   border-radius: var(--ha-card-border-radius, 12px);
   overflow-wrap: anywhere;
+}
+.initial {
+  box-sizing: border-box;
+  min-height: 80vh;
+  display: grid;
+  grid-template-areas: "screen";
+}
+.initial > ha-button {
+  grid-area: screen;
+  place-self: start;
+}
+.initial > .loading {
+  grid-area: screen;
+  place-self: center;
 }
 .heading {
   display: flex;

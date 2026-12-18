@@ -12,6 +12,7 @@ const { hass, i18n } = useRecipeScreenUi();
 
 const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
+const read = ref(false);
 const disconnected = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reload = ref(0);
@@ -29,7 +30,6 @@ watch(
     function stop() {
       generation++;
       loading.value = false;
-      brews.value = [];
       failure.value = undefined;
       if (unsubscribe) void unsubscribe().catch(() => undefined);
       unsubscribe = undefined;
@@ -52,11 +52,11 @@ watch(
             loading.value = false;
             if (active === null) {
               failure.value = {};
-              brews.value = [];
               return;
             }
             failure.value = undefined;
             brews.value = active;
+            read.value = true;
             if (props.autoOpen && active.length === 1) open(active[0]!);
           },
           { type: "brewery/brews/subscribe_active" },
@@ -97,16 +97,24 @@ watch(
   <RecipeScreen
     :title="i18n.t('ui.card.current_brew_title')"
     :pending="loading"
+    :initial-pending="loading && !read"
+    :scroll-ready="read"
+    :retain-content="read"
     :failure="failure"
     :requires="brews.length ? ['lists'] : []"
   >
-    <template v-if="!loading && !failure && !disconnected">
+    <template v-if="read">
       <ha-list-base
         v-if="brews.length"
         class="current-brews"
         :aria-label="i18n.t('ui.card.current_brew_title')"
       >
-        <ha-list-item-button v-for="brew in brews" :key="brew.batch_id" @click="open(brew)">
+        <ha-list-item-button
+          v-for="brew in brews"
+          :key="brew.batch_id"
+          :aria-disabled="loading || disconnected || Boolean(failure)"
+          @click="!loading && !disconnected && !failure && open(brew)"
+        >
           <span slot="headline">{{ brew.recipe_name }}</span>
           <span slot="supporting-text">
             <time v-if="hass" :datetime="brew.started_at">{{
@@ -116,7 +124,9 @@ watch(
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
       </ha-list-base>
-      <p v-else>{{ i18n.t("ui.card.no_active_brews") }}</p>
+      <p v-else-if="!loading && !failure && !disconnected">
+        {{ i18n.t("ui.card.no_active_brews") }}
+      </p>
     </template>
     <p v-if="disconnected" role="status">{{ i18n.t("brew.messages.disconnected") }}</p>
     <ha-button appearance="plain" :disabled="loading" @click="reload++">

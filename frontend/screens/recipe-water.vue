@@ -10,6 +10,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   recipeId: string;
   revision: number;
+  stale?: boolean;
   water: NonNullable<RecipeResult["water"]>;
 }>();
 const emit = defineEmits<{ saved: [recipe: RecipeResult]; sending: [pending: boolean] }>();
@@ -40,7 +41,13 @@ watch(
 
 async function save(targets?: Targets) {
   const client = hass.value;
-  if (!client?.user?.is_admin || sending.value) return;
+  if (
+    !client?.user?.is_admin ||
+    client.connection?.connected === false ||
+    props.stale ||
+    sending.value
+  )
+    return;
   if (!targets) {
     setExpanded(false);
     return;
@@ -78,7 +85,7 @@ async function save(targets?: Targets) {
     <WaterProfilePicker
       v-if="editorMounted"
       :water="water"
-      :disabled="sending"
+      :disabled="sending || stale"
       @save="save"
       @cancel="setExpanded(false)"
     />

@@ -1,5 +1,7 @@
 import {
+  batchTabs,
   createCardNavigation,
+  type ScreenContext,
   type CardNavigation,
   type Screen,
   type WriteMarker,
@@ -62,6 +64,17 @@ function safeScreen(value: unknown, hasDraft: (recipeId: string) => boolean): Sc
   }
 }
 
+function safeContext(screen: Screen, value: unknown): ScreenContext | undefined {
+  const context = object(value);
+  const scroll = context?.scroll;
+  const tab =
+    screen.name === "planning" && screen.batchId
+      ? batchTabs.find((tab) => tab === context?.tab)
+      : undefined;
+  const validScroll = typeof scroll === "number" && Number.isFinite(scroll) && scroll >= 0;
+  if (validScroll || tab) return { scroll: validScroll ? scroll : undefined, tab };
+}
+
 function writeMarker(value: unknown): WriteMarker | undefined {
   const marker = object(value);
   switch (marker?.kind) {
@@ -101,7 +114,8 @@ function decode(
     const screen = safeScreen(entry?.screen, () => true);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
     previous = entry.key;
-    entries.push({ key: entry.key, screen });
+    const context = safeContext(screen, entry.context);
+    entries.push({ key: entry.key, screen, ...(context && { context }) });
   }
   if (entries[0]?.key !== 0 || entries[0].screen.name !== "catalog") return;
 
@@ -177,7 +191,8 @@ export function openNavigationSession(view: Window, key: string) {
           for (const entry of state.entries) {
             const screen = safeScreen(entry.screen, hasDraft);
             if (!screen) break;
-            entries.push({ key: entry.key, screen });
+            const context = safeContext(screen, entry.context);
+            entries.push({ key: entry.key, screen, ...(context && { context }) });
           }
           const cursor = Math.min(state.cursor, entries.length - 1);
           storage.setItem(

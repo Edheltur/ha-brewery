@@ -202,6 +202,8 @@ class BreweryCard extends HTMLElement {
 
   #mountApp() {
     if (this.#app) return;
+    const view = this.ownerDocument.defaultView;
+    const path = view?.location.pathname;
     this.#app = createApp({
       render: () =>
         h(Card, {
@@ -209,6 +211,8 @@ class BreweryCard extends HTMLElement {
           navigation: this.#navigation,
           back: this.#back,
           currentBrew: this.#currentBrew,
+          inView: () => this.isConnected && view?.location.pathname === path,
+          scrollHost: this.#preview ? undefined : this.#mount,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
         }),

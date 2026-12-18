@@ -72,7 +72,9 @@ async function mutate(request: BrewRequest) {
     :back-label="
       journal ? i18n.t('brew.actions.back') : (recipeName ?? i18n.t('brew.actions.back'))
     "
-    :retain-content="!journal && state !== undefined"
+    :retain-content="state !== undefined"
+    :initial-pending="loading && !state"
+    :scroll-ready="Boolean(state)"
     :pending="loading"
     :failure="failure"
     :requires="journal ? ['expansion', 'dialog'] : ['expansion', 'dialog', 'dropdown']"

@@ -88,7 +88,7 @@ export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: stri
           }
         } catch (error) {
           if (epoch !== generation) return;
-          if (!state.value && missingBatch) {
+          if (missingBatch) {
             let code = wsErrorCode(error);
             // The brew endpoint reports both an unstarted batch and an absent batch this way.
             if (code === "brew_not_started") {
