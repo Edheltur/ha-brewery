@@ -1,6 +1,11 @@
 import { onScopeDispose } from "vue";
 import type { CardNavigation } from "./card-navigation";
 
+// Give HA controls time to expand after the ready screen is inserted, but
+// finalize even if the screen keeps changing size.
+const layoutQuietMs = 400;
+const layoutWaitMs = 1200;
+
 export function useCardScroll(
   host: HTMLElement | undefined,
   panel: boolean,
@@ -32,6 +37,10 @@ export function useCardScroll(
     let baseline = position();
     let waiting = target > 0;
     let frame = 0;
+    let timer = 0;
+    let deadline: number | undefined;
+    let quietUntil = 0;
+    let previousLimit: number | undefined;
     let surface: Element | null = null;
     const resize = new ResizeObserver(() => schedule());
     const render = new MutationObserver(() => {
@@ -39,6 +48,8 @@ export function useCardScroll(
       if (ready !== surface) {
         if (surface) resize.unobserve(surface);
         surface = ready;
+        previousLimit = undefined;
+        view.clearTimeout(timer);
         if (surface) resize.observe(surface);
       }
       schedule();
@@ -48,6 +59,10 @@ export function useCardScroll(
       render.disconnect();
       resize.disconnect();
       view.cancelAnimationFrame(frame);
+      view.clearTimeout(timer);
+      scrollEvents.removeEventListener("wheel", cancelByUser);
+      scrollEvents.removeEventListener("touchmove", cancelByUser);
+      view.removeEventListener("resize", schedule);
     };
 
     const positionChanged = () => {
@@ -62,6 +77,11 @@ export function useCardScroll(
       if (waiting && positionChanged()) cancelRestore();
       if (!waiting) navigation.setScroll(position());
     };
+    const cancelByUser = () => {
+      if (!waiting || !active()) return;
+      cancelRestore();
+      record();
+    };
     const schedule = () => {
       if (frame || !waiting || !active() || !surface) return;
       frame = view.requestAnimationFrame(() => {
@@ -70,25 +90,37 @@ export function useCardScroll(
           return;
         // Check before scrolling even if the user's scroll event has not been delivered.
         if (positionChanged()) {
+          cancelByUser();
+          return;
+        }
+        const now = view.performance.now();
+        const available = limit();
+        deadline ??= now + layoutWaitMs;
+        if (available !== previousLimit) {
+          previousLimit = available;
+          quietUntil = now + layoutQuietMs;
+        }
+        const remaining = Math.min(quietUntil, deadline) - now;
+        if (available >= target || remaining <= 0) {
           cancelRestore();
+          scroller.scrollTo({ top: Math.min(target, available), behavior: "instant" });
           record();
-        } else if (limit() + 1 >= target) {
-          cancelRestore();
-          scroller.scrollTo({ top: target, behavior: "instant" });
-          record();
+        } else {
+          view.clearTimeout(timer);
+          timer = view.setTimeout(schedule, remaining);
         }
       });
     };
 
     scrollEvents.addEventListener("scroll", record, { passive: true, signal });
-    scrollEvents.addEventListener("wheel", cancelRestore, { passive: true, signal });
-    scrollEvents.addEventListener("touchmove", cancelRestore, { passive: true, signal });
-    view.addEventListener("resize", schedule, { signal });
     stop = () => {
       cancelRestore();
       listeners.abort();
     };
     if (waiting) {
+      scrollEvents.addEventListener("wheel", cancelByUser, { passive: true });
+      scrollEvents.addEventListener("touchmove", cancelByUser, { passive: true });
+      view.addEventListener("resize", schedule);
       surface = host.querySelector(".brew-scroll-ready");
       render.observe(host, {
         subtree: true,
