@@ -333,7 +333,9 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   expect(root.activeElement).toBe(ingredients);
   expect(ingredients.getAttribute("aria-selected")).toBe("true");
   expect(root.getElementById("batch-panel-overview")!.style.display).toBe("none");
-  expect(root.querySelector(".ingredient-rows")?.textContent).toContain("Pale malt");
+  expect(root.querySelector("#batch-panel-ingredients .ingredient-table")?.textContent).toContain(
+    "Pale malt",
+  );
   expect(callWS.mock.calls).toHaveLength(calls);
 
   revision++;
@@ -346,7 +348,9 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   );
   expect(ingredients.getAttribute("aria-selected")).toBe("true");
   expect(root.querySelector("h2")?.textContent).toBe("Pinned stout");
-  expect(root.querySelector(".ingredient-rows")?.textContent).toContain("Pale malt");
+  expect(root.querySelector("#batch-panel-ingredients .ingredient-table")?.textContent).toContain(
+    "Pale malt",
+  );
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
 
@@ -1198,14 +1202,16 @@ it("preserves imported water-agent quantities and still rounds other small doses
   recipe.click();
 
   await vi.waitFor(() => {
-    const rows = [...root.querySelectorAll("ha-list-item-base")];
+    const rows = [...root.querySelectorAll(".ingredient-table tbody tr")];
     const quantities = rows
-      .filter((row) => row.querySelector("[slot=headline]")?.textContent?.startsWith("Addition "))
-      .map((row) => row.querySelector("[slot=end]")?.textContent?.trim());
+      .filter((row) =>
+        row.querySelector('th[scope="row"]')?.textContent?.trim().startsWith("Addition "),
+      )
+      .map((row) => row.querySelector("td")?.textContent?.trim());
     expect(quantities).toEqual(["0.1 g", "0.14 g", "120 mg", "0.1234 mL"]);
     const reference = root.querySelector(".author-water-treatment");
     expect(reference?.textContent).toContain("For reference");
-    expect(reference?.querySelectorAll("ha-list-item-base")).toHaveLength(3);
+    expect(reference?.querySelectorAll("td")).toHaveLength(3);
     expect(reference?.textContent).not.toContain("Addition D");
   });
 });
@@ -2185,7 +2191,7 @@ async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unk
   await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
   await vi.waitFor(() => expect(root.querySelector("ha-expansion-panel")).toBeTruthy());
   const editor = [...root.querySelectorAll("ha-expansion-panel")].find(
-    (panel) => panel.header === "Target ion concentrations",
+    (panel) => panel.header === "Water profile",
   )!;
   const actions = root.querySelector(".planning-actions")!;
   const shopping = [...root.querySelectorAll("ha-expansion-panel")].find(
@@ -2314,19 +2320,23 @@ it("retries a rejected water profile only after another explicit activation", as
   const write = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
   const { editor, expand, tab, choose, save, saveButton, requests } =
     await mountWaterProfileEditor(write);
+  expect(editor.secondary).toBe("Pale hoppy");
   await expand(true);
   await tab("History");
   await choose(0);
+  expect(editor.secondary).toBe("Pale hoppy");
   await save();
   expect(saveButton().disabled).toBe(true);
   await save();
   expect(write).toHaveBeenCalledTimes(1);
+  expect(editor.secondary).toBe("Pale hoppy");
   first.reject(new Error("Rejected"));
   await vi.waitFor(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
   expect(saveButton().disabled).toBe(false);
   expect(write).toHaveBeenCalledTimes(1);
   await save();
   await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
+  expect(editor.secondary).toBe("Pilsen");
   const attempts = requests("/set_water_targets");
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
@@ -4229,7 +4239,7 @@ it.each(["reimport", "read refusal"] as const)(
       const recipes = [
         ...root.querySelectorAll<ExpansionPanel>(".water-editor > ha-expansion-panel"),
       ];
-      expect(recipes.map(({ header }) => header)).toEqual(["Original recipe", "Batch recipe"]);
+      expect(recipes.map(({ header }) => header)).toEqual(["Recipe comparison"]);
       if (reimport) expect(root.querySelector(".water-metrics")?.textContent).toContain("42 L");
     });
     const reads = calls("brewery/batches/create_form");

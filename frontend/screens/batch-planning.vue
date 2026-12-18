@@ -33,6 +33,7 @@ import MoreActions from "./more-actions.vue";
 import WaterSaltTable from "./water-salt-table.vue";
 import { hasFermentation } from "./fermentation-data";
 import { useDeletion } from "./use-deletion";
+import IngredientTable from "../ingredient-table.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import MashPhReference from "./mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
@@ -1809,23 +1810,18 @@ function start(values: FormValues) {
                     </dd>
                   </div>
                 </dl>
-                <template v-if="originalPreview && effectivePreview">
-                  <ha-expansion-panel
-                    v-for="[key, recipe] in [
-                      ['original_recipe', originalPreview],
-                      ['effective_recipe', effectivePreview],
-                    ] as const"
-                    :key="key"
-                    :header="i18n.t(`ui.planning.${key}`) ?? ''"
-                  >
-                    <RecipeIngredients
-                      :recipe="recipe.beerjson"
-                      :language="hass.language"
-                      :number-format="hass.locale?.number_format"
-                      :i18n="i18n"
-                    />
-                  </ha-expansion-panel>
-                </template>
+                <ha-expansion-panel
+                  v-if="originalPreview && effectivePreview"
+                  :header="i18n.t('ui.planning.recipe_comparison')"
+                >
+                  <IngredientTable
+                    :recipe="originalPreview.beerjson"
+                    :comparison="effectivePreview.beerjson"
+                    :language="hass.language"
+                    :number-format="hass.locale?.number_format"
+                    :i18n="i18n"
+                  />
+                </ha-expansion-panel>
                 <template v-else-if="recipePreviewFailure && !scaleRequired">
                   <p role="alert">
                     {{ recipePreviewFailure.message ?? i18n.t("ui.planning.conflict") }}
@@ -2096,10 +2092,8 @@ function start(values: FormValues) {
         tabindex="0"
       >
         <template v-if="savedRecipe && hass">
-          <RecipeIngredients
+          <IngredientTable
             :recipe="savedRecipe.beerjson"
-            part="ingredients"
-            compact
             :language="hass.language"
             :number-format="hass.locale?.number_format"
             :i18n="i18n"

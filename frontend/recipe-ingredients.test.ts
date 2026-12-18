@@ -3,6 +3,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createApp } from "vue";
 import { createBreweryLocalization } from "./localization";
 import RecipeIngredients from "./recipe-ingredients.vue";
+import IngredientTable from "./ingredient-table.vue";
 
 type Props = InstanceType<typeof RecipeIngredients>["$props"];
 
@@ -78,4 +79,51 @@ it("hides absent values and keeps supplied BJCP bounds in the source unit", asyn
   expect(view.querySelector(".outside")?.textContent).toContain("1.038–1.047 SG");
   expect(view.querySelector(".outside")?.textContent).toContain("Outside style range");
   expect(view.querySelector(".other .target-primary")?.textContent?.trim()).toBe("0 %");
+});
+
+it("compares individual additions in order and leaves the recipe quantities intact", async () => {
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const ingredients = (scale: number) => ({
+    fermentable_additions: [
+      { name: "Pale Ale", amount: { value: 5 * scale, unit: "kg" } },
+      { name: "Vienna", amount: { value: 3 * scale, unit: "kg" } },
+    ],
+    hop_additions: [20, 30, 70].map((value, index) => ({
+      name: index === 0 ? "Northern Brewer" : "Cascade",
+      amount: { value: value * scale, unit: "g" },
+    })),
+    culture_additions: [{ name: "US-05", amount: { value: 18 * scale, unit: "g" } }],
+    miscellaneous_additions: [
+      { name: "Gypsum", type: "water agent", amount: { value: 1, unit: "g" } },
+      { name: "Coriander", type: "spice", amount: { value: 10 * scale, unit: "g" } },
+    ],
+    water_additions: [{ name: "Mash water", amount: { value: 24 * scale, unit: "l" } }],
+  });
+  const recipe = { ingredients: ingredients(1) };
+  const effective = { ingredients: ingredients(0.5) };
+  const container = document.createElement("div");
+  const app = createApp(IngredientTable, {
+    recipe,
+    comparison: effective,
+    language: "en",
+    i18n: state.get(),
+  });
+  app.mount(container);
+  onTestFinished(() => app.unmount());
+  expect(container.querySelectorAll("table")).toHaveLength(1);
+  const rows = [...container.querySelectorAll("tbody tr")].map((row) =>
+    [...row.children].map((cell) => cell.textContent?.trim().replaceAll("\u00a0", " ")),
+  );
+  expect(rows).toEqual([
+    ["Pale Ale", "5 kg", "2.5 kg"],
+    ["Vienna", "3 kg", "1.5 kg"],
+    ["Northern Brewer", "20 g", "10 g"],
+    ["Cascade", "30 g", "15 g"],
+    ["Cascade", "70 g", "35 g"],
+    ["US-05", "18 g", "9 g"],
+    ["Coriander", "10 g", "5 g"],
+    ["Mash water", "24 L", "12 L"],
+  ]);
+  expect(recipe.ingredients).toEqual(ingredients(1));
 });

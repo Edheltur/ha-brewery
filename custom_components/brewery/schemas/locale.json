@@ -886,8 +886,8 @@
         "title": { "$ref": "#/$defs/message" },
         "profiles": {
           "$ref": "#/$defs/message_map",
-          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "deviations"],
-          "maxProperties": 16
+          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "custom_composition", "not_set", "deviations"],
+          "maxProperties": 18
         },
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
@@ -1158,8 +1158,7 @@
             "scale_factor": {"type": "string"},
             "preparation_volume": {"type": "string"},
             "mash_ratio": {"type": "string"},
-            "original_recipe": {"type": "string"},
-            "effective_recipe": {"type": "string"},
+            "recipe_comparison": {"type": "string"},
             "create_uncertain": {"type": "string"},
             "repeat_create": {"type": "string"},
             "ion": {"type": "string"},
@@ -1262,8 +1261,7 @@
             "scale_factor",
             "preparation_volume",
             "mash_ratio",
-            "original_recipe",
-            "effective_recipe",
+            "recipe_comparison",
             "create_uncertain",
             "repeat_create",
             "ion",

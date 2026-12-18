@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import IngredientTable from "./ingredient-table.vue";
 import { createQuantityFormatter } from "./quantity-format";
 import type { RecipeResult } from "./websocket/models.jsonschema";
 import { bjcpStyleWithOriginal, type BreweryLocalization } from "./localization";
@@ -11,8 +12,7 @@ const props = defineProps<{
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
-  part?: "style" | "targets" | "ingredients";
-  compact?: boolean;
+  part?: "style" | "targets";
 }>();
 const styleName = computed(() => {
   const style = props.bjcpStyle;
@@ -110,30 +110,6 @@ const targetGroups = computed(() => {
     }))
     .filter(({ targets }) => targets.length);
 });
-const ingredientGroups = [
-  ["ui.catalog.fermentables", "fermentable_additions", "fermentable"],
-  ["ui.catalog.hops", "hop_additions", "ingredientDose"],
-  ["ui.catalog.cultures", "culture_additions", "ingredientDose"],
-  ["ui.catalog.miscellaneous", "miscellaneous_additions", "ingredientDose"],
-  ["ui.catalog.water", "water_additions", "waterPlan"],
-] as const;
-const authorWaterTreatment = computed(() =>
-  props.recipe.ingredients.miscellaneous_additions?.filter((item) => item.type === "water agent"),
-);
-const groups = computed(() =>
-  ingredientGroups
-    .map(([key, field, context]) => ({
-      key,
-      field,
-      context,
-      items:
-        field === "miscellaneous_additions"
-          ? props.recipe.ingredients[field]?.filter((item) => item.type !== "water agent")
-          : props.recipe.ingredients[field],
-    }))
-    .filter((group) => group.items?.length),
-);
-
 const format = computed(() =>
   createQuantityFormatter(props.i18n, props.language, props.numberFormat),
 );
@@ -179,62 +155,16 @@ const format = computed(() =>
       </div>
     </dl>
   </div>
-  <template v-if="!part || part === 'ingredients'">
-    <p v-if="!groups.length && !authorWaterTreatment?.length">{{ i18n.t("ui.catalog.empty") }}</p>
-    <section v-for="group in groups" :key="group.key">
-      <h3>{{ i18n.t(group.key) }}</h3>
-      <ul v-if="compact" class="ingredient-rows">
-        <li v-for="(item, index) in group.items" :key="index">
-          <span>{{ item.name }}</span>
-          <span v-if="item.amount">{{ format.quantity(item.amount, group.context) }}</span>
-        </li>
-      </ul>
-      <ha-list-base v-else>
-        <ha-list-item-base v-for="(item, index) in group.items" :key="index">
-          <span slot="headline">{{ item.name }}</span>
-          <span v-if="item.amount" slot="end">{{
-            format.quantity(item.amount, group.context)
-          }}</span>
-        </ha-list-item-base>
-      </ha-list-base>
-    </section>
-    <section v-if="authorWaterTreatment?.length" class="author-water-treatment">
-      <h3>{{ i18n.t("recipe.author_water_treatment.title") }}</h3>
-      <p>{{ i18n.t("recipe.author_water_treatment.reference_only") }}</p>
-      <ul v-if="compact" class="ingredient-rows">
-        <li v-for="(item, index) in authorWaterTreatment" :key="index">
-          <span>{{ item.name }}</span>
-          <span>{{ format.quantity(item.amount, "source") }}</span>
-        </li>
-      </ul>
-      <ha-list-base v-else>
-        <ha-list-item-base v-for="(item, index) in authorWaterTreatment" :key="index">
-          <span slot="headline">{{ item.name }}</span>
-          <span slot="end">{{ format.quantity(item.amount, "source") }}</span>
-        </ha-list-item-base>
-      </ha-list-base>
-    </section>
-  </template>
+  <IngredientTable
+    v-if="!part"
+    :recipe="recipe"
+    :language="language"
+    :number-format="numberFormat"
+    :i18n="i18n"
+  />
 </template>
 
 <style scoped>
-.ingredient-rows {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(45%);
-  padding: 0;
-  row-gap: 0.25em;
-}
-.ingredient-rows li {
-  list-style: none;
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  column-gap: 0.65em;
-}
-.ingredient-rows li > :nth-child(2) {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
 .recipe-style {
   display: flex;
   flex-wrap: wrap;
@@ -301,8 +231,5 @@ const format = computed(() =>
 }
 span {
   overflow-wrap: anywhere;
-}
-[slot="end"] {
-  text-align: end;
 }
 </style>
