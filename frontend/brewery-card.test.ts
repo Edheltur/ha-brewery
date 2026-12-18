@@ -6682,7 +6682,7 @@ it.each([false, true])(
     fixture.input("value").focus();
     const form = fixture.root.querySelector("form")!;
     const confirm = form.querySelector<HTMLElement>(".confirm")!;
-    const heading = fixture.root.querySelector("h4")!;
+    const heading = fixture.root.querySelector('h4[tabindex="-1"]')!;
     const other = fixture.root.querySelector("h3")!;
     expect(fixture.root.activeElement).toBe(fixture.input("value"));
     form.requestSubmit();
@@ -6798,7 +6798,7 @@ it.each([1, 2])(
     fixture.push({ ...snapshot, revision });
     await vi.waitFor(() =>
       expect(fixture.root.activeElement).toBe(
-        revision === 1 ? confirm : fixture.root.querySelector("h4"),
+        revision === 1 ? confirm : fixture.root.querySelector('h4[tabindex="-1"]'),
       ),
     );
     expect(selector.value).toBe("measure_end_volume");
@@ -7230,9 +7230,12 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   );
   await fixture.open();
   expect(fixture.root.textContent).toContain("80 °C");
-  await fixture.click("Add 2 L of water");
+  await fixture.click("Add 2 L");
   await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
-  expect(fixture.root.textContent).toContain("1.95 L at 20 °C");
+  const progress = fixture.root.querySelector(".sparge-progress")!;
+  expect(progress.querySelector(".sparge-total")?.textContent).toBe("1.95/ 6 L");
+  expect(progress.querySelector("dd")?.textContent).toBe("4.05 L");
+  expect(progress.textContent?.match(/20 °C/g)).toHaveLength(1);
   expect(fixture.root.querySelector("form")).toBeNull();
   expect(fixture.callWS).toHaveBeenCalledWith({
     type: "brewery/brews/execute",
@@ -7950,7 +7953,7 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
     {
       kind: "action",
       name: "add_manual_sparge_water",
-      action_type: "measurement",
+      action_type: "portioned_addition",
       parameters: {},
       form: { schema: [], data: {} },
       hints: [],
@@ -7959,8 +7962,8 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   ];
   const fixture = brewFixture(brewSnapshot({ commands }), () => ack.promise);
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.button("Add 2 L of water")).toBeDefined());
-  const button = fixture.button("Add 2 L of water")!;
+  await vi.waitFor(() => expect(fixture.button("Add 2 L")).toBeDefined());
+  const button = fixture.button("Add 2 L")!;
   button.click();
   button.click();
   const writes = () =>
@@ -7978,7 +7981,7 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   await nextTick();
   expect(button.getAttribute("aria-busy")).toBe("true");
   expect(button.querySelector("ha-spinner")).toBeTruthy();
-  const neighbor = fixture.button("Add a different water portion");
+  const neighbor = fixture.button("Different portion");
   expect(neighbor).toBeTruthy();
   expect(neighbor?.querySelector("ha-spinner")).toBeNull();
   fixture.push(brewSnapshot({ revision: 3, stage: "pre_boil", sparge: null }));
@@ -11069,7 +11072,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     yeastButton("Not pitched")!.click();
     if (choices.length > 1) {
       await vi.waitFor(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
-      expect(fixture.root.querySelector("h4")?.textContent).toContain("Transfer 2");
+      expect(fixture.root.querySelector('h4[tabindex="-1"]')?.textContent).toContain("Transfer 2");
       const selector = fixture.root.querySelector<HTMLElement & { value?: string }>("ha-selector")!;
       expect(selector.value ?? "").toBe("");
       expect(writes()).toHaveLength(1);

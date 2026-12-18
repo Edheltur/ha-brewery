@@ -652,16 +652,16 @@
         "actions": {
           "description": "Действия на экране варки.",
           "$ref": "#/$defs/message_map",
-          "required": ["start_brew", "open", "reload", "add_sparge_water", "back", "open_report", "open_journal"],
-          "maxProperties": 7
+          "required": ["start_brew", "open", "reload", "add_sparge_water", "add_sparge_portion", "other_sparge_portion", "back", "open_report", "open_journal"],
+          "maxProperties": 9
         },
         "messages": {
           "description": "Сообщения для описанных сценариев варки; не контракт кодов ошибок WebSocket.",
           "type": "object",
           "properties": {
-            "sparge_progress": {
+            "sparge_reference": {
               "$ref": "#/$defs/message",
-              "description": "Параметры actual, planned — отформатированные объёмы."
+              "description": "Параметр temperature — опорная температура прогресса промывки."
             },
             "recommended_top_up": {
               "$ref": "#/$defs/message",
@@ -673,7 +673,7 @@
             }
           },
           "required": [
-            "sparge_progress",
+            "sparge_reference",
             "pre_boil_gravity_hint",
             "pre_boil_volume_hint",
             "kettle_volume",

@@ -162,6 +162,14 @@ export function brewDisplay(
     });
   }
 
+  function spargeVolumes(added: number, planned: number, remaining: number) {
+    return {
+      actual: format.number(added, "l", "calculatedWater"),
+      planned: format.quantity({ value: planned, unit: "l" }, "calculatedWater"),
+      remaining: format.quantity({ value: remaining, unit: "l" }, "calculatedWater"),
+    };
+  }
+
   function volumeAtReference(
     liters: number,
     context: "calculatedWater" | "measuredVolume" = "measuredVolume",
@@ -316,6 +324,7 @@ export function brewDisplay(
     measurement,
     command,
     volumeAtReference,
+    spargeVolumes,
     temperedVolume,
     hint,
     timing,

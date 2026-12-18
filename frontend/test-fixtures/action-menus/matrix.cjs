@@ -444,7 +444,7 @@ async function main() {
                   );
                 }
                 await page.evaluate(() => window.fixture.setStage("lautering"));
-                const ordinaryLabel = lang === "en" ? "Add 2 L of water" : "Внести 2 л воды";
+                const ordinaryLabel = lang === "en" ? "Add 2 L" : "Внести 2 л";
                 const ordinary = card.locator(".commands .command > ha-button").filter({
                   hasText: ordinaryLabel,
                 });

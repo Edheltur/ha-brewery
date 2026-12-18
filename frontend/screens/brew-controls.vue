@@ -37,6 +37,12 @@ const props = defineProps<{
 }>();
 const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
+const spargeVolumes = computed(() => {
+  const progress = props.state.sparge;
+  if (progress)
+    return display.value.spargeVolumes(progress.added_l, progress.planned_l, progress.remaining_l);
+  return undefined;
+});
 const emit = defineEmits<{ openReport: []; openJournal: [] }>();
 const id = useId();
 const commandRowId = (key: string) => `${id}-${key}`;
@@ -89,7 +95,12 @@ const commandRows = computed(() => {
     if (row) row.actions.push(command);
     else rows.set(key, { key, group, actions: [command] });
   }
-  return [...rows.values()];
+  return [...rows.values()].map((row) => {
+    const { action_type, parameters } = row.actions[0];
+    const sparge = action_type === "portioned_addition";
+    const portion = sparge && isTemperedVolume(parameters.volume) ? parameters.volume : undefined;
+    return { ...row, sparge, portion };
+  });
 });
 
 function availableAction(command: BrewAction) {
@@ -216,6 +227,13 @@ const destinations = computed(() => draft.value?.row?.actions.filter(availableAc
 
 function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.stage) {
   const first = row.actions[0];
+  if (row.portion)
+    return i18n.value.t("brew.actions.add_sparge_portion", {
+      amount: display.value.quantity(row.portion.volume, "spargeRemainder") ?? "",
+    });
+  if (row.sparge && first.name === "add_manual_sparge_water")
+    return i18n.value.t("brew.actions.other_sparge_portion");
+
   if (row.group && (row.actions.length > 1 || !first.parameters.checkpoint))
     return i18n.value.t(`brew.measurement_actions.${row.group}`) ?? title(first, stage);
   if (first.action_type === "wort_transfer")
@@ -812,22 +830,37 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </template>
       </p>
     </div>
-    <div v-if="state.sparge">
-      <p>
-        {{
-          i18n.t("brew.messages.sparge_progress", {
-            actual: display.volumeAtReference(state.sparge.added_l, "calculatedWater") ?? "",
-            planned: display.volumeAtReference(state.sparge.planned_l, "calculatedWater") ?? "",
-          })
-        }}
+    <section
+      v-if="state.sparge && spargeVolumes"
+      class="sparge-progress"
+      :aria-labelledby="`${id}-sparge-title`"
+      :aria-describedby="`${id}-sparge-reference`"
+    >
+      <div class="sparge-line">
+        <h4 :id="`${id}-sparge-title`">{{ i18n.t("brew.fields.sparge_water_volume") }}</h4>
+        <span :id="`${id}-sparge-reference`" class="sparge-secondary sparge-end">
+          {{
+            i18n.t("brew.messages.sparge_reference", {
+              temperature: display.quantity({ value: 20, unit: "C" }) ?? "",
+            })
+          }}
+        </span>
+      </div>
+      <p class="sparge-total">
+        <strong>{{ spargeVolumes.actual }}</strong>
+        <span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
       </p>
       <progress
         v-if="state.sparge.planned_l > 0"
-        :aria-label="i18n.t('brew.fields.progress')"
+        :aria-label="i18n.t('brew.fields.sparge_water_added')"
         :max="state.sparge.planned_l"
         :value="state.sparge.added_l"
       />
-    </div>
+      <dl class="sparge-line">
+        <dt class="sparge-secondary">{{ i18n.t("brew.fields.sparge_water_remaining") }}</dt>
+        <dd class="sparge-end">{{ spargeVolumes.remaining }}</dd>
+      </dl>
+    </section>
     <BrewCooling v-if="state.stage === 'cooling'" :state="state" />
     <dl v-if="kettle" class="kettle">
       <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
@@ -842,10 +875,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
       <dd>—</dd>
     </dl>
-    <p v-if="state.sparge">
-      {{ i18n.t("brew.fields.sparge_water_remaining") }} ·
-      {{ display.volumeAtReference(state.sparge.remaining_l, "calculatedWater") }}
-    </p>
     <template v-if="state.stage === 'transfer'">
       <dl class="kettle">
         <dt>{{ i18n.t("brew.fields.total_transfer_volume") }}</dt>
@@ -1036,31 +1065,46 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     />
     <BrewMeasurements :state="state" />
     <div v-if="!draft && commandRows.length" class="commands">
-      <div v-for="row in commandRows" :key="row.key" class="command">
-        <ha-button
-          v-if="admin"
-          appearance="plain"
-          :id="commandRowId(row.key)"
-          :disabled="disabled || !row.actions.some(availableAction)"
-          :aria-busy="row.actions.some(({ name }) => name === inFlight)"
-          @click="openRow(row, $event.currentTarget)"
-        >
-          <ha-icon
-            v-if="actionIcon(row.actions[0])"
-            :icon="actionIcon(row.actions[0])!"
-            slot="start"
-            aria-hidden="true"
-          />
-          {{ rowTitle(row) }}
-          <span
-            v-if="!row.actions[0].form.schema.length"
-            slot="end"
-            class="command-indicator"
-            aria-hidden="true"
+      <div
+        v-for="row in commandRows"
+        :key="row.key"
+        class="command"
+        :class="{ 'sparge-command': row.sparge }"
+      >
+        <div :class="{ 'sparge-portion': row.portion }">
+          <ha-button
+            v-if="admin"
+            appearance="plain"
+            :id="commandRowId(row.key)"
+            :aria-describedby="row.portion ? `${commandRowId(row.key)}-temperature` : undefined"
+            :disabled="disabled || !row.actions.some(availableAction)"
+            :aria-busy="row.actions.some(({ name }) => name === inFlight)"
+            @click="openRow(row, $event.currentTarget)"
           >
-            <ha-spinner v-if="inFlight === row.actions[0].name" />
+            <ha-icon
+              v-if="actionIcon(row.actions[0])"
+              :icon="actionIcon(row.actions[0])!"
+              slot="start"
+              aria-hidden="true"
+            />
+            {{ rowTitle(row) }}
+            <span
+              v-if="!row.actions[0].form.schema.length"
+              slot="end"
+              class="command-indicator"
+              aria-hidden="true"
+            >
+              <ha-spinner v-if="inFlight === row.actions[0].name" />
+            </span>
+          </ha-button>
+          <span
+            v-if="row.portion"
+            :id="`${commandRowId(row.key)}-temperature`"
+            class="sparge-secondary sparge-end"
+          >
+            {{ display.quantity(row.portion.temperature) }}
           </span>
-        </ha-button>
+        </div>
         <template v-for="(command, actionIndex) in row.actions" :key="command.name">
           <p
             v-if="
@@ -1087,14 +1131,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             "
           >
             {{ i18n.t("brew.sample.no_instruments") }}
-          </p>
-          <p
-            v-if="
-              command.action_type === 'portioned_addition' &&
-              isTemperedVolume(command.parameters.volume)
-            "
-          >
-            {{ display.quantity(command.parameters.volume.temperature) }}
           </p>
           <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
             {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
@@ -1297,7 +1333,57 @@ ha-button ha-spinner {
 .command p {
   margin: 0.25rem 0;
 }
-progress {
-  width: 100%;
+.sparge-progress {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sparge-line,
+.sparge-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+}
+.sparge-line,
+.sparge-line h4,
+.sparge-line dd,
+.sparge-total {
+  margin: 0;
+}
+.sparge-total strong {
+  font-size: 1.35em;
+}
+.sparge-line dd {
+  font-weight: 600;
+}
+.sparge-secondary {
+  color: var(--secondary-text-color);
+}
+.sparge-line dd,
+.sparge-end {
+  margin-inline-start: auto;
+  text-align: end;
+}
+.sparge-progress progress {
+  inline-size: 100%;
+  accent-color: var(--primary-color);
+}
+.sparge-command {
+  grid-column: 1 / -1;
+}
+.sparge-portion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+.sparge-portion ha-button {
+  flex: 1 1 10ch;
+  min-inline-size: 0;
+}
+.sparge-portion .sparge-secondary {
+  overflow-wrap: anywhere;
 }
 </style>
