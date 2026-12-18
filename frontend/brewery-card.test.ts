@@ -10776,7 +10776,7 @@ it.each([
   },
 );
 
-it("keeps the seconds of known boil times compact with regional formatting", async () => {
+it("keeps seconds in the reference table and active boil rows with regional formatting", async () => {
   const snapshot = preparationSnapshot();
   const program = snapshot.stage_program!;
   const boil = program.boil!;
@@ -10820,12 +10820,11 @@ it("keeps the seconds of known boil times compact with regional formatting", asy
   await vi.waitFor(() => {
     const row = fixture.root.querySelector(".additions button.operation");
     expect(normalize(row?.getAttribute("aria-label"))).toContain(
-      "12,5 g · From start 15 min 1 sec · To end 59 min 59 sec",
+      "12,5 g · From start: 15 min 1 sec · To end: 59 min 59 sec",
     );
-    expect([...row!.querySelectorAll(".elapsed")].map((el) => el.textContent)).toEqual([
-      "15:01",
-      "59:59",
-    ]);
+    expect(normalize(row?.querySelector("small")?.textContent)).toBe(
+      "From start: 15 min 1 sec · To end: 59 min 59 sec",
+    );
   });
 });
 

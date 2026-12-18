@@ -39,7 +39,7 @@ function condition(position: Position) {
 </script>
 
 <template>
-  <div>
+  <div class="additions">
     <BrewAdditionRow
       v-for="row in rows"
       :key="row.key"

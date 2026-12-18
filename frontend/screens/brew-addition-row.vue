@@ -18,7 +18,7 @@ const { i18n } = useRecipeScreenUi();
 
 <template>
   <BrewOperationRow
-    :label="[accessibleLabel ?? label, amount, detail].filter(Boolean).join(' · ')"
+    :label="accessibleLabel ?? [label, amount, detail].filter(Boolean).join(' · ')"
     compact
     :pressed="pressed"
     :pending="pending"
@@ -33,7 +33,7 @@ const { i18n } = useRecipeScreenUi();
           <span class="addition-name">{{ label }}</span>
           <span v-if="amount" class="addition-amount">{{ amount }}</span>
         </span>
-        <span v-if="detail" class="addition-detail">{{ detail }}</span>
+        <small v-if="detail" class="addition-detail">{{ detail }}</small>
       </span>
     </span>
   </BrewOperationRow>

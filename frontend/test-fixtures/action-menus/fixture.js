@@ -94,6 +94,10 @@ function snapshot(stage, finalPortion = false) {
     commands: params.has("noCancel") ? commands.filter(({ to }) => to !== "cancelled") : commands,
   };
 }
+function afterStart(seconds) {
+  return new Date(Date.parse(date) + seconds * 1000).toISOString();
+}
+
 function additionProjection(stage) {
   function row(kind, index, number, name, value, unit, start, end, extra = {}) {
     return {
@@ -154,7 +158,10 @@ window.fixture = {
     for (const command of next.commands) {
       command.timing = next.additions
         .filter((row) => row.command === command.name)
-        .map((row) => ({ recipe_addition_index: row.index, due_at: date }));
+        .map((row) => ({
+          recipe_addition_index: row.index,
+          due_at: row.from_start_seconds === null ? null : afterStart(row.from_start_seconds),
+        }));
       if (command.name === "record_transfer_yeast")
         command.parameters = { yeast_choices: ["US-05"] };
     }
@@ -179,6 +186,10 @@ window.fixture = {
     state = { ...next, revision: state.revision + 1 };
     publish(state);
     return state.revision;
+  },
+  advanceBrew(seconds) {
+    state = { ...state, observed_at: afterStart(seconds) };
+    publish(state);
   },
   setActionDetails(stage, scenario = "fresh") {
     const next = snapshot(stage);

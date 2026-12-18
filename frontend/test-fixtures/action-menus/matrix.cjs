@@ -768,6 +768,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await row.locator("ha-spinner").waitFor({ state: "detached" });
   await originalFocus(page, original);
   assert.equal(await row.getAttribute("aria-pressed"), "false");
+  await page.evaluate(() => window.fixture.advanceBrew(76 * 60));
   await page.keyboard.press("Enter");
   await row.locator("ha-spinner").waitFor();
   await page.evaluate(() => window.fixture.settle());
