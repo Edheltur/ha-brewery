@@ -733,6 +733,8 @@
       }
     },
     "sample": {
+      "hydrometer_temperature": "Температура пробы для ареометра",
+      "refractometer_temperature": "Температура пробы для рефрактометра",
       "result_acidity": "Кислотность",
       "result_readings": "Исходные показания",
       "hydrometer": "Ареометр",

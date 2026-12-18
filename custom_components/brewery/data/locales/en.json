@@ -733,6 +733,8 @@
       }
     },
     "sample": {
+      "hydrometer_temperature": "Hydrometer sample temperature",
+      "refractometer_temperature": "Refractometer sample temperature",
       "result_acidity": "Acidity",
       "result_readings": "Raw readings",
       "hydrometer": "Hydrometer",

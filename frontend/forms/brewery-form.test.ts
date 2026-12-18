@@ -438,3 +438,81 @@ it("upgrades the form actions after late HA registration without replacing the d
   root.querySelector<HTMLElement>("ha-button[appearance=plain]")!.click();
   expect(cancel).toHaveBeenCalledOnce();
 });
+
+it("describes both hydrometer inputs with one method even when temperature is invalid", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const confirm = vi.fn();
+  const cancel = vi.fn();
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const number = { number: { mode: "box", step: "any", max: 30 } } as const;
+  const app = createApp(BreweryForm, {
+    definition: {
+      schema: [
+        {
+          name: "hydrometer",
+          label_key: "brew.sample.hydrometer",
+          helper_key: "ui.form.specific_gravity",
+          selector: number,
+        },
+        {
+          name: "hydrometer_temperature",
+          label_key: "brew.sample.hydrometer_temperature",
+          selector: number,
+        },
+        {
+          name: "refractometer",
+          label_key: "brew.sample.refractometer",
+          helper_key: "ui.form.brix",
+          selector: number,
+        },
+        {
+          name: "ph",
+          label_key: "brew.sample.ph",
+          selector: number,
+        },
+      ],
+      data: { hydrometer: 0, hydrometer_temperature: 31 },
+      rows: [["hydrometer", "hydrometer_temperature"]],
+    },
+    i18n: state.get(),
+    hass: { language: "en", callWS: vi.fn() },
+    onConfirm: confirm,
+    onCancel: cancel,
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const [reading, temperature, optics, ph] = root.querySelectorAll("input");
+  const helper = root.querySelector(".row-help")!;
+  expect(helper.previousElementSibling).toBe(temperature.closest(".field"));
+  root.querySelector("form")!.requestSubmit();
+  await nextTick();
+  expect(reading.getAttribute("aria-describedby")).toBe(helper.id);
+  const descriptions = temperature.getAttribute("aria-describedby")!.split(" ");
+  expect(descriptions).toHaveLength(2);
+  expect(descriptions).toContain(helper.id);
+  const error = descriptions.find((id) => id !== helper.id)!;
+  expect(document.getElementById(error)?.closest(".field")).toBe(temperature.closest(".field"));
+  expect(optics.getAttribute("aria-describedby")).not.toContain(helper.id);
+  expect(ph.hasAttribute("aria-describedby")).toBe(false);
+  expect(temperature.getAttribute("aria-invalid")).toBe("true");
+  expect(confirm).not.toHaveBeenCalled();
+
+  root.querySelector<HTMLElement>("button[type=button], ha-button[type=button]")!.click();
+  expect(cancel).toHaveBeenCalledOnce();
+  temperature.value = "20,125";
+  temperature.dispatchEvent(new Event("input"));
+  await nextTick();
+  root.querySelector("form")!.requestSubmit();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({
+    hydrometer: 0,
+    hydrometer_temperature: 20.125,
+  });
+});

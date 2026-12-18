@@ -2706,6 +2706,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             start_volume["schema"][0]["label_key"], "brew.journal.fields.volume"
         )
+        self.assertEqual(start_volume["rows"], [["value", "temperature"]])
         for action in ("finish_lautering", "start_boil"):
             state = (await execute(action))["result"]["state"]
             revision = state["revision"]
@@ -2720,6 +2721,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if item["name"] == "measure_end_sample"
         ]
 
+        self.assertEqual(offered["rows"], [["hydrometer", "hydrometer_temperature"]])
         hydrometer = next(
             field for field in offered["schema"] if field["name"] == "hydrometer"
         )
@@ -5396,6 +5398,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         second = state["journal"][-1]["entries"][-1]["entry"]
         self.assertIsNone(state["transferred_l"])
         self.assertIsNone(state["residual_l"])
+        edit_form = state["journal"][-1]["entries"][-1]["form"]
+        self.assertEqual(
+            edit_form["rows"],
+            [["volume", "volume_unit"], ["temperature", "temperature_unit"]],
+        )
+        self.assertEqual(edit_form["data"]["volume"], 6)
+        self.assertEqual(edit_form["data"]["volume_unit"], "l")
+        self.assertNotIn("temperature", edit_form["data"])
         self.assertIsNone(second["yeast_index"])
         self.assertNotIn("temperature", second)
         self.assertFalse((await request("finish_brew", confirm=True))["success"])

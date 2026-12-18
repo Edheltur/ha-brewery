@@ -144,7 +144,11 @@ def density_form(
                     "value": profile["name"],
                     "field": {
                         "name": "temperature",
-                        "label_key": "brew.journal.fields.temperature",
+                        "label_key": (
+                            "brew.sample.hydrometer_temperature"
+                            if profile["principle"] == "hydrometer"
+                            else "brew.sample.refractometer_temperature"
+                        ),
                         "required": True,
                         "selector": {"number": _temperature_selector(profile)},
                     },
@@ -157,12 +161,14 @@ def density_form(
         return {
             "schema": [field["alternatives"][0]["field"] for field in dependent_fields],
             "data": {},
+            "rows": [["value", "temperature"]],
         }
     schema: list[FormSchemaField] = [instrument_field(choices), *dependent_fields]
     data: FormValues = {} if selected is None else {"instrument": selected}
     return {
         "schema": schema,
         "data": data,
+        "rows": [["value", "temperature"]],
         "resets": [{"field": "instrument", "targets": ["value", "temperature"]}],
     }
 
@@ -258,7 +264,7 @@ def sample_form(
                 fields[temperature].append(
                     {
                         "name": temperature,
-                        "label_key": "brew.journal.fields.temperature",
+                        "label_key": "brew.sample.hydrometer_temperature",
                         "selector": {"number": _temperature_selector(profile)},
                     }
                 )
