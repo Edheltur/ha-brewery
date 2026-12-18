@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { useStore } from "@nanostores/vue";
-import { computed, onScopeDispose, shallowRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
 import type { CardNavigation, ReimportTarget } from "../card-navigation";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { RecipePreview } from "../websocket/models.jsonschema";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
+
+const closeIcon =
+  "M18 7.41 16.59 6 12 10.59 7.41 6 6 7.41 10.59 12 6 16.59 7.41 18 12 13.41 16.59 18 18 16.59 13.41 12Z";
 
 const props = defineProps<{
   canBack: boolean;
@@ -15,7 +18,7 @@ const props = defineProps<{
   confirmImport?: (id: string) => void;
 }>();
 const emit = defineEmits<{ back: []; reimported: [] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
 
 type Draft = {
@@ -36,10 +39,25 @@ type ImportState =
 const state = shallowRef<ImportState>({ phase: "empty" });
 const draft = computed(() => ("draft" in state.value ? state.value.draft : undefined));
 const file = computed(() => ("file" in state.value ? state.value.file : draft.value?.file));
+const fileInput = useTemplateRef<HTMLInputElement>("fileInput");
+const chooseButton = useTemplateRef<HTMLElement>("chooseButton");
+const fileSize = computed(() => {
+  if (!file.value) return "";
+  const size = file.value.size;
+  const [unit, scale] =
+    size >= 1_000_000 ? ["megabyte", 1_000_000] : size >= 1_000 ? ["kilobyte", 1_000] : ["byte", 1];
+  return new Intl.NumberFormat(language.value, {
+    style: "unit",
+    unit,
+    unitDisplay: "narrow",
+    maximumFractionDigits: 1,
+  }).format(size / scale);
+});
 const attempts = useStore(props.operation.active);
 const pending = computed(
   () => state.value.phase === "previewing" || props.operation.pending(attempts.value),
 );
+const fileDisabled = computed(() => pending.value || state.value.phase === "verify");
 const failure = computed(() => ("failure" in state.value ? state.value.failure : undefined));
 const selected = computed({
   get: () => draft.value?.position,
@@ -54,8 +72,29 @@ const selected = computed({
 let disposed = false;
 onScopeDispose(() => (disposed = true));
 
-function clearPreview() {
-  if (!pending.value && state.value.phase !== "verify") state.value = { phase: "empty" };
+async function clearPreview() {
+  if (fileDisabled.value) return;
+  state.value = { phase: "empty" };
+  await nextTick();
+  chooseButton.value?.focus();
+}
+
+function pickFile(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const chosen = input.files?.[0];
+  input.value = "";
+  if (!fileDisabled.value) void previewFile(chosen);
+}
+
+function acceptDrop(event: DragEvent) {
+  if (
+    !window.matchMedia("(hover: hover) and (pointer: fine)").matches ||
+    !event.dataTransfer?.types.includes("Files")
+  )
+    return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = fileDisabled.value ? "none" : "copy";
+  if (event.type === "drop" && !fileDisabled.value) void previewFile(event.dataTransfer.files[0]);
 }
 
 watch(allowed, (canImport) => {
@@ -167,9 +206,7 @@ defineExpose({ pending });
 
 <template>
   <RecipeScreen
-    :requires="
-      !allowed ? [] : draft && draft.options.length > 1 ? ['upload', 'radios'] : ['upload']
-    "
+    :requires="allowed && draft && draft.options.length > 1 ? ['radios'] : []"
     :title="
       allowed
         ? i18n.t(target ? 'recipe.actions.reimport_recipe' : 'ui.catalog.import_recipe')
@@ -183,15 +220,42 @@ defineExpose({ pending });
   >
     <template v-if="allowed">
       <p v-if="target">{{ i18n.t("ui.catalog.reimport_target", { name: target.name }) }}</p>
-      <ha-file-upload
-        accept=".json,application/json"
-        :label="i18n.t('ui.catalog.choose_file')"
-        :value.prop="file"
-        :disabled.prop="pending || state.phase === 'verify'"
-        :inert="pending || state.phase === 'verify'"
-        @file-picked="previewFile($event.detail.files[0])"
-        @files-cleared="clearPreview"
-      />
+      <div
+        class="file-picker"
+        :class="{ 'drop-target': !file }"
+        @dragover="acceptDrop"
+        @drop="acceptDrop"
+      >
+        <input
+          ref="fileInput"
+          type="file"
+          accept=".json,application/json"
+          hidden
+          :disabled="fileDisabled"
+          @change="pickFile"
+        />
+        <div v-if="file" class="selected-file">
+          <span class="file-name" :title="file.name" dir="auto">{{ file.name }}</span>
+          <span class="file-size">{{ fileSize }}</span>
+          <ha-icon-button
+            :label="i18n.t('ui.catalog.remove_file')"
+            :path="closeIcon"
+            :disabled="fileDisabled"
+            @click="clearPreview"
+          />
+        </div>
+        <template v-else>
+          <ha-button
+            ref="chooseButton"
+            appearance="outlined"
+            :disabled="fileDisabled"
+            @click="fileInput?.click()"
+          >
+            {{ i18n.t("ui.catalog.choose_file") }}
+          </ha-button>
+          <span class="drop-hint">{{ i18n.t("ui.catalog.drop_file") }}</span>
+        </template>
+      </div>
       <p v-if="draft && !draft.options.length" role="status">
         {{ i18n.t("ui.catalog.empty_file") }}
       </p>
@@ -234,6 +298,50 @@ defineExpose({ pending });
 </template>
 
 <style scoped>
+.drop-hint {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .drop-target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border: 1px dashed var(--divider-color);
+    border-radius: 8px;
+  }
+
+  .drop-hint {
+    display: inline;
+    color: var(--secondary-text-color);
+  }
+}
+
+.selected-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.selected-file ha-icon-button {
+  --ha-icon-button-size: 44px;
+  inline-size: var(--ha-icon-button-size);
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
+  color: var(--secondary-text-color);
+  font-size: 0.875em;
+}
+
 ha-radio-group {
   margin-block: 12px;
 }

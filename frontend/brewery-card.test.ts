@@ -12,11 +12,6 @@ import BrewJournal from "./screens/brew-journal.vue";
 import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 import type { BrewReport } from "./screens/use-brew-report";
 
-class FileUpload extends HTMLElement {
-  value?: File;
-  disabled = false;
-}
-
 type CardElement = HTMLElement & {
   hass: HomeAssistant;
   layout?: string;
@@ -68,7 +63,6 @@ beforeAll(() => {
     },
   );
   customElements.define("ha-expansion-panel", ExpansionPanel);
-  customElements.define("ha-file-upload", FileUpload);
   customElements.define(
     "ha-radio-group",
     class extends HTMLElement {
@@ -628,12 +622,15 @@ async function openImport(root: ShadowRoot) {
   );
   root.querySelector("ha-button")?.click();
   await nextTick();
-  return root.querySelector<FileUpload>("ha-file-upload")!;
+  return root.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
 
-function chooseFile(input: FileUpload, contents: string) {
+function chooseFile(input: HTMLInputElement, contents: string) {
   const file = new File([contents], "recipes.json", { type: "application/json" });
-  input.dispatchEvent(new CustomEvent("file-picked", { detail: { files: [file] } }));
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("change"));
 }
 
 it("keeps a live single-recipe import locked when remounting the same element", async () => {
@@ -661,7 +658,7 @@ it("keeps a live single-recipe import locked when remounting the same element", 
   await vi.waitFor(() => expect(imported).toHaveBeenCalledOnce());
   card.remove();
   document.body.append(card);
-  const input = () => root.querySelector<FileUpload>("ha-file-upload")!;
+  const input = () => root.querySelector<HTMLInputElement>('input[type="file"]')!;
   await vi.waitFor(() => expect(input()?.disabled).toBe(true));
   expect(root.textContent).not.toContain("I checked the result");
   chooseFile(input(), "duplicate");
@@ -783,7 +780,9 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   group.value = root.querySelectorAll("ha-radio-option")[1].getAttribute("value")!;
   group.dispatchEvent(new Event("change"));
   await nextTick();
-  root.querySelectorAll("ha-button")[1].click();
+  [...root.querySelectorAll("ha-button")]
+    .find((button) => button.textContent?.trim() === "Import recipe")!
+    .click();
   await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/recipes/import",
@@ -847,8 +846,18 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
     loadBackendTranslation,
   ).shadowRoot!;
   const input = await openImport(root);
+  input.dispatchEvent(new Event("cancel"));
+  expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/preview")).toBe(false);
   chooseFile(input, "invalid");
   await vi.waitFor(() => expect(root.querySelector("[role=alert]")?.textContent).toContain(path));
+  expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
+  const remove = root.querySelector<HTMLElement>(".selected-file ha-icon-button")!;
+  expect(remove.getAttribute("label")).toBe("Remove file");
+  remove.click();
+  await nextTick();
+  expect(root.querySelector("[role=alert]")).toBeNull();
+  expect(root.querySelector(".file-name")).toBeNull();
+  expect(root.activeElement?.textContent?.trim()).toBe("Choose a BeerJSON file");
   expect(loadBackendTranslation).toHaveBeenCalledWith("exceptions", ["brewery"]);
 
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1044,12 +1053,12 @@ it("locks an import while it is pending and leaves another card independently us
     1,
   );
   const secondFile = await openImport(second);
-  expect(secondFile.value).toBeUndefined();
+  expect(secondFile.value).toBe("");
   expect(second.textContent).not.toContain("Dry stout");
 
   submitted.resolve(stout);
   await vi.waitFor(() => expect(first.textContent).toContain("Pale malt"));
-  expect(second.querySelector("ha-file-upload")).toBe(secondFile);
+  expect(second.querySelector('input[type="file"]')).toBe(secondFile);
   expect(second.textContent).not.toContain("Pale malt");
 });
 
@@ -1075,7 +1084,10 @@ it("retains the selected recipe for retry after a failed import", async () => {
     async () => () => "Import failed",
   ).shadowRoot!;
   chooseFile(await openImport(root), "example");
-  const confirm = () => root.querySelectorAll("ha-button")[1];
+  const confirm = () =>
+    [...root.querySelectorAll("ha-button")].find(
+      (button) => button.textContent?.trim() === "Import recipe",
+    )!;
   await vi.waitFor(() =>
     expect(root.querySelector("[role=alert]")?.textContent).toContain("Import failed"),
   );
@@ -10572,8 +10584,8 @@ it("reimports from recipe details only after confirmation and preserves the reci
   await vi.waitFor(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
   expect(writes()).toHaveLength(0);
   selectMenuItem(reimport()!);
-  await vi.waitFor(() => expect(root.querySelector("ha-file-upload")).toBeTruthy());
-  const file = root.querySelector<FileUpload>("ha-file-upload")!;
+  await vi.waitFor(() => expect(root.querySelector('input[type="file"]')).toBeTruthy());
+  const file = root.querySelector<HTMLInputElement>('input[type="file"]')!;
   chooseFile(file, "missing yeast");
   await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
   expect(writes()).toHaveLength(0);
@@ -10583,7 +10595,9 @@ it("reimports from recipe details only after confirmation and preserves the reci
   );
   expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
   expect(current).toBe(stout);
-  chooseFile(file, "valid recipe");
+  root.querySelector<HTMLElement>(".selected-file ha-icon-button")!.click();
+  await nextTick();
+  chooseFile(root.querySelector<HTMLInputElement>('input[type="file"]')!, "valid recipe");
   await nextTick();
   await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
   reimport()!.click();
