@@ -3,6 +3,7 @@ import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
 import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
+import { watchFrontendUpdate } from "./frontend-update";
 import { stylesheetUrl } from "./stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -51,6 +52,19 @@ class BreweryCard extends HTMLElement {
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
   #scheduled = false;
+  #updateConnection?: HomeAssistant["connection"];
+  #stopUpdate?: () => void;
+
+  #syncUpdateWatch() {
+    const view = this.ownerDocument.defaultView;
+    const hass = this.#client;
+    const connection = this.isConnected && this.#preview === false ? hass?.connection : undefined;
+    if (connection === this.#updateConnection) return;
+    this.#stopUpdate?.();
+    this.#stopUpdate =
+      view && hass && connection ? watchFrontendUpdate(view, hass, connection) : undefined;
+    this.#updateConnection = connection;
+  }
 
   #schedule = () => {
     if (this.#scheduled || !this.isConnected) return;
@@ -161,6 +175,7 @@ class BreweryCard extends HTMLElement {
   set hass(hass: HomeAssistant | undefined) {
     const sameUser = hass?.user?.id === this.#client?.user?.id;
     this.#client = hass;
+    this.#syncUpdateWatch();
     if (!hass || (sameUser && this.#app && !this.#scheduled)) this.#hass.value = hass;
     else this.#schedule();
   }
@@ -173,6 +188,7 @@ class BreweryCard extends HTMLElement {
 
   set preview(preview: boolean) {
     this.#preview = preview;
+    this.#syncUpdateWatch();
     this.#schedule();
   }
 
@@ -191,6 +207,7 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    this.#syncUpdateWatch();
     this.ownerDocument.defaultView?.addEventListener("location-changed", this.#schedule);
     this.#schedule();
     void loadStylesheet().then((sheet) => {
@@ -217,6 +234,7 @@ class BreweryCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.#syncUpdateWatch();
     this.#app?.unmount();
     this.#app = undefined;
     this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());

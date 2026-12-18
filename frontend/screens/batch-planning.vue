@@ -16,6 +16,7 @@ import {
 } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
+import ContextMessage from "../context-message.vue";
 import MineralizationFields from "./mineralization-fields.vue";
 import {
   mineralizationDraft,
@@ -315,7 +316,7 @@ const mineralizationFailure = shallowRef<CatalogFailure>();
 const mineralizationStale = ref(false);
 const mineralizationPending = ref(false);
 const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger");
-const mineralizationCancel = useTemplateRef<HTMLElement>("mineralizationCancel");
+const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
 function invalidateMineralization() {
   if (quote.value) mineralizationStale.value = true;
@@ -333,7 +334,7 @@ function setMineralization(value?: MineralizationDraft) {
 async function toggleMineralization() {
   setMineralization(mineralization.value ? undefined : mineralizationDraft(hasTargets.value));
   await nextTick();
-  (mineralization.value ? mineralizationCancel.value : mineralizationTrigger.value)?.focus();
+  (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus();
 }
 const targets = computed<Targets>(() => {
   const planned = batch.value?.water_targets ?? creationPlan.value?.water_targets;
@@ -1830,10 +1831,22 @@ function start(values: FormValues) {
                   </ha-button>
                 </template>
                 <section class="mineralization">
-                  <h4>{{ i18n.t("ui.planning.mineralization") }}</h4>
-                  <p v-if="!mineralization || savedWaterStatus === 'outdated'" role="status">
+                  <h4 ref="mineralizationHeading" tabindex="-1">
+                    {{ i18n.t("ui.planning.mineralization") }}
+                  </h4>
+                  <ContextMessage
+                    v-if="
+                      !mineralization ||
+                      (savedWaterStatus === 'outdated' && !(mineralizationStale && !currentQuote))
+                    "
+                    :severity="
+                      savedWaterStatus === 'outdated' || savedWaterStatus === 'required'
+                        ? 'warning'
+                        : 'info'
+                    "
+                  >
                     {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
-                  </p>
+                  </ContextMessage>
                   <template v-if="mineralization">
                     <WaterTargets v-if="hasTargets" :targets="targets" inline />
                     <MineralizationFields
@@ -1842,17 +1855,18 @@ function start(values: FormValues) {
                       :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
                       @update:model-value="setMineralization"
                     />
-                    <p v-if="mineralizationStale && !currentQuote" role="status">
+                    <ContextMessage v-if="mineralizationStale && !currentQuote" severity="warning">
                       {{ i18n.t("ui.planning.preview_outdated") }}
-                    </p>
-                    <p v-if="mineralizationFailure" role="alert">
+                    </ContextMessage>
+                    <ContextMessage v-if="mineralizationFailure" severity="error">
                       {{
                         mineralizationFailure.message ?? i18n.t("ui.planning.mineralization_error")
                       }}
-                    </p>
+                    </ContextMessage>
                     <ha-button
                       type="button"
                       appearance="outlined"
+                      class="mineralization-calculate"
                       :disabled.prop="pending || !canPreviewMineralization"
                       @click="previewMineralization"
                     >
@@ -1860,7 +1874,9 @@ function start(values: FormValues) {
                         i18n.t(
                           mineralizationFailure
                             ? "ui.actions.retry"
-                            : "ui.planning.preview_mineralization",
+                            : hasTargets && mineralization.mode === "inverse"
+                              ? "ui.planning.calculate_inverse"
+                              : "ui.planning.calculate_direct",
                         )
                       }}
                     </ha-button>
@@ -1869,7 +1885,7 @@ function start(values: FormValues) {
                       {{ i18n.t("ui.states.loading") }}
                     </p>
                     <ha-button
-                      ref="mineralizationCancel"
+                      class="mineralization-cancel"
                       type="button"
                       appearance="plain"
                       :disabled.prop="pending || Boolean(uncertainCreate)"
@@ -2198,6 +2214,19 @@ function start(values: FormValues) {
 .mineralization {
   margin-block-start: 16px;
   border-block-start: 1px solid var(--divider-color);
+}
+.mineralization-calculate,
+.mineralization-cancel {
+  display: block;
+  margin-block-start: 8px;
+}
+.mineralization-calculate {
+  width: 100%;
+}
+.mineralization-cancel {
+  margin-inline-start: auto;
+  width: fit-content;
+  max-width: 100%;
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;
