@@ -2760,7 +2760,7 @@ it("validates and restores a mash pH draft and submits it with the plan", async 
       .map((heading) => heading.textContent?.trim()),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
   const row = lower().closest('[data-form-row="mash_ph_lower"]');
-  const limits = [...row!.querySelectorAll("input")];
+  const limits = [...row!.querySelectorAll<HTMLInputElement>(":scope > .field input")];
   expect(limits.map((input) => input.labels?.[0]?.textContent)).toEqual(["Minimum", "Maximum"]);
   expect(limits.map((input) => input.inputMode)).toEqual(["decimal", "decimal"]);
   const group = row?.querySelector(".planning-group");
@@ -4489,7 +4489,7 @@ it.each([
   },
 );
 
-it("previews and saves the proposed conditioning after a failed preview and explicit retry", async () => {
+it("previews and saves the proposed conditioning after a failed preview and input change", async () => {
   const fullMass = { value: 8, unit: "kg" };
   const selectedMass = { value: 5, unit: "kg" };
   const options = [
@@ -4538,17 +4538,16 @@ it("previews and saves the proposed conditioning after a failed preview and expl
   });
 
   root.querySelectorAll<HTMLInputElement>(".native-grain-option input")[1]!.click();
-  const retry = () =>
-    [...root.querySelectorAll<HTMLElement>('[role="alert"] ha-button')].find(
-      (button) => button.textContent?.trim() === "Retry",
-    );
-  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  await nextTick();
+  expect(root.querySelector(".grain-conditioning dd.outdated")?.textContent).toBe("160 g");
+  expect(root.querySelector("[role=alert] ha-button")).toBeNull();
   expect(input()?.value).toBe("2");
   expect(confirm().disabled).toBe(true);
   expect(writes()).toHaveLength(0);
   expect(previewGrain).toHaveBeenCalledTimes(2);
 
-  retry()!.click();
+  input()!.value = "2.0";
+  input()!.dispatchEvent(new Event("input"));
   await vi.waitFor(() => expect(confirm().disabled).toBe(false));
   expect(root.textContent).toContain("100 g");
   const selected = expect.objectContaining({ milling_indices: [0], grain_conditioning: 2 });
@@ -4561,12 +4560,283 @@ it("previews and saves the proposed conditioning after a failed preview and expl
     expect(root.textContent).toContain("Invalid plan");
     expect(confirm().disabled).toBe(false);
   });
-  expect(input()?.value).toBe("2");
+  expect(input()?.value).toBe("2.0");
   expect(writes()).toEqual([selected]);
   confirm().click();
   await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(writes()).toEqual([selected, writes()[0]]);
   expect(previewGrain).toHaveBeenCalledTimes(3);
+});
+
+it.each(
+  ["create", "edit"].flatMap((mode) =>
+    [
+      "refusal",
+      "disconnect",
+      "revision conflict",
+      "revision reconnect",
+      ...(mode === "create" ? ["scaled reconnect", "scaled reconnect after refusal"] : []),
+    ].map((scenario) => ({ mode, scenario })),
+  ),
+)("recovers grain preview in $mode after $scenario", async ({ mode, scenario }) => {
+  const planned = {
+    batch_id: "grain-batch",
+    recipe_id: "stout",
+    recipe_name: "Dry stout",
+    planned_at: "2026-12-19T12:00:00Z",
+    status: "planned",
+    revision: 1,
+  };
+  const editorRead = mode === "create" ? "brewery/batches/create_form" : "brewery/batches/get";
+  const write = mode === "create" ? "brewery/batches/create" : "brewery/batches/set_grain";
+  const scaled = scenario.startsWith("scaled reconnect");
+  const revised = scenario === "revision reconnect";
+  const first = Promise.withResolvers<unknown>();
+  const fresh = Promise.withResolvers<void>();
+  let holdFresh = false;
+  const scalingReplies: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const deferredRead = Promise.withResolvers<void>();
+  let holdRead = false;
+  let revision = 1;
+  let editorPreviews = 0;
+  let editing = mode === "create";
+  const preview = (indices: number[] = [0, 1]) => ({
+    options: (revision === 1 ? ["Vienna", "Pale ale"] : ["Munich", "Pale ale"]).map(
+      (name, index) => ({ index, name, mass: { value: index ? 3 : 5, unit: "kg" } }),
+    ),
+    grain: {
+      has_grain: true,
+      requires_milling: indices.length > 0,
+      total_mass: { value: 8, unit: "kg" },
+      milling_mass: { value: indices.reduce((sum, index) => sum + (index ? 3 : 5), 0), unit: "kg" },
+    },
+  });
+  const callWS = vi.fn(
+    async (request: {
+      type: string;
+      expected_recipe_revision?: number;
+      recipe_scale?: number;
+      milling_indices?: number[];
+    }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/recipes/get":
+          return { ...stout, revision };
+        case "brewery/batches/list":
+          return mode === "create" ? [] : [planned];
+        case "brewery/batches/create_form":
+          if (holdRead) await deferredRead.promise;
+          const plan = retryForm(revision);
+          return {
+            ...plan,
+            water_targets: {},
+            form: scaled
+              ? {
+                  schema: [
+                    ...plan.form.schema,
+                    {
+                      name: "scale_recipe",
+                      label_key: "ui.planning.scale_recipe",
+                      selector: { boolean: {} },
+                    },
+                  ],
+                  data: { ...plan.form.data, scale_recipe: false, sparge_water_volume: 10 },
+                }
+              : plan.form,
+          };
+        case "brewery/batches/preview_scaling": {
+          const result = Promise.withResolvers<unknown>();
+          scalingReplies.push(result);
+          return result.promise;
+        }
+        case "brewery/batches/get":
+          if (holdRead) await deferredRead.promise;
+          return {
+            batch: {
+              id: planned.batch_id,
+              ...(revised ? { recipe_scale: 0.5 } : {}),
+              brew: { recipe_id: planned.recipe_id, planned_at: planned.planned_at },
+              clarifications: {
+                milling_indices: [0, 1],
+                grain_conditioning: { value: 2, unit: "%" },
+              },
+            },
+            revision,
+            recipe_revision: revision,
+            edit_form: { schema: [], data: {} },
+          };
+        case "brewery/batches/preview_grain":
+          if (request.expected_recipe_revision !== revision) throw { code: "planning_conflict" };
+          if (scaled && request.recipe_scale === 1) return new Promise(() => {});
+          if (editing && ++editorPreviews === 1 && scenario !== "revision conflict")
+            return first.promise;
+          if (holdFresh) await fresh.promise;
+          return preview(request.milling_indices);
+        case "brewery/batches/create":
+        case "brewery/batches/set_grain":
+          return { batch: { id: planned.batch_id }, revision };
+        default:
+          throw new Error(request.type);
+      }
+    },
+  );
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  card.hass = {
+    language: "en",
+    user: { is_admin: true },
+    config: { time_zone: "Europe/Riga" },
+    callWS: callWS as HomeAssistant["callWS"],
+    connection,
+  };
+  const root = card.shadowRoot!;
+  const { action } = waterEditor(root);
+  const field = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
+  const choices = () => [...root.querySelectorAll<HTMLInputElement>(".native-grain-option input")];
+  const save = () =>
+    mode === "create" ? root.querySelector<HTMLButtonElement>("form .confirm")! : action("Save");
+  const requests = (type: string) =>
+    callWS.mock.calls.map(([r]) => r).filter((r) => r.type === type);
+  const grainRequests = () => requests("brewery/batches/preview_grain");
+  function enter(value: string) {
+    field().value = value;
+    field().dispatchEvent(new Event("input"));
+  }
+  function blocked() {
+    expect(save()?.disabled).toBe(true);
+    save().click();
+    if (mode === "create")
+      root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(requests(write)).toHaveLength(0);
+  }
+  const scaledReply = {
+    recipe_revision: 1,
+    recipe_scale: 0.5,
+    volumes: { mash: 20, sparge: 10 },
+    original: stout.recipe,
+    effective: stout.recipe,
+  };
+  if (mode === "create") {
+    await openPlanFromCatalog(root);
+    if (scaled) {
+      await vi.waitFor(() => expect(root.querySelector("ha-selector")).toBeTruthy());
+      root
+        .querySelector("ha-selector")!
+        .dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
+      await vi.waitFor(() => expect(scalingReplies).toHaveLength(1));
+      scalingReplies[0]!.resolve(scaledReply);
+    }
+  } else {
+    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(action("Select grain for milling")?.disabled).toBe(false));
+    await vi.waitFor(() => expect(grainRequests()).toHaveLength(1));
+    editing = true;
+    action("Select grain for milling").click();
+  }
+  await vi.waitFor(() => expect(editorPreviews).toBe(1));
+
+  if (scenario !== "revision conflict") {
+    if (scenario === "refusal" || scenario.endsWith("after refusal")) {
+      first.reject(new Error("first grain preview refused"));
+      await nextTick();
+    }
+    const reconnect = scenario !== "refusal";
+    const before = grainRequests().length;
+    if (reconnect) {
+      const reads = requests(editorRead).length;
+      const previousField = field();
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      if (revised) revision = 2;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() => expect(requests(editorRead)).toHaveLength(reads + 1));
+      if (scaled) {
+        await vi.waitFor(() => expect(scalingReplies).toHaveLength(2));
+        scalingReplies[1]!.resolve(scaledReply);
+      }
+      if (revised) await vi.waitFor(() => expect(field()).not.toBe(previousField));
+      await vi.waitFor(() => expect(field()?.disabled).toBe(false));
+      await nextTick();
+    }
+    expect(grainRequests()).toHaveLength(before);
+    blocked();
+    expect(field().disabled).toBe(false);
+    expect(choices()).toHaveLength(0);
+    expect(root.querySelector(".grain-conditioning dd")).toBeNull();
+    expect(action("Retry")).toBeUndefined();
+    holdFresh = true;
+    enter("2,5");
+    await vi.waitFor(() => expect(grainRequests()).toHaveLength(before + 1));
+    expect(grainRequests().at(-1)).toMatchObject({
+      ...(!revised ? { grain_conditioning: 2.5 } : {}),
+      expected_recipe_revision: revision,
+      recipe_scale: scaled || (revised && mode === "edit") ? 0.5 : 1,
+    });
+    first.resolve(preview());
+    await nextTick();
+    blocked();
+    expect(choices()).toHaveLength(0);
+    holdFresh = false;
+    fresh.resolve();
+    if (revised) {
+      await vi.waitFor(() => expect(root.textContent).toContain("Munich"));
+      expect(field().value).toBe("2,5");
+      expect(choices().map((choice) => choice.checked)).toEqual([false, false]);
+      expect(grainRequests().at(-1)).toHaveProperty("milling_indices", []);
+      choices()[0].click();
+      await nextTick();
+      await vi.waitFor(() => expect(action("Confirm milling selection")?.disabled).toBe(false));
+      blocked();
+      action("Confirm milling selection").click();
+    }
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+    if (mode === "create" && !revised)
+      expect(grainRequests().at(-1)).not.toHaveProperty("milling_indices");
+    else expect(grainRequests().at(-1)).toHaveProperty("milling_indices", revised ? [0] : [0, 1]);
+  } else {
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+    revision = 2;
+    choices()[1].click();
+    await nextTick();
+    blocked();
+    const before = grainRequests().length;
+    const beforeRead = requests(editorRead).length;
+    expect(grainRequests().at(-1)).toMatchObject({ expected_recipe_revision: 1 });
+    expect(action("Retry")).toBeUndefined();
+
+    holdRead = true;
+    enter("2,500");
+    await vi.waitFor(() => expect(requests(editorRead)).toHaveLength(beforeRead + 1));
+    blocked();
+    expect(grainRequests()).toHaveLength(before);
+    deferredRead.resolve();
+    await vi.waitFor(() => expect(root.textContent).toContain("Munich"));
+    expect(field().value).toBe("2,500");
+    expect(choices().map((input) => input.checked)).toEqual([false, false]);
+    expect(grainRequests().at(-1)).toMatchObject({
+      expected_recipe_revision: 2,
+      milling_indices: [],
+    });
+    choices()[0].click();
+    await nextTick();
+    await vi.waitFor(() => expect(action("Confirm milling selection")?.disabled).toBe(false));
+    blocked();
+    action("Confirm milling selection").click();
+    await vi.waitFor(() => expect(save()?.disabled).toBe(false));
+  }
+  save().click();
+  await vi.waitFor(() => expect(requests(write)).toHaveLength(1));
+  expect(requests(write)[0]).toMatchObject({
+    expected_recipe_revision: revision,
+    grain_conditioning: 2.5,
+    ...(revision === 2 ? { milling_indices: [0] } : {}),
+  });
 });
 
 it("requires a successful grain preview after clearing the conditioning proposal", async () => {
@@ -4615,16 +4885,15 @@ it("requires a successful grain preview after clearing the conditioning proposal
   expectBlocked();
 
   pending.reject(new Error("preview failed"));
-  const retry = () =>
-    [...root.querySelectorAll<HTMLElement>('[role="alert"] ha-button')].find(
-      (button) => button.textContent?.trim() === "Retry",
-    );
-  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  await nextTick();
+  expect(root.querySelector(".grain-summary dd.outdated")).toBeTruthy();
+  expect(root.querySelector("[role=alert] ha-button")).toBeNull();
   expect(input.value).toBe("");
   expectBlocked();
   expect(previewGrain).toHaveBeenCalledTimes(2);
 
-  retry()!.click();
+  input.value = " ";
+  input.dispatchEvent(new Event("input"));
   await nextTick();
   expectBlocked();
   expect(previewGrain).toHaveBeenNthCalledWith(3, clearedPreview);
@@ -4679,7 +4948,7 @@ it.each([
 });
 
 it.each(["2,", "abc"])(
-  "ignores hidden conditioning %s until milling is selected again",
+  "ignores inapplicable conditioning %s until milling is selected again",
   async (raw) => {
     const mass = { value: 5, unit: "kg" };
     const grain = {
@@ -4705,7 +4974,8 @@ it.each(["2,", "abc"])(
     async function deselect(requestCount: number) {
       milling().click();
       await vi.waitFor(() => expect(confirm().disabled).toBe(false));
-      expect(input()).toBeNull();
+      expect(input()?.disabled).toBe(true);
+      expect(input()?.value).toBe(raw);
       expect(previewGrain).toHaveBeenCalledTimes(requestCount);
       const request = previewGrain.mock.lastCall![0];
       expect(request).toHaveProperty("milling_indices", []);
@@ -4781,7 +5051,7 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
 
   previewGrain.mockReset().mockReturnValueOnce(changed.promise).mockReturnValueOnce(empty.promise);
   const mass = () => summary()?.querySelector(".grain-summary dd");
-  const status = () => summary()?.querySelector('[role="status"]:not([aria-hidden])');
+  const outdated = () => summary()?.querySelector(".grain-summary dd.outdated");
   const massNode = mass();
   choices()[1].click();
   await nextTick();
@@ -4792,13 +5062,13 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   );
   expect(mass()).toBe(massNode);
   expect(mass()?.textContent).toBe("8 of 8 kg");
-  expect(status()?.textContent).toContain("Calculation outdated");
+  expect(outdated()).toBe(massNode);
   changed.resolve({ ...initial, grain: { ...initial.grain, milling_mass: vienna } });
   await vi.waitFor(() => {
     expect(mass()?.textContent).toBe("5 of 8 kg");
     expect(confirm().disabled).toBe(false);
   });
-  expect(status()).toBeNull();
+  expect(outdated()).toBeNull();
   expect(choices().map(({ checked }) => checked)).toEqual([true, false]);
 
   const late = Promise.withResolvers<unknown>();
@@ -4811,7 +5081,7 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   await nextTick();
   expect(mass()).toBe(massNode);
   expect(mass()?.textContent).toBe("5 of 8 kg");
-  expect(status()?.textContent).toContain("Calculation outdated");
+  expect(outdated()).toBe(massNode);
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   expect(create).not.toHaveBeenCalled();
   expect(previewGrain).toHaveBeenNthCalledWith(3, expect.objectContaining({ milling_indices: [] }));
@@ -4825,8 +5095,9 @@ it("keeps grain preparation stable during HA updates and submits an explicit emp
   empty.resolve({ ...initial, grain: { ...initial.grain, milling_mass: pale } });
   await nextTick();
   expect(mass()?.textContent).toBe("0 of 8 kg");
-  expect(status()).toBeNull();
-  expect(root.querySelector(".conditioning")).toBeNull();
+  expect(outdated()).toBeNull();
+  expect(root.querySelector<HTMLInputElement>(".conditioning input")?.value).toBe("2");
+  expect(root.querySelector(".grain-conditioning dd")?.textContent).toBe("0 g");
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(callWS).toHaveBeenCalledWith(
@@ -11201,8 +11472,7 @@ it.each(["button", "submit"])(
       effective: stout.recipe,
     });
     const mass = () => plan.root().querySelector(".grain-summary dd")?.textContent;
-    const outdated = () =>
-      plan.root().querySelector('.grain-summary + [role="status"]:not([aria-hidden])')?.textContent;
+    const outdated = () => plan.root().querySelector(".grain-summary dd.outdated")?.textContent;
     const scales = () =>
       plan.requests("brewery/batches/preview_grain").map(({ recipe_scale }) => recipe_scale);
     const submit = () =>
@@ -11212,7 +11482,7 @@ it.each(["button", "submit"])(
         .dispatchEvent(new Event("submit", { cancelable: true }));
     const blocked = (text: string, requests: number[]) => {
       expect(mass()).toBe(text);
-      expect(outdated()).toContain("Calculation outdated");
+      expect(outdated()).toBe(text);
       expect(scales()).toEqual(requests);
       expect(plan.confirm().disabled).toBe(true);
       plan.confirm().click();

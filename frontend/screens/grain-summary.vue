@@ -27,7 +27,7 @@ const mass = computed(() => {
 </script>
 
 <template>
-  <dl class="grain-summary" :class="{ outdated }">
+  <dl class="grain-summary">
     <dt>
       {{
         i18n.t(
@@ -37,10 +37,10 @@ const mass = computed(() => {
         )
       }}
     </dt>
-    <dd>{{ mass }}</dd>
+    <dd :class="{ outdated }">{{ mass }}</dd>
   </dl>
   <div
-    v-if="reserveStatus || outdated || pending"
+    v-if="reserveStatus"
     class="status"
     :class="{ quiet: !outdated && !pending }"
     :aria-hidden="(!outdated && !pending) || undefined"
@@ -83,6 +83,9 @@ dd {
 .status,
 .outdated {
   color: var(--secondary-text-color);
+}
+dd.outdated {
+  text-decoration: line-through;
 }
 .quiet {
   visibility: hidden;

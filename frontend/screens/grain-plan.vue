@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { GrainInput } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../forms/form-values";
@@ -22,6 +22,7 @@ const props = defineProps<{
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
+  initialPreviewPaused?: boolean;
   requireReconfirmation?: boolean;
   restoreFocus?: boolean;
   editing?: boolean;
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
   draftChange: [draft: GrainInput];
+  previewPaused: [paused: boolean];
 }>();
 const { hass, i18n, formatting } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
@@ -47,18 +49,27 @@ const initialConditioning = props.saved
   ? props.saved.grain_conditioning
   : props.defaultConditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
-watch(
-  [selection, conditioning, needsConfirmation],
-  ([selection, conditioning, needsConfirmation]) => {
-    emit("draftChange", {
-      selection,
-      conditioning,
-      recipeRevision: props.recipeRevision,
-      needsConfirmation,
-    });
-  },
-  { flush: "sync" },
-);
+function publishDraft() {
+  emit("draftChange", {
+    selection: selection.value,
+    conditioning: conditioning.value,
+    recipeRevision: props.recipeRevision,
+    needsConfirmation: needsConfirmation.value,
+  });
+}
+watch([selection, conditioning, needsConfirmation], publishDraft, { flush: "sync" });
+
+let initialPreviewPaused = props.initialPreviewPaused ?? false;
+let unmounting = false;
+onBeforeUnmount(() => {
+  unmounting = true;
+});
+function pauseInitialPreview() {
+  initialPreviewPaused = true;
+  // Preserve the basis for selection confirmation when the parent replaces this editor.
+  publishDraft();
+  emit("previewPaused", true);
+}
 const conditioningText = computed(() => {
   if (conditioning.value !== undefined) return conditioning.value;
   const value = initialConditioning;
@@ -92,13 +103,14 @@ const checked = computed(() =>
     .map(({ index }) => index),
 );
 
-const showConditioning = computed(
-  () =>
-    props.editing &&
-    (checked.value.length > 0 ||
-      needsConfirmation.value ||
-      (outdated.value && Boolean(preview.value?.grain.milling_mass.value))),
-);
+const conditioningWater = computed(() => {
+  const grain = preview.value?.grain;
+  if (!grain) return undefined;
+  return (
+    grain.conditioning?.water_mass ??
+    (grain.milling_mass?.value === 0 ? { value: 0, unit: "g" } : undefined)
+  );
+});
 
 function payload(): Draft {
   return {
@@ -150,14 +162,17 @@ watch(
     connectionReady,
   ],
   async ([recipeId, revision, scale], previous, onCleanup) => {
+    if (unmounting) return;
     const client = hass.value;
     ready.value = false;
+    if (props.editing && !connectionReady.value && pending.value && !preview.value)
+      pauseInitialPreview();
     pending.value = false;
     if (previous?.length && (recipeId !== previous[0] || revision !== previous[1])) {
       preview.value = undefined;
     }
     error.value = false;
-    stale.value = false;
+    if (!props.editing) stale.value = false;
     const invalid = selection.value?.length !== 0 && !validPercentage.value;
     if (props.editing) {
       if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
@@ -165,6 +180,22 @@ watch(
     }
     if (!connectionReady.value) previewKey = undefined;
     if (!client || !connectionReady.value || scale === undefined || invalid) return;
+    // Reconnection alone does not retry an interrupted editor preview.
+    if (props.editing && previous?.at(-1) === false) return;
+    if (props.editing && (stale.value || initialPreviewPaused)) {
+      const grainChanged =
+        previous?.length &&
+        (selection.value !== previous[3] ||
+          conditioning.value !== previous[4] ||
+          needsConfirmation.value !== previous[5]);
+      if (!grainChanged) return;
+      if (stale.value) {
+        emit("reload");
+        return;
+      }
+      initialPreviewPaused = false;
+      emit("previewPaused", false);
+    }
     const request = {
       type: "brewery/batches/preview_grain",
       recipe_id: recipeId,
@@ -201,8 +232,10 @@ watch(
         if (props.editing) selection.value = [];
         return;
       }
-      error.value = true;
+      error.value = !props.editing;
       stale.value = code === "planning_conflict";
+      if (props.editing && !preview.value && !stale.value && code !== "milling_selection_outdated")
+        pauseInitialPreview();
     } finally {
       if (active) pending.value = false;
     }
@@ -219,9 +252,9 @@ watch(
     <GrainSummary
       :total="preview?.grain.total_mass"
       :milling="preview?.grain.milling_mass"
-      reserve-status
+      :reserve-status="!editing"
       :outdated="outdated"
-      :pending="pending"
+      :pending="!editing && pending"
     />
     <ul v-if="!editing && preview?.grain.requires_milling" class="grain-options">
       <li
@@ -269,20 +302,20 @@ watch(
     >
       {{ i18n.t("batch.actions.confirm_milling_selection") }}
     </ha-button>
-    <GrainConditioning
-      v-if="showConditioning"
-      :water="preview?.grain.conditioning?.water_mass"
-      :outdated="outdated"
-    >
+    <GrainConditioning v-if="editing" compact :water="conditioningWater" :outdated="outdated">
       <DecimalInput
         class="conditioning"
         draft-focus-name="grain_conditioning"
         :restore-focus="restoreFocus"
         :value="conditioningText"
-        :label="i18n.t('batch.fields.grain_conditioning')"
+        :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
-        :disabled="disabled || (!checked.length && !needsConfirmation)"
-        :error="validPercentage ? undefined : i18n.t('ui.form.invalid')"
+        :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
+        :error="
+          validPercentage || selection?.length === 0 || (preview && !checked.length)
+            ? undefined
+            : i18n.t('ui.form.invalid')
+        "
         @input="conditioning = $event"
       />
     </GrainConditioning>

@@ -1229,6 +1229,7 @@
       "grain_mass_fraction": "{milling} из {total}",
       "grain_preview_outdated": "Расчёт устарел",
       "grain_preview_pending": "Расчёт засыпи…",
+      "grain_moistening": "Увлажнение",
       "grain_add_water": "Добавить воды",
       "grain_total_mass": "Общая масса зерна",
       "water_total": "Всего воды",
