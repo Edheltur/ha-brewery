@@ -35,6 +35,7 @@ class BreweryCard extends HTMLElement {
   #root = this.attachShadow({ mode: "open" });
   #mount = document.createElement("div");
   #app?: App;
+  #panelScroll?: boolean;
   #hass = shallowRef<HomeAssistant>();
   #client?: HomeAssistant;
   #navigation = createCardNavigation();
@@ -104,6 +105,10 @@ class BreweryCard extends HTMLElement {
       this.#session = openNavigationSession(view, key);
     }
 
+    if (this.#app && this.#panelScroll !== panel) {
+      this.#app.unmount();
+      this.#app = undefined;
+    }
     this.#hass.value = this.#client;
     this.#mountApp();
     const historyEnabled = working && ready && (this.#historyOption ?? panel);
@@ -202,6 +207,16 @@ class BreweryCard extends HTMLElement {
 
   #mountApp() {
     if (this.#app) return;
+    const view = this.ownerDocument.defaultView;
+    const path = view?.location.pathname;
+    const user = this.#client?.user?.id;
+    const panel = this.#layout === "panel";
+    this.#panelScroll = panel;
+    const localScroll = !this.#preview && this.#layoutKnown && !panel;
+    this.#mount.style.overflowY = localScroll ? "auto" : "";
+    this.#mount.style.maxBlockSize = localScroll ? "calc(100dvh - var(--header-height, 56px))" : "";
+    this.#mount.style.overscrollBehaviorY = localScroll ? "contain" : "";
+    this.#mount.style.overflowAnchor = this.#preview ? "" : "none";
     this.#app = createApp({
       render: () =>
         h(Card, {
@@ -209,6 +224,10 @@ class BreweryCard extends HTMLElement {
           navigation: this.#navigation,
           back: this.#back,
           currentBrew: this.#currentBrew,
+          inView: () =>
+            this.isConnected && view?.location.pathname === path && this.#client?.user?.id === user,
+          scrollHost: this.#preview || (!panel && !localScroll) ? undefined : this.#mount,
+          panelScroll: panel,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
         }),

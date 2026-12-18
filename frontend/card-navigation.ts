@@ -3,6 +3,10 @@ import { atom, map, readonlyType } from "nanostores";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
+export const batchTabs = ["overview", "technology", "ingredients"] as const;
+export type BatchTab = (typeof batchTabs)[number];
+export type ScreenContext = { scroll?: number; tab?: BatchTab };
+
 type Planning = { name: "planning"; recipeId: string; batchId?: string; reportOnOpen?: boolean };
 type BrewScreen = {
   name: "brew" | "journal" | "report";
@@ -63,10 +67,10 @@ export type WriteMarker =
     };
 
 export function createCardNavigation(
-  restored?: Parameters<typeof createNavigation<Screen>>[1],
+  restored?: Parameters<typeof createNavigation<Screen, ScreenContext>>[1],
   interrupted: readonly WriteMarker[] = [],
 ) {
-  const navigation = createNavigation<Screen>({ name: "catalog" }, restored);
+  const navigation = createNavigation<Screen, ScreenContext>({ name: "catalog" }, restored);
   const writes = atom<readonly WriteMarker[]>(interrupted);
   const needsReview = atom<readonly WriteMarker[]>(interrupted);
 
@@ -160,6 +164,16 @@ export function createCardNavigation(
 
   return {
     ...navigation,
+    setScroll(scroll: number) {
+      navigation.updateContext((context) =>
+        (context?.scroll ?? 0) === scroll ? context : { ...context, scroll },
+      );
+    },
+    setBatchTab(tab: BatchTab) {
+      const { screen } = navigation.state.get();
+      if (screen.name !== "planning" || !screen.batchId) return;
+      navigation.updateContext((context) => (context?.tab === tab ? context : { ...context, tab }));
+    },
     writes: readonlyType(writes),
     needsReview: readonlyType(needsReview),
     acknowledge,

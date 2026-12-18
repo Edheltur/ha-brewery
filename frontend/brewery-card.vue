@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
+import { computed, onMounted, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { ShoppingSession } from "./screens/shopping-draft";
 import type { PlanningDrafts } from "./planning-draft";
 import type { CardNavigation } from "./card-navigation";
+import { useCardScroll } from "./card-scroll";
 import { missingBatchRoute } from "./card-navigation-context";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import BrewReportScreen from "./screens/brew-report-screen.vue";
@@ -21,6 +22,9 @@ const props = defineProps<{
   navigation: CardNavigation;
   back: () => void;
   currentBrew?: boolean;
+  inView?: () => boolean;
+  scrollHost?: HTMLElement;
+  panelScroll?: boolean;
   planningDrafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
 }>();
@@ -30,6 +34,15 @@ const needsReview = useStore(navigation.needsReview);
 const { i18n } = provideRecipeScreenUi(() => props.hass);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
+const inView = () => props.inView?.() ?? true;
+const restoreScroll = useCardScroll(
+  props.scrollHost,
+  Boolean(props.panelScroll),
+  navigation,
+  inView,
+);
+onMounted(restoreScroll);
+watch([() => current.value.key, screen], restoreScroll, { flush: "post" });
 const active = useTemplateRef<{ pending: boolean }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
@@ -45,6 +58,7 @@ watch(
   },
 );
 function returnToCatalog(uncertain = false) {
+  if (!inView()) return;
   deleteUncertain.value = uncertain;
   navigation.replace({ name: "catalog" });
 }
@@ -52,6 +66,7 @@ function returnToCatalog(uncertain = false) {
 function confirmImport(key: number, origin: typeof screen.value) {
   return (id: string) => {
     if (
+      inView() &&
       navigation.state.get().entries.some((entry) => entry.key === key && entry.screen === origin)
     )
       navigation.replace({ name: "recipe", id }, key);
@@ -66,20 +81,20 @@ function leaveMissingBatch(batchId: string) {
 }
 
 function openCurrentBrew(batchId: string, recipeId: string, recipeName: string) {
-  if (navigation.state.get().screen.name !== "catalog") return;
+  if (!inView() || navigation.state.get().screen.name !== "catalog") return;
   navigation.push({ name: "brew", batchId, recipeId, recipeName });
 }
 
 function openBrew(batchId: string, recipeName?: string) {
   const origin = navigation.state.get().screen;
-  if (origin.name !== "planning") return;
-  if (origin.reportOnOpen) navigation.replace({ ...origin, reportOnOpen: false });
+  if (!inView() || origin.name !== "planning") return;
+  if (origin.reportOnOpen) navigation.replace({ ...origin, reportOnOpen: false }, undefined, true);
   navigation.push({ name: "brew", batchId, recipeId: origin.recipeId, recipeName });
 }
 
 function openCompletedReport(batchId: string, recipeName: string | undefined, replace: boolean) {
   const origin = navigation.state.get().screen;
-  if (origin.name !== "planning") return;
+  if (!inView() || origin.name !== "planning") return;
   const report = { name: "report" as const, batchId, recipeId: origin.recipeId, recipeName };
   if (replace) navigation.replace(report);
   else navigation.push(report);
@@ -87,7 +102,7 @@ function openCompletedReport(batchId: string, recipeName: string | undefined, re
 
 function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   const { screen: origin, entries, cursor } = navigation.state.get();
-  if (origin.name !== "brew") return;
+  if (!inView() || origin.name !== "brew") return;
   const next = entries[cursor + 1]?.screen;
   const hasForwardReport = next?.name === "report" && next.batchId === origin.batchId;
   const report = { ...origin, name: "report" as const };
@@ -153,6 +168,8 @@ provide(missingBatchRoute, leaveMissingBatch);
     :recipe-id="screen.recipeId"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
+    :tab="current.context?.tab"
+    @tab="navigation.setBatchTab"
     :drafts="planningDrafts"
     :shopping-session="shoppingSession"
     :report-on-open="screen.reportOnOpen"

@@ -20,8 +20,8 @@ onActivated(() => (active.value = true));
 onDeactivated(() => (active.value = false));
 
 const {
-  recipes: { rows: recipes, load },
-  batches: { rows: batches, load: batchLoad },
+  recipes: { rows: recipes, load, read: recipesRead },
+  batches: { rows: batches, load: batchLoad, read: batchesRead },
   refresh,
 } = useCatalogLists(hass, active);
 
@@ -105,6 +105,11 @@ function batchDate(batch: Batch) {
     :requires="['lists']"
     :title="i18n.t('ui.catalog.title')"
     :pending="load.phase === 'loading'"
+    :initial-pending="
+      !recipesRead && !batchesRead && (load.phase === 'loading' || batchLoad.phase === 'loading')
+    "
+    :scroll-ready="recipesRead && batchesRead"
+    :retain-content="recipesRead || batchesRead"
     :failure="load.phase === 'failed' ? load.failure : undefined"
   >
     <ha-alert v-if="deleteUncertain" alert-type="error" role="alert">

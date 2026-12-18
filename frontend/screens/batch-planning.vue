@@ -27,7 +27,7 @@ import WaterPlanDetails from "./water-plan-details.vue";
 import { targetsMgL, type Targets } from "./water-profile-selection";
 import WaterTargets from "./water-targets.vue";
 import { planningTimestamp } from "./planning-date";
-import type { CardDeletion } from "../card-navigation";
+import { batchTabs as tabs, type BatchTab, type CardDeletion } from "../card-navigation";
 import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
 import MoreActions from "./more-actions.vue";
 import WaterSaltTable from "./water-salt-table.vue";
@@ -52,6 +52,7 @@ type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 const props = defineProps<{
   recipeId: string;
   batchId?: string;
+  tab?: BatchTab;
   reportOnOpen?: boolean;
   canBack: boolean;
   deletion: CardDeletion;
@@ -65,6 +66,7 @@ const emit = defineEmits<{
   openJournal: [batchId: string];
   openCompletedReport: [batchId: string, recipeName: string | undefined, replace: boolean];
   back: [];
+  tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
@@ -465,9 +467,14 @@ function askDelete(trigger: HTMLElement) {
   );
 }
 
-const tabs = ["overview", "technology", "ingredients"] as const;
-type Tab = (typeof tabs)[number];
-const tab = ref<Tab>(id && draft ? "technology" : "overview");
+const localTab = ref<BatchTab>(id && draft ? "technology" : "overview");
+const tab = computed({
+  get: () => props.tab ?? localTab.value,
+  set(value: BatchTab) {
+    localTab.value = value;
+    emit("tab", value);
+  },
+});
 const tablist = useTemplateRef<HTMLElement>("tablist");
 
 async function selectTabFromKey(event: KeyboardEvent, index: number) {
@@ -1064,7 +1071,7 @@ async function run(
   const client = hass.value;
   if (!client || running.value || (!loading && pending.value)) return;
   running.value = true;
-  refreshing.value = loading && hasEditableDraft.value;
+  refreshing.value = loading;
   refreshingShopping.value = reloadRequired.value || loading;
   const epoch = connectionEpoch;
   failure.value = undefined;
@@ -1121,8 +1128,7 @@ async function run(
 }
 
 function retryReload() {
-  const preserveDraft = hasEditableDraft.value;
-  void run(preserveDraft ? refresh : read, preserveDraft);
+  void run(refresh, true);
 }
 
 async function refresh(client: HomeAssistant) {
@@ -1378,7 +1384,10 @@ function start(values: FormValues) {
 <template>
   <RecipeScreen
     :title="recipeName ?? i18n.t('ui.planning.title')"
-    :pending="pending"
+    :pending="pending || refreshing"
+    :initial-pending="running && !batch && !creationPlan"
+    :scroll-ready="Boolean(batch || creationPlan)"
+    :retain-content="Boolean(batch || creationPlan)"
     :inline-pending="mineralizationPending"
     :requires="id ? ['expansion', 'dropdown'] : ['expansion']"
     :block-actions="deletePending"

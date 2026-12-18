@@ -114,6 +114,8 @@ const duration = computed(() => {
     :title="i18n.t('brew.report.title')"
     :can-back="canBack"
     :back-label="i18n.t('brew.actions.back')"
+    :initial-pending="loading && !snapshot"
+    :scroll-ready="Boolean(snapshot)"
     :pending="loading && !snapshot"
     :failure="snapshot ? undefined : readError"
     :retain-content="Boolean(snapshot)"

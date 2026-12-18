@@ -375,3 +375,43 @@ it.each([
   expect(restoredNavigation(next).state.get().screen).toEqual({ name: "recipe", id: "stout" });
   next.release();
 });
+
+it("restores scroll and the saved batch tab per entry without pushing browser history", () => {
+  const session = openNavigationSession(window, key)!;
+  const navigation = restoredNavigation(session);
+  const binding = { owner: "context-card" };
+  const adapter = connectNavigationHistory(document, navigation, binding)!;
+  const push = vi.spyOn(history, "pushState");
+  try {
+    navigation.setScroll(320);
+    navigation.push({ name: "recipe", id: "stout" });
+    navigation.setScroll(180);
+    navigation.openPlanning("stout", "batch");
+    expect(navigation.state.get().context).toBeUndefined();
+    navigation.setBatchTab("technology");
+    navigation.setScroll(510.5);
+    expect(push).toHaveBeenCalledTimes(2);
+    session.save(navigation, binding, adapter.checkpoint());
+  } finally {
+    adapter.disconnect();
+    session.release();
+  }
+
+  const next = openNavigationSession(window, key)!;
+  try {
+    const restored = restoredNavigation(next);
+    expect(restored.state.get().context).toEqual({ tab: "technology", scroll: 510.5 });
+    restored.back();
+    expect(restored.state.get().context).toMatchObject({ scroll: 180 });
+    restored.forward();
+    expect(restored.state.get().context).toEqual({ tab: "technology", scroll: 510.5 });
+    restored.openPlanning("stout", "other-batch");
+    expect(restored.state.get().context).toBeUndefined();
+    restored.back();
+    restored.back();
+    restored.back();
+    expect(restored.state.get().context).toMatchObject({ scroll: 320 });
+  } finally {
+    next.release();
+  }
+});

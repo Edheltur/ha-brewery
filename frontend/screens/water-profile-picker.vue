@@ -9,7 +9,7 @@ import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { recognizeProfile, sameTargets, type Targets } from "./water-profile-selection";
 
 type Water = NonNullable<RecipeResult["water"]>;
-const props = defineProps<{ water: Water; disabled: boolean }>();
+const props = defineProps<{ water: Water; disabled: boolean; saveDisabled?: boolean }>();
 const emit = defineEmits<{ save: [targets?: Targets]; cancel: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = useId();
@@ -177,7 +177,7 @@ watch(
 );
 
 function save() {
-  if (props.disabled || selectedTargetsInvalid.value) return;
+  if (props.disabled || props.saveDisabled || selectedTargetsInvalid.value) return;
   const values = targets.value;
   emit("save", sameTargets(values, props.water.targets) ? undefined : values);
 }
@@ -436,7 +436,7 @@ function photo(name: string) {
         type="button"
         appearance="filled"
         @click="save"
-        :disabled.prop="disabled || selectedTargetsInvalid"
+        :disabled.prop="disabled || saveDisabled || selectedTargetsInvalid"
       >
         {{ i18n.t("ui.actions.save") }}
       </ha-button>

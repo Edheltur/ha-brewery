@@ -26,7 +26,7 @@ const emit = defineEmits<{
   catalog: [uncertain?: boolean];
   reimport: [target: ReimportTarget];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 
 type Load =
   | { phase: "idle" | "loading" }
@@ -38,11 +38,15 @@ const sending = computed(() => shoppingDraft.value?.sending ?? false);
 const savingWater = ref(false);
 const exporter = useTemplateRef<{ pending: boolean }>("exporter");
 const exportPending = computed(() => Boolean(exporter.value?.pending));
+const exportEpoch = ref(0);
 const busy = computed(() => sending.value || savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const load = shallowRef<Load>({ phase: "idle" });
 const recipe = computed(() => (load.value.phase === "ready" ? load.value.recipe : undefined));
+const displayed = computed<RecipeResult | undefined>(
+  (previous) => recipe.value ?? (previous?.recipe.id === props.id ? previous : undefined),
+);
 const shoppingRecipe = computed<RecipeResult | undefined>((previous) => {
   if (recipe.value) return recipe.value;
   // Preserve the editor during reads, while keeping the existing disposal path for an in-flight write.
@@ -117,7 +121,10 @@ watch(
   [() => Boolean(hass.value), () => hass.value?.connection, () => props.id],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
-    const invalidate = () => (load.value = { phase: "idle" });
+    const invalidate = () => {
+      if (exportPending.value && load.value.phase === "ready") exportEpoch.value++;
+      load.value = { phase: "idle" };
+    };
     const read = () => {
       if (!deletePending.value) void loadRecipe();
     };
@@ -171,10 +178,12 @@ function waterSaved(result: RecipeResult) {
 <template>
   <RecipeScreen
     :requires="['lists', 'expansion', 'dropdown']"
-    :title="recipe?.recipe.beerjson.name"
+    :title="displayed?.recipe.beerjson.name"
+    :initial-pending="load.phase === 'loading' && !displayed"
+    :scroll-ready="Boolean(displayed)"
     :pending="load.phase === 'loading' || deletePending"
     :block-actions="deletePending"
-    :retain-content="Boolean(shoppingRecipe)"
+    :retain-content="Boolean(displayed)"
     :failure="deleteFailure ?? (load.phase === 'failed' ? load.failure : undefined)"
     :can-back="canBack"
     :back-disabled="pending"
@@ -182,28 +191,29 @@ function waterSaved(result: RecipeResult) {
   >
     <template #heading-action>
       <ha-icon-button
-        v-if="recipe && hass?.user?.is_admin"
+        v-if="displayed && hass?.user?.is_admin"
         :label="i18n.t('ui.deletion.recipe')"
         :path="deleteIcon"
-        :disabled="pending || confirming || dialog !== 'ready'"
+        :disabled="!recipe || pending || confirming || dialog !== 'ready'"
         @click="askDelete"
       />
     </template>
     <RecipeIngredients
-      v-if="load.phase === 'ready' && hass"
-      :recipe="load.recipe.recipe.beerjson"
-      :bjcp-style="load.recipe.bjcp_style"
-      :style-ranges="load.recipe.style_ranges"
-      :language="hass.language"
-      :number-format="hass.locale?.number_format"
+      v-if="displayed"
+      :recipe="displayed.recipe.beerjson"
+      :bjcp-style="displayed.bjcp_style"
+      :style-ranges="displayed.style_ranges"
+      :language="language"
+      :number-format="numberFormat"
       :i18n="i18n"
     />
     <RecipeWater
-      v-if="load.phase === 'ready' && load.recipe.water"
+      v-if="displayed?.water"
       :key="id"
       :recipe-id="id"
-      :revision="load.recipe.revision"
-      :water="load.recipe.water"
+      :revision="displayed.revision"
+      :stale="!recipe"
+      :water="displayed.water"
       @saved="waterSaved"
       @sending="savingWater = $event"
     />
@@ -215,11 +225,12 @@ function waterSaved(result: RecipeResult) {
       :stale="!recipe || !hass || hass.connection?.connected === false"
     />
     <RecipeExportActions
-      v-if="recipe"
+      v-if="displayed"
       ref="exporter"
+      :key="exportEpoch"
       source="recipe"
       :id="id"
-      :disabled="sending || savingWater || deletePending || confirming"
+      :disabled="!recipe || sending || savingWater || deletePending || confirming"
     >
       <template #actions="{ download }">
         <div class="planning-actions">
@@ -227,24 +238,24 @@ function waterSaved(result: RecipeResult) {
             v-if="hass?.user?.is_admin"
             appearance="filled"
             variant="brand"
-            :disabled="pending"
+            :disabled="!recipe || pending"
             @click="emit('plan')"
           >
             {{ i18n.t("ui.planning.create") }}
           </ha-button>
           <MoreActions
-            :disabled="pending || confirming"
+            :disabled="!recipe || pending || confirming"
             :pending="exportPending"
             @select="(action, trigger) => selectMoreAction(action, trigger, download)"
           >
             <ha-dropdown-item
               v-if="hass?.user?.is_admin"
               value="reimport"
-              :disabled="pending || confirming"
+              :disabled="!recipe || pending || confirming"
             >
               {{ i18n.t("recipe.actions.reimport_recipe") }}
             </ha-dropdown-item>
-            <ha-dropdown-item value="export" :disabled="pending || confirming">
+            <ha-dropdown-item value="export" :disabled="!recipe || pending || confirming">
               {{ i18n.t("ui.export.recipe") }}
             </ha-dropdown-item>
           </MoreActions>
@@ -252,6 +263,8 @@ function waterSaved(result: RecipeResult) {
       </template>
     </RecipeExportActions>
     <template #after-status>
+      <p v-if="displayed && !recipe" role="status">{{ i18n.t("ui.catalog.recipe_stale") }}</p>
+
       <ha-alert v-if="uncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.uncertain") }}
       </ha-alert>
