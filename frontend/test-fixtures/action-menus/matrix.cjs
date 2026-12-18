@@ -20,7 +20,7 @@ async function geometry(button, expected) {
   const result = await button.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const label = element.shadowRoot.querySelector('[part="label"]');
-    const text = [...element.childNodes].find(
+    const text = [...(element.querySelector(".command-label") ?? element).childNodes].find(
       (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
     );
     const range = new Range();
@@ -101,11 +101,147 @@ async function actionGeometry(page, button, expected, large, checkPending = fals
     await button.getByRole("button").click();
   }
   await button.locator("ha-spinner").waitFor();
+  await button.locator('button[part~="base"]').evaluate((element) => element.click());
   assert.equal(await button.getAttribute("aria-busy"), "true");
   assert.deepEqual(await geometry(button, expected), before);
   await page.evaluate(() => window.fixture.settle());
   await button.locator("ha-spinner").waitFor({ state: "detached" });
   assert.deepEqual(await geometry(button, expected), before);
+}
+
+function actionRow(card, label) {
+  return card.locator(`.commands ha-button:has(.command-label:text-is(${JSON.stringify(label)}))`);
+}
+
+async function explainedAction(card, label, expected, dark, disabled = false) {
+  const button = actionRow(card, label);
+  const native = button.getByRole("button", { name: label, exact: true });
+  const detail = button.locator(".command-detail").first();
+  await detail.waitFor();
+  await button.getByText(expected, { exact: false }).first().waitFor();
+  assert.ok((await native.getAttribute("aria-description")).includes(expected));
+  assert.equal(await native.isDisabled(), disabled);
+  const style = await native.evaluate((control) => {
+    const host = control.getRootNode().host;
+    const label = host.querySelector(".command-label").getBoundingClientRect();
+    const explanation = host.querySelector(".command-details");
+    const box = control.getBoundingClientRect();
+    const icon = host.querySelector('ha-icon[slot="start"]').getBoundingClientRect();
+    const details = explanation.getBoundingClientRect();
+    const range = new Range();
+    range.selectNodeContents(explanation);
+    const lines = [...range.getClientRects()];
+    return {
+      height: box.height,
+      alignment: label.left - details.left,
+      iconBefore: icon.right <= label.left + 1 && icon.top < label.bottom,
+      opacity: [getComputedStyle(host).opacity, getComputedStyle(control).opacity],
+      gap: details.top - label.bottom,
+      fits: lines.every((line) => line.right <= box.right + 1 && line.bottom <= box.bottom + 1),
+      color: getComputedStyle(explanation).color,
+    };
+  });
+  assert.ok(style.height >= 44 && style.iconBefore && style.fits, JSON.stringify(style));
+  assert.ok(
+    Math.abs(style.alignment) <= 1 && style.gap >= -1 && style.gap < 8,
+    JSON.stringify(style),
+  );
+  assert.deepEqual(style.opacity, ["1", "1"]);
+  assert.equal(style.color, dark ? "rgb(187, 187, 187)" : "rgb(85, 85, 85)");
+  return { button, native };
+}
+
+async function checkActionDetails(page, card, lang, dark) {
+  const ru = lang === "ru";
+  const label = (stage, action) =>
+    page.evaluate(([stage, action]) => window.fixture.label(stage, action), [stage, action]);
+  const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
+  const writes = () =>
+    page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute").length);
+  const baseline = await writes();
+  await page.evaluate(() => window.fixture.setActionDetails("lautering"));
+  const gravity = await explainedAction(
+    card,
+    await label("lautering", "measure_pre_boil_sample"),
+    await message("pre_boil_gravity_hint"),
+    dark,
+    true,
+  );
+  await gravity.native.evaluate((element) => element.click());
+  const volume = await explainedAction(
+    card,
+    await label("lautering", "measure_start_volume"),
+    await message("pre_boil_volume_hint"),
+    dark,
+  );
+  assert.equal(await gravity.button.locator(".command-detail").count(), 2);
+  assert.equal(await volume.button.locator(".command-detail").count(), 1);
+  assert.equal(await card.locator(".commands hr").count(), 0);
+
+  await page.evaluate(() => window.fixture.setActionDetails("boil"));
+  const topUpLabel = await label("boil", "add_top_up_water");
+  await explainedAction(
+    card,
+    topUpLabel,
+    (await message("recommended_top_up")).split("{amount}")[0],
+    dark,
+  );
+  await page.evaluate(() => window.fixture.setActionDetails("boil", true));
+  const topUp = await explainedAction(
+    card,
+    topUpLabel,
+    await message("missing_dilution_inputs"),
+    dark,
+  );
+  assert.equal(await topUp.button.locator(".command-detail").count(), 1);
+  const gravityLabel = ru ? "Измерить пробу" : "Measure sample";
+  const unavailable = ru
+    ? "При старте варки не выбраны приборы для пробы."
+    : "No sample instruments were selected at brew start.";
+  const sample = await explainedAction(card, gravityLabel, unavailable, dark, true);
+  assert.equal(await sample.button.locator(".command-detail").count(), 1);
+  await sample.native.evaluate((element) => element.click());
+  const plain = actionRow(card, await label("boil", "record_boil_conditions"));
+  assert.equal(await plain.locator(".command-details").count(), 0);
+  assert.equal(await plain.getByRole("button").getAttribute("aria-description"), null);
+
+  const wortLabel = ru ? "Измерить сусло" : "Measure wort";
+  const destination = await label("boil", "measure_end_volume");
+  const wort = await explainedAction(card, wortLabel, destination, dark);
+  assert.ok(
+    (await wort.native.getAttribute("aria-description")).includes("Hallertauer Mittelfrüh"),
+  );
+  assert.equal(await wort.button.locator(".command-detail").count(), 4);
+  const deadline = wort.button.locator("time");
+  assert.equal(await deadline.getAttribute("datetime"), "2026-10-25T02:00:00Z");
+  const detail = wort.button
+    .locator(".command-detail")
+    .filter({ hasText: "Hallertauer Mittelfrüh" });
+  assert.ok(
+    await detail.evaluate((element) => {
+      const range = new Range();
+      range.selectNodeContents(element);
+      return range.getClientRects().length > 1;
+    }),
+  );
+  await detail.tap();
+  const options = card.locator("ha-radio-option, .measurement-destination option");
+  assert.deepEqual(
+    (await options.allTextContents()).map((text) => text.trim()),
+    [ru ? "Промежуточный замер" : "Intermediate reading", destination],
+  );
+  assert.equal((await card.locator("h4[tabindex='-1']").textContent()).trim(), wortLabel);
+  await card
+    .locator("form")
+    .getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true })
+    .press("Enter");
+  await wort.native.waitFor();
+  await page.waitForFunction(
+    (element) => element.getRootNode().activeElement === element,
+    await wort.native.elementHandle(),
+  );
+  assert.equal(await writes(), baseline);
+  console.log("PASS explained actions", lang, dark ? "dark" : "light");
 }
 
 const triggerSelector = 'ha-icon-button[slot="trigger"]';
@@ -429,20 +565,30 @@ async function directed(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
-  });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7500);
+  let browser;
+  let context;
   const errors = [];
-  page.on("pageerror", (error) => {
-    errors.push(error.message);
-    console.error(error);
-  });
+  async function resetBrowser() {
+    await browser?.close();
+    browser = await chromium.launch({
+      executablePath: process.env.BREW_CHROMIUM,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+    context = await browser.newContext({ hasTouch: true });
+  }
+  async function newPage() {
+    const page = await context.newPage();
+    page.setDefaultTimeout(7500);
+    page.on("pageerror", (error) => {
+      errors.push(error.message);
+      console.error(error);
+    });
+    return page;
+  }
   try {
     if (process.argv.includes("--directed")) {
-      await directed(page);
+      await resetBrowser();
+      await directed(await newPage());
       assert.deepEqual(errors, []);
       return;
     }
@@ -451,6 +597,9 @@ async function main() {
         for (const dark of [false, true])
           for (const large of [false, true])
             for (const mode of ["brew", "recipe", "planned", "active", "completed", "cancelled"]) {
+              // Release the cached HA module graphs between width and language profiles.
+              if (!dark && !large && mode === "brew") await resetBrowser();
+              const page = await newPage();
               await page.setViewportSize({ width, height: 900 });
               const params = new URLSearchParams({ lang });
               if (dark) params.set("dark", "");
@@ -535,6 +684,7 @@ async function main() {
                     expected_revision,
                   })),
                 );
+                await checkActionDetails(page, card, lang, dark);
               } else if (mode === "recipe") {
                 await card.locator(".recipes .recipe-row").click();
                 const panels = card.locator("ha-expansion-panel");
@@ -582,9 +732,10 @@ async function main() {
                 width,
                 large ? "200%" : "100%",
               );
+              await page.close();
             }
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
 

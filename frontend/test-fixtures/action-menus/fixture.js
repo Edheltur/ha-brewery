@@ -23,11 +23,20 @@ const recipe = {
 const process = await fetch("./process.json").then((response) => response.json());
 const locale = await fetch(`./locales/${language}.json`).then((response) => response.json());
 const activeStages = process.stages.filter(({ commands }) => commands?.some(({ to }) => to));
+const numberField = {
+  name: "value",
+  label_key: "brew.journal.fields.volume",
+  selector: { number: { mode: "box", step: "any" } },
+};
+const longIngredient = "Hallertauer Mittelfrüh (whole cone, late-kettle addition) "
+  .repeat(2)
+  .trim();
+
 function snapshot(stage, finalPortion = false) {
   const commands = [
     ...activeStages.find(({ name }) => name === stage).commands,
     ...process.common_commands,
-  ].map(({ name, type, to }) =>
+  ].map(({ name, type, to, parameters }) =>
     to
       ? { kind: "transition", name, to, blocking_actions: [] }
       : {
@@ -45,7 +54,7 @@ function snapshot(stage, finalPortion = false) {
                     temperature: { value: 80, unit: "C" },
                   },
                 }
-              : {},
+              : (parameters ?? {}),
         },
   );
   return {
@@ -72,6 +81,58 @@ window.fixture = {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
   },
+  setActionDetails(stage, estimated = false) {
+    const next = snapshot(stage);
+    for (const command of next.commands) {
+      switch (command.name) {
+        case "measure_pre_boil_sample":
+        case "measure_end_sample":
+        case "measure_sample":
+          command.parameters.unavailable_reason = "no_sample_instruments";
+          break;
+        case "observe_wort":
+          command.parameters.density_unavailable = "no_density_instruments";
+          command.form.schema = [numberField];
+          break;
+        case "measure_end_volume":
+          command.form.schema = [numberField];
+          command.hints = [
+            {
+              key: "ingredient_amount",
+              args: { name: longIngredient, amount: { value: 17, unit: "g" } },
+            },
+            { key: "total_mass", args: { mass: { value: 3.8, unit: "kg" } } },
+          ];
+          command.timing = [
+            {
+              recipe_addition_index: null,
+              due_at: date,
+              timing: { relative_to: "stage_end", offset: { value: -123.01, unit: "min" } },
+            },
+          ];
+          break;
+        case "add_top_up_water":
+          command.parameters = {
+            kettle: { volume_estimated: estimated },
+            ...(estimated
+              ? {}
+              : {
+                  recommended_top_up_volume: {
+                    volume: { value: 1.25, unit: "l" },
+                    temperature: { value: 20, unit: "C" },
+                  },
+                }),
+          };
+          command.form.schema = [numberField];
+          break;
+      }
+    }
+    state = { ...next, revision: state.revision + 1 };
+    publish(state);
+  },
+  message(key) {
+    return locale.brew.messages[key];
+  },
   setLastSpargePortion() {
     state = { ...snapshot("lautering", true), revision: state.revision + 1 };
     publish(state);
@@ -96,7 +157,7 @@ const connection = Object.assign(new EventTarget(), {
       publish = cb;
       cb(state);
     }
-    return () => {};
+    return async () => {};
   },
 });
 const callWS = async (msg) => {

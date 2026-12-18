@@ -10,6 +10,7 @@ import {
 import { useHaComponents } from "../ha-components";
 import type { FormDraft } from "../forms/form-values";
 import { forwardHaptic } from "../ha-haptic";
+import BrewActionRow from "./brew-action-row.vue";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
 import BrewClock from "./brew-clock.vue";
@@ -25,7 +26,13 @@ import BreweryForm from "../forms/brewery-form.vue";
 import type { FormValues } from "../forms/models.jsonschema";
 import { breweryWsError, wsErrorCode } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
-import { brewDisplay, isTemperedVolume, type BrewAction, type BrewCommand } from "./brew-display";
+import {
+  brewDisplay,
+  isTemperedVolume,
+  type BrewAction,
+  type BrewActionDetail,
+  type BrewCommand,
+} from "./brew-display";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
@@ -245,6 +252,68 @@ function destinationTitle(command: BrewAction, stage: string) {
   return command.parameters.checkpoint
     ? title(command, stage)
     : i18n.value.t("brew.measurement_actions.intermediate");
+}
+
+function rowDetails(row: (typeof commandRows.value)[number]) {
+  const details: BrewActionDetail[] = [];
+  const seenReasons = new Set<string>();
+  const { t, translateOptional } = i18n.value;
+  for (const command of row.actions) {
+    const { unavailable_reason, density_unavailable, recommended_top_up_volume } =
+      command.parameters;
+    if (typeof unavailable_reason === "string" && !seenReasons.has(unavailable_reason)) {
+      seenReasons.add(unavailable_reason);
+      if (unavailable_reason === "no_density_instruments")
+        details.push({ text: t("ui.density.no_density_instruments") });
+      if (unavailable_reason === "no_sample_instruments")
+        details.push({ text: t("brew.sample.no_instruments") });
+    }
+
+    const instructions: BrewActionDetail[] = [];
+    if (props.state.stage === "lautering" && command.name === "measure_pre_boil_sample")
+      instructions.push({ text: t("brew.messages.pre_boil_gravity_hint") });
+    if (props.state.stage === "lautering" && command.name === "measure_start_volume")
+      instructions.push({ text: t("brew.messages.pre_boil_volume_hint") });
+    for (const { key, args } of command.hints)
+      instructions.push({ text: display.value.hint(key, args) });
+
+    if (command.action_type === "top_up_water") {
+      if (isTemperedVolume(recommended_top_up_volume))
+        instructions.push({
+          text: t("brew.messages.recommended_top_up", {
+            amount:
+              display.value.temperedVolume(recommended_top_up_volume, "calculatedWater") ?? "",
+          }),
+        });
+      else if (kettle.value?.estimated || kettle.value?.densityStale)
+        instructions.push({ text: t("brew.messages.missing_dilution_inputs") });
+    }
+    if (typeof density_unavailable === "string")
+      details.push({
+        text: translateOptional(`ui.density.${density_unavailable}`),
+        status: true,
+      });
+    for (const timing of command.timing) {
+      const due = timing.due_at;
+      const clock = due ? display.value.plannedTime(due) : undefined;
+      const relative = display.value.timing(command, timing);
+      const unscheduled = !due && !timing.timing ? t("process.timing.unscheduled") : undefined;
+      instructions.push({
+        text: [relative, unscheduled].filter(Boolean).join(" · "),
+        due: due && clock ? { datetime: due, label: clock } : undefined,
+      });
+    }
+
+    const visible = instructions.filter(({ text, due }) => text || due);
+    if (row.actions.length > 1 && visible.length) {
+      const first = visible[0];
+      first.text = [destinationTitle(command, props.state.stage), first.text]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    details.push(...visible);
+  }
+  return details.filter(({ text, due }) => text || due);
 }
 
 function openRow(row: (typeof commandRows.value)[number], target: EventTarget | null) {
@@ -1065,122 +1134,29 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     />
     <BrewMeasurements :state="state" />
     <div v-if="!draft && commandRows.length" class="commands">
-      <div
+      <BrewActionRow
         v-for="row in commandRows"
         :key="row.key"
-        class="command"
-        :class="{ 'sparge-command': row.sparge }"
-      >
-        <div :class="{ 'sparge-portion': row.portion }">
-          <ha-button
-            v-if="admin"
-            appearance="plain"
-            :id="commandRowId(row.key)"
-            :accessible-label="
-              row.portion
-                ? i18n.t('brew.messages.volume_at_reference', {
-                    volume: rowTitle(row) ?? '',
-                    temperature: display.quantity(row.portion.temperature) ?? '',
-                  })
-                : undefined
-            "
-            :disabled="disabled || !row.actions.some(availableAction)"
-            :aria-busy="row.actions.some(({ name }) => name === inFlight)"
-            @click="openRow(row, $event.currentTarget)"
-          >
-            <ha-icon
-              v-if="actionIcon(row.actions[0])"
-              :icon="actionIcon(row.actions[0])!"
-              slot="start"
-              aria-hidden="true"
-            />
-            {{ rowTitle(row) }}
-            <span
-              v-if="!row.actions[0].form.schema.length"
-              slot="end"
-              class="command-indicator"
-              aria-hidden="true"
-            >
-              <ha-spinner v-if="inFlight === row.actions[0].name" />
-            </span>
-          </ha-button>
-          <span v-if="row.portion" class="sparge-secondary sparge-end">
-            {{ display.quantity(row.portion.temperature) }}
-          </span>
-        </div>
-        <template v-for="(command, actionIndex) in row.actions" :key="command.name">
-          <p
-            v-if="
-              command.parameters.unavailable_reason === 'no_density_instruments' &&
-              !row.actions
-                .slice(0, actionIndex)
-                .some(
-                  ({ parameters }) =>
-                    parameters.unavailable_reason === command.parameters.unavailable_reason,
-                )
-            "
-          >
-            {{ i18n.t("ui.density.no_density_instruments") }}
-          </p>
-          <p
-            v-else-if="
-              command.parameters.unavailable_reason === 'no_sample_instruments' &&
-              !row.actions
-                .slice(0, actionIndex)
-                .some(
-                  ({ parameters }) =>
-                    parameters.unavailable_reason === command.parameters.unavailable_reason,
-                )
-            "
-          >
-            {{ i18n.t("brew.sample.no_instruments") }}
-          </p>
-          <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
-            {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
-          </p>
-          <p v-if="state.stage === 'lautering' && command.name === 'measure_start_volume'">
-            {{ i18n.t("brew.messages.pre_boil_volume_hint") }}
-          </p>
-          <p v-for="({ key, args }, index) in command.hints" :key="index">
-            {{ display.hint(key, args) }}
-          </p>
-          <p
-            v-if="
-              command.action_type === 'top_up_water' &&
-              isTemperedVolume(command.parameters.recommended_top_up_volume)
-            "
-          >
-            {{
-              i18n.t("brew.messages.recommended_top_up", {
-                amount:
-                  display.temperedVolume(
-                    command.parameters.recommended_top_up_volume,
-                    "calculatedWater",
-                  ) ?? "",
+        :id="commandRowId(row.key)"
+        :label="rowTitle(row)"
+        :accessible-label="
+          row.portion
+            ? i18n.t('brew.messages.volume_at_reference', {
+                volume: rowTitle(row) ?? '',
+                temperature: display.quantity(row.portion.temperature) ?? '',
               })
-            }}
-          </p>
-          <p
-            v-else-if="
-              command.action_type === 'top_up_water' && (kettle?.estimated || kettle?.densityStale)
-            "
-          >
-            {{ i18n.t("brew.messages.missing_dilution_inputs") }}
-          </p>
-          <p v-if="typeof command.parameters.density_unavailable === 'string'" role="status">
-            {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
-          </p>
-          <p v-for="(row, index) in command.timing" :key="index">
-            <span v-if="display.timing(command, row)"
-              >{{ display.timing(command, row) }}<template v-if="row.due_at"> · </template></span
-            >
-            <time v-if="row.due_at" :datetime="row.due_at">{{
-              display.plannedTime(row.due_at)
-            }}</time>
-            <span v-else-if="!row.timing">{{ i18n.t("process.timing.unscheduled") }}</span>
-          </p>
-        </template>
-      </div>
+            : undefined
+        "
+        :icon="actionIcon(row.actions[0])"
+        :details="rowDetails(row)"
+        :temperature="row.portion && display.quantity(row.portion.temperature)"
+        :sparge="row.sparge"
+        :admin="admin"
+        :disabled="disabled || !row.actions.some(availableAction)"
+        :pending="row.actions.some(({ name }) => name === inFlight)"
+        :indicator="!row.actions[0].form.schema.length"
+        @activate="openRow(row, $event.currentTarget)"
+      />
     </div>
     <ha-alert
       v-if="failure && !failure.fieldMessageKey && !confirmation"
@@ -1290,25 +1266,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   align-items: end;
   gap: 0.5rem;
 }
-.command ha-button,
 .transition ha-button {
   width: 100%;
   --ha-button-height: 44px;
 }
-.command ha-button::part(base),
 .transition ha-button::part(base) {
   height: auto;
   min-height: var(--ha-button-height);
 }
-.command ha-button::part(label),
 .transition ha-button::part(label) {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.25;
-}
-.command ha-button::part(base) {
-  justify-content: flex-start;
-  text-align: start;
 }
 .measurement-destination {
   display: grid;
@@ -1329,12 +1298,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 ha-button ha-spinner {
   --ha-spinner-size: 24px;
-}
-.command {
-  min-width: 0;
-}
-.command p {
-  margin: 0.25rem 0;
 }
 .sparge-progress {
   display: grid;
@@ -1372,21 +1335,5 @@ ha-button ha-spinner {
 .sparge-progress progress {
   inline-size: 100%;
   accent-color: var(--primary-color);
-}
-.sparge-command {
-  grid-column: 1 / -1;
-}
-.sparge-portion {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 0.5rem;
-}
-.sparge-portion ha-button {
-  flex: 1 1 10ch;
-  min-inline-size: 0;
-}
-.sparge-portion .sparge-secondary {
-  overflow-wrap: anywhere;
 }
 </style>
