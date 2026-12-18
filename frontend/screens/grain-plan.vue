@@ -92,13 +92,14 @@ const checked = computed(() =>
     .map(({ index }) => index),
 );
 
-const showConditioning = computed(
-  () =>
-    props.editing &&
-    (checked.value.length > 0 ||
-      needsConfirmation.value ||
-      (outdated.value && Boolean(preview.value?.grain.milling_mass.value))),
-);
+const conditioningWater = computed(() => {
+  const grain = preview.value?.grain;
+  if (!grain) return undefined;
+  return (
+    grain.conditioning?.water_mass ??
+    (grain.milling_mass.value === 0 ? { value: 0, unit: "g" } : undefined)
+  );
+});
 
 function payload(): Draft {
   return {
@@ -165,6 +166,8 @@ watch(
     }
     if (!connectionReady.value) previewKey = undefined;
     if (!client || !connectionReady.value || scale === undefined || invalid) return;
+    // Reconnection alone does not retry an interrupted editor preview.
+    if (props.editing && previous?.at(-1) === false) return;
     const request = {
       type: "brewery/batches/preview_grain",
       recipe_id: recipeId,
@@ -201,7 +204,7 @@ watch(
         if (props.editing) selection.value = [];
         return;
       }
-      error.value = true;
+      error.value = !props.editing;
       stale.value = code === "planning_conflict";
     } finally {
       if (active) pending.value = false;
@@ -219,9 +222,9 @@ watch(
     <GrainSummary
       :total="preview?.grain.total_mass"
       :milling="preview?.grain.milling_mass"
-      reserve-status
+      :reserve-status="!editing"
       :outdated="outdated"
-      :pending="pending"
+      :pending="!editing && pending"
     />
     <ul v-if="!editing && preview?.grain.requires_milling" class="grain-options">
       <li
@@ -269,20 +272,16 @@ watch(
     >
       {{ i18n.t("batch.actions.confirm_milling_selection") }}
     </ha-button>
-    <GrainConditioning
-      v-if="showConditioning"
-      :water="preview?.grain.conditioning?.water_mass"
-      :outdated="outdated"
-    >
+    <GrainConditioning v-if="editing" compact :water="conditioningWater" :outdated="outdated">
       <DecimalInput
         class="conditioning"
         draft-focus-name="grain_conditioning"
         :restore-focus="restoreFocus"
         :value="conditioningText"
-        :label="i18n.t('batch.fields.grain_conditioning')"
+        :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
         :disabled="disabled || (!checked.length && !needsConfirmation)"
-        :error="validPercentage ? undefined : i18n.t('ui.form.invalid')"
+        :error="validPercentage || !checked.length ? undefined : i18n.t('ui.form.invalid')"
         @input="conditioning = $event"
       />
     </GrainConditioning>

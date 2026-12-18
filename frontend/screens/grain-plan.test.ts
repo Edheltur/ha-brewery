@@ -41,14 +41,11 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   const props = reactive({ recipeId: "vienna", recipeRevision: 1, scale: 1 });
   const saved = { milling_indices: [0] };
   const onChange = vi.fn();
-  const onReload = vi.fn(() => {
-    props.recipeRevision = 3;
-  });
   const renderError = vi.fn();
   const app = createApp({
     setup() {
       provideRecipeScreenUi(() => hass.value);
-      return () => h(GrainPlan, { ...props, saved, editing: true, onChange, onReload });
+      return () => h(GrainPlan, { ...props, saved, editing: true, onChange });
     },
   });
   app.config.errorHandler = renderError;
@@ -59,7 +56,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   const option = () => root.querySelector(".native-grain-option");
   const mass = () => root.querySelector(".grain-summary dd")?.textContent;
   const water = () => root.querySelector(".grain-conditioning dd")?.textContent;
-  const status = () => root.querySelector('[role="status"]:not([aria-hidden])');
+  const outdated = () => root.querySelector(".grain-summary dd.outdated");
   const retry = () => root.querySelector<HTMLButtonElement>("[role=alert] ha-button")!;
 
   function enterConditioning(value: string) {
@@ -92,15 +89,16 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
 
   callWS.mockRejectedValueOnce(new Error("offline"));
   enterConditioning("0");
-  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  await vi.waitFor(() => expect(outdated()).toBeTruthy());
+  expect(retry()).toBeNull();
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ grain_conditioning: 0 });
   expect(onChange).toHaveBeenLastCalledWith({ ...saved, grain_conditioning: 0 }, false, []);
-  retry().click();
+  enterConditioning("0.0");
   await vi.waitFor(() =>
     expect(onChange).toHaveBeenLastCalledWith({ ...saved, grain_conditioning: 0 }, true, [0]),
   );
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ grain_conditioning: 0 });
-  expect(conditioning().value).toBe("0");
+  expect(conditioning().value).toBe("0.0");
   expect(mass()).toBe("8 of 8 kg");
 
   const old = Promise.withResolvers<unknown>();
@@ -114,20 +112,23 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
   expect(renderError).not.toHaveBeenCalled();
   expect(option()).toBeTruthy();
   expect(mass()).toBe("8 of 8 kg");
-  expect(status()?.textContent).toContain("Calculation outdated");
+  expect(outdated()).toBeTruthy();
   expect(onChange).toHaveBeenLastCalledWith(draft, false, []);
 
+  const beforeReconnect = callWS.mock.calls.length;
   events.dispatchEvent(new Event("ready"));
   await nextTick();
   expect(option()).toBeTruthy();
   expect(mass()).toBe("8 of 8 kg");
-  expect(status()?.textContent).toContain("Calculation outdated");
+  expect(outdated()).toBeTruthy();
   expect(onChange).toHaveBeenLastCalledWith(draft, false, []);
+  expect(callWS).toHaveBeenCalledTimes(beforeReconnect);
+  enterConditioning("2.0");
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ ...draft, recipe_scale: 2 });
 
   fresh.resolve(preview("Fresh Vienna", 6, 120));
   await vi.waitFor(() => expect(water()).toBe("120 g"));
-  expect(status()).toBeNull();
+  expect(outdated()).toBeNull();
   expect(
     Array.from(
       option()?.querySelectorAll(".grain-option > span") ?? [],
@@ -135,7 +136,7 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
     ),
   ).toEqual(["Fresh Vienna", "6 kg"]);
   expect(onChange).toHaveBeenLastCalledWith(draft, true, [0]);
-  expect(conditioning().value).toBe("2");
+  expect(conditioning().value).toBe("2.0");
   expect(root.querySelector<HTMLInputElement>(".native-grain-option input")?.checked).toBe(true);
 
   const changes = onChange.mock.calls.length;
@@ -153,12 +154,12 @@ it("recalculates the grain plan and preserves the draft through HA loss and revi
 
   callWS.mockRejectedValueOnce({ code: "planning_conflict" });
   props.recipeRevision = 2;
-  await vi.waitFor(() => expect(retry()).toBeTruthy());
-  expect(callWS.mock.lastCall?.[0]).toMatchObject({ expected_recipe_revision: 2 });
-  expect(callWS).toHaveBeenCalledTimes(7);
+  await vi.waitFor(() =>
+    expect(callWS.mock.lastCall?.[0]).toMatchObject({ expected_recipe_revision: 2 }),
+  );
+  expect(retry()).toBeNull();
   callWS.mockResolvedValueOnce(preview("Munich", 5, 100));
-  retry().click();
-  expect(onReload).toHaveBeenCalledOnce();
+  props.recipeRevision = 3;
   await vi.waitFor(() =>
     expect(
       Array.from(

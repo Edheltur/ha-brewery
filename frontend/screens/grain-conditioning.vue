@@ -8,6 +8,7 @@ defineProps<{
   percentage?: Quantity;
   water?: Quantity;
   outdated?: boolean;
+  compact?: boolean;
 }>();
 const { i18n, formatting } = useRecipeScreenUi();
 const formatter = computed(() =>
@@ -16,16 +17,16 @@ const formatter = computed(() =>
 </script>
 
 <template>
-  <div class="grain-conditioning">
+  <div class="grain-conditioning" :class="{ compact }">
     <div class="percentage">
       <slot>
         {{ i18n.t("batch.fields.grain_conditioning") }} ·
         {{ formatter.quantity(percentage, "source") }}
       </slot>
     </div>
-    <dl v-if="water" :class="{ outdated }">
+    <dl v-if="water">
       <dt>{{ i18n.t("ui.planning.grain_add_water") }}</dt>
-      <dd>{{ formatter.quantity(water, "source") }}</dd>
+      <dd :class="{ outdated }">{{ formatter.quantity(water, "source") }}</dd>
     </dl>
   </div>
 </template>
@@ -42,6 +43,13 @@ const formatter = computed(() =>
   flex: 1 1 10em;
   min-inline-size: 0;
 }
+.compact {
+  margin-block-end: 0.75em;
+}
+.compact .percentage {
+  flex: 0 1 11em;
+  max-inline-size: 100%;
+}
 dl {
   margin: 0;
   min-inline-size: 0;
@@ -52,5 +60,6 @@ dd {
 }
 .outdated {
   color: var(--secondary-text-color);
+  text-decoration: line-through;
 }
 </style>

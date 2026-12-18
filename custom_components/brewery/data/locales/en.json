@@ -1229,6 +1229,7 @@
       "grain_mass_fraction": "{milling} of {total}",
       "grain_preview_outdated": "Calculation outdated",
       "grain_preview_pending": "Calculating grain…",
+      "grain_moistening": "Moistening",
       "grain_add_water": "Water to add",
       "grain_total_mass": "Total grain mass",
       "water_total": "Total water",
