@@ -6,6 +6,7 @@ defineProps<{
   icon: string;
   label: string;
   accessibleLabel?: string;
+  amount?: string;
   detail?: string;
   pressed: boolean;
   pending: boolean;
@@ -17,23 +18,60 @@ const { i18n } = useRecipeScreenUi();
 
 <template>
   <BrewOperationRow
-    :label="accessibleLabel ?? label"
+    :label="[accessibleLabel ?? label, amount, detail].filter(Boolean).join(' · ')"
+    compact
     :pressed="pressed"
     :pending="pending"
     :disabled="disabled"
     :status="i18n.t('ui.states.loading')"
     @toggle="$emit('toggle')"
   >
-    <slot name="timed">
+    <span class="addition-content">
       <ha-icon :icon="icon" aria-hidden="true" />
-      {{ label }}
-      <small v-if="detail">{{ detail }}</small>
-    </slot>
+      <span class="addition-text">
+        <span class="addition-main">
+          <span class="addition-name">{{ label }}</span>
+          <span v-if="amount" class="addition-amount">{{ amount }}</span>
+        </span>
+        <span v-if="detail" class="addition-detail">{{ detail }}</span>
+      </span>
+    </span>
   </BrewOperationRow>
 </template>
 
 <style scoped>
-small {
-  display: block;
+.addition-content {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.addition-text {
+  display: grid;
+  gap: 2px;
+}
+.addition-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 0.5em;
+}
+.addition-name {
+  min-inline-size: 0;
+  flex: 1 1 12ch;
+}
+.addition-amount {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.addition-detail {
+  font-size: 0.875em;
+}
+.addition-detail,
+[aria-pressed="true"] .addition-name {
+  color: var(--secondary-text-color);
 }
 </style>

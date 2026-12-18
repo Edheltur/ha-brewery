@@ -94,6 +94,51 @@ function snapshot(stage, finalPortion = false) {
     commands: params.has("noCancel") ? commands.filter(({ to }) => to !== "cancelled") : commands,
   };
 }
+function additionProjection(stage) {
+  function row(kind, index, number, name, value, unit, start, end, extra = {}) {
+    return {
+      kind,
+      index,
+      number,
+      name,
+      amount: { value, unit },
+      command: { hop: "add_hop", malt: "add_malt", miscellaneous: "add_spice" }[kind],
+      phase: stage === "mashing" ? "mash" : stage,
+      from_start_seconds: start,
+      to_end_seconds: end,
+      temperature: null,
+      step: null,
+      step_offset_seconds: null,
+      ...extra,
+    };
+  }
+  switch (stage) {
+    case "boil":
+      return [
+        row("hop", 2, 1, "Northern Brewer · " + longIngredient, 22.5, "g", 900, 3600),
+        row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
+        row("hop", 4, 3, "Cascade", 35, "g", 4200, 300),
+        row("miscellaneous", 1, 4, "Whirlfloc", 1, "unit", 4230, 270),
+        row("hop", 5, 5, "Unscheduled hop", 10, "g", null, null),
+      ];
+    case "mashing":
+      return [
+        row("malt", 2, 1, "Delayed malt", 0.7, "kg", 600, null),
+        row("hop", 3, 2, "Delayed hop", 5, "g", null, null, { step: 2, step_offset_seconds: 900 }),
+        row("miscellaneous", 2, 3, "Spice", 2, "ml", 1200, null),
+      ];
+    case "cooling":
+      return [
+        row("hop", 6, 1, "Whirlpool hop", 33, "g", 0, null, {
+          temperature: { value: 80, unit: "C" },
+        }),
+        row("miscellaneous", 3, 2, "Orange peel", 8, "g", 0, null),
+      ];
+    default:
+      return [];
+  }
+}
+
 let state = snapshot("lautering");
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
@@ -102,6 +147,38 @@ window.fixture = {
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
+  },
+  setAdditions(stage) {
+    const next = snapshot(stage);
+    next.additions = additionProjection(stage);
+    for (const command of next.commands) {
+      command.timing = next.additions
+        .filter((row) => row.command === command.name)
+        .map((row) => ({ recipe_addition_index: row.index, due_at: date }));
+      if (command.name === "record_transfer_yeast")
+        command.parameters = { yeast_choices: ["US-05"] };
+    }
+    if (stage === "transfer") {
+      next.journal = [
+        {
+          stage,
+          entries: [
+            {
+              entry: {
+                type: "transfer",
+                id: "transfer-1",
+                occurred_at: date,
+                yeast_index: null,
+              },
+              can_delete: true,
+            },
+          ],
+        },
+      ];
+    }
+    state = { ...next, revision: state.revision + 1 };
+    publish(state);
+    return state.revision;
   },
   setActionDetails(stage, scenario = "fresh") {
     const next = snapshot(stage);
@@ -304,8 +381,41 @@ const callWS = async (msg) => {
       };
     }
     case "brewery/brews/execute":
-      return new Promise((resolve) => {
-        window.fixture.settle = () => resolve({ outcome: "applied", state });
+    case "brewery/brews/delete_entry":
+      return new Promise((resolve, reject) => {
+        window.fixture.refuse = () => reject({ code: "unauthorized" });
+        window.fixture.settle = () => {
+          if (msg.values?.recipe_addition_index !== undefined) {
+            const row = state.additions.find(
+              ({ index, command }) =>
+                String(index) === msg.values.recipe_addition_index && command === msg.action,
+            );
+            state = {
+              ...state,
+              revision: state.revision + 1,
+              journal: [
+                {
+                  stage: state.stage,
+                  entries: [
+                    {
+                      entry: {
+                        id: "addition-1",
+                        type: "ingredient_added",
+                        occurred_at: date,
+                        ingredient_kind: row.kind,
+                        recipe_addition_index: row.index,
+                      },
+                      can_delete: true,
+                    },
+                  ],
+                },
+              ],
+            };
+          } else if (msg.type === "brewery/brews/delete_entry") {
+            state = { ...state, revision: state.revision + 1, journal: [] };
+          }
+          resolve({ outcome: "applied", state });
+        };
       });
     case "brewery/recipes/get":
       return { recipe, revision: 1, water: { targets: { calcium: 55 }, author: [], catalog: [] } };
