@@ -2198,6 +2198,15 @@ function start(values: FormValues) {
   overflow-wrap: anywhere;
 }
 
+/* The short pH labels and decimal values fit in smaller fields than volume inputs. */
+:deep([data-form-row="mash_ph_lower"]) {
+  --field-min-width: 8em;
+  --field-gap: 0.5em;
+}
+:deep([data-form-row="mash_ph_lower"] > .field) {
+  margin-bottom: 8px;
+}
+
 .water-editor {
   flex: 0 0 100%;
 }
