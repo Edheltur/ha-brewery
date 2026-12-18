@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import ContextMessage from "../context-message.vue";
 import catalog from "../../custom_components/brewery/data/water_profiles.json";
 import tolerances from "../../custom_components/brewery/domain/calculations/water_tolerances.json";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -84,16 +85,17 @@ const shared = computed(() => {
 </script>
 
 <template>
-  <p
+  <component
+    :is="preview ? ContextMessage : 'p'"
     v-for="profile in profiles.filter(({ outsideTolerance }) => outsideTolerance.length)"
     :key="profile.vessel"
     class="water-warning"
-    role="status"
+    v-bind="preview ? { severity: 'warning' } : { role: 'status' }"
   >
     {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
     {{ i18n.t("water.messages.unreachable") }} ·
     {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
-  </p>
+  </component>
   <WaterSaltTable v-if="preview" :doses="doses" :volumes="volumes" />
   <ha-expansion-panel :header="preview ? concentrationHeader : i18n.t('ui.planning.water_details')">
     <WaterSaltTable v-if="!preview" :doses="doses" :volumes="volumes" />
@@ -129,7 +131,7 @@ dl,
 p {
   margin-block: 0.5em;
 }
-.water-warning {
+p.water-warning {
   display: block;
   color: var(--warning-color, var(--primary-text-color));
 }
