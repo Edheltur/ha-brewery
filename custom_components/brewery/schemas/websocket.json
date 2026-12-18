@@ -1494,9 +1494,13 @@
         "id": { "type": "string" },
         "revision": { "type": "integer", "minimum": 1 },
         "name": { "type": "string" },
-        "style": { "type": "string" }
+        "style": { "type": "string" },
+        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        "alcohol_by_volume": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType"},
+        "ibu": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/BitternessType"},
+        "color_estimate": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType"}
       },
-      "required": ["id", "revision", "name"],
+      "required": ["id", "revision", "name", "glass"],
       "additionalProperties": false
     },
     "TransferSummary": {

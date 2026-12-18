@@ -9,6 +9,7 @@ const props = defineProps<{
   initialPending?: boolean;
   scrollReady?: boolean;
   title?: string;
+  focusableTitle?: boolean;
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
@@ -55,7 +56,7 @@ const initial = computed(
       >‹ {{ backLabel ?? i18n.t("ui.catalog.back") }}</ha-button
     >
     <div v-if="title && !initial" class="heading">
-      <h2>{{ title }}</h2>
+      <h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2>
       <slot name="heading-action" />
     </div>
     <div v-if="!initial && components === 'ready'" :inert="blockActions">

@@ -1303,6 +1303,11 @@
             "title": { "$ref": "#/$defs/message" },
             "batches": { "$ref": "#/$defs/message" },
             "batches_empty": { "$ref": "#/$defs/message" },
+            "subscription_failed": { "$ref": "#/$defs/message" },
+            "list_stale": { "$ref": "#/$defs/message" },
+            "color_unknown": { "$ref": "#/$defs/message" },
+            "color_value": { "$ref": "#/$defs/message" },
+            "color_unsupported": { "$ref": "#/$defs/message" },
             "batches_failed": { "$ref": "#/$defs/message" },
             "batch_completed": { "$ref": "#/$defs/message" },
             "batch_cancelled": { "$ref": "#/$defs/message" },
@@ -1326,7 +1331,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_file", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_file", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {

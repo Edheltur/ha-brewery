@@ -3,17 +3,26 @@
 import re
 from dataclasses import dataclass
 from math import isclose
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
 from ..density import extract_from_sg  # noqa: TID252
 
 if TYPE_CHECKING:
     from ...models.generated.bjcp import BjcpCatalog, ColorInterval, Style  # noqa: TID252
-    from ...models.generated.recipe import RecipeStyleType, RecipeType  # noqa: TID252
+    from ...models.generated.recipe import RecipeType  # noqa: TID252
 
 type Metric = Literal[
     "original_gravity", "final_gravity", "ibu", "color", "alcohol_by_volume"
 ]
+
+
+class StyleIdentity(TypedDict):
+    """BeerJSON fields used to resolve a style in the local BJCP catalog."""
+
+    name: str
+    style_guide: str
+    category_number: NotRequired[int]
+    style_letter: NotRequired[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,14 +36,14 @@ class StyleRange:
     outside: bool
 
 
-def find_bjcp_style(catalog: BjcpCatalog, style: RecipeStyleType) -> Style | None:
+def find_bjcp_style(catalog: BjcpCatalog, style: StyleIdentity) -> Style | None:
     """Identify a recipe style in the supplied BJCP catalogue."""
     match, _ = resolve_bjcp_style(catalog, style)
     return match
 
 
 def resolve_bjcp_style(
-    catalog: BjcpCatalog, style: RecipeStyleType
+    catalog: BjcpCatalog, style: StyleIdentity
 ) -> tuple[Style | None, str | None]:
     """Resolve the specific style and the independently usable water-profile code."""
     guide = style["style_guide"]

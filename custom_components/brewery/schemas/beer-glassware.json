@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/beer-glassware.json",
+  "title": "BeerGlassware",
+  "type": "object",
+  "properties": {
+    "edition": {
+      "type": "integer"
+    },
+    "styles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/BeerGlass"
+      }
+    }
+  },
+  "required": [
+    "edition",
+    "styles"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "BeerGlass": {
+      "title": "BeerGlass",
+      "enum": [
+        "pilsner",
+        "weizen",
+        "stein",
+        "stange",
+        "nonic",
+        "snifter",
+        "goblet",
+        "tulip",
+        "pint"
+      ]
+    }
+  }
+}

@@ -73,6 +73,7 @@ if TYPE_CHECKING:
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch
+    from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
@@ -109,6 +110,19 @@ def _loader() -> DocumentLoader:
 def _bjcp_catalog() -> BjcpCatalog:
     path = Path(__file__).resolve().parents[1] / "data" / "bjcp-2021.json"
     return _loader().bjcp(path.read_text(encoding="utf-8"))
+
+
+@cache
+def _glassware() -> dict[str, BeerGlass]:
+    path = Path(__file__).resolve().parents[1] / "data" / "beer-glassware.json"
+    try:
+        return _loader().beer_glassware(
+            path.read_text(encoding="utf-8"), _bjcp_catalog()
+        )
+    except (OSError, ValueError) as error:
+        raise StorageFormatError(
+            f"Invalid bundled beer-glassware catalog: {error}"
+        ) from error
 
 
 @cache
@@ -438,10 +452,30 @@ def _async_subscribe_catalog(
 
 
 def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
-    return [
-        {"id": recipe_id, "revision": revision, **summary}
-        for recipe_id, (revision, summary) in recipe_summaries(store).items()
-    ]
+    glassware = _glassware()
+    bjcp = _bjcp_catalog()
+    rows: list[RecipeListEntry] = []
+    for recipe_id, (revision, summary) in recipe_summaries(store).items():
+        row: RecipeListEntry = {
+            "id": recipe_id,
+            "revision": revision,
+            "name": summary["name"],
+            "glass": "pint",
+        }
+        if "style" in summary:
+            identity = summary["style"]
+            row["style"] = identity["name"]
+            match, _ = resolve_bjcp_style(bjcp, identity)
+            if match is not None:
+                row["glass"] = glassware[f"{match['code']}:{match['name']}"]
+        if "alcohol_by_volume" in summary:
+            row["alcohol_by_volume"] = summary["alcohol_by_volume"]
+        if "ibu" in summary:
+            row["ibu"] = summary["ibu"]
+        if "color_estimate" in summary:
+            row["color_estimate"] = summary["color_estimate"]
+        rows.append(row)
+    return rows
 
 
 @websocket_api.async_response
