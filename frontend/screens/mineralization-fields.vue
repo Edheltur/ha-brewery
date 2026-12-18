@@ -68,6 +68,13 @@ function prefer(name: string, base: string, event: MouseEvent) {
   draft.value = { ...draft.value, forms };
 }
 
+function focusDose(event: MouseEvent) {
+  const label = event.currentTarget as HTMLLabelElement;
+  // The native label handles its own control. HA delegates host focus to the inner input.
+  if (props.disabled || label.control) return;
+  label.nextElementSibling?.querySelector<HTMLElement>("ha-input")?.focus();
+}
+
 function doseError(name: string) {
   const raw = draft.value.doses[name]?.trim();
   if (!raw) return;
@@ -176,7 +183,7 @@ function doseError(name: string) {
     class="doses"
   >
     <div v-for="{ name } in saltForms" :key="name" class="dose">
-      <label :for="`${id}-dose-${name}`">{{ titles[name] }}</label>
+      <label :for="`${id}-dose-${name}`" @click="focusDose">{{ titles[name] }}</label>
       <div class="dose-input">
         <DecimalInput
           :field-id="`${id}-dose-${name}`"
