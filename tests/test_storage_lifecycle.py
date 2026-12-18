@@ -70,22 +70,22 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
 
-    async def test_incompatible_instrument_format_blocks_setup(self) -> None:
+    async def test_incompatible_catalog_format_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
         path.parent.mkdir(parents=True)
         with open_document_store(path) as store:
             store.insert("recipe", "id", {"name": "Legacy"}, summary={})
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 8")
+            connection.execute("PRAGMA user_version = 9")
         before = path.read_bytes()
 
         with (
-            self.assertRaisesRegex(sqlite.StorageFormatError, "version 8"),
+            self.assertRaisesRegex(sqlite.StorageFormatError, "version 9"),
         ):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
         self.assertEqual(path.read_bytes(), before)
-        self.assertFalse(path.with_suffix(".sqlite3.v8.bak").exists())
+        self.assertFalse(path.with_suffix(".sqlite3.v9.bak").exists())
 
     async def test_invalid_migrated_document_blocks_setup(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
@@ -93,20 +93,22 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with open_document_store(path) as store:
             store.insert("recipe", "id", {"name": "Legacy"}, summary={})
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 9")
+            connection.execute("PRAGMA user_version = 10")
 
         def migrate(connection: sqlite3.Connection) -> None:
             connection.execute("UPDATE documents SET payload = '{}'")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {10: migrate}),
+            patch.dict(sqlite._MIGRATIONS, {11: migrate}),
             self.assertRaises(DocumentValidationError),
         ):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
 
         with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (9,))
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone(), (10,)
+            )
         with closing(sqlite3.connect(path)) as connection:
             document = DocumentStore(connection).read("recipe", "id")
             self.assertIsNotNone(document)

@@ -1,30 +1,30 @@
 """Build and validate compact SQLite projections for the catalog."""
 
+from functools import cache
 from typing import TYPE_CHECKING, Literal, NotRequired, cast
 
-from jsonschema import FormatChecker  # type: ignore[import-untyped]
+from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[import-untyped]
 from typing_extensions import TypedDict
 
 from ..domain.efsm.journal import restore_stage  # noqa: TID252
 from ..domain.efsm.transfer import transfers  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
-from .schema_loader import is_document_name
+from .schema_loader import DocumentLoader, is_document_name
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
     from ..models.generated.batch import Batch  # noqa: TID252
     from ..models.generated.recipe import Recipe  # noqa: TID252
+    from ..models.generated.recipe_summary import RecipeStyleSummary, RecipeSummary  # noqa: TID252
 
 type TerminalStage = Literal["completed", "cancelled"]
 _TERMINAL = frozenset({"completed", "cancelled"})
 _DATES = FormatChecker(formats=("date-time",))
 
 
-class RecipeSummary(TypedDict, closed=True):
-    """Original recipe labels stored in the projection."""
-
-    name: str
-    style: NotRequired[str]
+@cache
+def _recipe_summary_validator() -> Draft202012Validator:
+    return DocumentLoader().recipe_summary_validator()
 
 
 class PlannedSummary(TypedDict, closed=True):
@@ -61,11 +61,26 @@ type BatchSummary = PlannedSummary | StartedSummary
 
 
 def recipe_summary(recipe: Recipe) -> RecipeSummary:
-    """Extract the original catalog labels."""
+    """Project the original recipe labels and amounts."""
     beerjson = recipe["beerjson"]
     result: RecipeSummary = {"name": beerjson["name"]}
     if "style" in beerjson:
-        result["style"] = beerjson["style"]["name"]
+        style = beerjson["style"]
+        identity: RecipeStyleSummary = {
+            "name": style["name"],
+            "style_guide": style["style_guide"],
+        }
+        if "category_number" in style:
+            identity["category_number"] = style["category_number"]
+        if "style_letter" in style:
+            identity["style_letter"] = style["style_letter"]
+        result["style"] = identity
+    if "alcohol_by_volume" in beerjson:
+        result["alcohol_by_volume"] = beerjson["alcohol_by_volume"]
+    if "ibu_estimate" in beerjson:
+        result["ibu"] = beerjson["ibu_estimate"]["value"]
+    if "color_estimate" in beerjson:
+        result["color_estimate"] = beerjson["color_estimate"]
     return result
 
 
@@ -113,13 +128,8 @@ def recipe_summaries(store: DocumentStore) -> dict[str, tuple[int, RecipeSummary
     """Read recipe projections in catalog order."""
     recipes = {}
     for recipe_id, revision, summary in store.list_summaries("recipe"):
-        match summary:
-            case {"name": str(), **optional} if not optional:
-                pass
-            case {"name": str(), "style": str(), **extra} if not extra:
-                pass
-            case _:
-                raise StorageFormatError(f"Invalid recipe summary for {recipe_id!r}")
+        if not _recipe_summary_validator().is_valid(summary):
+            raise StorageFormatError(f"Invalid recipe summary for {recipe_id!r}")
         recipes[recipe_id] = revision, cast("RecipeSummary", summary)
     return recipes
 

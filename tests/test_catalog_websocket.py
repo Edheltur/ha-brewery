@@ -95,16 +95,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})
 
     @staticmethod
-    def _recipe_entry(result: dict) -> dict:
+    def _recipe_entry(result: dict, glass: str = "pint") -> dict:
         recipe = result["recipe"]
         beerjson = recipe["beerjson"]
         entry = {
             "id": recipe["id"],
             "revision": result["revision"],
             "name": beerjson["name"],
+            "glass": glass,
         }
         if "style" in beerjson:
             entry["style"] = beerjson["style"]["name"]
+        for key in ("alcohol_by_volume", "color_estimate"):
+            if key in beerjson:
+                entry[key] = beerjson[key]
+        if "ibu_estimate" in beerjson:
+            entry["ibu"] = beerjson["ibu_estimate"]["value"]
         return entry
 
     async def test_preview_import_and_read_after_restart(self) -> None:
@@ -523,7 +529,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         stale = await self._command("reimport", **fields)
         self.assertEqual(stale["error"]["code"], "revision_conflict")
         self.assertEqual(
-            (await self._command("list"))["result"], [self._recipe_entry(result)]
+            (await self._command("list"))["result"],
+            [self._recipe_entry(result, "pilsner")],
         )
 
     async def test_registered_commands_validate_request_fields(self) -> None:
@@ -1377,10 +1384,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 self.assertEqual(member["batch_id"], started_id)
             overwrite(started_id, "summary", started_json)
 
-            overwrite(recipe_id, "summary", '{"name":false}')
-            with patch.object(sqlite3, "connect", without_payload):
-                reply = await self._command("list")
-                self.assertEqual(reply["error"]["code"], "invalid_storage")
+            for invalid in (
+                {"name": False},
+                {
+                    "name": "Invalid color",
+                    "color_estimate": {"value": 0, "unit": "Lux"},
+                },
+                {"name": "Invalid IBU", "ibu": None},
+                {
+                    "name": "Invalid ABV",
+                    "alcohol_by_volume": {"value": True, "unit": "%"},
+                },
+                {"name": "Invalid style", "style": {"name": "Porter"}},
+            ):
+                with self.subTest(invalid=invalid):
+                    overwrite(recipe_id, "summary", json.dumps(invalid))
+                    with patch.object(sqlite3, "connect", without_payload):
+                        reply = await self._command("list")
+                        self.assertEqual(reply["error"]["code"], "invalid_storage")
             overwrite(recipe_id, "summary", recipe_json)
 
             overwrite(started_id, "payload", "{}")
@@ -3862,6 +3883,149 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue((await receive())["success"])
         await self._import_plannable_recipe()
         await unchanged()
+        reader.async_handle_close()
+
+    async def test_recipe_targets_and_style_identity_update_other_session_after_commit(
+        self,
+    ):
+        admin, admin_replies = self.client, self.replies
+        reader = self._connect(admin=False)
+        reader_replies = self.replies
+        reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
+        ack = await asyncio.wait_for(reader_replies.get(), 5)
+        self.assertTrue((ack if isinstance(ack, dict) else json.loads(ack))["success"])
+        self.client, self.replies = admin, admin_replies
+
+        async def changed():
+            event = await asyncio.wait_for(reader_replies.get(), 5)
+            if not isinstance(event, dict):
+                event = json.loads(event)
+            self.assertEqual(event["event"], {"catalogs": ["recipes"]})
+
+        def style(category, letter, name):
+            return {
+                "name": name,
+                "category": "Original category",
+                "style_guide": "bjcp 2021",
+                "category_number": category,
+                "style_letter": letter,
+                "type": "beer",
+            }
+
+        source = {
+            **self.original,
+            "style": style(21, "B", " specialty IPA: WHITE IPA "),
+            "alcohol_by_volume": {"value": 0, "unit": "%"},
+            "ibu_estimate": {
+                "method": "Tinseth",
+                "value": {"value": 0, "unit": "IBUs"},
+            },
+            "color_estimate": {"value": 8, "unit": "Lovi"},
+        }
+        reply = await self._command(
+            "import", document=self._document(source), position=0
+        )
+        self.assertTrue(reply["success"], reply)
+        recipe_id = reply["result"]["recipe"]["id"]
+        await changed()
+
+        async def listed():
+            self.client, self.replies = reader, reader_replies
+            try:
+                reply = await self._command("list")
+                self.assertTrue(reply["success"], reply)
+                [row] = reply["result"]
+                validator = load_validators()["websocket.json"]
+                validator.evolve(
+                    schema={**validator.schema, "$ref": "#/$defs/RecipeListEntry"}
+                ).validate(row)
+                return row
+            finally:
+                self.client, self.replies = admin, admin_replies
+
+        first = await listed()
+        self.assertEqual(first, self._recipe_entry(reply["result"], "weizen"))
+        path = self.hass.config.path(".storage", "brewery", "brewery.sqlite3")
+
+        def stored():
+            with closing(sqlite3.connect(path)) as connection:
+                payload, summary, revision = connection.execute(
+                    "SELECT payload, summary, revision FROM documents WHERE document_id = ?",
+                    (recipe_id,),
+                ).fetchone()
+            return json.loads(payload)["beerjson"], json.loads(summary), revision
+
+        payload, summary, revision = stored()
+        self.assertEqual(revision, 1)
+        self.assertEqual(
+            summary,
+            {
+                "name": source["name"],
+                "style": {
+                    k: v
+                    for k, v in source["style"].items()
+                    if k not in {"category", "type"}
+                },
+                "alcohol_by_volume": source["alcohol_by_volume"],
+                "ibu": source["ibu_estimate"]["value"],
+                "color_estimate": source["color_estimate"],
+            },
+        )
+        self.assertNotIn("glass", payload)
+        update = {
+            **source,
+            "alcohol_by_volume": {"value": 4.85, "unit": "%"},
+            "ibu_estimate": {
+                "method": "Tinseth",
+                "value": {"value": 22.4, "unit": "IBUs"},
+            },
+            "color_estimate": {"value": 10.1, "unit": "EBC"},
+        }
+        args = {
+            "recipe_id": recipe_id,
+            "position": 0,
+            "document": self._document(update),
+        }
+        with self._denied_sqlite_commit():
+            self.assertFalse(
+                (await self._command("reimport", **args, expected_revision=1))[
+                    "success"
+                ]
+            )
+        self.assertEqual(stored(), (payload, summary, revision))
+        self.assertEqual(await listed(), first)
+        self.assertTrue(reader_replies.empty())
+
+        changed_targets = await self._command("reimport", **args, expected_revision=1)
+        self.assertTrue(changed_targets["success"], changed_targets)
+        await changed()
+        self.assertEqual(
+            await listed(), self._recipe_entry(changed_targets["result"], "weizen")
+        )
+        conflict = await self._command("reimport", **args, expected_revision=1)
+        self.assertFalse(conflict["success"])
+        self.assertTrue(reader_replies.empty())
+
+        for number, letter, name, glass in (
+            (20, "C", source["style"]["name"], "snifter"),
+            (27, "A", "Historical Beer: Roggenbier", "weizen"),
+            (27, "A", "Historical Beer: Kellerbier", "stein"),
+            (27, "A", "Unresolved historical beer", "pint"),
+        ):
+            update["style"] = style(number, letter, name)
+            revision = stored()[2]
+            response = await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                position=0,
+                expected_revision=revision,
+                document=self._document(update),
+            )
+            self.assertTrue(response["success"], response)
+            await changed()
+            self.assertEqual(
+                await listed(), self._recipe_entry(response["result"], glass)
+            )
         reader.async_handle_close()
 
     async def test_active_brew_subscription_tracks_committed_membership(self) -> None:

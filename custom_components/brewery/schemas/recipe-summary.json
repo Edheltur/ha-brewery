@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/recipe-summary.json",
+  "title": "RecipeSummary",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "style": {
+      "$ref": "#/$defs/RecipeStyleSummary"
+    },
+    "alcohol_by_volume": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType"
+    },
+    "ibu": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/BitternessType"
+    },
+    "color_estimate": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "RecipeStyleSummary": {
+      "title": "RecipeStyleSummary",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/name"
+        },
+        "style_guide": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/style_guide"
+        },
+        "category_number": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/category_number"
+        },
+        "style_letter": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/style_letter"
+        }
+      },
+      "required": [
+        "name",
+        "style_guide"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

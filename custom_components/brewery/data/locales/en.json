@@ -1358,6 +1358,11 @@
     "catalog": {
       "batches": "Batch catalog",
       "batches_empty": "No batches yet.",
+      "subscription_failed": "Could not subscribe to catalog updates.",
+      "list_stale": "Displayed data may be out of date.",
+      "color_unknown": "Recipe color is unknown.",
+      "color_value": "Recipe color {amount}.",
+      "color_unsupported": "Recipe color {amount} cannot be shown in the glass.",
       "batches_failed": "Could not load the batch catalog.",
       "batch_completed": "Completed",
       "batch_cancelled": "Cancelled",

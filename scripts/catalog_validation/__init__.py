@@ -78,11 +78,21 @@ def main(package: Path = PACKAGE) -> int:
     ]
     if not errors:
         try:
-            DocumentLoader(package / "schemas").instruments(
+            loader = DocumentLoader(package / "schemas")
+            loader.instruments(
                 (package / "data" / "instruments.json").read_text(encoding="utf-8")
             )
         except ValueError as error:
             errors.append(f"instruments.json: {error}")
+        try:
+            loader.beer_glassware(
+                (package / "data" / "beer-glassware.json").read_text(encoding="utf-8"),
+                loader.bjcp(
+                    (package / "data" / "bjcp-2021.json").read_text(encoding="utf-8")
+                ),
+            )
+        except ValueError as error:
+            errors.append(f"beer-glassware.json: {error}")
         errors.extend(check_catalog_links(catalogs))
         errors.extend(check_process_links(catalogs["process.json"]))
         errors.extend(

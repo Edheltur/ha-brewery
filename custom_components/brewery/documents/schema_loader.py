@@ -24,6 +24,7 @@ from ..serialization.strict_json import JsonValue
 
 if TYPE_CHECKING:
     from ..models.generated.batch import Batch
+    from ..models.generated.beer_glassware import BeerGlass, BeerGlassware
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
     from ..models.generated.instruments import (
@@ -298,6 +299,33 @@ class DocumentLoader:
     def bjcp(self, document: str) -> BjcpCatalog:
         """Read the bundled BJCP catalog."""
         return cast("BjcpCatalog", self._load(document, "bjcp.json"))
+
+    def recipe_summary_validator(self) -> Draft202012Validator:
+        """Validate compact recipe projections against the original amount contracts."""
+        return Draft202012Validator(
+            self._schemas["recipe-summary.json"], registry=self._registry
+        )
+
+    def beer_glassware(self, document: str, bjcp: BjcpCatalog) -> dict[str, BeerGlass]:
+        """Read a complete recommendation for each canonical style identity."""
+        catalog = cast("BeerGlassware", self._load(document, "beer-glassware.json"))
+        entries = [
+            f"{style['code']}:{style['name']}"
+            for group in bjcp["categories"]
+            for style in group["styles"]
+        ]
+        styles = catalog["styles"]
+        keys = set(entries)
+        if len(keys) != len(entries):
+            raise ValueError("Duplicate canonical BJCP style identity")
+        if catalog["edition"] != bjcp["edition"]:
+            raise ValueError("Glassware edition does not match the BJCP catalog")
+        if styles.keys() != keys:
+            raise ValueError(
+                f"Glassware coverage: missing {sorted(keys - styles.keys())}, "
+                f"unexpected {sorted(styles.keys() - keys)}"
+            )
+        return styles
 
     def salts(self, document: str) -> SaltCatalog:
         """Read the bundled catalog of salt forms."""

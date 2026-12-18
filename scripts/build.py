@@ -35,7 +35,7 @@ def model_files() -> set[Path]:
         Path("_internal.py"),
         Path("vendor/__init__.py"),
         Path("vendor/beerjson/__init__.py"),
-        *(Path(path.with_suffix(".py").name) for path in schemas),
+        *(Path(f"{path.stem.replace('-', '_')}.py") for path in schemas),
         *(
             Path("vendor/beerjson") / path.with_suffix(".py").name
             for path in BEERJSON_SCHEMAS.glob("*.json")
