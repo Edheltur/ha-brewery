@@ -3703,7 +3703,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     ]);
   };
   const calculateAndAccept = async (rejected = false) => {
-    await click("Edit water preparation");
+    await click(status === "accepted" ? "Edit water preparation" : "Add water preparation");
     await click("Set up mineralization");
     await click("By dosage");
     enter("calcium_chloride_dihydrate", "0,07");
@@ -3828,7 +3828,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     "Sparge water reserve: Unknown",
   ]);
 
-  await click("Edit water preparation");
+  await click("Add water preparation");
   expect(input("sparge_water_volume").value).toBe("0");
   expect(input("sparge_water_reserve_volume").value).toBe("");
   await confirm();
@@ -3836,7 +3836,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Cancel");
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
 
-  await click("Edit water preparation");
+  await click("Add water preparation");
   enter("mash_water_volume", "18.5");
   enter("sparge_water_reserve_volume", "2,5");
   await nextTick();
@@ -4341,6 +4341,7 @@ it.each([
   ],
   ["manual", false, true, ["The grain selection is out of date."]],
   ["outdated", false, false, []],
+  ["required", false, false, ["Water mineralization has not been saved."]],
   [
     "volumes_required",
     true,
@@ -4379,7 +4380,7 @@ it.each([
             },
             revision: 1,
             recipe_revision: 1,
-            water_targets: {},
+            water_targets: status === "required" ? { calcium: 50 } : {},
             water_plan_status: status,
             scaling_outdated: scale,
             start_form: { data: {}, schema: [] },
@@ -4394,7 +4395,9 @@ it.each([
     const { action } = waterEditor(root);
     await vi.waitFor(() => expect(action("Start brew")?.disabled).toBe(reasons.length > 0));
     expect(
-      [...root.querySelectorAll(".start-reasons li")].map((row) => row.textContent?.trim()),
+      [...root.querySelectorAll(".start-reasons [role=status]")].map((row) =>
+        row.textContent?.trim(),
+      ),
     ).toEqual(reasons);
   },
 );
@@ -8226,7 +8229,7 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
   expect(callWS.mock.calls.map(([request]) => request.type)).not.toContain(
     "brewery/batches/preview_scaling",
   );
-  await click("Edit water preparation");
+  await click("Add water preparation");
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -11043,10 +11046,10 @@ function planningReviewFixture(
       const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
       await vi.waitFor(() => expect(row()).toBeTruthy());
       row()!.click();
-      await vi.waitFor(() => expect(button("Edit water preparation")).toBeTruthy());
+      await vi.waitFor(() => expect(button("Add water preparation")).toBeTruthy());
       root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
       await nextTick();
-      button("Edit water preparation")!.click();
+      button("Add water preparation")!.click();
     },
     replace(between?: () => void) {
       card.remove();
