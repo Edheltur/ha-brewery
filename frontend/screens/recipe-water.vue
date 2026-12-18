@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import WaterProfilePicker from "./water-profile-picker.vue";
-import type { Targets } from "./water-profile-selection";
+import { recognizeProfile, type Targets } from "./water-profile-selection";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -15,6 +15,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ saved: [recipe: RecipeResult]; sending: [pending: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
+const savedProfile = computed(() => {
+  const { targets, catalog } = props.water;
+  if (!Object.keys(targets).length) return i18n.value.t("water.profiles.not_set");
+  const profile = recognizeProfile(targets, catalog);
+  return profile
+    ? (i18n.value.translateOptional(`water_profiles.${profile.name}.title`) ?? profile.name)
+    : i18n.value.t("water.profiles.custom_composition");
+});
 const expanded = ref(false);
 const editor = shallowRef<{ water: typeof props.water; revision: number }>();
 const admin = computed<boolean>((previous) =>
@@ -77,11 +85,13 @@ async function save(targets?: Targets) {
 <template>
   <ha-expansion-panel
     v-if="admin"
-    :header="i18n.t('recipe.fields.target_ions') ?? ''"
+    :header="i18n.t('water.fields.profile')"
+    :secondary="savedProfile"
     :expanded.prop="expanded"
     @expanded-will-change="mountBeforeMeasurement($event.detail.expanded)"
     @expanded-changed="setExpanded($event.detail.expanded)"
   >
+    <ha-icon slot="leading-icon" icon="mdi:water" aria-hidden="true" />
     <WaterProfilePicker
       v-if="editor"
       :water="editor.water"

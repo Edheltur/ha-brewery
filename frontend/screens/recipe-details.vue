@@ -10,6 +10,7 @@ import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { createShoppingDraft } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
+import { targetsMgL } from "./water-profile-selection";
 import RecipeWater from "./recipe-water.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -169,7 +170,7 @@ function waterSaved(result: RecipeResult) {
     recipe: {
       ...previous,
       ...result,
-      water: { ...water, targets: result.recipe.target_ions?.values ?? {} },
+      water: { ...water, targets: targetsMgL(result.recipe.target_ions) },
     },
   };
 }
