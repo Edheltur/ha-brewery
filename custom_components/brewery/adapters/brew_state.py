@@ -130,9 +130,13 @@ def _project_volume_and_yeast(
     }:
         pair = cast("TemperedVolumeType", entry["value"])
     if pair is not None:
-        view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
-            REFERENCE_TEMPERATURE_C
-        )
+        try:
+            view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
+                REFERENCE_TEMPERATURE_C
+            )
+        except ValueError:
+            if entry.get("metric") != "mash_water_volume":
+                raise
 
 
 def project(

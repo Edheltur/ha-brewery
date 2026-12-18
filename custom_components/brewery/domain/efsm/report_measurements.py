@@ -12,17 +12,22 @@ from custom_components.brewery.domain.density import (
 )
 from custom_components.brewery.domain.efsm.transfer import transfers
 from custom_components.brewery.domain.samples import reference_density
-from custom_components.brewery.domain.tempered_volumes import TemperedVolume
+from custom_components.brewery.domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import (
         BoilConditions,
         IngredientAdded,
         Measurement,
         Measurement1,
         Measurement2,
+        Measurement5,
         Note,
         OperationCompleted,
         Sample,
@@ -32,6 +37,9 @@ if TYPE_CHECKING:
         WaterAddition,
     )
     from custom_components.brewery.models.generated.instruments import InstrumentProfile
+    from custom_components.brewery.models.generated.tempered_volume import (
+        TemperedVolumeType,
+    )
 
 
 def journal_order(
@@ -58,16 +66,71 @@ def journal_order(
     )
 
 
-def actual_mash_water(brew: StartedBrew) -> TemperedVolume | None:
-    """Return the latest confirmed mash water, including an explicit zero."""
+type MashWaterSource = Literal["plan", "recorded"]
+
+
+def measures_mash_water_on_heating(brew: StartedBrew) -> bool:
+    """Distinguish pinned flows by the location of their measurement."""
+    return any(
+        stage["name"] == "mash_water_heating"
+        and any(
+            command.get("name") == "confirm_mash_water"
+            and command.get("type") == "measurement"
+            for command in stage.get("commands", ())
+        )
+        for stage in brew["process"]["stages"]
+    )
+
+
+def _mash_water_reading(brew: StartedBrew, stage: str) -> Measurement5 | None:
     for _, _, entry in reversed(journal_order(brew)):
         if (
             entry["type"] == "measurement"
-            and entry["stage"] == "mashing"
+            and entry["stage"] == stage
             and entry["metric"] == "mash_water_volume"
         ):
-            return TemperedVolume(entry["value"])
+            return entry
     return None
+
+
+def actual_mash_water(brew: StartedBrew) -> TemperedVolume | None:
+    """Return the latest confirmed mash water, including an explicit zero."""
+    stage = "mash_water_heating" if measures_mash_water_on_heating(brew) else "mashing"
+    reading = _mash_water_reading(brew, stage)
+    return TemperedVolume(reading["value"]) if reading is not None else None
+
+
+def mash_water_balance(
+    batch: Batch, brew: StartedBrew
+) -> tuple[float | None, MashWaterSource | None]:
+    """Resolve the observed volume or the plan for a brew that entered mashing."""
+    if not measures_mash_water_on_heating(brew):
+        actual = actual_mash_water(brew)
+        return (
+            (actual.liters_at(REFERENCE_TEMPERATURE_C), None)
+            if actual
+            else (None, None)
+        )
+
+    source: MashWaterSource
+    value: TemperedVolumeType | None
+    reading = _mash_water_reading(brew, "mash_water_heating")
+    if reading is not None:
+        value, source = reading["value"], "recorded"
+    elif any(
+        entry["type"] == "transition" and entry["to"] == "mashing"
+        for entry in brew["journal"]
+    ):
+        value, source = batch.get("water_plan", {}).get("mash_water_volume"), "plan"
+    else:
+        return None, None
+    if value is not None:
+        try:
+            liters = TemperedVolume(value).liters_at(REFERENCE_TEMPERATURE_C)
+        except ValueError:
+            return None, None
+        return liters, source
+    return None, None
 
 
 def normalize_observation(

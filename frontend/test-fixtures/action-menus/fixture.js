@@ -106,6 +106,10 @@ window.fixture = {
   setActionDetails(stage, scenario = "fresh") {
     const next = snapshot(stage);
     if (stage === "preparation") next.stage_program = { mash_water: { value: 21, unit: "l" } };
+    if (scenario === "mashWater") {
+      next.stage_program = { mash_water: { value: 40, unit: "l" } };
+      if (stage === "mashing") next.stage_program.mash_water_source = "plan";
+    }
     for (const command of next.commands) {
       switch (command.name) {
         case "measure_pre_boil_sample":
@@ -123,6 +127,17 @@ window.fixture = {
         case "measure_end_sample":
         case "measure_sample":
           command.parameters.unavailable_reason = "no_sample_instruments";
+          break;
+        case "confirm_mash_water":
+          if (scenario === "mashWater") {
+            command.form = {
+              schema: [
+                { ...volumeField, required: true },
+                { ...temperatureField, required: true },
+              ],
+              data: { volume: 40, temperature: 20 },
+            };
+          }
           break;
         case "observe_wort":
           command.form.schema = [numberField];

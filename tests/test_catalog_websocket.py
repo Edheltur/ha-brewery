@@ -2302,6 +2302,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self,
         *,
         sparge: float = 0,
+        mash: float = 10.1,
         recipe_id: str | None = None,
         instruments: tuple[str, ...] = ("hydrometer_sg_20c",),
     ) -> dict[str, Any]:
@@ -2312,7 +2313,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "create",
                 recipe_id=recipe_id,
                 planned_at="2026-12-07T10:00:00Z",
-                mash_water_volume=10.1,
+                mash_water_volume=mash,
                 sparge_water_volume=sparge,
                 sparge_water_reserve_volume=2,
             )
@@ -4429,11 +4430,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 },
             ],
         )
-        self.assertFalse(
-            any(
-                action.get("action_type") == "measurement"
+        self.assertEqual(
+            [
+                action["name"]
                 for action in state["commands"]
-            )
+                if action.get("action_type") == "measurement"
+            ],
+            ["confirm_mash_water"],
         )
         revision = state["revision"]
         state = (await execute("start_mashing"))["result"]["state"]
@@ -4479,6 +4482,159 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     row["entry"], {**original, "text": text} if text else original
                 )
                 edit["expected_revision"] = state["revision"]
+
+    async def test_mash_water_source_through_core_and_sqlite(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False)
+
+    async def test_skip_mash_water_measurement_on_core(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False, skip=True)
+
+    async def test_legacy_mash_water_snapshot_in_sqlite_10(self) -> None:
+        await self._check_mash_water_snapshot(legacy=True)
+
+    async def _check_mash_water_snapshot(
+        self, *, legacy: bool, skip: bool = False
+    ) -> None:
+        started = await self._start_brew_for_ws(mash=40)
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+
+        if legacy:
+
+            def pin_old_process(store: DocumentStore) -> StoredDocument:
+                with closing(
+                    sqlite3.connect(
+                        self.hass.config.path(".storage", "brewery", "brewery.sqlite3")
+                    )
+                ) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA user_version").fetchone(), (10,)
+                    )
+                with store.transaction():
+                    stored = store.read("batch", batch_id)
+                    payload = stored.payload
+                    stages = {
+                        stage["name"]: stage
+                        for stage in payload["brew"]["process"]["stages"]
+                    }
+                    heating = stages["mash_water_heating"]["commands"]
+                    [action] = [
+                        item for item in heating if item["name"] == "confirm_mash_water"
+                    ]
+                    heating.remove(action)
+                    stages["mashing"]["commands"].insert(0, action)
+                    return store.update(
+                        "batch",
+                        batch_id,
+                        payload,
+                        summary=batch_summary(payload),
+                        expected_revision=stored.revision,
+                    )
+
+            revision = (
+                await self.hass.data[STORAGE].async_run(pin_old_process)
+            ).revision
+
+        async def command(name: str, **fields: object) -> dict:
+            response = await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        async def execute(name: str, **values: object) -> dict:
+            nonlocal revision
+            state = (
+                await command(
+                    "execute", action=name, expected_revision=revision, values=values
+                )
+            )["state"]
+            revision = state["revision"]
+            return state
+
+        async def check_report(liters: float | None, source: str | None) -> None:
+            report = await command("report")
+            self.assertEqual(report["volumes"]["mash_water_l"], liters)
+            if source is None:
+                self.assertNotIn("mash_water_source", report["volumes"])
+            else:
+                self.assertEqual(report["volumes"]["mash_water_source"], source)
+
+        for action in _START_MASH[:-1]:
+            heating = await execute(action)
+        clarify = "confirm_mash_water"
+        offers = [action for action in heating["commands"] if action["name"] == clarify]
+        if legacy:
+            self.assertEqual(offers, [])
+            state = await execute("start_mashing")
+            self.assertIn(clarify, {action["name"] for action in state["commands"]})
+            self.assertNotIn("mash_water_source", state["stage_program"])
+            await check_report(None, None)
+            await execute(clarify, volume=39, temperature=20)
+            await check_report(39, None)
+            return
+
+        [offer] = offers
+        self.assertEqual(offer["form"]["data"], {"volume": 40, "temperature": 20})
+        await check_report(None, None)
+        if skip:
+            state = await execute("start_mashing")
+            self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+            self.assertEqual(state["stage_program"]["mash_water"]["value"], 40)
+            self.assertFalse(
+                any(
+                    row["entry"].get("metric") == "mash_water_volume"
+                    for group in state["journal"]
+                    for row in group["entries"]
+                )
+            )
+            await check_report(40, "plan")
+            return
+        recorded = await execute(clarify, volume=39, temperature=20)
+        [fact] = [
+            row["entry"]
+            for row in recorded["journal"][-1]["entries"]
+            if row["entry"].get("metric") == "mash_water_volume"
+        ]
+        state = await execute("start_mashing")
+        self.assertNotIn(clarify, {action["name"] for action in state["commands"]})
+        self.assertEqual(state["stage_program"]["mash_water_source"], "recorded")
+        await check_report(39, "recorded")
+
+        for amount, temperature in ((40, 65), (0, 20)):
+            state = (
+                await command(
+                    "correct_entry",
+                    expected_revision=revision,
+                    entry_id=fact["id"],
+                    occurred_at=fact["occurred_at"],
+                    values={"value": amount, "temperature": temperature},
+                )
+            )["state"]
+            revision = state["revision"]
+            normalized = recalculate_volume_l(amount, temperature, 20)
+            self.assertAlmostEqual(
+                state["stage_program"]["mash_water"]["value"], normalized
+            )
+            await check_report(normalized, "recorded")
+
+        state = (
+            await command(
+                "delete_entry", expected_revision=revision, entry_id=fact["id"]
+            )
+        )["state"]
+        self.assertEqual(
+            state["stage_program"]["mash_water"], {"value": 40, "unit": "l"}
+        )
+        self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+        self.assertFalse(
+            any(
+                row["entry"].get("metric") == "mash_water_volume"
+                for group in state["journal"]
+                for row in group["entries"]
+            )
+        )
+        await check_report(40, "plan")
 
     async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
         started = await self._start_brew_for_ws()

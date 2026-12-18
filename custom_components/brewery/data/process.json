@@ -36,6 +36,14 @@
       "name": "mash_water_heating",
       "commands": [
         {
+          "name": "confirm_mash_water",
+          "type": "measurement",
+          "parameters": {
+            "metric": "mash_water_volume"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "start_mashing",
           "to": "mashing"
         }
@@ -44,14 +52,6 @@
     {
       "name": "mashing",
       "commands": [
-        {
-          "name": "confirm_mash_water",
-          "type": "measurement",
-          "parameters": {
-            "metric": "mash_water_volume"
-          },
-          "on_stage_exit": "allow"
-        },
         {
           "name": "add_malt",
           "type": "recipe_addition",

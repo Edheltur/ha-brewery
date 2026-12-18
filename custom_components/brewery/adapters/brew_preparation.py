@@ -10,6 +10,7 @@ from ..domain.efsm.addition_timing import (  # noqa: TID252
     initial_charge,
     time_only,
 )
+from ..domain.efsm.report_measurements import mash_water_balance  # noqa: TID252
 from ..domain.quantities import Mass, is_mass  # noqa: TID252
 from ..domain.tempered_volumes import (  # noqa: TID252
     REFERENCE_TEMPERATURE_C,
@@ -54,7 +55,18 @@ def stage_program(
     recipe = brew["recipe"]["beerjson"]
     steps = recipe["mash"]["mash_steps"] if "mash" in recipe else []
     if stage == "mashing":
-        return {"mash": _mash_program(steps)}
+        liters, source = mash_water_balance(batch, brew)
+        return {
+            "mash": _mash_program(steps),
+            **(
+                {
+                    "mash_water": {"value": liters, "unit": "l"},
+                    "mash_water_source": source,
+                }
+                if source is not None
+                else {}
+            ),
+        }
 
     water_plan = batch.get("water_plan", {})
     result: dict[str, object] = {}

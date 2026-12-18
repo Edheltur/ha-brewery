@@ -8995,6 +8995,84 @@ function brewReport(revision: number, overrides: Partial<BrewReport> = {}): Brew
   };
 }
 
+it("cancels the heating-stage mash water form without recording the plan", async () => {
+  const title = "Refine mash water volume";
+  const fixture = brewFixture(
+    brewSnapshot({
+      stage: "mash_water_heating",
+      commands: [
+        {
+          kind: "action",
+          name: "confirm_mash_water",
+          action_type: "measurement",
+          parameters: { metric: "mash_water_volume" },
+          timing: [],
+          hints: [],
+          form: {
+            schema: [
+              {
+                name: "volume",
+                label_key: "brew.journal.fields.volume",
+                selector: { number: { mode: "box", step: "any" } },
+              },
+              {
+                name: "temperature",
+                label_key: "brew.journal.fields.temperature",
+                selector: { number: { mode: "box", step: "any" } },
+              },
+            ],
+            data: { volume: 40, temperature: 20 },
+          },
+        },
+      ],
+    }),
+    ({ type }) => {
+      throw new Error(String(type));
+    },
+  );
+  await fixture.open();
+  await fixture.click(title);
+  expect(fixture.input("volume").value).toBe("40");
+  expect(fixture.input("temperature").value).toBe("20");
+  await fixture.click("Cancel");
+  expect(fixture.root.querySelector("form")).toBeNull();
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+
+  fixture.push(
+    brewSnapshot({
+      revision: 2,
+      stage: "mashing",
+      stage_program: { mash_water: { value: 40, unit: "l" }, mash_water_source: "plan" },
+    }),
+  );
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("(from plan)"));
+  expect(fixture.button(title)).toBeUndefined();
+});
+
+it("marks computed water rows based on the server's plan source", async () => {
+  const report = brewReport(1);
+  Object.assign(report.volumes, {
+    mash_water_l: 40,
+    mash_water_source: "plan",
+    total_water_l: 48,
+    water_yield_pct: 50,
+    mash_water_l_per_kg: 8,
+    water_l_per_transferred_l: 2,
+  });
+  report.extract.estimated_pre_boil_water_loss_kg = 7;
+  report.extract.estimated_pre_boil_water_loss_kg_per_kg = 1.4;
+  const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    throw new Error(String(type));
+  });
+  await fixture.open();
+  await fixture.click("Open report");
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("(from plan)"));
+  expect(fixture.root.textContent?.match(/\(plan-based estimate\)/g)).toHaveLength(6);
+});
+
 function completedBrewWithNote(batch_id: string, note: string): BrewState {
   return brewSnapshot({
     batch_id,

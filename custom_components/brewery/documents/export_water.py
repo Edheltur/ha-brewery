@@ -209,7 +209,9 @@ def _vessel_profiles(
     for vessel in ("mash", "sparge"):
         planned = _planned_volume(plan, vessel)
         measured = None
-        if actual is not None:
+        if actual is not None and not (
+            vessel == "mash" and actual.mash_water_source == "plan"
+        ):
             measured = (
                 actual.mash_water_l if vessel == "mash" else actual.sparge_water_l
             )

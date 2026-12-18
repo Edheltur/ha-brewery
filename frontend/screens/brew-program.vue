@@ -90,6 +90,14 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   </dl>
   <p v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
 
+  <dl v-if="!section && program.mash_water && program.mash_water_source">
+    <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
+    <dd>
+      {{ display.quantity(program.mash_water) }}
+      ({{ i18n.t(`brew.report.mash_water_${program.mash_water_source}`) }})
+    </dd>
+  </dl>
+
   <template v-if="(section === 'brewery' || !section) && program.mash?.rests.length">
     <h4>
       {{ i18n.t("brew.preparation.rests") }}

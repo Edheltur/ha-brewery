@@ -5,7 +5,15 @@ from copy import deepcopy
 from datetime import timedelta
 from unittest import TestCase
 
-from test_brew_report import _START, _batch, _entry, _example, _quantity, _volume
+from test_brew_report import (
+    _START,
+    _batch,
+    _batch_with_mash_water_on_heating,
+    _entry,
+    _example,
+    _quantity,
+    _volume,
+)
 
 from custom_components.brewery.documents.beerjson_export import (
     RecipeExport,
@@ -189,6 +197,27 @@ class BeerJsonExportTest(TestCase):
             self.assertEqual(result.target_ions, source["target_ions"])
             self.assertIn("sulfate 120", output["notes"])
             self.assertNotIn("Original mash salt dose", output["notes"])
+
+    def test_completed_mash_water_export_preserves_source(self) -> None:
+        for amount, source in ((None, "plan"), (39, "recorded"), (0, "recorded")):
+            with self.subTest(amount=amount):
+                batch = _batch_with_mash_water_on_heating()
+                journal = batch["brew"]["journal"]
+                if amount is None:
+                    journal.pop(1)
+                else:
+                    journal[1]["value"] = _volume(amount, 20)
+                loader = DocumentLoader()
+                result = export_batch(
+                    loader.batch_payload(batch),
+                    None,
+                    profiles=None,
+                    observed_at=_OBSERVED,
+                    loader=loader,
+                )
+                notes = result.document["beerjson"]["recipes"][0]["notes"]
+                liters = 40 if amount is None else amount
+                self.assertIn(f"Mash water at 20 °C: {liters:g} L ({source}).", notes)
 
     def test_completed_uses_pinned_recipe_and_actual_report_before_packaging(
         self,

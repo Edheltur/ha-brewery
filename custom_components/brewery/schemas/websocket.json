@@ -196,9 +196,14 @@
       "required": ["stage", "entered_at", "duration_seconds", "entries"],
       "additionalProperties": false
     },
+    "MashWaterSource": {
+      "enum": ["plan", "recorded"],
+      "description": "Server-selected origin of the mash water volume normalized to 20 °C. Plan is an estimate based on the frozen batch plan, not a journal measurement. Absent for legacy projections or when no usable source is available."
+    },
     "BrewStageProgram": {
       "type": "object",
       "properties": {
+        "mash_water_source": {"$ref": "#/$defs/MashWaterSource"},
         "mash_water": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
         },
@@ -426,9 +431,10 @@
       "type": "object",
       "properties": {
         "mash_water_l": {"type": ["number", "null"]},
+        "mash_water_source": {"$ref": "#/$defs/MashWaterSource"},
         "sparge_water_l": {"type": ["number", "null"]},
         "boil_top_up_l": {"type": ["number", "null"]},
-        "total_water_l": {"type": ["number", "null"], "description": "Recorded mash, sparge and boil top-up water, in liters at 20 \u00b0C."},
+        "total_water_l": {"type": ["number", "null"], "description": "Mash water (recorded or estimated from the plan), recorded sparge and boil top-up water, in liters at 20 \u00b0C."},
         "boil_start_l": {"type": ["number", "null"]},
         "planned_boil_start_l": {"type": ["number", "null"]},
         "boil_start_delta_l": {"type": ["number", "null"]},
