@@ -57,12 +57,11 @@ class BreweryCard extends HTMLElement {
 
   #syncUpdateWatch() {
     const view = this.ownerDocument.defaultView;
-    const hass = this.#client;
-    const connection = this.isConnected && this.#preview === false ? hass?.connection : undefined;
+    const connection =
+      this.isConnected && this.#preview === false ? this.#client?.connection : undefined;
     if (connection === this.#updateConnection) return;
     this.#stopUpdate?.();
-    this.#stopUpdate =
-      view && hass && connection ? watchFrontendUpdate(view, hass, connection) : undefined;
+    this.#stopUpdate = view && connection ? watchFrontendUpdate(view, connection) : undefined;
     this.#updateConnection = connection;
   }
 

@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { version } from "../custom_components/brewery/manifest.json";
 import { newerVersion, watchFrontendUpdate } from "./frontend-update";
-import type { HomeAssistant } from "./websocket/home-assistant";
 
 it.each([
   ["0.10.0", "0.9.9", "0.10.0"],
@@ -30,13 +29,13 @@ function fixture() {
     },
     location: { reload },
   } as unknown as Window;
+  const callWS = vi.fn<() => Promise<unknown>>();
   const connection = Object.assign(new EventTarget(), {
     connected: true,
     subscribeMessage: vi.fn(),
+    sendMessagePromise: callWS,
   });
-  const callWS = vi.fn<() => Promise<unknown>>();
-  const subscribe = () =>
-    watchFrontendUpdate(view, { callWS } as unknown as HomeAssistant, connection);
+  const subscribe = () => watchFrontendUpdate(view, connection)!;
   const event = (type: "ready" | "disconnected") => {
     connection.connected = type === "ready";
     connection.dispatchEvent(new Event(type));

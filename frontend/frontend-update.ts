@@ -46,7 +46,19 @@ type Connection = NonNullable<HomeAssistant["connection"]>;
 
 const connections = new WeakMap<Connection, { retain(): () => void }>();
 
-export function watchFrontendUpdate(view: Window, hass: HomeAssistant, connection: Connection) {
+type ManifestConnection = Connection & {
+  sendMessagePromise(message: { type: "manifest/get"; integration: "brewery" }): Promise<{
+    domain?: unknown;
+    version?: unknown;
+  }>;
+};
+
+function canReadManifest(connection: Connection): connection is ManifestConnection {
+  return "sendMessagePromise" in connection && typeof connection.sendMessagePromise === "function";
+}
+
+export function watchFrontendUpdate(view: Window, connection: Connection) {
+  if (!canReadManifest(connection)) return undefined;
   const existing = connections.get(connection);
   if (existing) return existing.retain();
 
@@ -58,7 +70,7 @@ export function watchFrontendUpdate(view: Window, hass: HomeAssistant, connectio
   const check = async () => {
     const request = ++generation;
     try {
-      const manifest = await hass.callWS<{ domain?: unknown; version?: unknown }>({
+      const manifest = await connection.sendMessagePromise({
         type: "manifest/get",
         integration: "brewery",
       });
