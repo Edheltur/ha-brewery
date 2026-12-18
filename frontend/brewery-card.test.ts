@@ -780,6 +780,19 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   group.value = root.querySelectorAll("ha-radio-option")[1].getAttribute("value")!;
   group.dispatchEvent(new Event("change"));
   await nextTick();
+  const secondChoice = root.querySelector<HTMLElement>(
+    '.selected-file ha-icon-button[label="Choose a BeerJSON file"]',
+  )!;
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const openPicker = vi.spyOn(input, "click");
+  const callsBeforeCancel = callWS.mock.calls.length;
+  secondChoice.click();
+  expect(openPicker).toHaveBeenCalledOnce();
+  input.dispatchEvent(new Event("cancel"));
+  await nextTick();
+  expect(callWS.mock.calls).toHaveLength(callsBeforeCancel);
+  expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
+  expect(group.value).toBe("1");
   [...root.querySelectorAll("ha-button")]
     .find((button) => button.textContent?.trim() === "Import recipe")!
     .click();
@@ -851,7 +864,9 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
   chooseFile(input, "invalid");
   await vi.waitFor(() => expect(root.querySelector("[role=alert]")?.textContent).toContain(path));
   expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
-  const remove = root.querySelector<HTMLElement>(".selected-file ha-icon-button")!;
+  const remove = root.querySelector<HTMLElement>(
+    '.selected-file ha-icon-button[label="Remove file"]',
+  )!;
   expect(remove.getAttribute("label")).toBe("Remove file");
   remove.click();
   await nextTick();
@@ -10595,9 +10610,18 @@ it("reimports from recipe details only after confirmation and preserves the reci
   );
   expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
   expect(current).toBe(stout);
-  root.querySelector<HTMLElement>(".selected-file ha-icon-button")!.click();
+  const readsAndWrites = callWS.mock.calls.length;
+  const openPicker = vi.spyOn(file, "click");
+  root
+    .querySelector<HTMLElement>('.selected-file ha-icon-button[label="Choose a BeerJSON file"]')!
+    .click();
+  expect(openPicker).toHaveBeenCalledOnce();
+  file.dispatchEvent(new Event("cancel"));
   await nextTick();
-  chooseFile(root.querySelector<HTMLInputElement>('input[type="file"]')!, "valid recipe");
+  expect(callWS.mock.calls).toHaveLength(readsAndWrites);
+  expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
+  expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
+  chooseFile(file, "valid recipe");
   await nextTick();
   await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
   reimport()!.click();

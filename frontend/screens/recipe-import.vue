@@ -11,6 +11,9 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const closeIcon =
   "M18 7.41 16.59 6 12 10.59 7.41 6 6 7.41 10.59 12 6 16.59 7.41 18 12 13.41 16.59 18 18 16.59 13.41 12Z";
 
+const folderOpenIcon =
+  "M19 20H4A2 2 0 0 1 2 18V6C2 4.89 2.89 4 4 4H10L12 6H20C21.11 6 22 6.89 22 8H4V18L6.5 10H23L19 20Z";
+
 const props = defineProps<{
   canBack: boolean;
   target?: ReimportTarget;
@@ -87,14 +90,13 @@ function pickFile(event: Event) {
 }
 
 function acceptDrop(event: DragEvent) {
-  if (
-    !window.matchMedia("(hover: hover) and (pointer: fine)").matches ||
-    !event.dataTransfer?.types.includes("Files")
-  )
-    return;
+  const transfer = event.dataTransfer;
+  if (!transfer?.types.includes("Files")) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = fileDisabled.value ? "none" : "copy";
-  if (event.type === "drop" && !fileDisabled.value) void previewFile(event.dataTransfer.files[0]);
+  const canDrop =
+    !fileDisabled.value && window.matchMedia("(any-hover: hover) and (any-pointer: fine)").matches;
+  transfer.dropEffect = canDrop ? "copy" : "none";
+  if (event.type === "drop" && canDrop) void previewFile(transfer.files[0]);
 }
 
 watch(allowed, (canImport) => {
@@ -238,6 +240,12 @@ defineExpose({ pending });
           <span class="file-name" :title="file.name" dir="auto">{{ file.name }}</span>
           <span class="file-size">{{ fileSize }}</span>
           <ha-icon-button
+            :label="i18n.t('ui.catalog.choose_file')"
+            :path="folderOpenIcon"
+            :disabled="fileDisabled"
+            @click="fileInput?.click()"
+          />
+          <ha-icon-button
             :label="i18n.t('ui.catalog.remove_file')"
             :path="closeIcon"
             :disabled="fileDisabled"
@@ -302,7 +310,7 @@ defineExpose({ pending });
   display: none;
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (any-hover: hover) and (any-pointer: fine) {
   .drop-target {
     display: flex;
     flex-wrap: wrap;
@@ -321,9 +329,9 @@ defineExpose({ pending });
 
 .selected-file {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 8px;
+  column-gap: 4px;
 }
 
 .selected-file ha-icon-button {
