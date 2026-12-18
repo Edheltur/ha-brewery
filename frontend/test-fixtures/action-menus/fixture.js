@@ -32,6 +32,28 @@ const longIngredient = "Hallertauer Mittelfrüh (whole cone, late-kettle additio
   .repeat(2)
   .trim();
 
+const spargeReference = { value: 20, unit: "C" };
+const volumeField = {
+  ...numberField,
+  name: "volume",
+  selector: { number: { mode: "box", step: "any", unit_of_measurement: "l" } },
+};
+const temperatureField = {
+  name: "temperature",
+  label_key: "brew.journal.fields.temperature",
+  selector: { number: { mode: "box", step: "any", unit_of_measurement: "C" } },
+};
+const kettleProjections = {
+  fresh: { volume_l: 25, density_sg: 1.0525 },
+  missing: { volume_l: null, density_sg: null },
+  estimated: { volume_estimated: true },
+  stale: { density_stale: true },
+  invalidDensity: { density_sg: null },
+  noTarget: { target_sg: null, volume_l: null, density_sg: null },
+  atTarget: { density_sg: 1.05, volume_l: null },
+  belowTarget: { density_sg: 1.045 },
+};
+
 function snapshot(stage, finalPortion = false) {
   const commands = [
     ...activeStages.find(({ name }) => name === stage).commands,
@@ -54,7 +76,7 @@ function snapshot(stage, finalPortion = false) {
                     temperature: { value: 80, unit: "C" },
                   },
                 }
-              : (parameters ?? {}),
+              : { ...parameters },
         },
   );
   return {
@@ -81,17 +103,28 @@ window.fixture = {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
   },
-  setActionDetails(stage, estimated = false) {
+  setActionDetails(stage, scenario = "fresh") {
     const next = snapshot(stage);
+    if (stage === "preparation") next.stage_program = { mash_water: { value: 21, unit: "l" } };
     for (const command of next.commands) {
       switch (command.name) {
         case "measure_pre_boil_sample":
+          if (scenario === "sampleAvailable") {
+            command.form.schema = [
+              {
+                name: "refractometer",
+                label_key: "instruments.refractometer_brix_atc_32.title",
+                helper_key: "instruments.refractometer_brix_atc_32.description",
+                selector: { number: { mode: "box", step: "any", unit_of_measurement: "brix" } },
+              },
+            ];
+            break;
+          }
         case "measure_end_sample":
         case "measure_sample":
           command.parameters.unavailable_reason = "no_sample_instruments";
           break;
         case "observe_wort":
-          command.parameters.density_unavailable = "no_density_instruments";
           command.form.schema = [numberField];
           break;
         case "measure_end_volume":
@@ -113,25 +146,48 @@ window.fixture = {
           break;
         case "add_top_up_water":
           command.parameters = {
-            kettle: { volume_estimated: estimated },
-            ...(estimated
-              ? {}
-              : {
-                  recommended_top_up_volume: {
-                    volume: { value: 1.25, unit: "l" },
-                    temperature: { value: 20, unit: "C" },
-                  },
-                }),
+            default_temperature: spargeReference,
+            kettle: {
+              volume_l: 25,
+              density_sg: 1.06,
+              target_sg: 1.05,
+              volume_estimated: false,
+              density_stale: false,
+              ...kettleProjections[scenario],
+            },
+            ...(scenario === "fresh" && {
+              recommended_top_up_volume: {
+                volume: { value: 1.25, unit: "l" },
+                temperature: spargeReference,
+              },
+            }),
+            ...(scenario === "invalidDensity" && {
+              density_unavailable: "temperature_outside_correction",
+            }),
           };
-          command.form.schema = [numberField];
+          command.form = {
+            schema: [volumeField, temperatureField],
+            data: scenario === "fresh" ? { volume: 1.25, temperature: 20 } : { temperature: 20 },
+          };
           break;
       }
+    }
+    if (scenario === "legacyDensityUnavailable") {
+      next.commands.push({
+        kind: "action",
+        name: "measure_density",
+        action_type: "measurement",
+        parameters: { metric: "density", unavailable_reason: "no_density_instruments" },
+        form: { schema: [], data: {} },
+        timing: [],
+        hints: [],
+      });
     }
     state = { ...next, revision: state.revision + 1 };
     publish(state);
   },
   message(key) {
-    return locale.brew.messages[key];
+    return key.split(".").reduce((value, part) => value[part], locale);
   },
   setLastSpargePortion() {
     state = { ...snapshot("lautering", true), revision: state.revision + 1 };

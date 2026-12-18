@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, type ObjectDirective } from "vue";
+import ContextMessage from "../context-message.vue";
 import type { BrewActionDetail } from "./brew-display";
 
 const props = defineProps<{
@@ -59,12 +60,13 @@ const vDescribe: ObjectDirective<HTMLElement, string> = {
         <span class="command-label">{{ label }}</span>
         <span v-if="details.length" class="command-details">
           <span
-            v-for="({ text, due, status }, index) in details"
+            v-for="({ text, due, status, warning }, index) in details"
             :key="index"
             class="command-detail"
             :role="status ? 'status' : undefined"
           >
-            {{ text }}<template v-if="text && due"> · </template
+            <ContextMessage v-if="warning" inline severity="warning">{{ text }}</ContextMessage>
+            <template v-else>{{ text }}</template><template v-if="text && due"> · </template
             ><time v-if="due" :datetime="due.datetime">{{ due.label }}</time>
           </span>
         </span>
@@ -76,12 +78,13 @@ const vDescribe: ObjectDirective<HTMLElement, string> = {
     </div>
     <div v-if="!admin && details.length" class="command-details">
       <span
-        v-for="({ text, due, status }, index) in details"
+        v-for="({ text, due, status, warning }, index) in details"
         :key="index"
         class="command-detail"
         :role="status ? 'status' : undefined"
       >
-        {{ text }}<template v-if="text && due"> · </template
+        <ContextMessage v-if="warning" inline severity="warning">{{ text }}</ContextMessage>
+        <template v-else>{{ text }}</template><template v-if="text && due"> · </template
         ><time v-if="due" :datetime="due.datetime">{{ due.label }}</time>
       </span>
     </div>

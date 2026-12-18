@@ -17,6 +17,7 @@ export type BrewActionDetail = {
   text?: string;
   due?: { datetime: string; label: string };
   status?: boolean;
+  warning?: boolean;
 };
 
 type Quantity = { value: number; unit: string };

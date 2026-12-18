@@ -133,16 +133,19 @@ const kettle = computed(() => {
   const values = secondaryCommands.value.find((command) => command.action_type === "top_up_water")
     ?.parameters.kettle;
   if (!values || typeof values !== "object") return undefined;
+  const densitySg = "density_sg" in values ? values.density_sg : undefined;
+  const targetSg = "target_sg" in values ? values.target_sg : undefined;
+  const volumeL = "volume_l" in values ? values.volume_l : undefined;
   const sg = (value: unknown) =>
     typeof value === "number" ? display.value.quantity({ value, unit: "sg" }) : "—";
   return {
-    density: sg("density_sg" in values ? values.density_sg : null),
+    densitySg,
+    targetSg,
+    volumeL,
+    density: sg(densitySg),
     densityStale: "density_stale" in values && values.density_stale === true,
-    target: sg("target_sg" in values ? values.target_sg : null),
-    volume:
-      "volume_l" in values && typeof values.volume_l === "number"
-        ? display.value.volumeAtReference(values.volume_l)
-        : "—",
+    target: sg(targetSg),
+    volume: typeof volumeL === "number" ? display.value.volumeAtReference(volumeL) : "—",
     estimated: "volume_estimated" in values && values.volume_estimated === true,
   };
 });
@@ -254,19 +257,44 @@ function destinationTitle(command: BrewAction, stage: string) {
     : i18n.value.t("brew.measurement_actions.intermediate");
 }
 
+function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
+  const { recommended_top_up_volume: recommended, density_unavailable: unavailable } =
+    command.parameters;
+  const { t, translateOptional } = i18n.value;
+  if (isTemperedVolume(recommended))
+    return {
+      text: t("brew.messages.recommended_top_up", {
+        amount: display.value.temperedVolume(recommended, "calculatedWater") ?? "",
+      }),
+    };
+
+  const readings = kettle.value;
+  if (!readings) return;
+  const { targetSg, densitySg, volumeL, estimated, densityStale } = readings;
+  if (typeof targetSg !== "number" || targetSg <= 1)
+    return { text: t("brew.messages.missing_dilution_target") };
+  if (!densityStale && typeof densitySg === "number" && densitySg <= targetSg)
+    return { text: t("brew.messages.dilution_not_needed") };
+  if (typeof unavailable === "string") {
+    const text = translateOptional(`ui.density.${unavailable}`);
+    if (text) return { text, warning: true };
+  }
+  if (typeof volumeL !== "number" || typeof densitySg !== "number" || estimated || densityStale)
+    return { text: t("brew.messages.missing_dilution_inputs") };
+}
+
 function rowDetails(row: (typeof commandRows.value)[number]) {
   const details: BrewActionDetail[] = [];
   const seenReasons = new Set<string>();
   const { t, translateOptional } = i18n.value;
   for (const command of row.actions) {
-    const { unavailable_reason, density_unavailable, recommended_top_up_volume } =
-      command.parameters;
+    const { unavailable_reason, density_unavailable } = command.parameters;
     if (typeof unavailable_reason === "string" && !seenReasons.has(unavailable_reason)) {
       seenReasons.add(unavailable_reason);
       if (unavailable_reason === "no_density_instruments")
-        details.push({ text: t("ui.density.no_density_instruments") });
+        details.push({ text: t("ui.density.no_density_instruments"), warning: true });
       if (unavailable_reason === "no_sample_instruments")
-        details.push({ text: t("brew.sample.no_instruments") });
+        details.push({ text: t("brew.sample.no_instruments"), warning: true });
     }
 
     const instructions: BrewActionDetail[] = [];
@@ -278,17 +306,9 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
       instructions.push({ text: display.value.hint(key, args) });
 
     if (command.action_type === "top_up_water") {
-      if (isTemperedVolume(recommended_top_up_volume))
-        instructions.push({
-          text: t("brew.messages.recommended_top_up", {
-            amount:
-              display.value.temperedVolume(recommended_top_up_volume, "calculatedWater") ?? "",
-          }),
-        });
-      else if (kettle.value?.estimated || kettle.value?.densityStale)
-        instructions.push({ text: t("brew.messages.missing_dilution_inputs") });
-    }
-    if (typeof density_unavailable === "string")
+      const detail = topUpDetail(command);
+      if (detail) instructions.push(detail);
+    } else if (typeof density_unavailable === "string")
       details.push({
         text: translateOptional(`ui.density.${density_unavailable}`),
         status: true,

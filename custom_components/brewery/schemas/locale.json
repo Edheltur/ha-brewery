@@ -687,6 +687,8 @@
             "incomplete_timing",
             "missing_sparge_plan",
             "missing_dilution_inputs",
+            "missing_dilution_target",
+            "dilution_not_needed",
             "manual_volume_entry",
             "revision_conflict",
             "missing_fermentation",
@@ -698,7 +700,7 @@
             "more_actions",
             "transition_blocked"
           ],
-          "maxProperties": 24,
+          "maxProperties": 26,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ severity: "info" | "warning" | "error" }>();
+defineProps<{ severity: "info" | "warning" | "error"; inline?: boolean }>();
 
 const icons = {
   info: "mdi:information-outline",
@@ -9,20 +9,29 @@ const icons = {
 </script>
 
 <template>
-  <p :class="severity" :role="severity === 'error' ? 'alert' : 'status'">
+  <component
+    :is="inline ? 'span' : 'p'"
+    class="message"
+    :class="[severity, { inline }]"
+    :role="severity === 'error' ? 'alert' : 'status'"
+  >
     <ha-icon :icon="icons[severity]" aria-hidden="true" />
     <span><slot /></span>
-  </p>
+  </component>
 </template>
 
 <style scoped>
-p {
+.message {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin-block: 0.5em;
   color: var(--primary-text-color);
   overflow-wrap: anywhere;
+}
+.message.inline {
+  gap: 0.3em;
+  margin: 0;
 }
 ha-icon {
   flex: none;
