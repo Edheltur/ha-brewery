@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch, watchPostEffect, useId, useTemplateRef } from "vue";
+import { computed, nextTick, shallowRef, watch, watchPostEffect, useId, useTemplateRef } from "vue";
 
 defineOptions({ inheritAttrs: false });
 
@@ -21,7 +21,14 @@ const props = defineProps<{
 }>();
 defineEmits<{ input: [value: string] }>();
 const id = useId();
-const native = !customElements.get("ha-input");
+const hasHaInput = Boolean(customElements.get("ha-input"));
+const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
+const useNativeDescription = shallowRef(false);
+const native = computed(
+  () =>
+    !hasHaInput ||
+    Boolean(props.describedBy && (!canDescribeAcrossRoots || useNativeDescription.value)),
+);
 const control = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("control");
 watch(
   [control, () => props.disabled],
@@ -40,7 +47,7 @@ watchPostEffect(async (onCleanup) => {
   const host = control.value;
   const ids = props.describedBy;
   const error = props.error;
-  if (native || !host || !ids) return;
+  if (native.value || !host || !ids) return;
   let current = true;
   onCleanup(() => {
     current = false;
@@ -54,13 +61,27 @@ watchPostEffect(async (onCleanup) => {
   await inner?.updateComplete;
   if (!current || !host.isConnected) return;
   const input = inner?.shadowRoot?.querySelector("input");
-  if (!input || !("ariaDescribedByElements" in input)) return;
+  if (!input || !("ariaDescribedByElements" in input)) {
+    const focused = host.matches(":focus-within");
+    useNativeDescription.value = true;
+    if (focused) {
+      await nextTick();
+      if (control.value instanceof HTMLInputElement && !props.disabled)
+        control.value.focus({ preventScroll: true });
+    }
+    return;
+  }
   const root = host.getRootNode() as Document | ShadowRoot;
   const method = ids.split(" ").map((id) => root.getElementById(id));
   const validation = error ? inner?.shadowRoot?.querySelector('[part="hint"]') : null;
+  const ownDescription = input.getAttribute("aria-describedby");
   input.ariaDescribedByElements = [validation, ...method].filter((element): element is Element =>
     Boolean(element),
   );
+  onCleanup(() => {
+    input.ariaDescribedByElements = null;
+    if (ownDescription !== null) input.setAttribute("aria-describedby", ownDescription);
+  });
 });
 let restored = false;
 </script>

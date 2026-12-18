@@ -174,14 +174,10 @@ const layout = computed(() => {
   });
 });
 const helperId = (row: FormRow) => `${id}-${row.field.name}-method`;
+const hasSharedHelper = (row: FormRow) => row.control !== "selector" && Boolean(row.helper);
 function describedBy(row: FormRow, group: FormRow[]) {
   if (row.field.label_key === "brew.sample.hydrometer_temperature")
-    return (
-      group
-        .filter((field) => field.helper)
-        .map(helperId)
-        .join(" ") || undefined
-    );
+    return group.filter(hasSharedHelper).map(helperId).join(" ") || undefined;
   return row.helper ? helperId(row) : undefined;
 }
 const { state: components, stateOf } = useHaComponents(
@@ -426,7 +422,7 @@ function confirm() {
             :selector.prop="row.config"
             :value.prop="draft[row.field.name]"
             :label.prop="row.label"
-            :helper.prop="group.grouped ? undefined : row.helper"
+            :helper.prop="row.helper"
             :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
             :required.prop="row.field.required ?? false"
             @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
@@ -450,7 +446,7 @@ function confirm() {
         </div>
         <template v-if="group.grouped">
           <small
-            v-for="row in group.fields.filter(({ helper }) => helper)"
+            v-for="row in group.fields.filter(hasSharedHelper)"
             :id="helperId(row)"
             :key="helperId(row)"
             class="row-help"
