@@ -1076,7 +1076,14 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             v-if="admin"
             appearance="plain"
             :id="commandRowId(row.key)"
-            :aria-describedby="row.portion ? `${commandRowId(row.key)}-temperature` : undefined"
+            :accessible-label="
+              row.portion
+                ? i18n.t('brew.messages.volume_at_reference', {
+                    volume: rowTitle(row) ?? '',
+                    temperature: display.quantity(row.portion.temperature) ?? '',
+                  })
+                : undefined
+            "
             :disabled="disabled || !row.actions.some(availableAction)"
             :aria-busy="row.actions.some(({ name }) => name === inFlight)"
             @click="openRow(row, $event.currentTarget)"
@@ -1097,11 +1104,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
               <ha-spinner v-if="inFlight === row.actions[0].name" />
             </span>
           </ha-button>
-          <span
-            v-if="row.portion"
-            :id="`${commandRowId(row.key)}-temperature`"
-            class="sparge-secondary sparge-end"
-          >
+          <span v-if="row.portion" class="sparge-secondary sparge-end">
             {{ display.quantity(row.portion.temperature) }}
           </span>
         </div>
