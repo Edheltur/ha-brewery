@@ -101,6 +101,7 @@
       "mash_water_heating": {
         "title": "Нагрев заторной воды",
         "commands": {
+          "confirm_mash_water": {"title": "Уточнить объём заторной воды"},
           "start_mashing": {
             "title": "Начать затирание"
           }
@@ -534,6 +535,9 @@
       "summary_volume": "Объём",
       "transferred": "В ферментерах",
       "efficiency": "Эффективность",
+      "mash_water_plan": "по плану",
+      "mash_water_recorded": "по замеру",
+      "mash_water_estimate": "оценка по плану",
       "reference": "Объёмы приведены к 20 °C.",
       "og_estimate_note": "Фактический OG — оценка для сусла в ферментерах по контрольной пробе перелива.",
       "efficiency_note": "Эффективность оценена по потенциалу сырья в рецепте.",

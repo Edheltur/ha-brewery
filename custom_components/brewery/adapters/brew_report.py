@@ -21,6 +21,9 @@ def report_result(
     batch = current.payload
     report = calculate_brew_report(batch, started(batch), observed_at)
     payload = asdict(report)
+    del payload["volumes"]["mash_water_unusable"]
+    if report.volumes.mash_water_source is None:
+        del payload["volumes"]["mash_water_source"]
     payload["wcf"] = [
         {
             **asdict(group),

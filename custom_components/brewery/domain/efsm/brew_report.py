@@ -20,9 +20,9 @@ from .journal import current_end_volume
 from .journal_corrections import stage_intervals
 from .report_availability import report_issues
 from .report_measurements import (
-    actual_mash_water,
     boil_checkpoint,
     journal_order,
+    mash_water_balance,
     normalize_observation,
     observed_density,
     pre_boil_checkpoint_stage,
@@ -233,13 +233,14 @@ def _planned_liters(amount: VolumeType | None) -> float | None:
 
 
 def _volumes(
+    batch: Batch,
     brew: StartedBrew,
     start: BoilCheckpoint,
     grain_kg: float | None,
     *,
     no_sparge_planned: bool,
 ) -> tuple[VolumeBalance, float | None]:
-    mash = _liters(actual_mash_water(brew))
+    mash, mash_source, mash_unusable = mash_water_balance(batch, brew)
     end_reading = current_end_volume(brew, "boil", invalidated_by="top_up_water_added")
     end_l, end_order = end_reading if end_reading is not None else (None, None)
     start_volume, start_order = start.latest_volume or (None, None)
@@ -310,6 +311,8 @@ def _volumes(
     )
     return VolumeBalance(
         mash_water_l=mash,
+        mash_water_source=mash_source,
+        mash_water_unusable=mash_unusable,
         sparge_water_l=sparge,
         boil_top_up_l=top_up,
         total_water_l=water,
@@ -536,6 +539,7 @@ def calculate_brew_report(
     potential = _recipe_extract(brew, start, end)
     sparge = batch.get("water_plan", {}).get("sparge_water_volume")
     volumes, paired_water = _volumes(
+        batch,
         brew,
         start,
         potential.grain_kg,

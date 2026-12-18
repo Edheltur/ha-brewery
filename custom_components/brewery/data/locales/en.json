@@ -101,6 +101,7 @@
       "mash_water_heating": {
         "title": "Heating mash water",
         "commands": {
+          "confirm_mash_water": {"title": "Refine mash water volume"},
           "start_mashing": {
             "title": "Start mash"
           }
@@ -534,6 +535,9 @@
       "summary_volume": "Volume",
       "transferred": "To fermenters",
       "efficiency": "Brewhouse efficiency",
+      "mash_water_plan": "from plan",
+      "mash_water_recorded": "measured",
+      "mash_water_estimate": "plan-based estimate",
       "reference": "Volumes are referenced to 20 °C.",
       "og_estimate_note": "Reported OG is an estimate for the wort in the fermenters based on the transfer checkpoint sample.",
       "efficiency_note": "Efficiency is estimated from the recipe’s extract potential.",
