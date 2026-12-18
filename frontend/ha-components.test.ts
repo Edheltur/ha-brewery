@@ -36,14 +36,14 @@ it("shares lazy loading and removes the temporary selector when registration tim
   });
   window.loadCardHelpers = loadCardHelpers;
   const hass: HomeAssistant = { language: "en", callWS: vi.fn() };
-  const required = shallowRef<readonly ["upload"]>(["upload"]);
-  const requireUpload = (container: HTMLElement) =>
+  const required = shallowRef<readonly ["radios"]>(["radios"]);
+  const requireRadios = (container: HTMLElement) =>
     useHaComponents(
       () => required.value,
       () => hass,
       () => container,
     );
-  const [first, second] = scope.run(() => [requireUpload(initiator), requireUpload(host)])!;
+  const [first, second] = scope.run(() => [requireRadios(initiator), requireRadios(host)])!;
 
   initiator.remove();
   root.resolve();
@@ -53,7 +53,7 @@ it("shares lazy loading and removes the temporary selector when registration tim
   expect(getConfigElement).toHaveBeenCalledOnce();
   const loader = host.querySelectorAll("ha-selector");
   expect(loader).toHaveLength(1);
-  expect(loader[0].selector).toEqual({ file: {} });
+  expect(loader[0].selector).toEqual({ select: { options: [] } });
   expect(loader[0].disabled).toBe(true);
   expect(loader[0].inert).toBe(true);
 
@@ -62,11 +62,12 @@ it("shares lazy loading and removes the temporary selector when registration tim
   expect(second.state.value).toBe("error");
   expect(host.querySelector("ha-selector")).toBeNull();
 
-  required.value = ["upload"];
+  required.value = ["radios"];
   await nextTick();
   expect(second.state.value).toBe("error");
 
-  customElements.define("ha-file-upload", class extends HTMLElement {});
+  customElements.define("ha-radio-group", class extends HTMLElement {});
+  customElements.define("ha-radio-option", class extends HTMLElement {});
   await vi.advanceTimersByTimeAsync(0);
   expect(second.state.value).toBe("ready");
   expect(host.querySelector("ha-selector")).toBeNull();

@@ -3,7 +3,6 @@ import type { HomeAssistant } from "./websocket/home-assistant";
 import type { FormValues } from "./forms/models.jsonschema";
 import type { HaSelectorConfig, LoaderSelector } from "./ha-components";
 
-type FilePickedEvent = CustomEvent<{ files: File[] | FileList }>;
 type RadioGroup = HTMLElement & { value: string; disabled: boolean };
 
 type Element<Props> = new () => { $props: HTMLAttributes & VNodeProps & Props };
@@ -97,14 +96,6 @@ declare module "vue" {
     "ha-list-item-base": Element<unknown>;
     "ha-list-item-button": Element<{ onClick?: (event: MouseEvent) => void }>;
 
-    "ha-file-upload": Element<{
-      accept: string;
-      label?: string;
-      value?: File;
-      disabled: boolean;
-      onFilePicked?: (event: FilePickedEvent) => void;
-      onFilesCleared?: (event: Event) => void;
-    }>;
     "ha-radio-group": Element<{
       label?: string;
       orientation: "vertical";

@@ -23,7 +23,6 @@ const groups = {
   text: ["ha-selector-text"],
   boolean: ["ha-selector-boolean"],
   select: ["ha-selector-select"],
-  upload: ["ha-file-upload"],
   radios: ["ha-radio-group", "ha-radio-option"],
 } as const;
 
@@ -37,7 +36,7 @@ const definitions = new Map<HaComponentGroup, Promise<unknown>>();
 const registrationTimeout = 5_000;
 
 type ButtonCard = CustomElementConstructor & { getConfigElement: () => Promise<HTMLElement> };
-export type LoaderSelector = { file: Record<string, never> } | { select: { options: string[] } };
+export type LoaderSelector = { select: { options: string[] } };
 
 declare global {
   interface Window {
@@ -87,13 +86,8 @@ async function load(
     const started =
       group === "selector"
         ? loadSelector(lifetime.signal)
-        : group === "upload" || group === "radios"
-          ? mountLoader(
-              hass,
-              group === "upload" ? { file: {} } : { select: { options: [] } },
-              lifetime.signal,
-              hosts,
-            )
+        : group === "radios"
+          ? mountLoader(hass, { select: { options: [] } }, lifetime.signal, hosts)
           : undefined;
     const failure = new Promise<never>((_, reject) => {
       lifetime.signal.addEventListener(
