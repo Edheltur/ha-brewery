@@ -3,6 +3,8 @@ import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
 import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
+import { sameLovelaceView } from "./lovelace-view";
+import { watchFrontendUpdate } from "./frontend-update";
 import { stylesheetUrl } from "./stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -52,6 +54,40 @@ class BreweryCard extends HTMLElement {
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
   #scheduled = false;
+  #updatePath?: string;
+  #updateWatch?: {
+    connection: NonNullable<HomeAssistant["connection"]>;
+    user?: string;
+    stop: () => void;
+  };
+
+  #syncUpdateWatch = () => {
+    const view = this.ownerDocument.defaultView;
+    const path = this.#updatePath;
+    const user = this.#client?.user?.id;
+    const connection = this.#client?.connection;
+    const isCurrent = () =>
+      this.isConnected &&
+      this.#preview === false &&
+      view !== null &&
+      path !== undefined &&
+      sameLovelaceView(this, path, view.location.pathname) &&
+      this.#client?.connection === connection &&
+      this.#client?.user?.id === user;
+
+    if (
+      isCurrent() &&
+      this.#updateWatch?.connection === connection &&
+      this.#updateWatch?.user === user
+    )
+      return;
+    this.#updateWatch?.stop();
+    this.#updateWatch = undefined;
+    if (view && connection && isCurrent()) {
+      const stop = watchFrontendUpdate(view, connection, isCurrent);
+      if (stop) this.#updateWatch = { connection, user, stop };
+    }
+  };
 
   #schedule = () => {
     if (this.#scheduled || !this.isConnected) return;
@@ -166,6 +202,7 @@ class BreweryCard extends HTMLElement {
   set hass(hass: HomeAssistant | undefined) {
     const sameUser = hass?.user?.id === this.#client?.user?.id;
     this.#client = hass;
+    this.#syncUpdateWatch();
     if (!hass || (sameUser && this.#app && !this.#scheduled)) this.#hass.value = hass;
     else this.#schedule();
   }
@@ -178,6 +215,7 @@ class BreweryCard extends HTMLElement {
 
   set preview(preview: boolean) {
     this.#preview = preview;
+    this.#syncUpdateWatch();
     this.#schedule();
   }
 
@@ -196,6 +234,10 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    const view = this.ownerDocument.defaultView;
+    this.#updatePath = view?.location.pathname;
+    view?.addEventListener("location-changed", this.#syncUpdateWatch);
+    this.#syncUpdateWatch();
     this.ownerDocument.defaultView?.addEventListener("location-changed", this.#schedule);
     this.#schedule();
     void loadStylesheet().then((sheet) => {
@@ -236,6 +278,9 @@ class BreweryCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.ownerDocument.defaultView?.removeEventListener("location-changed", this.#syncUpdateWatch);
+    this.#updateWatch?.stop();
+    this.#updateWatch = undefined;
     this.#app?.unmount();
     this.#app = undefined;
     this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());
