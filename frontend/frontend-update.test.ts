@@ -35,7 +35,7 @@ function fixture() {
     subscribeMessage: vi.fn(),
     sendMessagePromise: callWS,
   });
-  const subscribe = () => watchFrontendUpdate(view, connection)!;
+  const subscribe = (isCurrent = () => true) => watchFrontendUpdate(view, connection, isCurrent)!;
   const event = (type: "ready" | "disconnected") => {
     connection.connected = type === "ready";
     connection.dispatchEvent(new Event(type));
@@ -105,4 +105,29 @@ it("fails closed if the page cannot remember the attempt", async () => {
   await Promise.resolve();
   expect(reload).not.toHaveBeenCalled();
   stop();
+});
+
+it("waits for a current consumer before spending an attempt", async () => {
+  const { reload, view, callWS, subscribe } = fixture();
+  const late = Promise.withResolvers<unknown>();
+  callWS.mockReturnValueOnce(late.promise);
+  let onView = true;
+  const stopCatalog = subscribe(() => onView);
+  const stopCurrent = subscribe(() => onView);
+  onView = false;
+  late.resolve({ domain: "brewery", version: "999999.0.0" });
+  await Promise.resolve();
+  expect(reload).not.toHaveBeenCalled();
+  expect(view.sessionStorage.getItem("brewery:frontend-reload:999999.0.0")).toBeNull();
+  stopCatalog();
+  stopCurrent();
+
+  callWS.mockResolvedValue({ domain: "brewery", version: "999999.0.0" });
+  const stopInactive = subscribe(() => false);
+  const stopReturning = subscribe();
+  await Promise.resolve();
+  expect(callWS).toHaveBeenCalledTimes(2);
+  expect(reload).toHaveBeenCalledOnce();
+  stopInactive();
+  stopReturning();
 });

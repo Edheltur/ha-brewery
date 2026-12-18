@@ -52,18 +52,38 @@ class BreweryCard extends HTMLElement {
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
   #scheduled = false;
-  #updateConnection?: HomeAssistant["connection"];
-  #stopUpdate?: () => void;
+  #updatePath?: string;
+  #updateWatch?: {
+    connection: NonNullable<HomeAssistant["connection"]>;
+    user?: string;
+    stop: () => void;
+  };
 
-  #syncUpdateWatch() {
+  #syncUpdateWatch = () => {
     const view = this.ownerDocument.defaultView;
-    const connection =
-      this.isConnected && this.#preview === false ? this.#client?.connection : undefined;
-    if (connection === this.#updateConnection) return;
-    this.#stopUpdate?.();
-    this.#stopUpdate = view && connection ? watchFrontendUpdate(view, connection) : undefined;
-    this.#updateConnection = connection;
-  }
+    const path = this.#updatePath;
+    const user = this.#client?.user?.id;
+    const connection = this.#client?.connection;
+    const isCurrent = () =>
+      this.isConnected &&
+      this.#preview === false &&
+      view?.location.pathname === path &&
+      this.#client?.connection === connection &&
+      this.#client?.user?.id === user;
+
+    if (
+      isCurrent() &&
+      this.#updateWatch?.connection === connection &&
+      this.#updateWatch?.user === user
+    )
+      return;
+    this.#updateWatch?.stop();
+    this.#updateWatch = undefined;
+    if (view && connection && isCurrent()) {
+      const stop = watchFrontendUpdate(view, connection, isCurrent);
+      if (stop) this.#updateWatch = { connection, user, stop };
+    }
+  };
 
   #schedule = () => {
     if (this.#scheduled || !this.isConnected) return;
@@ -206,6 +226,9 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
+    const view = this.ownerDocument.defaultView;
+    this.#updatePath = view?.location.pathname;
+    view?.addEventListener("location-changed", this.#syncUpdateWatch);
     this.#syncUpdateWatch();
     this.ownerDocument.defaultView?.addEventListener("location-changed", this.#schedule);
     this.#schedule();
@@ -233,7 +256,9 @@ class BreweryCard extends HTMLElement {
   }
 
   disconnectedCallback() {
-    this.#syncUpdateWatch();
+    this.ownerDocument.defaultView?.removeEventListener("location-changed", this.#syncUpdateWatch);
+    this.#updateWatch?.stop();
+    this.#updateWatch = undefined;
     this.#app?.unmount();
     this.#app = undefined;
     this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());

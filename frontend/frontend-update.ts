@@ -44,7 +44,7 @@ export function newerVersion(backend: unknown, frontend: unknown): string | unde
 
 type Connection = NonNullable<HomeAssistant["connection"]>;
 
-const connections = new WeakMap<Connection, { retain(): () => void }>();
+const connections = new WeakMap<Connection, { retain(isCurrent: () => boolean): () => void }>();
 
 type ManifestConnection = Connection & {
   sendMessagePromise(message: { type: "manifest/get"; integration: "brewery" }): Promise<{
@@ -57,17 +57,23 @@ function canReadManifest(connection: Connection): connection is ManifestConnecti
   return "sendMessagePromise" in connection && typeof connection.sendMessagePromise === "function";
 }
 
-export function watchFrontendUpdate(view: Window, connection: Connection) {
+export function watchFrontendUpdate(
+  view: Window,
+  connection: Connection,
+  isCurrent: () => boolean,
+) {
   if (!canReadManifest(connection)) return undefined;
   const existing = connections.get(connection);
-  if (existing) return existing.retain();
+  if (existing) return existing.retain(isCurrent);
 
-  let consumers = 0;
+  const consumers = new Set<() => boolean>();
+  const hasCurrentConsumer = () => [...consumers].some((current) => current());
   let generation = 0;
   const invalidate = () => {
     generation++;
   };
   const check = async () => {
+    if (!hasCurrentConsumer()) return;
     const request = ++generation;
     try {
       const manifest = await connection.sendMessagePromise({
@@ -76,7 +82,7 @@ export function watchFrontendUpdate(view: Window, connection: Connection) {
       });
       if (request !== generation || !connection.connected || manifest?.domain !== "brewery") return;
       const target = newerVersion(manifest.version, frontendVersion);
-      if (!target) return;
+      if (!target || !hasCurrentConsumer()) return;
 
       // Persist before reload: a stale resource may load this same build again.
       const key = `brewery:frontend-reload:${target}`;
@@ -88,10 +94,12 @@ export function watchFrontendUpdate(view: Window, connection: Connection) {
       // skip reload because the next document could not detect this attempt.
     }
   };
-  const retain = () => {
-    consumers++;
+  const retain = (current: () => boolean) => {
+    const hadCurrentConsumer = hasCurrentConsumer();
+    consumers.add(current);
+    if (!hadCurrentConsumer && connection.connected && current()) void check();
     return () => {
-      if (--consumers) return;
+      if (!consumers.delete(current) || consumers.size) return;
       invalidate();
       connection.removeEventListener("ready", check);
       connection.removeEventListener("disconnected", invalidate);
@@ -99,9 +107,7 @@ export function watchFrontendUpdate(view: Window, connection: Connection) {
     };
   };
   connections.set(connection, { retain });
-  const release = retain();
   connection.addEventListener("ready", check);
   connection.addEventListener("disconnected", invalidate);
-  if (connection.connected) void check();
-  return release;
+  return retain(isCurrent);
 }
