@@ -10,9 +10,11 @@ export function instrumentType(i18n: BreweryLocalization, id: string) {
   return i18n.translateOptional(`brew.sample.${principle === "ph_meter" ? "ph" : principle}`);
 }
 
-export function startInstrumentForm(form: FormDefinition, i18n: BreweryLocalization) {
-  const labels: { value: string; label: string }[] = [];
-  const definition: FormDefinition = {
+export function startInstrumentForm(
+  form: FormDefinition,
+  i18n: BreweryLocalization,
+): FormDefinition {
+  return {
     ...form,
     schema: form.schema.map((field) => {
       if (field.name !== "instruments" || !("selector" in field) || !("select" in field.selector)) {
@@ -28,7 +30,6 @@ export function startInstrumentForm(form: FormDefinition, i18n: BreweryLocalizat
               const type = instrumentType(i18n, option.value);
               const title = option.label ?? i18n.translateDynamic(option.label_key) ?? option.value;
               const label = type ? `${type} · ${title}` : title;
-              labels.push({ value: option.value, label });
               return { ...option, label };
             }),
           },
@@ -36,5 +37,4 @@ export function startInstrumentForm(form: FormDefinition, i18n: BreweryLocalizat
       };
     }),
   };
-  return { definition, labels };
 }

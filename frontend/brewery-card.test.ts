@@ -4038,27 +4038,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         value: string[];
       }
     >("ha-selector");
-  await vi.waitFor(() =>
+  const expectInstrumentOptions = () =>
     expect(instrumentSelect()?.selector.select.options).toEqual([
-      { value: "hydrometer_sg_20c", label: expect.stringMatching(/^Hydrometer · /) },
-      { value: "refractometer_brix_atc_32", label: expect.stringMatching(/^Refractometer · /) },
-    ]),
-  );
-  const fullLabels = root.querySelector<ExpansionPanel>("ha-expansion-panel.instrument-labels")!;
-  expect(fullLabels.header).toBe("Instrument names and types");
-  expect(fullLabels.expanded).toBe(false);
-  expect(Array.from(fullLabels.querySelectorAll("li"), (item) => item.textContent?.trim())).toEqual(
-    instrumentSelect()!.selector.select.options.map(({ label }) => label),
-  );
+      { value: "hydrometer_sg_20c", label: "Hydrometer · Vinoferm 013.007.0" },
+      { value: "refractometer_brix_atc_32", label: "Refractometer · RHB-32 ATC" },
+    ]);
+  await vi.waitFor(expectInstrumentOptions);
+  expect(root.querySelector("form ha-expansion-panel")).toBeNull();
   changeSelector(instrumentSelect()!, ["hydrometer_sg_20c"]);
   await nextTick();
   expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
-  const disclosure = fullLabels.shadowRoot!.querySelector("button")!;
-  disclosure.click();
-  expect(fullLabels.expanded).toBe(true);
-  disclosure.click();
-  expect(fullLabels.expanded).toBe(false);
-  expect(instrumentSelect()?.value).toEqual(["hydrometer_sg_20c"]);
+  expectInstrumentOptions();
   await click("Cancel");
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),

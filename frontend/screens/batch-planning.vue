@@ -1524,7 +1524,7 @@ function start(values: FormValues) {
         <template v-if="entry === 'start' && startForm && hass?.user?.is_admin">
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
           <BreweryForm
-            :definition="startForm.definition"
+            :definition="startForm"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
@@ -1534,15 +1534,6 @@ function start(values: FormValues) {
             @cancel="cancelForm"
           >
             <template #before-actions>
-              <ha-expansion-panel
-                v-if="startForm.labels.length"
-                class="instrument-labels"
-                :header="i18n.t('ui.planning.instrument_labels')"
-              >
-                <ul>
-                  <li v-for="option in startForm.labels" :key="option.value">{{ option.label }}</li>
-                </ul>
-              </ha-expansion-panel>
               <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
                 {{ i18n.t(reason) }}
               </ContextMessage>
@@ -2161,14 +2152,6 @@ function start(values: FormValues) {
 </template>
 
 <style scoped>
-.instrument-labels {
-  overflow-wrap: anywhere;
-}
-.instrument-labels ul {
-  margin-block: 4px 0;
-  padding-inline-start: 24px;
-}
-
 .batch-state {
   color: var(--secondary-text-color, inherit);
 }

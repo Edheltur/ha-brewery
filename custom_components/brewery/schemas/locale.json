@@ -1178,7 +1178,6 @@
             "start": {"type": "string"},
             "started": {"type": "string"},
             "instruments": {"type": "string"},
-            "instrument_labels": {"type": "string"},
             "instruments_notice": {"type": "string"},
             "status": {
               "type": "object",
@@ -1284,7 +1283,6 @@
             "start",
             "started",
             "instruments",
-            "instrument_labels",
             "instruments_notice",
             "status"
           ],
