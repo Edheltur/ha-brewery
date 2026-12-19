@@ -137,7 +137,7 @@ const kettle = computed(() => {
   const targetSg = "target_sg" in values ? values.target_sg : undefined;
   const volumeL = "volume_l" in values ? values.volume_l : undefined;
   const sg = (value: unknown) =>
-    typeof value === "number" ? display.value.quantity({ value, unit: "sg" }) : "—";
+    typeof value === "number" ? display.value.measurement({ value, unit: "sg" }) : "—";
   return {
     densitySg,
     targetSg,
@@ -981,16 +981,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <li v-for="(row, index) in transfers" :key="row.entry.id" class="transfer-operation">
           <span>
             {{ row.entry.name ?? transferLabel(index) }} ·
-            {{ display.time(row.entry.occurred_at) }} ·
-            {{ display.quantity(row.entry.volume?.volume ?? row.entry.measured_volume) || "—" }} ·
-            {{ display.quantity(row.entry.volume?.temperature ?? row.entry.temperature) || "—" }}
+            {{ display.eventTime(row.entry.occurred_at) }} ·
+            {{ display.measurement(row.entry.volume?.volume ?? row.entry.measured_volume) }} ·
+            {{ display.measurement(row.entry.volume?.temperature ?? row.entry.temperature) }}
           </span>
           <BrewAdditionRow
             v-if="row.entry.yeast_index !== undefined"
             icon="mdi:flask-outline"
             :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
             :detail="
-              row.entry.yeast_occurred_at ? display.time(row.entry.yeast_occurred_at) : undefined
+              row.entry.yeast_occurred_at
+                ? display.eventTime(row.entry.yeast_occurred_at)
+                : undefined
             "
             :pressed="row.entry.yeast_index !== null"
             :accessible-label="`${transferLabel(index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"

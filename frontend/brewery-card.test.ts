@@ -1580,7 +1580,7 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
     await vi.waitFor(() => expect(root.textContent).toContain("10 SRM"));
 
     if (hasRange) {
-      expect(root.textContent).toContain("1.04 SG");
+      expect(root.textContent).toContain("1.040 SG");
     }
     expect(root.textContent?.includes("3–6 SRM")).toBe(hasRange);
     expect(root.textContent?.match(/BJCP 18A/g) ?? []).toHaveLength(scenario === "missing" ? 0 : 1);
@@ -7460,7 +7460,7 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
   };
   fixture.push({ ...changed, revision: 3 });
   await vi.waitFor(() => {
-    expect(fixture.root.querySelector("s")?.textContent).toContain("1.06 SG");
+    expect(fixture.root.querySelector("s")?.textContent).toContain("1.060 SG");
     expect(fixture.root.textContent).toContain("≈ 22");
     expect(fixture.root.textContent).not.toContain("Recommended top-up:");
   });
@@ -8062,6 +8062,99 @@ it("cancels the heating-stage mash water form without recording the plan", async
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("(from plan)"));
   expect(fixture.button(title)).toBeUndefined();
 });
+
+it.each([
+  ["en", "decimal_comma", "Open report", "5,3", "1,23", "0,1"],
+  ["ru", "comma_decimal", "Открыть отчёт", "5.3", "1.23", "0.1"],
+] as const)(
+  "formats fermentation in %s with HA number format %s",
+  async (language, numberFormat, openReport, abv, days, step) => {
+    const link = {
+      id: "transfer-1",
+      fermentation_batch_id: "fermentation-1",
+      fermentation_device_id: "device-1",
+    };
+    const roles = {
+      abv: "sensor.abv",
+      extract: "sensor.extract",
+      delta_extract: "sensor.delta",
+      duration: "sensor.duration",
+    };
+    const fixture = brewFixture(
+      brewSnapshot({
+        journal: [
+          {
+            stage: "transfer",
+            entered_at: brewStart,
+            duration_seconds: null,
+            entries: [
+              {
+                entry: { ...link, type: "transfer", stage: "transfer", occurred_at: brewObserved },
+                can_delete: false,
+                form: { schema: [], data: {} },
+              },
+            ],
+          },
+        ],
+      }),
+      ({ type }) => {
+        if (type === "brewery/brews/report") return brewReport(1);
+        if (type === "fermentation/batches")
+          return {
+            batches: [
+              {
+                id: link.fermentation_batch_id,
+                device: link.fermentation_device_id,
+                start: 1,
+                end: null,
+                roles,
+              },
+            ],
+          };
+        throw new Error(String(type));
+      },
+      language,
+      numberFormat,
+    );
+    const client: HomeAssistant = {
+      ...fixture.client,
+      callWS: async <T>(request: { type: string }) => {
+        const result = await fixture.client.callWS<T>(request);
+        if (request.type !== "brewery/batches/list" || !Array.isArray(result)) return result;
+        return result.map((row) => ({ ...row, transfers: [link] })) as T;
+      },
+      states: {
+        "sensor.abv": { state: "5.26" },
+        "sensor.extract": { state: "0" },
+        "sensor.delta": { state: "0.02" },
+        "sensor.duration": { state: "1.234", attributes: { unit_of_measurement: "d" } },
+      },
+    };
+    fixture.card.hass = client;
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector(".fermentation-line")?.textContent).toContain(days),
+    );
+    await fixture.open();
+    await fixture.click(openReport);
+    const values = () =>
+      [...fixture.root.querySelectorAll(".report .fermentation-metrics dd")].map(
+        (node) => node.textContent,
+      );
+    await vi.waitFor(() => expect(values()).toEqual([abv, "0", `< +${step}`]));
+    expect(fixture.root.querySelector(".report .fermentation-heading")?.textContent).toContain(
+      days,
+    );
+    fixture.card.hass = {
+      ...client,
+      states: {
+        ...client.states,
+        "sensor.extract": { state: "unavailable" },
+        "sensor.delta": { state: "-0.02" },
+      },
+    };
+    await vi.waitFor(() => expect(values()).toEqual([abv, "—", `> -${step}`]));
+  },
+);
 
 it("marks computed water rows based on the server's plan source", async () => {
   const report = brewReport(1);
@@ -9684,6 +9777,45 @@ it("opens the same readiness program from the catalog and the current brew card"
   }
 });
 
+it("keeps precise weighing and milling instructions beside the compact grain total", async () => {
+  const snapshot = preparationSnapshot();
+  const operation = snapshot.commands[0];
+  if (operation?.kind !== "action") throw new Error("Missing preparation action");
+  snapshot.commands[0] = { ...operation, name: "prepare_grain" };
+  const malt = { name: "Pale malt", mass: { value: 1.23456, unit: "kg" as const } };
+  snapshot.stage_program!.grain = {
+    items: [
+      { ...malt, mill: true },
+      { name: "Flakes", mass: { value: 12.34567890123456, unit: "g" }, mill: false },
+    ],
+    has_grain: true,
+    requires_conditioning: false,
+    requires_milling: true,
+    milling_items: [malt],
+    total_mass: { value: 1.2469056789012345, unit: "kg" },
+    milling_mass: malt.mass,
+  };
+  const fixture = brewFixture(
+    snapshot,
+    () => {
+      throw new Error("Unexpected write");
+    },
+    "en",
+    "decimal_comma",
+  );
+  await fixture.open();
+  const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  group.shadowRoot!.querySelector("button")!.click();
+  expect([...group.querySelectorAll("tbody .quantity")].map((cell) => cell.textContent)).toEqual([
+    "1,23456 kg",
+    "12,34567890123456 g",
+  ]);
+  expect(group.querySelector(".grain-summary")?.textContent).toContain("1,25 kg");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+});
+
 it("collapses confirmed readiness and sends the initial charge transition once", async () => {
   const snapshot = preparationSnapshot();
   const [operation, transition] = snapshot.commands;
@@ -9719,7 +9851,7 @@ it("collapses confirmed readiness and sends the initial charge transition once",
     revision: 3,
     stage: "mash_water_heating",
     stage_program: {
-      initial_grain: { value: 4, unit: "kg" },
+      initial_grain: { value: 1.23456, unit: "kg" },
       initial_other_additions: [
         { kind: "hop", index: 2, name: "Mash Cascade", amount: { value: 12.5, unit: "g" } },
       ],
@@ -9788,6 +9920,12 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   await vi.waitFor(() => expect(group.expanded).toBe(false));
   await fixture.click("Start heating mash water");
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
+  expect(
+    [...fixture.root.querySelectorAll("dt")].find(
+      (item) => item.textContent === "Initial grain charge",
+    )?.nextElementSibling?.textContent,
+  ).toBe("1.23456 kg");
+
   const charge = [...fixture.root.querySelectorAll("dt")].find(
     (item) => item.textContent === "Mash Cascade",
   );

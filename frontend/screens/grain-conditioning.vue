@@ -26,7 +26,7 @@ const formatter = computed(() =>
     </div>
     <dl v-if="water">
       <dt>{{ i18n.t("ui.planning.grain_add_water") }}</dt>
-      <dd :class="{ outdated }">{{ formatter.quantity(water, "source") }}</dd>
+      <dd :class="{ outdated }">{{ formatter.quantity(water, "conditioningWater") }}</dd>
     </dl>
   </div>
 </template>

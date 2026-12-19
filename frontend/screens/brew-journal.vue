@@ -71,7 +71,7 @@ const vStageSecondary: ObjectDirective<StagePanel, string | undefined> = {
   },
 };
 function stageSecondary(stage: JournalStage) {
-  if (stage.duration_seconds === null) return display.value.clockTime(stage.entered_at);
+  if (stage.duration_seconds === null) return display.value.eventTime(stage.entered_at);
   if (elapsed && !props.readOnly && stage.stage === props.state.stage) return undefined;
   return display.value.duration(stage.duration_seconds);
 }
@@ -364,7 +364,7 @@ function rows(stage: JournalStage) {
     >
       <ol class="timeline">
         <li v-if="index === 0" class="entry entry-content">
-          <time :datetime="state.started_at">{{ display.clockTime(state.started_at) }}</time>
+          <time :datetime="state.started_at">{{ display.eventTime(state.started_at) }}</time>
           <ha-icon :icon="stageAppearance(stage.stage)?.icon ?? 'mdi:play'" aria-hidden="true" />
           <strong>{{ i18n.t("brew.fields.started_at") }}</strong>
         </li>
@@ -376,7 +376,7 @@ function rows(stage: JournalStage) {
             }"
           >
             <time :datetime="row.entry.occurred_at">{{
-              display.clockTime(row.entry.occurred_at)
+              display.eventTime(row.entry.occurred_at)
             }}</time>
             <ha-icon :icon="display.icon(row) ?? 'mdi:circle-small'" aria-hidden="true" />
             <div class="facts">
@@ -394,7 +394,7 @@ function rows(stage: JournalStage) {
             <ha-icon-button
               v-if="canEdit && row.form.schema.length"
               :path="pencilPath"
-              :label="`${i18n.t('brew.journal.actions.edit_entry')} · ${display.clockTime(row.entry.occurred_at)} · ${display.label(row)}`"
+              :label="`${i18n.t('brew.journal.actions.edit_entry')} · ${display.eventTime(row.entry.occurred_at)} · ${display.label(row)}`"
               :disabled="blocked || !live"
               @click="edit(stage, row, position, $event)"
             />

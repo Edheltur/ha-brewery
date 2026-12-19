@@ -251,9 +251,7 @@ function fermentationLine(batch: Batch) {
       const status = t(`brew.fermentation.${value.status}`);
       return value.duration == null
         ? status
-        : `${status} · ${new Intl.NumberFormat(hass.value?.language, {
-            maximumFractionDigits: 2,
-          }).format(value.duration / 86400)} ${t("brew.fermentation.days")}`;
+        : `${status} · ${quantity.value.number(value.duration / 86400, "day", "fermentationDuration")} ${t("brew.fermentation.days")}`;
     }
   }
   const counts = new Map<(typeof statuses)[number]["status"], number>();

@@ -2,7 +2,11 @@
 import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
-import { createRegionalNumberFormatter, reportNumberOptions } from "../quantity-format";
+import {
+  createRegionalNumberFormatter,
+  formatCompactNumber,
+  reportNumberOptions,
+} from "../quantity-format";
 import { samplePchip, type ChartPoint } from "./pchip";
 
 type Annotation = Readonly<{ value: number; label?: string; color?: string; marker?: boolean }>;
@@ -20,6 +24,7 @@ const props = withDefaults(
     xLabel: string;
     yLabel: string;
     yUnit?: string;
+    automaticYTicks?: boolean;
     valuesLabel: string;
     unavailableLabel: string;
     color?: string;
@@ -83,6 +88,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     props.xLabel,
     props.yLabel,
     props.yUnit,
+    props.automaticYTicks,
     props.color,
     props.xMin,
     props.xMax,
@@ -111,10 +117,12 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     : axisLabel;
   const timeAxis = props.timeAxis;
   const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
-  const yLabels = yPrecision
-    ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision).format
-    : axisLabel;
+  const yNumber = yPrecision
+    ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision)
+    : undefined;
   const yStep = yPrecision ? 10 ** -yPrecision.maximumFractionDigits : undefined;
+  const yLabels = (tick: number) =>
+    yNumber && yStep !== undefined ? formatCompactNumber(tick, yNumber, yStep) : axisLabel(tick);
   const annotationLabel = ({ label }: { label?: string }) =>
     label === undefined
       ? undefined
@@ -271,7 +279,12 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     };
     options.stroke = { ...options.stroke, width: band ? [0, 2, 0] : [2, 0] };
   }
-  if (yStep !== undefined && Number.isFinite(min) && Number.isFinite(max)) {
+  if (
+    !props.automaticYTicks &&
+    yStep !== undefined &&
+    Number.isFinite(min) &&
+    Number.isFinite(max)
+  ) {
     const axis = options.yaxis;
     if (axis && !Array.isArray(axis)) {
       const lower = typeof axis.min === "number" ? axis.min : min;

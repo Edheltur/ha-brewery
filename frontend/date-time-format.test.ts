@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatDateTime } from "./date-time-format";
+import { createEventTimeFormatter, formatDateTime } from "./date-time-format";
 
 const hass = {
   language: "en-GB",
@@ -60,4 +60,32 @@ it("honors the HA hour preference independently of the language", () => {
       now,
     ),
   ).toContain("19:05");
+});
+
+it("projects the same read timestamp into the renewed HA zone across midnight", () => {
+  const timestamp = "2026-12-19T20:17:42Z";
+  const now = new Date(timestamp);
+  const local = {
+    language: "ru",
+    config: { time_zone: "Asia/Yekaterinburg" },
+    locale: { number_format: "language", time_format: "24" } as const,
+  };
+  const reread = { ...local, config: { time_zone: "UTC" } };
+  expect(formatDateTime(timestamp, local, now)).toMatch(/20 декабря.*01:17$/);
+  expect(formatDateTime(timestamp, reread, now)).toMatch(/19 декабря.*20:17$/);
+  expect(formatDateTime(timestamp, reread, now, local.config.time_zone)).toMatch(
+    /20 декабря.*01:17$/,
+  );
+  expect(createEventTimeFormatter("ru", local.config.time_zone)(timestamp)).toBe("01:17");
+  expect(createEventTimeFormatter("ru", reread.config.time_zone)(timestamp)).toBe("20:17");
+});
+
+it("keeps local event labels at minute precision at midnight and during DST overlap", () => {
+  const local = createEventTimeFormatter("en-US", "Asia/Yekaterinburg");
+  expect(local("2026-12-19T18:59:59Z")).toBe("23:59");
+  expect(local("2026-12-19T19:00:00Z")).toBe("00:00");
+  expect(local("2026-12-19T19:00:59Z")).toBe("00:00");
+  const overlap = createEventTimeFormatter("en-US", "Europe/Berlin");
+  expect(overlap("2026-10-25T00:30:01Z")).toBe("02:30");
+  expect(overlap("2026-10-25T01:30:59Z")).toBe("02:30");
 });

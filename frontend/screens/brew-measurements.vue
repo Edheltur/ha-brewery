@@ -64,7 +64,7 @@ const latestMeasurements = computed(() => {
       <header>
         <strong>{{ journal.label(row) }}</strong>
         <time :datetime="row.entry.occurred_at">{{
-          journal.clockTime(row.entry.occurred_at)
+          journal.eventTime(row.entry.occurred_at)
         }}</time>
       </header>
       <BrewMeasurementDetail :row="row" :display="journal" />

@@ -28,12 +28,12 @@ it.each([
   [{ value: 1.013, unit: "sg" }, "3.3 °P", "1.013 SG"],
   [{ value: 1.0486, unit: "sg" }, "12.1 °P", "1.049 SG"],
   [{ value: 0.998, unit: "sg" }, "-0.5 °P", "0.998 SG"],
-  [{ value: 1, unit: "sg" }, "0 °P", "1 SG"],
-  [{ value: 0, unit: "plato" }, "0 °P", "1 SG"],
+  [{ value: 1, unit: "sg" }, "0 °P", "1.000 SG"],
+  [{ value: 0, unit: "plato" }, "0 °P", "1.000 SG"],
   [{ value: 12.144, unit: "plato" }, "12.1 °P", "1.049 SG"],
   [{ value: 12.144, unit: "brix" }, "12.1 °P", "1.049 SG"],
   [{ value: 100, unit: "brix" }, "100 °Bx", undefined],
-  [{ value: 0, unit: "sg" }, "0 SG", undefined],
+  [{ value: 0, unit: "sg" }, "0.000 SG", undefined],
 ] as const)("displays recipe gravity %j", async (amount, primary, sg) => {
   const view = await renderRecipe({ final_gravity: amount });
   expect(view.querySelector(".target-primary")?.textContent?.trim()).toBe(primary);

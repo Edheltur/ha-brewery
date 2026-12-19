@@ -47,8 +47,8 @@ function powerDetails(x: number) {
   if (!record) return undefined;
   return [
     display.value.duration(x),
-    display.value.time(record.occurred_at),
-    value(record.power_w, text("units.power.W")),
+    display.value.eventTime(record.occurred_at),
+    value(record.power_w, "W"),
     lidLabel(record.lid_open),
   ].join("\n");
 }
@@ -79,13 +79,13 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
       <p class="hint">{{ i18n.t("brew.report.boil_settings_note") }}</p>
       <dl v-if="timeline.records.length === 1">
         <dt>{{ i18n.t("brew.journal.fields.power_w") }}</dt>
-        <dd>{{ value(timeline.records[0].power_w, text("units.power.W")) }}</dd>
+        <dd>{{ value(timeline.records[0].power_w, "W") }}</dd>
         <dt>{{ i18n.t("brew.journal.fields.lid_open") }}</dt>
         <dd>{{ lidLabel(timeline.records[0].lid_open) }}</dd>
         <dt>{{ i18n.t("brew.report.measurement_time") }}</dt>
         <dd>
           {{ display.duration(timeline.records[0].x) }} ·
-          {{ display.time(timeline.records[0].occurred_at) }}
+          {{ display.eventTime(timeline.records[0].occurred_at) }}
         </dd>
       </dl>
       <template v-else>
@@ -153,9 +153,9 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
                 <tr v-for="(record, index) in timeline.records" :key="index">
                   <td>
                     {{ display.duration(record.x) }}
-                    <div class="hint">{{ display.time(record.occurred_at) }}</div>
+                    <div class="hint">{{ display.eventTime(record.occurred_at) }}</div>
                   </td>
-                  <td>{{ value(record.power_w, text("units.power.W")) }}</td>
+                  <td>{{ value(record.power_w, "W") }}</td>
                   <td>{{ lidLabel(record.lid_open) }}</td>
                 </tr>
               </tbody>

@@ -15,8 +15,11 @@ _CHUNKS = (
     "17955.111c93e39639cd27.js",
     "95134.093d71d3108e5ad9.js",
     "16930.f72c114c6c79f7ef.js",
+    "13151.6f28bce3e4d0263f.js",
+    "98591.19e7cecd6a69a1f9.js",
+    "84012.879e1d59f96cc6bc.js",
 )
-_COMPONENT_MODULES = (24888, 3108, 39024, 35472)
+_COMPONENT_MODULES = (24888, 3108, 39024, 35472, 92057, 78793)
 
 
 class Assets(SimpleHTTPRequestHandler):
