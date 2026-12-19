@@ -9,6 +9,7 @@ import {
   useTemplateRef,
   watch,
   watchPostEffect,
+  nextTick,
 } from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { Commands } from "../websocket/models.jsonschema";
@@ -22,7 +23,11 @@ import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { useCatalogLists } from "./use-catalog-lists";
 
-defineProps<{ deleteUncertain: boolean; panel?: boolean }>();
+const props = defineProps<{
+  deleteUncertain: boolean;
+  panel?: boolean;
+  returningFromImport?: boolean;
+}>();
 const emit = defineEmits<{
   import: [];
   open: [id: string];
@@ -78,41 +83,63 @@ const sources = [
   admin,
 ] as const;
 
-let openedImport = false;
-const restoreImport = ref(false);
-function openImport() {
-  openedImport = true;
-  emit("import");
-}
-onActivated(() => {
-  restoreImport.value = openedImport;
-  openedImport = false;
+let restoredImport = false;
+onDeactivated(() => {
+  restoredImport = false;
 });
+const loadingCatalog = computed(
+  () => starting.value || recipesLoading.value || batchesLoading.value,
+);
 watchPostEffect(() => {
   if (
-    !restoreImport.value ||
+    !props.returningFromImport ||
+    restoredImport ||
     !active.value ||
-    starting.value ||
-    recipesLoading.value ||
-    batchesLoading.value ||
+    loadingCatalog.value ||
     i18n.value.status === "initial"
   )
     return;
-  restoreImport.value = false;
-  const button = importButton();
-  const root = button?.getRootNode();
-  if (button && (root instanceof ShadowRoot || root instanceof Document))
-    void focusImport(button, root);
+  const root = catalog.value?.getRootNode();
+  if (!(root instanceof ShadowRoot || root instanceof Document)) return;
+  restoredImport = true;
+  void focusImport(root);
 });
 
 type ImportButton = HTMLElement & { updateComplete?: Promise<unknown> };
 function importButton() {
   return catalog.value?.querySelector<ImportButton>(".catalog-import-action");
 }
-async function focusImport(button: ImportButton, root: Document | ShadowRoot) {
-  if (button.updateComplete) await button.updateComplete;
-  if (button.isConnected && canRestoreFocus(root)) button.focus({ preventScroll: true });
+let importFocusRequest = 0;
+let importFocusRoot: Document | ShadowRoot | undefined;
+onDeactivated(() => {
+  importFocusRequest++;
+  importFocusRoot = undefined;
+});
+async function focusImport(root: Document | ShadowRoot) {
+  importFocusRoot = root;
+  const request = ++importFocusRequest;
+  try {
+    while (request === importFocusRequest && canRestoreFocus(root)) {
+      const button = importButton();
+      if (button?.updateComplete) await button.updateComplete;
+      await nextTick();
+      if (request !== importFocusRequest || !canRestoreFocus(root)) return;
+      if (button !== importButton()) continue;
+      const target = button ?? catalog.value?.querySelector<HTMLElement>("h2");
+      target?.focus({ preventScroll: true });
+      return;
+    }
+  } finally {
+    if (request === importFocusRequest) importFocusRoot = undefined;
+  }
 }
+watch(
+  sources,
+  () => {
+    if (importFocusRoot) void focusImport(importFocusRoot);
+  },
+  { flush: "post" },
+);
 let focus:
   | {
       root: Document | ShadowRoot;
@@ -162,11 +189,8 @@ watch(
       return;
     }
     if (saved.host.classList.contains("catalog-import-action")) {
-      const replacement = importButton();
-      if (replacement) {
-        await focusImport(replacement, saved.root);
-        return;
-      }
+      await focusImport(saved.root);
+      return;
     }
     if (!saved.neighbors && saved.region !== catalog.value) {
       const retry = subscriptionError.value?.querySelector<
@@ -309,7 +333,7 @@ function batchDate(batch: Batch) {
         :heading="i18n.t('ui.catalog.recipes_empty')"
         :description="i18n.t('ui.catalog.recipes_empty_description')"
       >
-        <RecipeImportButton v-if="admin" primary @click="openImport" />
+        <RecipeImportButton v-if="admin" primary @click="emit('import')" />
       </BreweryEmptyState>
       <section
         v-else
@@ -319,7 +343,7 @@ function batchDate(batch: Batch) {
       >
         <header class="catalog-heading">
           <h2 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
-          <RecipeImportButton v-if="admin && !recipesEmpty" @click="openImport" />
+          <RecipeImportButton v-if="admin && !recipesEmpty" @click="emit('import')" />
         </header>
         <CatalogReadError
           v-if="recipeFailure && !subscriptionFailure"
@@ -365,7 +389,7 @@ function batchDate(batch: Batch) {
           :heading="i18n.t('ui.catalog.recipes_empty')"
           :description="i18n.t('ui.catalog.recipes_empty_description')"
         >
-          <RecipeImportButton v-if="admin" primary @click="openImport" />
+          <RecipeImportButton v-if="admin" primary @click="emit('import')" />
         </BreweryEmptyState>
       </section>
       <section

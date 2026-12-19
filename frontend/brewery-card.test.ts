@@ -975,6 +975,36 @@ async function openImport(root: ShadowRoot) {
   return root.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
 
+it("restores import focus to the heading if permission changes during button rendering", async ({
+  onTestFinished,
+}) => {
+  const gate = Promise.withResolvers<void>();
+  let awaitingButton = false;
+  Object.defineProperty(HaButton.prototype, "updateComplete", {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (!this.classList.contains("catalog-import-action")) return undefined;
+      awaitingButton = true;
+      return gate.promise;
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(HaButton.prototype, "updateComplete");
+    gate.resolve();
+  });
+  const callWS = vi.fn(async () => []) as HomeAssistant["callWS"];
+  const card = mountCatalog(callWS, true);
+  const root = card.shadowRoot!;
+  await openImport(root);
+  await vi.waitFor(() => expect(root.querySelector("input[type=file]")).toBeTruthy());
+  root.querySelector<HTMLElement>("ha-button")!.click();
+  await vi.waitFor(() => expect(awaitingButton).toBe(true));
+  card.hass = { language: "en", callWS, user: { is_admin: false } };
+  await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeNull());
+  gate.resolve();
+  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
+});
+
 function chooseFile(input: HTMLInputElement, contents: string) {
   const file = new File([contents], "recipes.json", { type: "application/json" });
   const transfer = new DataTransfer();
@@ -10318,6 +10348,7 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
         };
       }
       const id = batch_id!;
+      if (!snapshots.has(id)) throw { code: "batch_not_found" };
       const callbacks = states.get(id) ?? new Set<(snapshot: BrewState) => void>();
       states.set(id, callbacks);
       callbacks.add(callback);
@@ -10409,7 +10440,10 @@ it("retains the completed report and returns to an empty selection", async () =>
     stage: "transfer",
     commands: [{ kind: "transition", name: "finish_brew", to: "completed", skipped_actions: [] }],
   });
-  const fixture = currentFixture([snapshot], [currentBatch("batch-1")]);
+  const fixture = currentFixture(
+    [snapshot, brewSnapshot({ batch_id: "batch-2" })],
+    [currentBatch("batch-1")],
+  );
   const card = fixture.mount();
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(currentButton(card, "Finish brew day")).toBeTruthy());
@@ -10419,8 +10453,74 @@ it("retains the completed report and returns to an empty selection", async () =>
   );
   expect(root.querySelector(".report header h3")?.textContent).toBe("batch-1");
   expect(fixture.lists.size).toBe(0);
+  fixture.publish([currentBatch("batch-2")]);
+  await nextTick();
+  expect(root.querySelector(".report")).toBeTruthy();
+  fixture.publish([]);
   currentButton(card, "‹ Back")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("No active brews"));
+  fixture.publish([currentBatch("batch-2")]);
+  await vi.waitFor(() => expect(fixture.states.get("batch-2")?.size).toBe(1));
+  currentButton(card, "‹ batch-2")!.click();
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
+});
+
+it("keeps current-brew focus through Retry, membership changes and disconnect", async () => {
+  const first = currentBatch("batch-1");
+  const second = currentBatch("batch-2");
+  const fixture = currentFixture([], [first, second]);
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(2));
+  fixture.lists.values().next().value!({ brews: null });
+  await vi.waitFor(() => expect(currentButton(card, "Retry")).toBeTruthy());
+  currentButton(card, "Retry")!.focus();
+  currentButton(card, "Retry")!.click();
+  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2")));
+  expect(fixture.lists.size).toBe(1);
+
+  const [removed, remaining] = currentRows(card);
+  removed.tabIndex = remaining.tabIndex = 0;
+  remaining.focus();
+  fixture.publish([second, first]);
+  await nextTick();
+  expect(root.activeElement).toBe(remaining);
+  removed.focus();
+  fixture.publish([second]);
+  await vi.waitFor(() => expect(root.activeElement).toBe(remaining));
+  fixture.publish([]);
+  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
+
+  fixture.lists.values().next().value!({ brews: null });
+  await vi.waitFor(() => expect(currentButton(card, "Retry")).toBeTruthy());
+  currentButton(card, "Retry")!.focus();
+  fixture.socket.connected = false;
+  fixture.socket.dispatchEvent(new Event("disconnected"));
+  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2")));
+  expect(fixture.lists.size).toBe(0);
+  fixture.socket.connected = true;
+  fixture.socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(root.querySelector(".empty-heading")).toBeTruthy());
+  expect(fixture.lists.size).toBe(1);
+});
+
+it("auto-opens the next sole brew after a previously selected batch disappears", async () => {
+  const fixture = currentFixture(
+    [brewSnapshot({ batch_id: "batch-2" })],
+    [currentBatch("missing"), currentBatch("batch-2")],
+  );
+  const card = fixture.mount();
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(2));
+  currentRows(card)[0]!.click();
+  fixture.publish([]);
+  await vi.waitFor(() =>
+    expect(card.shadowRoot!.querySelector(".empty-heading")?.textContent).toContain(
+      "No active brews",
+    ),
+  );
+  fixture.publish([currentBatch("batch-2")]);
+  await vi.waitFor(() => expect(fixture.states.get("batch-2")?.size).toBe(1));
+  expect(fixture.lists.size).toBe(0);
 });
 
 it("keeps the selected report and isolates other active brews", async () => {

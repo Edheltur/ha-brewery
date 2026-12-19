@@ -34,6 +34,14 @@ const needsReview = useStore(navigation.needsReview);
 const { i18n } = provideRecipeScreenUi(() => props.hass);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
+const returningFromImport = ref(false);
+watch(
+  screen,
+  (to, from) => {
+    returningFromImport.value = to.name === "catalog" && from.name === "import" && !from.target;
+  },
+  { flush: "sync" },
+);
 const inView = () => props.inView?.() ?? true;
 const restoreScroll = useCardScroll(
   props.scrollHost,
@@ -134,6 +142,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     <RecipeCatalog
       v-if="screen.name === 'catalog' && !currentBrew"
       :delete-uncertain="deleteUncertain"
+      :returning-from-import="returningFromImport"
       :panel="panelScroll"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"
