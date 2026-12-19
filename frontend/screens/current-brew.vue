@@ -4,7 +4,7 @@ const closingActiveLists = new WeakMap<object, Promise<void>>();
 </script>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { ActiveBrewEntry, ActiveBrewEvent } from "../websocket/models.jsonschema";
@@ -139,27 +139,53 @@ watch(focusSources, () => {
   };
 });
 
+let cancelRestore: (() => void) | undefined;
+onScopeDispose(() => cancelRestore?.());
+
 watch(
   focusSources,
   async () => {
     const saved = savedFocus;
     savedFocus = undefined;
     if (!saved || saved.root.activeElement) return;
-    const control = saved.control.isConnected
-      ? saved.control
-      : saved.neighbors.find((neighbor) => selection.value?.contains(neighbor));
-    if (control && "updateComplete" in control) await control.updateComplete;
-    if (
-      !selection.value?.isConnected ||
-      saved.root.activeElement ||
-      selection.value.ownerDocument.activeElement !== selection.value.ownerDocument.body
-    )
-      return;
-    const target = control?.isConnected
-      ? control
-      : (selection.value.querySelector<HTMLElement>(".empty-heading") ??
-        selection.value.querySelector<HTMLElement>("h2"));
-    target?.focus({ preventScroll: true });
+    const { root, control, neighbors } = saved;
+    const candidates = [control, ...neighbors];
+    const host = selection.value;
+    if (!host?.isConnected) return;
+    cancelRestore?.();
+    const document = host.ownerDocument;
+    const lifetime = new AbortController();
+    const observer = new MutationObserver(restore);
+
+    function cancel() {
+      lifetime.abort();
+      observer.disconnect();
+      cancelRestore = undefined;
+    }
+
+    function restore() {
+      if (lifetime.signal.aborted) return;
+      if (!host?.isConnected || root.activeElement || document.activeElement !== document.body) {
+        cancel();
+        return;
+      }
+      const target =
+        candidates.find((candidate) => host.contains(candidate)) ??
+        host.querySelector<HTMLElement>(".empty-heading") ??
+        host.querySelector<HTMLElement>("h2");
+      if (!target) {
+        observer.observe(host, { childList: true, subtree: true });
+        return;
+      }
+      cancel();
+      target.focus({ preventScroll: true });
+    }
+
+    cancelRestore = cancel;
+    document.addEventListener("focusin", cancel, { capture: true, signal: lifetime.signal });
+    const target = candidates.find((candidate) => host.contains(candidate));
+    if (target && "updateComplete" in target) await target.updateComplete;
+    restore();
   },
   { flush: "post" },
 );

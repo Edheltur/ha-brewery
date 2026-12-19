@@ -10504,6 +10504,64 @@ it("keeps current-brew focus through Retry, membership changes and disconnect", 
   expect(fixture.lists.size).toBe(1);
 });
 
+it.each(["empty", "several", "refused", "outside", "leave"] as const)(
+  "settles deferred focus after the first active-list read reconnects: %s",
+  async (outcome) => {
+    const fixture = currentFixture([], []);
+    let readyEvent: ((event: ActiveBrewEvent) => void) | undefined;
+    fixture.subscribeMessage
+      .mockImplementationOnce(async (callback) => {
+        callback({ brews: null });
+        return async () => {};
+      })
+      .mockImplementationOnce(async (callback) => {
+        readyEvent = callback;
+        return async () => {};
+      });
+    const card = fixture.mount();
+    const root = card.shadowRoot!;
+    await vi.waitFor(() => expect(currentButton(card, "Retry")).toBeTruthy());
+    currentButton(card, "Retry")!.focus();
+    fixture.socket.connected = false;
+    fixture.socket.dispatchEvent(new Event("disconnected"));
+    await vi.waitFor(() => expect(root.activeElement?.localName).toBe("h2"));
+    fixture.socket.connected = true;
+    fixture.socket.dispatchEvent(new Event("ready"));
+    fixture.socket.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => {
+      expect(readyEvent).toBeDefined();
+      expect(root.querySelector("h2")).toBeNull();
+      expect(root.querySelector(".initial ha-spinner")).toBeTruthy();
+    });
+    expect(fixture.subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(root.activeElement).toBeNull();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    if (outcome === "outside") {
+      outside.focus();
+      outside.blur();
+    }
+    if (outcome === "leave") card.remove();
+    readyEvent!({
+      brews:
+        outcome === "refused"
+          ? null
+          : outcome === "several"
+            ? [currentBatch("a"), currentBatch("b")]
+            : [],
+    });
+    if (outcome === "leave") {
+      await nextTick();
+      expect(root.activeElement).toBeNull();
+      return;
+    }
+    await vi.waitFor(() => expect(root.querySelector(".initial")).toBeNull());
+    const target = outcome === "empty" ? ".empty-heading" : "h2";
+    if (outcome === "outside") expect(root.activeElement).toBeNull();
+    else await vi.waitFor(() => expect(root.activeElement?.matches(target)).toBe(true));
+  },
+);
+
 it("auto-opens the next sole brew after a previously selected batch disappears", async () => {
   const fixture = currentFixture(
     [brewSnapshot({ batch_id: "batch-2" })],
