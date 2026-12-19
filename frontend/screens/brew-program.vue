@@ -43,7 +43,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
             />
           </td>
           <td>{{ grain.name }}</td>
-          <td class="quantity">{{ display.quantity(grain.mass, "fermentable") }}</td>
+          <td class="quantity">{{ display.quantity(grain.mass) }}</td>
         </tr>
       </tbody>
     </table>
@@ -78,7 +78,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
-      <dd>{{ display.quantity(program.initial_grain, "fermentable") }}</dd>
+      <dd>{{ display.quantity(program.initial_grain) }}</dd>
     </template>
     <template
       v-for="addition in program.initial_other_additions"

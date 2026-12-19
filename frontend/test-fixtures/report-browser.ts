@@ -523,6 +523,11 @@ async function run() {
         }),
       );
     }
+    for (const payload of [baseReport, newer]) {
+      payload.cooling[0]!.occurred_at = sampleTime;
+      payload.cooling[1]!.occurred_at = "2026-12-19T20:18:42Z";
+      payload.stages.find(({ stage }) => stage === "cooling")!.entered_at = sampleTime;
+    }
     baseState.cooling_c_per_minute =
       baseReport.cooling_c_per_minute =
       newer.cooling_c_per_minute =
@@ -654,15 +659,69 @@ async function run() {
         "Cooling summary or width regressed",
       );
     };
+    const cooling = get(".report-chart[aria-label$='°C']").closest("section")!;
+    const figure = cooling.querySelector("figure")!;
+    const coolingTable = () => cooling.querySelector("ha-expansion-panel dt")?.textContent;
+    const tooltip = () => {
+      const chart = rendered.get(figure)?.chart as unknown as
+        | {
+            w: {
+              config: {
+                tooltip: {
+                  custom: (point: { seriesIndex: number; dataPointIndex: number }) => HTMLElement;
+                };
+              };
+            };
+          }
+        | undefined;
+      return chart?.w.config.tooltip.custom({ seriesIndex: 1, dataPointIndex: 0 }).textContent;
+    };
+    await until(() => tooltip()?.includes("01:17"), "Initial cooling tooltip did not render");
     assertRead(20, "01:17");
+    check(coolingTable()?.includes("01:17"), "Initial cooling table time differs");
+    const coordinates = JSON.stringify(rendered.get(figure)?.series);
     hass.value = { ...client, config: { time_zone: "UTC" } };
-    publish(2);
-    await reportRequests(2);
-    reports[1]!.resolve(newer);
-    await until(
-      () => header.textContent!.includes("20:17"),
-      "Report did not refresh its reading zone",
+    await frame();
+    assertRead(20, "01:17");
+    const wsBefore = ws;
+    const sameRevision = { ...baseState, time_zone: "UTC", observed_at: "2026-12-19T20:19:00Z" };
+    publish(baseState.revision, sameRevision);
+    await until(() => tooltip()?.includes("20:17"), "Cooling tooltip stayed in the old zone");
+    assertRead(19, "20:17");
+    check(coolingTable()?.includes("20:17"), "Cooling table stayed in the old zone");
+    check(get(".report") === report, "Same-revision zone change replaced the report");
+    check(
+      ws === wsBefore && reports.length === 1,
+      `Same-revision zone change read again (${wsBefore} → ${ws}, reports ${reports.length})`,
     );
+    check(
+      JSON.stringify(rendered.get(figure)?.series) === coordinates,
+      "Zone change changed plot coordinates",
+    );
+    publish(baseState.revision, { ...sameRevision, observed_at: "2026-12-19T20:19:01Z" });
+    await frame();
+    check(ws === wsBefore, "Changing observed_at triggered a new WS request");
+    publish(newer.revision, {
+      ...revisedState,
+      time_zone: "Asia/Yekaterinburg",
+      observed_at: "2026-12-19T20:20:00Z",
+    });
+    await reportRequests(2);
+    assertRead(19, "20:17");
+    reports[1]!.resolve(newer);
+    await until(() => header.textContent!.includes("01:17"), "New revision did not settle");
+    assertRead(20, "01:17");
+
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    await frame();
+    state = { ...state, time_zone: "UTC", observed_at: "2026-12-19T20:21:00Z" };
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+    await reportRequests(3);
+    recipes[1]!.resolve(pinned(batchA, "Pinned A"));
+    reports[2]!.resolve(newer);
+    await until(() => header.textContent!.includes("20:17"), "Reconnected report did not settle");
     assertRead(19, "20:17");
     const reportFontSize = getComputedStyle(report).fontSize;
     app.unmount();

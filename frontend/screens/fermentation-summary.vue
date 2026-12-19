@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { createQuantityFormatter } from "../quantity-format";
 import { fermentationStatus, type FermentationData, type TransferLink } from "./fermentation-data";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
@@ -11,12 +12,11 @@ const props = defineProps<{
 }>();
 const { i18n, admin, formatting } = useRecipeScreenUi();
 const value = computed(() => fermentationStatus(props.data, props.link, Date.now() / 1000));
-function metric(value: number | null | undefined, delta = false) {
-  if (value == null) return "—";
-  return `${new Intl.NumberFormat(formatting.value.language, {
-    maximumFractionDigits: 2,
-    signDisplay: delta ? "exceptZero" : "auto",
-  }).format(value)}`;
+const quantity = computed(() =>
+  createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
+);
+function metric(value: number | null | undefined, unit: "%" | "plato", signed = false) {
+  return value == null ? "—" : quantity.value.number(value, unit, "brewReport", signed);
 }
 </script>
 
@@ -36,14 +36,15 @@ function metric(value: number | null | undefined, delta = false) {
         <template
           v-if="(value.status === 'active' || value.status === 'ended') && value.duration != null"
         >
-          · {{ metric(value.duration / 86400) }} {{ i18n.t("brew.fermentation.days") }}
+          · {{ quantity.number(value.duration / 86400, "day", "fermentationDuration") }}
+          {{ i18n.t("brew.fermentation.days") }}
         </template>
       </div>
     </div>
     <dl v-if="value.status === 'active' || value.status === 'ended'" class="fermentation-metrics">
       <div>
         <dt>ABV, %</dt>
-        <dd>{{ metric(value.abv) }}</dd>
+        <dd>{{ metric(value.abv, "%") }}</dd>
       </div>
       <div>
         <dt>
@@ -55,11 +56,11 @@ function metric(value: number | null | undefined, delta = false) {
             )
           }}, °P
         </dt>
-        <dd>{{ metric(value.extract) }}</dd>
+        <dd>{{ metric(value.extract, "plato") }}</dd>
       </div>
       <div v-if="value.status === 'active'">
         <dt>{{ i18n.t("brew.fermentation.delta") }}, °P</dt>
-        <dd>{{ metric(value.delta, true) }}</dd>
+        <dd>{{ metric(value.delta, "plato", true) }}</dd>
       </div>
     </dl>
   </div>
