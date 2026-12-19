@@ -18,6 +18,7 @@ import { colorSwatch } from "../recipe-color";
 import BreweryEmptyState from "./brewery-empty-state.vue";
 import RecipeImportButton from "./recipe-import-button.vue";
 import CatalogReadError from "./catalog-read-error.vue";
+import { recipeMetrics, colorDescription } from "./recipe-heading";
 import RecipeGlass from "./recipe-glass.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
@@ -219,7 +220,6 @@ watch(
   { flush: "post" },
 );
 
-type Recipe = Commands["brewery/recipes/list"]["result"][number];
 const quantity = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -227,28 +227,6 @@ const quantity = computed(() =>
     hass.value?.locale?.number_format,
   ),
 );
-
-function recipeMetrics(entry: Recipe) {
-  const values = [];
-  if (entry.ibu) {
-    const { value, unit } = entry.ibu;
-    values.push(`${quantity.value.number(value, unit, "recipeTarget")} IBU`);
-  }
-  if (entry.alcohol_by_volume) {
-    const { value, unit } = entry.alcohol_by_volume;
-    values.push(`${quantity.value.number(value, unit, "recipeTarget")}%`);
-  }
-  return values;
-}
-
-function colorDescription(color: Recipe["color_estimate"]) {
-  const t = i18n.value.t;
-  if (!color) return t("ui.catalog.color_unknown");
-  const amount = quantity.value.quantity(color, "recipeTarget") ?? "";
-  return colorSwatch(color)
-    ? t("ui.catalog.color_value", { amount })
-    : t("ui.catalog.color_unsupported", { amount });
-}
 
 const fermentationData = useFermentations(() =>
   batches.value.flatMap((batch) => batch.transfers ?? []),
@@ -373,12 +351,16 @@ function batchDate(batch: Batch) {
                 <span>{{ entry.name }}</span>
                 <span v-if="entry.style || entry.ibu || entry.alcohol_by_volume" class="targets">
                   <span v-if="entry.style">{{ entry.style }}</span>
-                  <span v-for="(metric, index) in recipeMetrics(entry)" :key="index" class="metric">
+                  <span
+                    v-for="(metric, index) in recipeMetrics(entry, quantity)"
+                    :key="index"
+                    class="metric"
+                  >
                     {{ index || entry.style ? " · " : "" }}{{ metric }}
                   </span>
                 </span>
                 <span :id="`${descriptionId}-${index}`" hidden>{{
-                  colorDescription(entry.color_estimate)
+                  colorDescription(entry.color_estimate, quantity, i18n)
                 }}</span>
               </span>
               <span aria-hidden="true">›</span>

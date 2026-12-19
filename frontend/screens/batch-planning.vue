@@ -4,6 +4,10 @@ import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
+import { collectValues } from "../forms/form-values";
+import { colorSwatch } from "../recipe-color";
+import { recipeMetrics, colorDescription } from "./recipe-heading";
+import RecipeGlass from "./recipe-glass.vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import StartBrewForm from "./start-brew-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
@@ -47,7 +51,6 @@ type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_draft_water_plan"]["request"]["calculation"];
 type Scaling = Commands["brewery/batches/preview_scaling"]["result"];
 type WaterField = "mash_water_volume" | "sparge_water_volume";
-type RecipeRecord = Commands["brewery/recipes/get"]["result"];
 type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 
 const props = defineProps<{
@@ -74,29 +77,6 @@ const { hass, i18n, onlineContext } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
-const createForm = computed(() => creationPlan.value?.form);
-const creationRecipe = shallowRef<RecipeRecord>();
-const recipePreviewFailure = shallowRef<CatalogFailure>();
-
-async function readCreationRecipe(client: HomeAssistant, expected: number) {
-  const epoch = connectionEpoch;
-  recipePreviewFailure.value = undefined;
-  try {
-    const result = await callBreweryWS(client, {
-      type: "brewery/recipes/get",
-      recipe_id: props.recipeId,
-    });
-    if (disposed || epoch !== connectionEpoch || creationPlan.value?.recipe_revision !== expected)
-      return;
-    if (result.revision === expected) creationRecipe.value = result;
-    else recipePreviewFailure.value = {};
-  } catch (error) {
-    const localized = await breweryWsError(client, error);
-    if (!disposed && epoch === connectionEpoch && creationPlan.value?.recipe_revision === expected)
-      recipePreviewFailure.value = localized;
-  }
-}
-
 const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
@@ -107,26 +87,15 @@ const restored = shallowRef(
 let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
 let applyingScalePreview = false;
-let grainInput = restored.value?.grain;
-function saveGrainInput(grain: GrainInput) {
-  grainInput = grain;
-  saveDraft({ grain });
-}
 const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
   id && draft ? "volumes" : undefined,
 );
 
 function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
-  if (
-    !props.drafts ||
-    disposed ||
-    savingVolumes ||
-    !hass.value?.user?.is_admin ||
-    (id && entry.value !== "volumes")
-  )
+  if (disposed || savingVolumes || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
     return;
   draft = { ...draft, ...update };
-  props.drafts.save(props.recipeId, id, draft, applyingScalePreview ? "derived" : source);
+  props.drafts?.save(props.recipeId, id, draft, applyingScalePreview ? "derived" : source);
 }
 function saveDraftFocus(focus?: string) {
   saveDraft({ focus }, "derived");
@@ -170,14 +139,10 @@ watch(
 const grainDraft = shallowRef<GrainDraft>({});
 const grainReady = ref(false);
 const grainOptions = shallowRef<number[]>([]);
-const creationGrainPlan = useTemplateRef<InstanceType<typeof GrainPlan>>("creationGrainPlan");
-const creationGrainBlocked = computed(() => !!creationGrainPlan.value && !grainReady.value);
 const grainOutdated = computed(
   () => batch.value?.batch.clarifications?.milling_selection_outdated === true,
 );
-const grainRecipeRevision = computed(
-  () => batch.value?.recipe_revision ?? creationPlan.value?.recipe_revision,
-);
+const grainRecipeRevision = computed(() => batch.value?.recipe_revision);
 const savedGrain = computed<GrainDraft>(() => {
   const clarifications = batch.value?.batch.clarifications;
   return {
@@ -245,7 +210,7 @@ const mashPhRows: NonNullable<FormDefinition["rows"]> = [["mash_ph_lower", "mash
 const mashPhNames = new Set(mashPhRows[0]);
 const mashPhFormView = useTemplateRef<InstanceType<typeof BreweryForm>>("mashPhFormView");
 const mashPhDraft = shallowRef<FormValues>();
-const mashPhBase = computed(() => (id ? batch.value?.edit_form : createForm.value));
+const mashPhBase = computed(() => batch.value?.edit_form);
 const mashPhForm = computed<FormDefinition | undefined>(() => {
   const base = mashPhBase.value;
   const schema = base?.schema.filter(({ name }) => mashPhNames.has(name));
@@ -263,9 +228,7 @@ const phNumber = computed(
       maximumFractionDigits: 20,
     }).format,
 );
-const authorMashPh = computed(
-  () => batch.value?.author_mash_ph ?? creationPlan.value?.author_mash_ph,
-);
+const authorMashPh = computed(() => batch.value?.author_mash_ph);
 
 function mashPhTarget(values: FormValues) {
   const { mash_ph_lower: lower, mash_ph_upper: upper } = values;
@@ -300,7 +263,7 @@ function restoreMashPh() {
     mash_ph_lower: defaults.mash_ph_lower_default,
     mash_ph_upper: defaults.mash_ph_upper_default,
   };
-  (id ? mashPhFormView.value : formView.value)?.setNumbers(values);
+  mashPhFormView.value?.setNumbers(values);
   mashPhDraft.value = values;
 }
 
@@ -352,7 +315,7 @@ async function toggleMineralization() {
   (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus();
 }
 const targets = computed<Targets>(() => {
-  const planned = batch.value?.water_targets ?? creationPlan.value?.water_targets;
+  const planned = batch.value?.water_targets;
   return planned ?? targetsMgL(savedRecipe.value?.target_ions);
 });
 const hasTargets = computed(() => Object.keys(targets.value).length > 0);
@@ -634,33 +597,52 @@ watch(dateForm, (form) => {
   if (!form && entry.value === "date") entry.value = undefined;
 });
 
-const waterForm = computed<FormDefinition | undefined>(() => {
-  const base = id ? batch.value?.edit_form : createForm.value;
-  if (!base || (id && entry.value !== "volumes")) return undefined;
+const form = computed<FormDefinition | undefined>(() => {
+  const base = batch.value?.edit_form;
+  if (!base || entry.value !== "volumes") return undefined;
   return {
     schema: base.schema.filter(
-      ({ name }) =>
-        !coolingNames.has(name) && !mashPhNames.has(name) && (!id || name !== "planned_at"),
+      ({ name }) => !coolingNames.has(name) && !mashPhNames.has(name) && name !== "planned_at",
     ),
     rows: [[...volumes]],
     data: base.data,
   };
 });
 
-const form = computed<FormDefinition | undefined>(() => {
-  const water = waterForm.value;
-  const creation = createForm.value;
-  if (!water || id || !creation) return water;
-  return {
-    ...water,
-    rows: [...(water.rows ?? []), ...(mashPhForm.value?.rows ?? [])],
-    schema: [...water.schema, ...(mashPhForm.value?.schema ?? []), ...coolingSchema(creation)],
-  };
+const creationFields = computed(() => {
+  const base = creationPlan.value?.form;
+  if (!base) return undefined;
+  const { planned_at } = base.data;
+  const data: FormValues = planned_at === undefined ? {} : { planned_at };
+  const defaults: FormValues = {};
+  const schema = base.schema.flatMap((field) => {
+    if (field.name === "planned_at") return [field];
+    if (!volumes.some((name) => name === field.name)) return [];
+    const { values, errors } = collectValues([field], base.data);
+    if (!errors[field.name]) {
+      Object.assign(defaults, values);
+      return [];
+    }
+    return field.name === "sparge_water_reserve_volume" || "depends_on" in field
+      ? []
+      : [{ ...field, helper_key: "ui.planning.volume_input_needed" }];
+  });
+  return { definition: { schema, data }, defaults, key: schema.map(({ name }) => name).join(",") };
 });
 
-const firstWaterField = computed(
-  () => waterForm.value?.schema.find(({ name }) => name !== "planned_at")?.name,
-);
+const creationHeading = computed(() => creationPlan.value?.recipe_heading);
+const creationMetrics = computed(() => {
+  const heading = creationHeading.value;
+  if (!heading) return "";
+  const size = creationPlan.value?.batch_size;
+  return [
+    heading.style,
+    size && formatter.value.quantity(size, "recipeTarget"),
+    ...recipeMetrics(heading, formatter.value),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+});
 
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
 const scaling = shallowRef<Scaling>();
@@ -671,10 +653,7 @@ const scaleWaiting = computed(() => activeScale.value !== undefined);
 const scaleRequired = ref(
   Boolean(draft?.scalePreview || draft?.restoreVolumes || draft?.form?.edits?.scale_recipe),
 );
-const creationGrainScale = computed(
-  () => scaling.value?.recipe_scale ?? (scaleRequired.value ? undefined : 1),
-);
-const planningVolumes = computed(() => !id || entry.value === "volumes");
+const planningVolumes = computed(() => entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
 const calculation = computed(() => {
   const editor = mineralization.value;
@@ -683,7 +662,7 @@ const calculation = computed(() => {
 const mineralizationRequest = computed(() => {
   const water = waterVolumes(scaledDraft.value);
   const current = batch.value;
-  const recipeRevision = current?.recipe_revision ?? creationPlan.value?.recipe_revision;
+  const recipeRevision = current?.recipe_revision;
   if (!water || recipeRevision === undefined || !calculation.value) return undefined;
   const brew = current?.batch.brew;
   return {
@@ -715,9 +694,7 @@ let anchor: WaterField = "mash_water_volume";
 
 const originalVolumes = computed(() => {
   const basis = batch.value?.original_water_volumes;
-  return id
-    ? { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge }
-    : (createForm.value?.data ?? {});
+  return { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge };
 });
 
 const incompatibleVolumes = computed(
@@ -760,7 +737,6 @@ watch(
           ? mineralizationDraft(hasTargets.value, previous)
           : undefined))
       : undefined;
-    if (!id) mashPhDraft.value = formView.value ? scaledDraft.value : undefined;
     const savedPreview = restored.value?.scalePreview;
     scaleRequired.value = Boolean(
       savedPreview || restored.value?.restoreVolumes || scaledDraft.value.scale_recipe,
@@ -788,14 +764,6 @@ watch(
 );
 
 function changePlanningForm(name: string, values: FormValues) {
-  if (mashPhNames.has(name)) {
-    mashPhDraft.value = values;
-    return;
-  }
-  if (coolingNames.has(name)) {
-    changeCooling(name, values);
-    return;
-  }
   if (!planningVolumes.value) return;
   scaledDraft.value = values;
   if (name !== "planned_at") {
@@ -883,7 +851,7 @@ async function previewScale(restore = false) {
       type: "brewery/batches/preview_scaling",
       recipe_id: brew && "recipe_id" in brew ? brew.recipe_id : recipeId,
       ...(current ? revision(current) : {}),
-      expected_recipe_revision: current?.recipe_revision ?? creationPlan.value?.recipe_revision,
+      expected_recipe_revision: current?.recipe_revision,
       enabled,
       anchor: restore
         ? "restore"
@@ -940,7 +908,7 @@ async function previewScale(restore = false) {
 }
 
 function cancelForm() {
-  if (planningVolumes.value) clearDraft();
+  if (!id || planningVolumes.value) clearDraft();
   scaleRequest++;
   quote.value = undefined;
   if (entry.value) entry.value = undefined;
@@ -979,11 +947,7 @@ const savedWaterStatus = computed(() => {
   return status.value ?? (hasTargets.value ? "required" : "manual");
 });
 const unscaledRecipe = computed(() => {
-  if (scaleRequired.value) return undefined;
-  if (id) return savedRecipe.value;
-  return creationRecipe.value?.revision === creationPlan.value?.recipe_revision
-    ? creationRecipe.value?.recipe
-    : undefined;
+  return scaleRequired.value ? undefined : savedRecipe.value;
 });
 const originalPreview = computed(() => scaling.value?.original ?? unscaledRecipe.value);
 const effectivePreview = computed(() => scaling.value?.effective ?? unscaledRecipe.value);
@@ -1029,7 +993,7 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
   if (mass > 0) return water.mash_water_volume / mass;
 }
 
-async function read(client: HomeAssistant, preserveForm = false, source?: "grain-preview") {
+async function read(client: HomeAssistant, preserveForm = false) {
   if (!onlineContext.value || disposed) return;
   client = hass.value ?? client;
   const epoch = connectionEpoch;
@@ -1057,17 +1021,20 @@ async function read(client: HomeAssistant, preserveForm = false, source?: "grain
       recipe_id: props.recipeId,
     });
     if (disposed || epoch !== connectionEpoch) return;
-    if (
-      source === "grain-preview" &&
-      result.recipe_revision !== creationPlan.value?.recipe_revision
-    )
-      scaling.value = undefined;
+    const previousKey = creationFields.value?.key;
     creationPlan.value = result;
-    if (
-      result.recipe_revision !== undefined &&
-      creationRecipe.value?.revision !== result.recipe_revision
-    )
-      void readCreationRecipe(client, result.recipe_revision);
+    const fields = creationFields.value;
+    if (fields && fields.key !== previousKey) {
+      // The form owns its input state until the set of fields changes.
+      const names = new Set(fields.definition.schema.map(({ name }) => name));
+      const applicable = <T>(values?: Record<string, T>) =>
+        Object.fromEntries(Object.entries(values ?? {}).filter(([name]) => names.has(name)));
+      saveDraft({
+        form: { edits: applicable(draft?.form?.edits), numbers: applicable(draft?.form?.numbers) },
+        focus: draft?.focus && names.has(draft.focus) ? draft.focus : undefined,
+      });
+      restored.value = draft;
+    }
   }
   reloadRequired.value = false;
 }
@@ -1075,19 +1042,23 @@ async function read(client: HomeAssistant, preserveForm = false, source?: "grain
 const showReloadRetry = computed(() => reloadRequired.value && !running.value && !pending.value);
 const retryAfterContent = computed(
   () =>
-    (!id && Boolean(formView.value)) ||
+    (!id && Boolean(creationFields.value)) ||
     entry.value === "grain" ||
     Boolean(batch.value && tab.value === "technology" && !entry.value),
 );
 const reloadRetry = useTemplateRef<HTMLElement>("reloadRetry");
+const creationHeadingView = useTemplateRef<HTMLElement>("creationHeadingView");
 const grainHeading = useTemplateRef<HTMLElement>("grainHeading");
 watch(
   showReloadRetry,
   (visible) => {
     if (visible || !reloadRetry.value?.matches(":focus-within")) return;
     const target =
-      (!id || tab.value === "technology" ? grainHeading.value : undefined) ??
-      tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]');
+      (!id
+        ? creationHeadingView.value
+        : tab.value === "technology"
+          ? grainHeading.value
+          : undefined) ?? tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]');
     target?.focus();
   },
   { flush: "sync" },
@@ -1172,11 +1143,10 @@ function reloadGrainPreview() {
     async (client) => {
       const previousRevision = grainRecipeRevision.value;
       const epoch = connectionEpoch;
-      await read(client, true, "grain-preview");
+      await read(client, true);
       if (disposed || epoch !== connectionEpoch || previousRevision === grainRecipeRevision.value)
         return;
       invalidateMineralization();
-      if (!id && scaleRequired.value && !failedScale.value) await previewScale();
     },
     true,
     () => {},
@@ -1193,7 +1163,6 @@ async function refresh(client: HomeAssistant) {
   await read(client, true);
   if (!disposed && epoch === connectionEpoch && formView.value) {
     const changed =
-      !id ||
       previous?.revision !== batch.value?.revision ||
       previous?.recipe_revision !== batch.value?.recipe_revision;
     if (changed) invalidateMineralization();
@@ -1263,11 +1232,19 @@ function waterVolumes(values: Partial<FormValues>) {
   }
 }
 
+const canRepeatCreate = computed(
+  () =>
+    !id &&
+    Boolean(uncertainCreate.value && creationPlan.value && hass.value?.user?.is_admin) &&
+    !reloadRequired.value &&
+    !running.value &&
+    !pending.value,
+);
+
 function repeatCreate() {
-  const request = uncertainCreate.value;
-  if (!request || id || reloadRequired.value) return;
+  if (!canRepeatCreate.value) return;
   void run(async (client) => {
-    if (client.user?.is_admin) await props.creation.repeat(client);
+    if (client.user?.is_admin && (await props.creation.repeat(client))) clearDraft();
   });
 }
 
@@ -1306,6 +1283,25 @@ function previewMineralization() {
   );
 }
 
+function createBatch(values: FormValues) {
+  void run(async (client) => {
+    const plan = creationPlan.value;
+    if (!client.user?.is_admin || !plan || reloadRequired.value || uncertainCreate.value) return;
+    const planned_at = date(values, client);
+    const water = waterVolumes({ ...creationFields.value?.defaults, ...values });
+    if (!planned_at || !water) return;
+    const created = await props.creation.create(client, {
+      recipe_id: props.recipeId,
+      planned_at,
+      ...water,
+      expected_recipe_revision: plan.recipe_revision,
+      grain_conditioning: 2,
+      use_prechiller: false,
+    });
+    if (created) clearDraft();
+  });
+}
+
 function submit(values: FormValues) {
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
@@ -1327,26 +1323,7 @@ function submit(values: FormValues) {
       },
       expected_recipe_revision: reviewed.recipeRevision,
     };
-    if (!id) {
-      const planned_at = date(values, client);
-      const water = waterVolumes(values);
-      if (!planned_at || !water) return;
-      if (uncertainCreate.value || creationGrainBlocked.value) return;
-      const target = mashPhTarget(values);
-      if (mashPhForm.value && !target) return;
-      await props.creation.create(client, {
-        recipe_id: props.recipeId,
-        planned_at,
-        ...water,
-        expected_recipe_revision: creationPlan.value?.recipe_revision,
-        ...scalingFields,
-        ...acceptedFields,
-        ...(creationGrainPlan.value ? grainDraft.value : {}),
-        ...coolingFields(values),
-        ...(target ? { mash_ph_target: target } : {}),
-      });
-      return;
-    } else if (current && entry.value === "date") {
+    if (current && entry.value === "date") {
       if (!dateForm.value) return;
       const planned_at = date(values, client);
       if (!planned_at) return;
@@ -1446,13 +1423,13 @@ function start(instruments: string[]) {
 
 <template>
   <RecipeScreen
-    :title="recipeName ?? i18n.t('ui.planning.title')"
+    :title="!id && creationPlan ? undefined : (recipeName ?? i18n.t('ui.planning.title'))"
     :pending="pending || refreshing"
     :initial-pending="running && !batch && !creationPlan"
     :scroll-ready="Boolean(batch || creationPlan)"
     :retain-content="Boolean(batch || creationPlan)"
     :inline-pending="mineralizationPending"
-    :requires="id ? ['expansion', 'dropdown'] : ['expansion']"
+    :requires="id ? ['expansion', 'dropdown'] : []"
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
@@ -1502,19 +1479,50 @@ function start(instruments: string[]) {
         </button>
       </div>
     </template>
-    <template v-if="batch || !reloadRequired || form">
+    <div v-if="creationPlan" class="creation-heading">
+      <RecipeGlass
+        v-if="creationHeading"
+        :glass="creationHeading.glass"
+        :fill="creationHeading.color_estimate && colorSwatch(creationHeading.color_estimate)"
+      />
+      <div>
+        <h2 ref="creationHeadingView" tabindex="-1">{{ creationPlan.recipe_name }}</h2>
+        <div v-if="creationMetrics">{{ creationMetrics }}</div>
+        <span v-if="creationHeading" class="visually-hidden">
+          {{ colorDescription(creationHeading.color_estimate, formatter, i18n, "source") }}
+        </span>
+      </div>
+    </div>
+    <template v-if="batch || !reloadRequired || creationFields || uncertainCreate">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <ha-button
           v-if="hass?.user?.is_admin"
           type="button"
           appearance="filled"
-          :disabled.prop="pending"
+          :disabled.prop="!canRepeatCreate"
           @click="repeatCreate"
         >
           {{ i18n.t("ui.planning.repeat_create") }}
         </ha-button>
       </div>
+      <BreweryForm
+        v-if="creationFields && hass?.user?.is_admin"
+        v-show="!uncertainCreate"
+        :key="creationFields.key"
+        :definition="creationFields.definition"
+        :initial-draft="restored?.form ?? {}"
+        :restore-focus="restored?.focus"
+        :hass="hass"
+        :i18n="i18n"
+        :pending="pending"
+        :confirm-disabled="reloadRequired || running || Boolean(uncertainCreate)"
+        :confirm-label="i18n.t('ui.planning.create_batch')"
+        @draft-change="saveDraft({ form: $event })"
+        @draft-focus="saveDraftFocus"
+        @confirm="createBatch"
+        @cancel="cancelForm"
+      />
       <div
         v-if="batch"
         v-show="tab === 'overview'"
@@ -1698,14 +1706,14 @@ function start(instruments: string[]) {
         </RecipeExportActions>
       </div>
       <div
-        v-if="!id || batch"
-        v-show="!id || tab === 'technology'"
+        v-if="batch"
+        v-show="tab === 'technology'"
         :id="id ? 'batch-panel-technology' : undefined"
         :role="id ? 'tabpanel' : undefined"
         :aria-labelledby="id ? 'batch-tab-technology' : undefined"
         :tabindex="id ? 0 : undefined"
       >
-        <section v-if="!id || batch?.edit_form || displayVolumes || (batch && hasTargets)">
+        <section v-if="batch.edit_form || displayVolumes || hasTargets">
           <h3 v-if="id">
             {{ i18n.t("ui.planning.water_preparation") }}
           </h3>
@@ -1770,60 +1778,13 @@ function start(instruments: string[]) {
               reloadRequired ||
               running ||
               (scaleRequired && !scaling) ||
-              (mineralization && !currentQuote) ||
-              (!id && (creationGrainBlocked || invalidMashPh))
+              (mineralization && !currentQuote)
             "
             @change="changePlanningForm"
             @number-text-change="changeVolumeText"
             @confirm="submit"
             @cancel="cancelForm"
           >
-            <template #before-field="{ fieldName }">
-              <h3 v-if="!id && fieldName === firstWaterField" class="planning-group">
-                {{ i18n.t("ui.planning.water_preparation") }}
-              </h3>
-              <div
-                v-if="!id && fieldName === (mashPhForm ? 'mash_ph_lower' : 'chiller_type')"
-                class="planning-group"
-              >
-                <template v-if="!id && grainRecipeRevision !== undefined">
-                  <h3 ref="grainHeading" tabindex="-1">
-                    {{ i18n.t("ui.planning.grain_preparation") }}
-                  </h3>
-                  <GrainPlan
-                    ref="creationGrainPlan"
-                    :key="grainRecipeRevision"
-                    :recipe-id="props.recipeId"
-                    :recipe-revision="grainRecipeRevision"
-                    :scale="creationGrainScale"
-                    :disabled="pending || creationGrainScale === undefined"
-                    editing
-                    :default-conditioning="2"
-                    :initial-draft="grainInput"
-                    :initial-preview-paused="grainPreviewPaused"
-                    @preview-paused="grainPreviewPaused = $event"
-                    require-reconfirmation
-                    :restore-focus="restored?.focus === 'grain_conditioning'"
-                    @draft-change="saveGrainInput"
-                    @change="changeGrain"
-                    @reload="reloadGrainPreview"
-                  />
-                </template>
-                <template v-if="!id && mashPhForm">
-                  <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-                  <MashPhReference
-                    :points="authorMashPh"
-                    :number="phNumber"
-                    :invalid="invalidMashPh"
-                    :disabled="pending || reloadRequired"
-                    @restore="restoreMashPh"
-                  />
-                </template>
-              </div>
-              <h3 v-if="!id && fieldName === 'chiller_type'">
-                {{ i18n.t("ui.planning.cooling") }}
-              </h3>
-            </template>
             <template #after-group="{ fieldName }">
               <div v-if="fieldName === volumes[0]" class="planning-group water-editor">
                 <ha-button
@@ -1884,19 +1845,6 @@ function start(instruments: string[]) {
                     :i18n="i18n"
                   />
                 </ha-expansion-panel>
-                <template v-else-if="recipePreviewFailure && !scaleRequired">
-                  <p role="alert">
-                    {{ recipePreviewFailure.message ?? i18n.t("ui.planning.conflict") }}
-                  </p>
-                  <ha-button
-                    type="button"
-                    appearance="plain"
-                    :disabled.prop="pending || reloadRequired"
-                    @click="retryReload"
-                  >
-                    {{ i18n.t("ui.actions.retry") }}
-                  </ha-button>
-                </template>
                 <section class="mineralization">
                   <h4 ref="mineralizationHeading" tabindex="-1">
                     {{ i18n.t("ui.planning.mineralization") }}
@@ -2204,6 +2152,33 @@ function start(instruments: string[]) {
 </template>
 
 <style scoped>
+.creation-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-block-end: 16px;
+  overflow-wrap: anywhere;
+}
+.creation-heading > svg {
+  flex: none;
+}
+.creation-heading > div {
+  min-width: 0;
+  color: var(--secondary-text-color);
+}
+.creation-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--primary-text-color);
+}
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .batch-state {
   color: var(--secondary-text-color, inherit);
 }

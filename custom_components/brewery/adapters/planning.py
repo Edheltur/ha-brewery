@@ -64,6 +64,7 @@ if TYPE_CHECKING:
         BatchResult,
         GrainPreview,
         PreparationTask,
+        RecipeListEntry,
         RecipeScalingPreview,
         VesselMineralization,
         WaterPlanPreview,
@@ -477,7 +478,10 @@ def _author_mash_ph(recipe: Recipe) -> list[AuthorMashPhItem]:
 
 
 def _create_form(
-    store: DocumentStore, loader: DocumentLoader, recipe_id: str
+    store: DocumentStore,
+    loader: DocumentLoader,
+    recipe_id: str,
+    recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
 ) -> BatchCreateForm:
     recipe = RecipeCatalog(store, loader).read(recipe_id)
     if recipe is None:
@@ -486,6 +490,8 @@ def _create_form(
     return {
         "form": _form(defaults, scaling_available=_scalable(*defaults[:2])),
         "recipe_name": recipe.payload["beerjson"]["name"],
+        "recipe_heading": recipe_heading(recipe_id, recipe.revision, recipe.payload),
+        "batch_size": recipe.payload["beerjson"]["batch_size"],
         "author_mash_ph": _author_mash_ph(recipe.payload),
         "recipe_revision": recipe.revision,
         "water_targets": recipe_targets_mg_l(recipe.payload),
@@ -537,12 +543,13 @@ def run_planning_command(
     msg: dict[str, Any],
     time_zone: str,
     bjcp_catalog: Callable[[], BjcpCatalog],
+    recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
 ) -> object:
     """Execute a validated planning request on the storage worker."""
     planning = BatchPlanning(store, loader)
     match msg["type"]:
         case "brewery/batches/create_form":
-            return _create_form(store, loader, msg["recipe_id"])
+            return _create_form(store, loader, msg["recipe_id"], recipe_heading)
         case "brewery/batches/list":
             return _list(store)
         case "brewery/batches/get":

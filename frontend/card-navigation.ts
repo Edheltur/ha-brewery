@@ -148,11 +148,14 @@ export function createCardNavigation(
         state.set({ request: original, phase: "uncertain" });
         return;
       }
+      const confirmedWhileAttached = attached;
       whenAttached(() => {
-        navigation.replace({ ...screen, batchId }, target.key);
+        navigation.replace({ ...screen, batchId }, target.key, { tab: "technology", scroll: 0 });
         markWrite(marker, false);
         clear();
       });
+      // Deferred confirmation clears the draft through the restored navigation lease.
+      return confirmedWhileAttached;
     }
     return {
       state: readonlyType(state),

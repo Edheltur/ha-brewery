@@ -107,11 +107,14 @@ function draftContent({ focus: _focus, version: _version, ...draft }: StoredPlan
 }
 
 export function planningDrafts(view: Window, scope: string) {
-  function key(recipeId: string, batchId?: string) {
-    return `ha-brewery/planning:${JSON.stringify([1, scope, batchId ? "water" : "create", batchId ?? recipeId])}`;
+  function key(recipeId: string, batchId?: string, version = batchId ? 1 : 2) {
+    return `ha-brewery/planning:${JSON.stringify([version, scope, batchId ? "water" : "create", batchId ?? recipeId])}`;
   }
 
   return {
+    hasLegacyCreation(recipeId: string) {
+      return view.sessionStorage.getItem(key(recipeId, undefined, 1)) !== null;
+    },
     clearOnConfirmation(recipeId: string, batchId: string) {
       try {
         const storage = view.sessionStorage;
@@ -147,6 +150,7 @@ export function planningDrafts(view: Window, scope: string) {
     save(recipeId: string, batchId: string | undefined, draft?: PlanningDraft, source?: "derived") {
       try {
         const storage = view.sessionStorage;
+        if (!batchId) storage.removeItem(key(recipeId, undefined, 1));
         const draftKey = key(recipeId, batchId);
         if (!draft) storage.removeItem(draftKey);
         else if (!batchId) storage.setItem(draftKey, JSON.stringify(draft));
@@ -169,4 +173,4 @@ export function planningDrafts(view: Window, scope: string) {
   };
 }
 
-export type PlanningDrafts = ReturnType<typeof planningDrafts>;
+export type PlanningDrafts = Omit<ReturnType<typeof planningDrafts>, "hasLegacyCreation">;

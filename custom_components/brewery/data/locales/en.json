@@ -1276,6 +1276,8 @@
       "mash_ratio": "Mash ratio: {ratio} L/kg",
       "recipe_comparison": "Recipe comparison",
       "create_uncertain": "Home Assistant did not confirm the result. The batch may have been saved. Creating it again may produce a duplicate.",
+      "create_batch": "Create batch",
+      "volume_input_needed": "Enter the volume in litres. The recipe has no usable suggestion.",
       "repeat_create": "Create again despite duplicate risk",
       "ion": "Ion",
       "actual_concentration": "Calculated concentrations",

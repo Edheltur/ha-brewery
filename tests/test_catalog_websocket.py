@@ -957,6 +957,92 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertIn("started_at", started["result"]["batch"]["brew"])
 
+    async def test_creation_form_projects_one_recipe_revision_with_raw_water_proposals(
+        self,
+    ) -> None:
+        temperature = {"value": 67, "unit": "C"}
+        for infusion, sparge in ((-1, 15), (0, 15), (20, 15), (20, -1), (20, 0)):
+            with self.subTest(infusion=infusion, sparge=sparge):
+                recipe = {
+                    **self.original,
+                    "name": f"Proposal {infusion}/{sparge}",
+                    "mash": {
+                        "name": "Mash",
+                        "grain_temperature": temperature,
+                        "mash_steps": [
+                            {
+                                "name": kind,
+                                "type": kind,
+                                "step_temperature": temperature,
+                                "step_time": {"value": 10, "unit": "min"},
+                                "amount": {"value": amount, "unit": "l"},
+                            }
+                            for kind, amount in (
+                                ("infusion", infusion),
+                                ("sparge", sparge),
+                            )
+                        ],
+                    },
+                }
+                imported = (
+                    await self._command(
+                        "import", document=self._document(recipe), position=0
+                    )
+                )["result"]
+                recipe_id = imported["recipe"]["id"]
+                form = (await self._batch_command("create_form", recipe_id=recipe_id))[
+                    "result"
+                ]
+                rows = (await self._command("list"))["result"]
+                heading = next(row for row in rows if row["id"] == recipe_id)
+                self.assertEqual(form["recipe_heading"], heading)
+                self.assertEqual(form["batch_size"], recipe["batch_size"])
+                self.assertEqual(form["recipe_revision"], heading["revision"])
+                proposal = form["form"]["data"]
+                self.assertEqual(
+                    tuple(
+                        proposal[key]
+                        for key in (
+                            "mash_water_volume",
+                            "sparge_water_volume",
+                            "sparge_water_reserve_volume",
+                        )
+                    ),
+                    (infusion, sparge, 2),
+                )
+                prepared = {
+                    "mash_water_volume": infusion if infusion >= 0 else 21,
+                    "sparge_water_volume": sparge if sparge >= 0 else 15,
+                    "sparge_water_reserve_volume": proposal[
+                        "sparge_water_reserve_volume"
+                    ],
+                }
+                created = (
+                    await self._batch_command(
+                        "create",
+                        recipe_id=recipe_id,
+                        expected_recipe_revision=form["recipe_revision"],
+                        planned_at="2026-12-19T10:00:00Z",
+                        grain_conditioning=2,
+                        use_prechiller=False,
+                        **prepared,
+                    )
+                )["result"]["batch"]
+                for key, amount in prepared.items():
+                    self.assertEqual(
+                        created["water_plan"][key]["volume"]["value"], amount
+                    )
+                self.assertEqual(
+                    created["clarifications"]["mash_ph_target"],
+                    {"lower": 5.2, "upper": 5.6},
+                )
+                self.assertEqual(
+                    created["clarifications"]["grain_conditioning"]["value"], 2
+                )
+                self.assertNotIn("milling_indices", created["clarifications"])
+                self.assertNotIn("chiller_type", created["clarifications"])
+                self.assertFalse(created["clarifications"]["use_prechiller"])
+
     async def test_scaling_preview_is_read_only_and_mutations_recheck_basis(
         self,
     ) -> None:

@@ -1717,6 +1717,8 @@
       "properties": {
         "form": { "$ref": "forms.json#/$defs/FormDefinition" },
         "recipe_name": { "type": "string" },
+        "recipe_heading": { "$ref": "#/$defs/RecipeListEntry" },
+        "batch_size": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType" },
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "recipe_revision": { "type": "integer" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" }
