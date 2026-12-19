@@ -66,9 +66,10 @@ function selectedFor(ids: ReadonlySet<string>) {
 
 function replaceSelection(ids: ReadonlySet<string>, value: unknown) {
   if (inputsDisabled.value || !Array.isArray(value)) return;
-  const next = new Set(selected.value.filter((id) => !ids.has(id)));
-  for (const id of value) {
-    if (typeof id === "string" && ids.has(id)) next.add(id);
+  const choices = new Set(value);
+  const next = new Set(selected.value.filter((id) => !ids.has(id) || choices.has(id)));
+  for (const id of ids) {
+    if (choices.has(id)) next.add(id);
   }
   selected.value = [...next];
 }

@@ -4287,6 +4287,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(expectInstrumentLabels);
   await choose("hydrometer", ["hydrometer_sg_20c"]);
   await choose("refractometer", ["refractometer_brix_atc_32"]);
+  await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500"]);
   await choose("instruments", ["new_profile"]);
   await confirm();
   const starts = () =>
@@ -4298,7 +4299,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     batch_id: "batch-1",
     expected_revision: 10,
     expected_recipe_revision: 2,
-    instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32", "new_profile"],
+    instruments: [
+      "hydrometer_sg_20c",
+      "refractometer_brix_atc_32",
+      "stevenson_reeves_s1500",
+      "new_profile",
+    ],
   };
   await vi.waitFor(() => expect(button("Retry")).toBeDefined());
   expect(starts()).toHaveLength(2);
