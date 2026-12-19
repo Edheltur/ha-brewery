@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
 import BreweryForm from "../forms/brewery-form.vue";
+import { useHaComponents, type HaComponentGroup, type HaSelectorConfig } from "../ha-components";
 import type { FormDefinition } from "../forms/models.jsonschema";
 import type { BreweryLocalization } from "../localization";
 import type { HomeAssistant } from "../websocket/home-assistant";
-import { instrumentType } from "./instrument-display";
+import { instrumentPrinciple } from "./instrument-display";
 
 const props = defineProps<{
   definition: FormDefinition;
@@ -15,36 +16,66 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ confirm: [instruments: string[]]; cancel: [] }>();
 const actions: FormDefinition = { schema: [], data: {} };
+const principles = ["hydrometer", "refractometer", "ph_meter"] as const;
+const selected = shallowRef(
+  Array.isArray(props.definition.data.instruments)
+    ? [...new Set(props.definition.data.instruments)]
+    : [],
+);
 const options = computed(() => {
   const field = props.definition.schema.find(({ name }) => name === "instruments");
   const selector = field && "selector" in field ? field.selector : undefined;
   return selector && "select" in selector
     ? selector.select.options.map(({ value, label, label_key }) => ({
-        id: value,
-        title: label ?? props.i18n.translateDynamic(label_key) ?? value,
-        type: instrumentType(props.i18n, value),
+        value,
+        label: label ?? props.i18n.translateDynamic(label_key) ?? value,
+        principle: instrumentPrinciple(value),
       }))
     : [];
 });
-const selected = shallowRef(
-  Array.isArray(props.definition.data.instruments) ? [...props.definition.data.instruments] : [],
-);
 
-function toggle(id: string, event: Event) {
-  if (props.pending) return;
-  const { checked } = event.currentTarget as HTMLInputElement;
-  const ids = new Set(selected.value);
-  if (checked) ids.add(id);
-  else ids.delete(id);
-  selected.value = [...ids];
+function instrumentList(options: { value: string; label: string }[]) {
+  const ids = new Set(options.map(({ value }) => value));
+  const selector: HaSelectorConfig = { select: { multiple: true, mode: "list", options } };
+  return { ids, selector };
+}
+
+const groups = computed(() =>
+  principles.map((principle) => ({
+    principle,
+    ...instrumentList(options.value.filter((option) => option.principle === principle)),
+  })),
+);
+const unclassified = computed(() =>
+  instrumentList(
+    options.value.filter(({ principle }) => principles.every((known) => known !== principle)),
+  ),
+);
+const required = (): HaComponentGroup[] =>
+  options.value.length ? ["expansion", "selector", "select"] : [];
+const { state: components, stateOf } = useHaComponents(required, () => props.hass);
+// Mount the host while the list implementation is still loading: the host starts that import.
+const mountLists = computed(
+  () => stateOf("expansion") === "ready" && stateOf("selector") === "ready",
+);
+const inputsDisabled = computed(() => props.pending || components.value !== "ready");
+
+function selectedFor(ids: ReadonlySet<string>) {
+  return selected.value.filter((id) => ids.has(id));
+}
+
+function replaceSelection(ids: ReadonlySet<string>, value: unknown) {
+  if (inputsDisabled.value || !Array.isArray(value)) return;
+  const next = new Set(selected.value.filter((id) => !ids.has(id)));
+  for (const id of value) {
+    if (typeof id === "string" && ids.has(id)) next.add(id);
+  }
+  selected.value = [...next];
 }
 
 function confirm() {
-  const available = new Set(options.value.map(({ id }) => id));
-  emit(
-    "confirm",
-    selected.value.filter((id) => available.has(id)),
-  );
+  if (inputsDisabled.value || props.confirmDisabled) return;
+  emit("confirm", selectedFor(new Set(options.value.map(({ value }) => value))));
 }
 </script>
 
@@ -54,7 +85,7 @@ function confirm() {
     :hass="hass"
     :i18n="i18n"
     :pending="pending"
-    :confirm-disabled="confirmDisabled"
+    :confirm-disabled="confirmDisabled || components !== 'ready'"
     :confirm-label="i18n.t('ui.planning.start')"
     @confirm="confirm"
     @cancel="emit('cancel')"
@@ -62,19 +93,46 @@ function confirm() {
     <template #before-actions>
       <fieldset v-if="options.length" class="instruments" :disabled="pending">
         <legend>{{ i18n.t("ui.planning.instruments") }}</legend>
-        <template v-for="option in options" :key="option.id">
-          <ha-checkbox
-            :value.prop="option.id"
-            :disabled.prop="pending"
-            :checked.prop="selected.includes(option.id)"
-            @change="toggle(option.id, $event)"
+        <template v-if="mountLists">
+          <ha-expansion-panel
+            v-for="group in groups"
+            :key="group.principle"
+            :header="i18n.t(`ui.planning.instrument_groups.${group.principle}`)"
+            :secondary="
+              i18n.t('ui.planning.instrument_groups.count', {
+                count: selectedFor(group.ids).length,
+                total: group.ids.size,
+              })
+            "
           >
-            <span class="instrument-label">
-              <span>{{ option.title }}</span>
-              <span v-if="option.type" class="instrument-type">{{ option.type }}</span>
-            </span>
-          </ha-checkbox>
+            <ha-selector
+              v-if="group.ids.size"
+              :name="group.principle"
+              :hass.prop="hass"
+              :selector.prop="group.selector"
+              :value.prop="selectedFor(group.ids)"
+              :disabled.prop="inputsDisabled"
+              :required.prop="false"
+              @value-changed="replaceSelection(group.ids, $event.detail.value)"
+            />
+          </ha-expansion-panel>
+          <ha-selector
+            v-if="unclassified.ids.size"
+            name="instruments"
+            :hass.prop="hass"
+            :selector.prop="unclassified.selector"
+            :value.prop="selectedFor(unclassified.ids)"
+            :disabled.prop="inputsDisabled"
+            :required.prop="false"
+            @value-changed="replaceSelection(unclassified.ids, $event.detail.value)"
+          />
         </template>
+        <p v-if="components === 'error'" role="alert">
+          {{ i18n.t("ui.states.component_unavailable") }}
+        </p>
+        <p v-else-if="components === 'loading'" role="status">
+          {{ i18n.t("ui.states.loading") }}
+        </p>
       </fieldset>
       <slot />
     </template>
@@ -93,26 +151,8 @@ legend {
   margin-block-end: 4px;
   font-weight: 500;
 }
-ha-checkbox {
+ha-expansion-panel {
   display: block;
-}
-ha-checkbox::part(base) {
-  display: flex;
-  align-items: center;
-  min-block-size: 44px;
-}
-ha-checkbox::part(label) {
-  flex: 1;
-  min-inline-size: 0;
-  white-space: normal;
-}
-.instrument-label {
-  display: grid;
-  min-inline-size: 0;
-  padding-block: 4px;
-  overflow-wrap: anywhere;
-}
-.instrument-type {
-  color: var(--secondary-text-color, inherit);
+  margin-block-end: 4px;
 }
 </style>

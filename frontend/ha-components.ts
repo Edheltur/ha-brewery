@@ -9,7 +9,7 @@ export type HaSelectorConfig =
       select: {
         options: { value: string; label: string }[];
         multiple?: boolean;
-        mode?: "dropdown";
+        mode?: "dropdown" | "list";
       };
     };
 
