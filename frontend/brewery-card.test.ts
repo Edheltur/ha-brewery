@@ -3332,6 +3332,12 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     button(label)!.click();
     await nextTick();
   };
+  const restore = () =>
+    root.querySelector<HTMLButtonElement>('ha-icon-button[label="Restore 5.20–5.60"]')!;
+  const enter = (limit: string, value: string) => {
+    input(limit).value = value;
+    input(limit).dispatchEvent(new Event("input"));
+  };
   const input = (limit: string) =>
     root.querySelector<HTMLInputElement>(`input[id$="-mash_ph_${limit}"]`)!;
   const writes = () =>
@@ -3350,36 +3356,53 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     ),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
   await click("Edit mash pH target");
-  expect(input("lower").value).toBe("5.2");
-  input("lower").value = "5.31";
-  input("lower").dispatchEvent(new Event("input"));
+  expect(input("lower").value).toBe("5.20");
+  expect(restore().disabled).toBe(true);
+  for (const [limit, value] of [
+    ["lower", ""],
+    ["upper", "invalid"],
+  ]) {
+    enter(limit, value);
+    await nextTick();
+    expect(restore().disabled).toBe(false);
+    expect(button("Save")?.disabled).toBe(true);
+    restore().click();
+    await nextTick();
+    expect(input("lower").value).toBe("5.20");
+    expect(input("upper").value).toBe("5.60");
+    expect(restore().disabled).toBe(true);
+    expect(writes()).toHaveLength(0);
+  }
+  enter("lower", "5.31234");
   await click("Save");
   await vi.waitFor(() => expect(button("Retry")).toBeTruthy());
   expect(button("Save")?.disabled).toBe(true);
   await click("Retry");
   await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
   expect(writes()).toHaveLength(1);
-  expect(input("lower").value).toBe("5.31");
-  expect(input("upper").value).toBe("5.6");
+  expect(input("lower").value).toBe("5.31234");
+  expect(input("upper").value).toBe("5.60");
   await click("Save");
   expect(writes()).toEqual(
     [1, 2].map((expected_revision) => ({
       type: "brewery/batches/set_mash_ph_target",
       batch_id: planned.id,
       expected_revision,
-      mash_ph_target: { lower: 5.31, upper: 5.6 },
+      mash_ph_target: { lower: 5.31234, upper: 5.6 },
     })),
   );
-  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.31–5.60"));
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.31234–5.60"));
   await click("Edit mash pH target");
-  expect(input("lower").value).toBe("5.31");
-  await click("Restore 5.20–5.60");
-  expect(input("lower").value).toBe("5.2");
+  expect(input("lower").value).toBe("5.31234");
+  restore().click();
+  await nextTick();
+  expect(input("lower").value).toBe("5.20");
   await click("Cancel");
-  expect(summary()?.textContent).toContain("5.31–5.60");
+  expect(summary()?.textContent).toContain("5.31234–5.60");
   expect(writes()).toHaveLength(2);
   await click("Edit mash pH target");
-  await click("Restore 5.20–5.60");
+  restore().click();
+  await nextTick();
   await click("Save");
   await vi.waitFor(() => expect(summary()?.textContent).toContain("5.20–5.60"));
   expect(writes().at(-1)?.mash_ph_target).toEqual({ lower: 5.2, upper: 5.6 });
@@ -3831,11 +3854,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     [...root.querySelectorAll(".water-volumes li")].map((row) =>
       row.textContent?.trim().replace(/\s+/g, " "),
     ),
-  ).toEqual([
-    "Mash water volume: 18.5 L",
-    "Sparge water volume: 0 L",
-    "Sparge water reserve: Unknown",
-  ]);
+  ).toEqual(["Mash water: 18.5 L", "Sparge water: 0 L", "Sparge water reserve: Unknown"]);
 
   await click("Add water preparation");
   expect(input("sparge_water_volume").value).toBe("0");
@@ -11301,8 +11320,8 @@ function planningReviewFixture(
   }
   let root = mount();
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button")].find(
-      (element) => element.textContent?.trim() === label,
+    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-icon-button")].find(
+      (element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label,
     );
   const input = (selector: string) => root.querySelector<HTMLInputElement>(selector)!;
   const requests = (type: string) =>

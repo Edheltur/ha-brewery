@@ -31,6 +31,7 @@ const props = defineProps<{
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
   restoreFocus?: string;
+  formatNumber?: (value: number) => string;
 }>();
 const emit = defineEmits<{
   confirm: [values: FormValues];
@@ -68,7 +69,7 @@ const decimal = computed(() =>
 function numberText(name: string) {
   if (Object.hasOwn(numericInput.value, name)) return numericInput.value[name];
   const value = draft.value[name];
-  return typeof value === "number" ? decimal.value(value) : "";
+  return typeof value === "number" ? (props.formatNumber ?? decimal.value)(value) : "";
 }
 
 const attempted = shallowRef(false);
