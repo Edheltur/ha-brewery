@@ -35,7 +35,6 @@ const emit = defineEmits<{
   previewPaused: [paused: boolean];
 }>();
 const { onlineContext, hass, i18n, formatting } = useRecipeScreenUi();
-const nativeCheckbox = !customElements.get("ha-checkbox");
 const initialSelection = props.initialDraft?.selection;
 const selectionOutdated =
   props.initialDraft?.recipeRevision !== props.recipeRevision &&
@@ -269,19 +268,7 @@ watch(
     <fieldset v-if="editing && options.length" :disabled="disabled">
       <legend class="visually-hidden">{{ i18n.t("batch.fields.milling_indices") }}</legend>
       <template v-for="option in options" :key="option.index">
-        <label v-if="nativeCheckbox" class="native-grain-option">
-          <input
-            type="checkbox"
-            :checked="checked.includes(option.index)"
-            @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
-          />
-          <span class="grain-option">
-            <span>{{ option.name }}</span>
-            <span>{{ formatter.quantity(option.mass, "source") }}</span>
-          </span>
-        </label>
         <ha-checkbox
-          v-else
           :disabled.prop="disabled ?? false"
           :checked.prop="checked.includes(option.index)"
           @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
@@ -370,7 +357,6 @@ fieldset {
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.native-grain-option,
 .grain-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
@@ -378,14 +364,6 @@ fieldset {
   gap: 0.5em;
   min-height: 44px;
   overflow-wrap: anywhere;
-}
-.native-grain-option {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-.native-grain-option input {
-  accent-color: var(--primary-color);
-  inline-size: 1em;
-  block-size: 1em;
 }
 ha-checkbox {
   display: block;

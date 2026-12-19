@@ -15,6 +15,7 @@ import {
   type FermentationData,
   type TransferLink,
 } from "./fermentation-data";
+import HaDestination from "./ha-destination.vue";
 import MoreActions from "./more-actions.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
@@ -54,7 +55,8 @@ onUpdated(() => {
   )
     return;
   const target = primaryButton.value;
-  (target?.getAttribute("aria-disabled") === "false" ? target : row.value)?.focus({
+  const destination = row.value?.querySelector<HTMLElement>(".ha-destination");
+  (target?.getAttribute("aria-disabled") === "false" ? target : (destination ?? row.value))?.focus({
     preventScroll: true,
   });
 });
@@ -277,11 +279,14 @@ async function act(action: Action) {
   <div ref="row" class="fermentation-action" tabindex="-1">
     <template v-if="linked || status === 'linked'">
       <slot v-if="linked && $slots.linked" name="linked" />
-      <a
-        v-else-if="admin && device"
-        :href="`/config/devices/device/${encodeURIComponent(device)}`"
-        >{{ i18n.t("brew.fermentation.created") }}</a
+      <HaDestination
+        v-else-if="linked && admin && device"
+        :path="`/config/devices/device/${encodeURIComponent(device)}`"
+        icon="mdi:check"
+        success
       >
+        {{ i18n.t("brew.fermentation.device") }}
+      </HaDestination>
       <span v-else>
         {{ i18n.t("brew.fermentation.created") }} · {{ i18n.t("brew.fermentation.no_data") }}
       </span>
@@ -296,6 +301,11 @@ async function act(action: Action) {
             :aria-disabled="readFailed ? !online || busy : blocked"
             @click="readFailed ? online && !busy && refresh() : primary && act(primary.action)"
           >
+            <ha-icon
+              slot="start"
+              :icon="readFailed || primary?.action === 'recover' ? 'mdi:refresh' : 'mdi:plus'"
+              aria-hidden="true"
+            />
             {{
               readFailed
                 ? i18n.t("ui.actions.retry")

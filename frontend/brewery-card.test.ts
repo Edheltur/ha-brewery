@@ -49,9 +49,22 @@ class HaButton extends HTMLElement {
   }
 }
 
+class HaCheckbox extends HTMLElement {
+  checked = false;
+  value = "";
+  disabled = false;
+
+  override click() {
+    if (this.disabled) return;
+    this.checked = !this.checked;
+    this.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
 beforeAll(() => {
   vi.stubGlobal("fetch", fetchStylesheet);
   customElements.define("ha-button", HaButton);
+  customElements.define("ha-checkbox", HaCheckbox);
   customElements.define("ha-icon-button", class extends HaButton {});
   customElements.define("ha-dropdown-item", class extends HaButton {});
   customElements.define("ha-dialog-footer", class extends HTMLElement {});
@@ -1839,7 +1852,7 @@ function mountShopping(
   const setState = (state: string, nextLanguage = language, numberFormat = "language") => {
     card.hass = {
       language: nextLanguage,
-      ...(session && { user: { id: session, is_admin: false } }),
+      user: { id: session, is_admin: false },
       locale: { number_format: numberFormat },
       connection,
       callWS: client,
@@ -1921,7 +1934,7 @@ it.each(["recipe", "batch"] as const)(
     );
     const purchases = await (source === "recipe" ? openRecipe() : openBatch());
     const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
-    const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const choices = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
     const send = purchases.querySelector("ha-button")!;
     expect(send.textContent).toContain("(5)");
     expect([...inputs].map(({ value }) => value)).toEqual(["5", "1", "20", "100", "11"]);
@@ -1935,6 +1948,8 @@ it.each(["recipe", "batch"] as const)(
     send.click();
     await vi.waitFor(() => expect(send.textContent).toContain("(0)"));
     expect(send.disabled).toBe(true);
+    expectDestination(purchases, "/todo?entity_id=todo.groceries");
+    expect(addItem).toHaveBeenCalledTimes(4);
     expect(addItem.mock.calls).toEqual([
       ["Солод Pale Ale — 5 кг"],
       ["Солод Munich — 1 кг"],
@@ -1950,7 +1965,7 @@ it.each(["recipe", "batch"] as const)(
     const { root, openRecipe, openBatch, addItem, reconnect, changeIngredients, callWS } =
       mountShopping("0", true);
     const purchases = await (source === "recipe" ? openRecipe() : openBatch());
-    const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const choices = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
     const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
     const hop = source === "recipe" ? 1 : 3;
     for (const [index, choice] of choices.entries()) {
@@ -1981,7 +1996,7 @@ it.each(["recipe", "batch"] as const)(
       expect(current?.querySelector("ha-button")?.disabled).toBe(false);
       return current!;
     });
-    const remaining = [...remounted.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    const remaining = [...remounted.querySelectorAll<HaCheckbox>("ha-checkbox")];
     expect(remaining.map(({ checked }) => checked)).toEqual(
       remaining.map((_, index) => index === hop),
     );
@@ -2001,7 +2016,7 @@ it.each(["recipe", "batch"] as const)(
     await vi.waitFor(() => {
       const current = root.querySelector("ha-expansion-panel");
       expect(current).not.toBe(remounted);
-      const fresh = current!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+      const fresh = current!.querySelectorAll<HaCheckbox>("ha-checkbox");
       expect(fresh).toHaveLength(choices.length);
       expect([...fresh].every(({ checked }) => checked)).toBe(true);
     });
@@ -2016,7 +2031,7 @@ it.each(["recipe", "batch"] as const)(
       mountShopping("0", false, "en", undefined, compactShoppingIngredients);
     const panel = await (source === "recipe" ? openRecipe() : openBatch());
     const inputs = panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
-    const yeast = panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[4];
+    const yeast = panel.querySelectorAll<HaCheckbox>("ha-checkbox")[4];
     const cascade = inputs[3];
     const send = panel.querySelector("ha-button")!;
     cascade.value = "110,5";
@@ -2091,9 +2106,7 @@ it.each(["recipe", "batch"] as const)(
 it("restores known batch purchases in a replacement card and keeps late results isolated", async () => {
   const mock = mountShopping("0", true, "en", "brew-214-shopping");
   const purchases = await mock.openBatch();
-  const boxes = (panel: HTMLElement) => [
-    ...panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
-  ];
+  const boxes = (panel: HTMLElement) => [...panel.querySelectorAll<HaCheckbox>("ha-checkbox")];
   const fields = (panel: HTMLElement) =>
     panel.querySelectorAll<HTMLInputElement>("input[inputmode=decimal]");
   for (const [index, box] of boxes(purchases).entries()) {
@@ -2161,7 +2174,7 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   expect(addItem).not.toHaveBeenCalled();
   expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("5");
   editPurchase(purchases, "2,125");
-  purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click();
+  purchases.querySelectorAll<HaCheckbox>("ha-checkbox")[1].click();
   await nextTick();
 
   const send = purchases.querySelector("ha-button")!;
@@ -2175,9 +2188,7 @@ it("sends edited purchases and retries only failed rows on explicit request", as
   expect(purchases.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe(
     "2,125",
   );
-  expect(purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].checked).toBe(
-    false,
-  );
+  expect(purchases.querySelectorAll<HaCheckbox>("ha-checkbox")[1].checked).toBe(false);
   expect(addItem).toHaveBeenCalledTimes(1);
   send.click();
   firstItem.resolve();
@@ -2207,7 +2218,7 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   const { openRecipe, addItem } = mountShopping("0", true, "ru");
   const purchases = await openRecipe();
   const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
-  const choices = purchases.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  const choices = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
   expect([...inputs].map(({ value }) => value)).toEqual(["5", "62,5", "20", "10", "2", "11"]);
   expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
   expect(purchases.textContent).toContain("Cascade (7 % AA)");
@@ -2274,7 +2285,9 @@ it("keeps all purchases selected while Shopping List is unavailable", async () =
     ),
   );
   expect(addItem).not.toHaveBeenCalled();
-  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(3);
+  expect(
+    [...purchases.querySelectorAll<HaCheckbox>("ha-checkbox")].filter((box) => box.checked),
+  ).toHaveLength(3);
   expect(purchases.querySelector('[role="status"]')).toBeNull();
 
   setState("0");
@@ -2293,8 +2306,20 @@ it("stops a purchase series when Shopping List becomes unavailable", async () =>
     ),
   );
   expect(addItem.mock.calls).toEqual([["Malt: Pale Ale — 5 kg"]]);
-  expect(purchases.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
+  expect(
+    [...purchases.querySelectorAll<HaCheckbox>("ha-checkbox")].filter((box) => box.checked),
+  ).toHaveLength(2);
 });
+
+function expectDestination(panel: HTMLElement, path: string) {
+  const navigate = vi.spyOn(history, "pushState").mockImplementation(() => {});
+  try {
+    panel.querySelector<HTMLElement>(".ha-destination")!.click();
+    expect(navigate).toHaveBeenCalledWith(null, "", path);
+  } finally {
+    navigate.mockRestore();
+  }
+}
 
 async function openPreparation(
   calls: (message: { type: string }) => Promise<unknown>,
@@ -2356,6 +2381,7 @@ async function openPreparation(
   card.hass = {
     language: "en",
     user: { is_admin: true },
+    states: { "todo.brewery": { state: "0" }, "todo.renamed": { state: "1" } },
     connection,
     callWS: callWS as HomeAssistant["callWS"],
   };
@@ -2410,11 +2436,11 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
     });
   const { panel, root, request, ice, water } = await openPreparation(calls);
   const button = () => panel.querySelector("ha-button")!;
-  const [iceBox, waterBox] = panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+  const [iceBox, waterBox] = panel.querySelectorAll<HaCheckbox>("ha-checkbox");
   expect(iceBox.checked).toBe(true);
   expect(waterBox.checked).toBe(true);
   expect(panel.querySelector("time")?.dateTime).toBe("2026-12-03");
-  expect(panel.textContent).toContain("Porter {A}");
+  expect(panel.textContent).not.toContain("Porter {A}");
   expect(root.textContent).toContain("Freeze ice for the pre-chiller 3–4 days");
 
   iceBox.click();
@@ -2428,26 +2454,28 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   waterBox.click();
   await nextTick();
   button().click();
-  await vi.waitFor(() => expect(button().textContent).toContain("Retry failed items"));
+  await vi.waitFor(() => expect(button().textContent).toContain("Retry (1)"));
   expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
-  expect(iceBox.disabled).toBe(true);
+  expect(iceBox.isConnected).toBe(false);
   expect(waterBox.checked).toBe(true);
   expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Some items");
-  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
+  expectDestination(panel, "/todo?entity_id=todo.brewery");
   root.getElementById("batch-tab-ingredients")!.click();
   await nextTick();
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
   expect(panel.isConnected).toBe(true);
-  expect(button().textContent).toContain("Retry failed items");
+  expect(button().textContent).toContain("Retry (1)");
   expect(calls).toHaveBeenCalledOnce();
 
   button().click();
   await vi.waitFor(() =>
-    expect(panel.querySelector('[role="status"]')?.textContent).toContain("2 items added"),
+    expect(panel.querySelector('[role="status"].visually-hidden')?.textContent).toContain(
+      "2 items added",
+    ),
   );
   expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
-  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.renamed");
+  expectDestination(panel, "/todo?entity_id=todo.renamed");
   expect(panel.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -2471,7 +2499,7 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
   expect(calls).toHaveBeenCalledOnce();
   await refresh({ prechiller: true });
   await vi.waitFor(() => expect(send()?.disabled).toBe(false));
-  expect(rows()[1].querySelector("input")).toMatchObject({ checked: false, disabled: true });
+  expect(rows()[1].querySelector("ha-checkbox")).toBeNull();
   send().click();
   await vi.waitFor(() =>
     expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [ice] }]),
@@ -2479,13 +2507,19 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
   await refresh({ dueDate: "2026-12-04", volume: 31 });
   late.resolve({ added: [ice], failed: [], uncertain: [] });
   await vi.waitFor(() => expect(send()?.disabled).toBe(false));
-  expect(rows().map((row) => row.querySelector("input")?.checked)).toEqual([true, true]);
+  expect(rows().map((row) => row.querySelector<HaCheckbox>("ha-checkbox")?.checked)).toEqual([
+    true,
+    true,
+  ]);
   send().click();
   await vi.waitFor(() => expect(panel.textContent).toContain("Some items"));
   await refresh({ volume: 32 });
-  expect(rows()[0].querySelector("input")).toMatchObject({ checked: false, disabled: true });
+  expect(rows()[0].querySelector("ha-checkbox")).toBeNull();
   await vi.waitFor(() =>
-    expect(rows()[1].querySelector("input")).toMatchObject({ checked: true, disabled: false }),
+    expect(rows()[1].querySelector<HaCheckbox>("ha-checkbox")).toMatchObject({
+      checked: true,
+      disabled: false,
+    }),
   );
   expect(panel.textContent).not.toContain("Some items");
   expect(calls).toHaveBeenCalledTimes(3);
@@ -2516,15 +2550,15 @@ it.each([true, false])(
     });
     const [iceRow, waterRow] = panel.querySelectorAll("li");
     expect(iceRow.textContent).toContain("Outcome unconfirmed");
-    expect(iceRow.querySelector("input")).toMatchObject({ disabled: true, checked: false });
-    expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo?entity_id=todo.brewery");
+    expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+    expectDestination(panel, "/todo?entity_id=todo.brewery");
     expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
-    const retry = panel.querySelector("ha-button");
+    const retry = panel.querySelector<HTMLElement>("ha-button:not(.ha-destination)");
     if (waterAdded) {
       expect(retry).toBeNull();
       expect(waterRow.textContent).toContain("Added");
     } else {
-      expect(retry?.textContent).toContain("Retry failed items");
+      expect(retry?.textContent).toContain("Retry (1)");
       retry!.click();
       await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
       expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
@@ -2547,7 +2581,7 @@ it("keeps water unconfirmed after a lost response and sends only new ice after r
     expect(panel.textContent).not.toContain("Adding preparation tasks…");
   });
   const waterRow = panel.querySelector("li")!;
-  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
+  expectDestination(panel, "/todo");
   expect(calls.mock.calls).toEqual([[{ ...request, selected: [water] }]]);
 
   await refresh({ prechiller: true });
@@ -2555,16 +2589,37 @@ it("keeps water unconfirmed after a lost response and sends only new ice after r
   const [iceRow, unchangedWater] = panel.querySelectorAll("li");
   expect(unchangedWater).toBe(waterRow);
   expect(unchangedWater.textContent).toContain("Outcome unconfirmed");
-  expect(unchangedWater.querySelector("input")).toMatchObject({ checked: false, disabled: true });
-  expect(iceRow.querySelector("input")).toMatchObject({ checked: true, disabled: false });
-  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
+  expect(unchangedWater.querySelector("ha-checkbox")).toBeNull();
+  expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")).toMatchObject({
+    checked: true,
+    disabled: false,
+  });
+  expectDestination(panel, "/todo");
   expect(calls).toHaveBeenCalledTimes(1);
 
   panel.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(iceRow.textContent).toContain("Added"));
   expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [ice] }]);
   expect(waterRow.textContent).toContain("Outcome unconfirmed");
-  expect(panel.querySelector("a")?.getAttribute("href")).toBe("/todo");
+  expectDestination(panel, "/todo");
+});
+
+it("keeps a returning preparation proposal reserved after its response is lost", async () => {
+  const write = Promise.withResolvers<never>();
+  const calls = vi.fn().mockReturnValueOnce(write.promise);
+  const { panel, refresh, request, water } = await openPreparation(calls, true);
+  panel.querySelector("ha-button")!.click();
+  expect(calls.mock.calls).toEqual([[{ ...request, selected: [water] }]]);
+
+  await refresh({ volume: 31 });
+  expect(panel.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
+  await refresh({ volume: 26.125 });
+  write.reject(new Error("Connection lost"));
+  await vi.waitFor(() => expect(panel.textContent).toContain("Outcome unconfirmed"));
+  expect(panel.querySelector("ha-checkbox")).toBeNull();
+  expect(panel.textContent).not.toContain("Retry (");
+  expectDestination(panel, "/todo");
+  expect(calls).toHaveBeenCalledOnce();
 });
 
 async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unknown>) {
@@ -3850,9 +3905,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
   const instrumentOptions = () =>
-    Array.from(root.querySelectorAll<HTMLLabelElement>("form .instruments label"), (label) => ({
-      control: label.querySelector("input")!,
-      label: Array.from(label.querySelectorAll(".instrument-label > span"), (span) =>
+    Array.from(root.querySelectorAll<HaCheckbox>("form .instruments ha-checkbox"), (control) => ({
+      control,
+      label: Array.from(control.querySelectorAll(".instrument-label > span"), (span) =>
         span.textContent?.trim(),
       ),
     }));
@@ -4244,9 +4299,7 @@ it.each(["refusal", "disconnect", "revision conflict", "revision reconnect"])(
     const root = card.shadowRoot!;
     const { action } = waterEditor(root);
     const field = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
-    const choices = () => [
-      ...root.querySelectorAll<HTMLInputElement>(".native-grain-option input"),
-    ];
+    const choices = () => [...root.querySelectorAll<HaCheckbox>("fieldset ha-checkbox")];
     const save = () => action("Save");
     const requests = (type: string) =>
       callWS.mock.calls.map(([r]) => r).filter((r) => r.type === type);
@@ -4447,9 +4500,7 @@ it.each([
       [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
         (item) => item.textContent?.trim() === label,
       );
-    const choices = () => [
-      ...root.querySelectorAll<HTMLInputElement>(".native-grain-option input"),
-    ];
+    const choices = () => [...root.querySelectorAll<HaCheckbox>("fieldset ha-checkbox")];
     const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
     const writes = () =>
       callWS.mock.calls
@@ -8229,6 +8280,12 @@ it.each([
     expect(fixture.root.querySelector(".report .fermentation-heading")?.textContent).toContain(
       days,
     );
+    const beforeOpen = fixture.callWS.mock.calls.length;
+    expectDestination(
+      fixture.root.querySelector<HTMLElement>(".report .fermentation-heading")!,
+      "/config/devices/device/device-1",
+    );
+    expect(fixture.callWS).toHaveBeenCalledTimes(beforeOpen);
     fixture.card.hass = {
       ...client,
       states: {

@@ -11,6 +11,7 @@ import {
 } from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { wsErrorCode } from "../websocket/home-assistant";
+import HaDestination from "./ha-destination.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -35,10 +36,6 @@ const decimal = computed(() =>
     numberingSystem: "latn",
   }),
 );
-const checkboxReady = ref(Boolean(customElements.get("ha-checkbox")));
-if (!checkboxReady.value) {
-  void customElements.whenDefined("ha-checkbox").then(() => (checkboxReady.value = true));
-}
 
 function initialRows() {
   const ingredients = props.recipe.ingredients;
@@ -113,6 +110,16 @@ onScopeDispose(() => {
   if (submission) submission.sending = false;
 });
 const result = computed(() => draft.value?.result);
+const shoppingListPath = computed(() => {
+  const target = draft.value?.destination;
+  const client = hass.value;
+  if (!target || !client?.user || client.user.id !== target.userId) return undefined;
+  const state = client.states?.[target.entityId];
+  if (state && state.state !== "unavailable") {
+    return `/todo?${new URLSearchParams({ entity_id: target.entityId })}`;
+  }
+  return undefined;
+});
 const unconfirmed = computed(() => rows.value.some((row) => row.unconfirmed));
 const unavailable = ref(false);
 watch(
@@ -170,6 +177,7 @@ async function send() {
   submitted.sending = true;
   unavailable.value = false;
   submitted.result = undefined;
+  submitted.destination = undefined;
   let disconnected = false;
   const connection = client.connection;
   const onDisconnect = () => (disconnected = true);
@@ -208,6 +216,7 @@ async function send() {
       }
       // A replacement may happen before the result arrives. Reserve this one row
       // before writing, so a replacement cannot offer it as a known failed row.
+      submitted.destination = { entityId: target.entity_id, userId: client.user?.id };
       row.unconfirmed = true;
       try {
         await current.callWS({
@@ -255,7 +264,6 @@ async function send() {
       :aria-label="rowLabel(row)"
     >
       <ha-checkbox
-        v-if="checkboxReady"
         :checked.prop="row.selected"
         :disabled.prop="Boolean(disabled || sending || row.unconfirmed)"
         @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
@@ -265,17 +273,6 @@ async function send() {
           <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
         </span>
       </ha-checkbox>
-      <label v-else class="native-choice">
-        <input
-          v-model="row.selected"
-          type="checkbox"
-          :disabled="disabled || sending || row.unconfirmed"
-        />
-        <span>
-          <span>{{ ingredientLabel(row) }}</span>
-          <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
-        </span>
-      </label>
       <div class="quantity">
         <DecimalInput
           :value="row.quantity"
@@ -289,6 +286,12 @@ async function send() {
     <ha-button :disabled="disabled || sending || !canSend" @click="send">
       <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
     </ha-button>
+    <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.open_shopping_list") }}
+    </HaDestination>
+    <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.check_todo") }}
+    </HaDestination>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
     <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
     <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
@@ -309,8 +312,7 @@ ha-expansion-panel {
   gap: 4px 8px;
   margin-block: 4px;
 }
-ha-checkbox,
-.native-choice {
+ha-checkbox {
   flex: 1 1 19ch;
   max-width: 100%;
   min-width: 0;
@@ -318,11 +320,6 @@ ha-checkbox,
 ha-checkbox::part(label) {
   min-width: 0;
   white-space: normal;
-}
-.native-choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .aa {
   color: var(--secondary-text-color);

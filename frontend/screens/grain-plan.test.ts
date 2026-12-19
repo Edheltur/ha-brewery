@@ -53,7 +53,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   app.mount(root);
   onTestFinished(() => app.unmount());
   const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
-  const option = () => root.querySelector(".native-grain-option");
+  const option = () => root.querySelector("ha-checkbox");
   const mass = () => root.querySelector(".grain-summary dd")?.textContent;
   const water = () => root.querySelector(".grain-conditioning dd")?.textContent;
   const outdated = () => root.querySelector(".grain-summary dd.outdated");
@@ -137,7 +137,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   ).toEqual(["Fresh Vienna", "6 kg"]);
   expect(onChange).toHaveBeenLastCalledWith(draft, true, [0]);
   expect(conditioning().value).toBe("2.0");
-  expect(root.querySelector<HTMLInputElement>(".native-grain-option input")?.checked).toBe(true);
+  expect(root.querySelector<HTMLInputElement>("ha-checkbox")?.checked).toBe(true);
 
   const changes = onChange.mock.calls.length;
   old.resolve(preview("Outdated Vienna", 99, 1980));

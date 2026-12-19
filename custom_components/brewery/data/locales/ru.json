@@ -447,6 +447,7 @@
       "recover": "Восстановить связь",
       "next_step": "На странице интеграции HA нажмите «Добавить» у подготовленного запроса.",
       "cancel": "Отменить открытую форму",
+      "device": "Устройство ферментации",
       "created": "Ферментация создана",
       "name_first": "Укажите имя в журнале",
       "failed": "Не удалось открыть, отменить или восстановить ферментацию",
@@ -1132,17 +1133,22 @@
       "freeze_prechiller_ice": "Заморозить лёд для предохладителя · {recipe_name}",
       "collect_ro_water": "Набрать осмотическую воду · {recipe_name}"
     },
+    "preparation_labels": {
+      "freeze_prechiller_ice": "Заморозить лёд для предохладителя",
+      "collect_ro_water": "Набрать осмотическую воду"
+    },
     "shopping": {
       "malt": "Солод · {name}, {amount}",
       "hop": "Хмель · {name}, {amount}",
       "yeast": "Дрожжи · {name}, {amount}"
     },
     "actions": {
-      "add_preparation": "Добавить задачи подготовки",
+      "add_preparation": "Добавить задачи ({count})",
+      "check_todo": "Проверить списки задач",
       "open_preparation_list": "Открыть список подготовки",
       "add_shopping": "Добавить в список покупок",
       "open_shopping_list": "Открыть список покупок",
-      "retry_failed": "Повторить для неудавшихся позиций"
+      "retry_failed": "Повторить ({count})"
     },
     "fields": {
       "due_date": "Срок",
