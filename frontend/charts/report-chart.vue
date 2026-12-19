@@ -7,6 +7,14 @@ import {
   formatCompactNumber,
   reportNumberOptions,
 } from "../quantity-format";
+import {
+  timeDomain,
+  timeTickLabel,
+  timeTickPosition,
+  timeTicks,
+  usesHours,
+  type TimeAxisLayout,
+} from "./time-axis";
 import { samplePchip, type ChartPoint } from "./pchip";
 
 type Annotation = Readonly<{ value: number; label?: string; color?: string; marker?: boolean }>;
@@ -30,7 +38,8 @@ const props = withDefaults(
     color?: string;
     xMin?: number;
     xTicks?: Readonly<{ stepSize: number; maximumFractionDigits: number }>;
-    timeAxis?: boolean;
+    timeAxis?: Readonly<{ minutes: string; hours: string }>;
+    peerTimeLayout?: TimeAxisLayout;
     symmetricY?: boolean;
     pointDetails?: readonly (string | undefined)[];
 
@@ -44,10 +53,51 @@ const props = withDefaults(
   { showValues: true },
 );
 
+const emit = defineEmits<{ timeLayout: [layout: TimeAxisLayout | undefined] }>();
 const host = useTemplateRef<HTMLDivElement>("host");
+const timeProbe = useTemplateRef<HTMLSpanElement>("timeProbe");
+const labelWidth = ref(0);
 const failed = ref(false);
 const hasPlotFooter = Boolean(useSlots()["plot-footer"]);
 const plotBounds = ref<{ left: number; width: number; containerWidth: number }>();
+const hasTimeAxis = computed(() => Boolean(props.timeAxis));
+const domain = computed(() => {
+  if (!hasTimeAxis.value) return undefined;
+  return timeDomain([
+    props.xMin ?? 0,
+    props.xMax ?? 0,
+    ...props.points.map(({ x }) => x),
+    ...(props.xAnnotations ?? []).map(({ value }) => value),
+    ...(props.pointAnnotations ?? []).map(({ x }) => x),
+    ...(props.band ? [props.band.start, props.band.end] : []),
+  ]);
+});
+const hours = computed(() => domain.value !== undefined && usesHours(domain.value));
+const timeTitle = computed(() => props.timeAxis?.[hours.value ? "hours" : "minutes"]);
+const probeText = computed(() => {
+  const { min, max } = domain.value ?? { min: 0, max: 0 };
+  return [min, max]
+    .map((value) => timeTickLabel(value, hours.value))
+    .reduce((longest, label) => (label.length > longest.length ? label : longest));
+});
+const timeLayout = computed(() => {
+  const bounds = plotBounds.value;
+  const width = labelWidth.value;
+  if (!hasTimeAxis.value || !bounds || !width || width > bounds.containerWidth) return undefined;
+  return { ...bounds, labelWidth: width };
+});
+watch(timeLayout, (value) => emit("timeLayout", value));
+const timeLabels = computed(() => {
+  const range = domain.value;
+  const layout = timeLayout.value;
+  if (!range || !layout) return [];
+  const layouts = props.peerTimeLayout ? [layout, props.peerTimeLayout] : [layout];
+  return timeTicks(range, layouts).map((tick) => ({
+    tick,
+    ...timeTickPosition(range, layout, tick),
+    label: timeTickLabel(tick, hours.value),
+  }));
+});
 const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
@@ -63,14 +113,15 @@ const annotationGroups = computed(() => [
 const structure = computed(() => {
   const marker = props.xAnnotations?.some((annotation) => annotation.marker);
   if (!samples.value.length && !props.band && !marker) return undefined;
-  // Apex merges x-axis options and ignores undefined bounds on updates.
+  // Only numeric axes need a new instance when an optional bound is removed.
+  // Time axes always supply both resolved bounds to Apex.
   return JSON.stringify([
     props.mode,
     Boolean(props.band),
     Boolean(marker),
-    props.xMin !== undefined,
-    props.xMax !== undefined,
-    props.xTicks !== undefined,
+    hasTimeAxis.value
+      ? "time"
+      : [props.xMin !== undefined, props.xMax !== undefined, props.xTicks !== undefined],
   ]);
 });
 
@@ -90,10 +141,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     props.yUnit,
     props.automaticYTicks,
     props.color,
-    props.xMin,
-    props.xMax,
-    props.xTicks,
-    props.timeAxis,
+    domain.value ?? [props.xMin, props.xMax, props.xTicks],
     props.symmetricY,
     props.pointDetails,
     props.xAnnotations,
@@ -115,7 +163,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
         maximumFractionDigits: xTicks.maximumFractionDigits,
       }).format
     : axisLabel;
-  const timeAxis = props.timeAxis;
+  const timeRange = domain.value;
   const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
   const yNumber = yPrecision
     ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision)
@@ -210,20 +258,23 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     theme: { mode: props.dark ? "dark" : "light" },
     xaxis: {
       type: "numeric",
-      min: props.xMin,
-      max: props.xMax,
-      stepSize: xTicks?.stepSize,
-      title: { text: props.xLabel },
-      labels: {
-        formatter: (value) => {
-          const seconds = Number(value);
-          if (!timeAxis || !Number.isFinite(seconds)) return xLabel(seconds);
-          const whole = Math.round(Math.abs(seconds));
-          const minutes = Math.floor(whole / 60);
-          const remainder = String(whole % 60).padStart(2, "0");
-          return (seconds < 0 ? "−" : "") + minutes + ":" + remainder;
-        },
-      },
+      ...(timeRange
+        ? {
+            // Keep the numeric plot domain exact. Apex cannot place round steps
+            // independently of the endpoints, so the labels use the SVG grid below.
+            min: timeRange.min,
+            max: timeRange.max === timeRange.min ? timeRange.min + 1 : timeRange.max,
+            tickAmount: 1,
+            labels: { show: false },
+            axisTicks: { show: false },
+          }
+        : {
+            min: props.xMin,
+            max: props.xMax,
+            stepSize: xTicks?.stepSize,
+            title: { text: props.xLabel },
+            labels: { formatter: (value) => xLabel(Number(value)) },
+          }),
     },
     yaxis: {
       min: min < actualMin ? min : undefined,
@@ -303,8 +354,8 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
 });
 
 watch(
-  [host, structure],
-  ([container, kind], _, onCleanup) => {
+  [host, structure, timeProbe],
+  ([container, kind, probe], _, onCleanup) => {
     failed.value = false;
     if (!container || !kind) {
       plotBounds.value = undefined;
@@ -319,13 +370,12 @@ watch(
     let mutations: MutationObserver | undefined;
     let resize: ResizeObserver | undefined;
 
-    function alignFooter() {
-      if (disposed || !hasPlotFooter) return;
-      const grid = Array.from(mount.querySelectorAll(".apexcharts-gridline"), (line) =>
-        line.getBoundingClientRect(),
-      ).find(({ width }) => width > 0);
+    function measurePlot() {
+      if (disposed || (!hasPlotFooter && !probe)) return;
+      if (probe) labelWidth.value = probe.getBoundingClientRect().width;
+      const grid = mount.querySelector(".apexcharts-gridline")?.getBoundingClientRect();
       const { left: containerLeft, width: containerWidth } = container!.getBoundingClientRect();
-      if (!grid) {
+      if (!grid?.width) {
         // Keep the last alignment across redraws at the same width. At a new
         // width the unaligned footer can use the container until the grid returns.
         if (plotBounds.value?.containerWidth !== containerWidth) plotBounds.value = undefined;
@@ -367,7 +417,7 @@ watch(
             }
             if (!disposed) {
               failed.value = false;
-              alignFooter();
+              measurePlot();
             }
           } catch {
             destroy();
@@ -380,12 +430,17 @@ watch(
       }
     }
 
-    if (hasPlotFooter) {
-      // Apex redraws asynchronously on resize; the final SVG grid defines the footer width.
-      mutations = new MutationObserver(alignFooter);
-      mutations.observe(mount, { childList: true, subtree: true, attributes: true });
-      resize = new ResizeObserver(alignFooter);
+    if (hasPlotFooter || probe) {
+      // Apex redraws asynchronously on resize; the SVG grid defines the time labels and footer.
+      mutations = new MutationObserver(measurePlot);
+      mutations.observe(mount, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ["x1", "x2"],
+      });
+      resize = new ResizeObserver(measurePlot);
       resize.observe(container);
+      if (probe) resize.observe(probe);
     }
     const stopUpdates = watch(chartModel, draw, { flush: "post" });
     onCleanup(() => {
@@ -408,13 +463,23 @@ watch(
     <div v-if="structure" class="chart-area">
       <div ref="host" class="plot" aria-hidden="true"></div>
       <p v-if="failed" class="chart-error" role="status">{{ unavailableLabel }}</p>
+      <div v-if="timeAxis" class="time-axis" aria-hidden="true">
+        <div class="time-labels">
+          <span ref="timeProbe" class="time-probe">{{ probeText }}</span>
+          <template v-for="{ tick, x, left, label } in timeLabels" :key="tick">
+            <span class="time-tick" :style="{ left: x + 'px' }" />
+            <span class="time-label" :style="{ left: left + 'px' }">{{ label }}</span>
+          </template>
+        </div>
+        <div class="time-title">{{ timeTitle }}</div>
+      </div>
     </div>
     <div
       v-if="hasPlotFooter"
       class="plot-footer"
       :style="plotBounds && { marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
     >
-      <slot name="plot-footer" />
+      <slot name="plot-footer" :domain="domain" />
     </div>
     <ha-expansion-panel v-if="samples.length && showValues" :header="valuesLabel">
       <table>
@@ -465,6 +530,36 @@ watch(
   block-size: 224px;
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
+}
+.time-axis {
+  color: var(--primary-text-color);
+  line-height: 1.25;
+}
+.time-labels {
+  position: relative;
+  min-block-size: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+.time-probe,
+.time-label,
+.time-tick {
+  position: absolute;
+  white-space: nowrap;
+}
+.time-probe {
+  visibility: hidden;
+  inline-size: max-content;
+}
+.time-label {
+  top: 0.2em;
+}
+.time-tick {
+  block-size: 0.2em;
+  border-inline-start: 1px solid var(--divider-color, #888);
+}
+.time-title {
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 table {
   border-collapse: collapse;

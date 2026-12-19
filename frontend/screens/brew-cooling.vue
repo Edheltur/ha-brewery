@@ -10,7 +10,7 @@ import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{ state: BrewState }>();
 const { language, numberFormat, dark } = useRecipeScreenUi();
-const { text, value } = useReportFormat();
+const { text, value, timeAxis } = useReportFormat();
 const points = computed(() =>
   coolingPoints(props.state.stage_started_at, props.state.cooling ?? []),
 );
@@ -53,6 +53,7 @@ function age(elapsed: number | undefined) {
       :number-format="numberFormat"
       :dark="dark"
       :title="text('brew.measurements.temperature.title')"
+      :time-axis="timeAxis('stage')"
       :x-label="text('brew.report.chart_time')"
       y-unit="C"
       automatic-y-ticks
