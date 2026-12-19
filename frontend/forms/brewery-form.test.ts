@@ -488,6 +488,8 @@ it("describes both hydrometer inputs with one method even when temperature is in
   });
 
   const [reading, temperature, optics, ph] = root.querySelectorAll("input");
+  expect(temperature.labels?.[0]?.textContent?.trim()).toBe("Temperature");
+  expect(temperature.getAttribute("aria-label")).toBe("Hydrometer sample temperature");
   const helper = root.querySelector(".row-help")!;
   expect(helper.previousElementSibling).toBe(temperature.closest(".field"));
   root.querySelector("form")!.requestSubmit();

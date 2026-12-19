@@ -81,7 +81,7 @@ type FormRow = {
   label?: string;
   helper?: string;
 } & (
-  | { control: "number"; unit?: string; inputMode?: "decimal" }
+  | { control: "number"; unit?: string; inputMode?: "decimal"; accessibleLabel?: string }
   | { control: "date"; type: "date" | "datetime-local" }
   | { control: "selector"; config: HaSelectorConfig; group: HaComponentGroup }
 );
@@ -116,7 +116,15 @@ const rows = computed<FormRow[]>((previous) =>
             label_key.startsWith("units.temperature."),
           ));
       const inputMode = temperature || (min ?? -1) >= 0 ? "decimal" : undefined;
-      return { ...row, control: "number", unit, inputMode };
+      const hydrometerTemperature = field.label_key === "brew.sample.hydrometer_temperature";
+      return {
+        ...row,
+        control: "number",
+        unit,
+        inputMode,
+        label: hydrometerTemperature ? t("brew.journal.fields.temperature") : label,
+        accessibleLabel: hydrometerTemperature ? label : undefined,
+      };
     }
     if ("date" in selector || "datetime" in selector) {
       return {
@@ -386,6 +394,7 @@ function confirm() {
             :restore-focus="restoreFocus === row.field.name"
             :value="numberText(row.field.name)"
             :label="row.label"
+            :accessible-label="row.accessibleLabel"
             :unit="row.unit"
             :compact="group.compact"
             :helper="group.grouped ? undefined : row.helper"
