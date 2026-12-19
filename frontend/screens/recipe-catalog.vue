@@ -1,23 +1,39 @@
 <script setup lang="ts">
 import { fermentationStatus, useFermentations } from "./fermentation-data";
-import { computed, onActivated, onDeactivated, ref, useId, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  ref,
+  useId,
+  useTemplateRef,
+  watch,
+  watchPostEffect,
+  nextTick,
+} from "vue";
 import { formatDateTime } from "../date-time-format";
 import type { Commands } from "../websocket/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
 import { colorSwatch } from "../recipe-color";
+import BreweryEmptyState from "./brewery-empty-state.vue";
+import RecipeImportButton from "./recipe-import-button.vue";
 import CatalogReadError from "./catalog-read-error.vue";
 import RecipeGlass from "./recipe-glass.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { useCatalogLists } from "./use-catalog-lists";
 
-defineProps<{ deleteUncertain: boolean }>();
+const props = defineProps<{
+  deleteUncertain: boolean;
+  panel?: boolean;
+  returningFromImport?: boolean;
+}>();
 const emit = defineEmits<{
   import: [];
   open: [id: string];
   openBatch: [recipeId: string, batchId: string];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, admin } = useRecipeScreenUi();
 
 const active = ref(false);
 onActivated(() => (active.value = true));
@@ -35,7 +51,95 @@ const {
 const descriptionId = useId();
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
-const sources = [recipes, batches, recipeFailure, batchFailure, subscriptionFailure] as const;
+const recipesEmpty = computed(
+  () =>
+    connected.value &&
+    recipesRead.value &&
+    !recipesLoading.value &&
+    !starting.value &&
+    !subscriptionFailure.value &&
+    !recipeFailure.value &&
+    !recipes.value.length,
+);
+const batchesEmpty = computed(
+  () =>
+    connected.value &&
+    batchesRead.value &&
+    !batchesLoading.value &&
+    !starting.value &&
+    !subscriptionFailure.value &&
+    !batchFailure.value &&
+    !batches.value.length,
+);
+const empty = computed(() => recipesEmpty.value && batchesEmpty.value);
+const sources = [
+  recipes,
+  batches,
+  recipeFailure,
+  batchFailure,
+  subscriptionFailure,
+  recipesEmpty,
+  batchesEmpty,
+  admin,
+] as const;
+
+let restoredImport = false;
+onDeactivated(() => {
+  restoredImport = false;
+});
+const loadingCatalog = computed(
+  () => starting.value || recipesLoading.value || batchesLoading.value,
+);
+watchPostEffect(() => {
+  if (
+    !props.returningFromImport ||
+    restoredImport ||
+    !active.value ||
+    loadingCatalog.value ||
+    i18n.value.status === "initial"
+  )
+    return;
+  const root = catalog.value?.getRootNode();
+  if (!(root instanceof ShadowRoot || root instanceof Document)) return;
+  restoredImport = true;
+  void focusImport(root);
+});
+
+type ImportButton = HTMLElement & { updateComplete?: Promise<unknown> };
+function importButton() {
+  return catalog.value?.querySelector<ImportButton>(".catalog-import-action");
+}
+let importFocusRequest = 0;
+let importFocusRoot: Document | ShadowRoot | undefined;
+onDeactivated(() => {
+  importFocusRequest++;
+  importFocusRoot = undefined;
+});
+async function focusImport(root: Document | ShadowRoot) {
+  importFocusRoot = root;
+  const request = ++importFocusRequest;
+  try {
+    while (request === importFocusRequest && canRestoreFocus(root)) {
+      const button = importButton();
+      if (button?.updateComplete) await button.updateComplete;
+      await nextTick();
+      if (request !== importFocusRequest || !canRestoreFocus(root)) return;
+      if (button !== importButton()) continue;
+      const target = button ?? catalog.value?.querySelector<HTMLElement>("h2");
+      target?.focus({ preventScroll: true });
+      return;
+    }
+  } finally {
+    if (request === importFocusRequest) importFocusRoot = undefined;
+  }
+}
+watch(
+  sources,
+  () => {
+    if (importFocusRoot) void focusImport(importFocusRoot);
+  },
+  { flush: "post" },
+);
 let focus:
   | {
       root: Document | ShadowRoot;
@@ -84,6 +188,10 @@ watch(
       (saved.element.isConnected ? saved.element : saved.host).focus({ preventScroll: true });
       return;
     }
+    if (saved.host.classList.contains("catalog-import-action")) {
+      await focusImport(saved.root);
+      return;
+    }
     if (!saved.neighbors && saved.region !== catalog.value) {
       const retry = subscriptionError.value?.querySelector<
         HTMLElement & { updateComplete?: Promise<unknown> }
@@ -99,7 +207,10 @@ watch(
       saved.neighbors &&
       (saved.neighbors.find((row) => saved.region.contains(row)) ??
         saved.region.querySelector<HTMLElement>(".catalog-row"));
-    const target = adjacent ?? saved.region.querySelector<HTMLElement>(":scope h2, :scope h3");
+    const target =
+      adjacent ??
+      (saved.region.isConnected ? saved.region.querySelector<HTMLElement>("h2, h3") : undefined) ??
+      catalog.value?.querySelector<HTMLElement>("h2, h3");
     target?.focus({ preventScroll: true });
   },
   { flush: "post" },
@@ -182,9 +293,7 @@ function batchDate(batch: Batch) {
 <template>
   <div ref="catalog" class="catalog-region">
     <RecipeScreen
-      :requires="['lists']"
-      :title="i18n.t('ui.catalog.title')"
-      focusable-title
+      :requires="batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"
       :initial-pending="
         !recipesRead &&
@@ -200,29 +309,42 @@ function batchDate(batch: Batch) {
       <ha-alert v-if="deleteUncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.absent") }}
       </ha-alert>
+      <p v-if="!connected && !subscriptionFailure && (recipesRead || batchesRead)" role="status">
+        {{ i18n.t("brew.messages.disconnected") }}
+      </p>
       <div v-if="subscriptionFailure" ref="subscriptionError">
         <CatalogReadError
           :failure="subscriptionFailure"
-          :fallback="i18n.t('ui.catalog.subscription_failed')"
+          :fallback="
+            connected
+              ? i18n.t('ui.catalog.subscription_failed')
+              : i18n.t('brew.messages.disconnected')
+          "
           :stale="recipesRead || batchesRead ? i18n.t('ui.catalog.list_stale') : undefined"
           :retry="i18n.t('ui.actions.retry')"
           :blocked="!connected || starting"
           @retry="retry()"
         />
       </div>
-      <ha-button
-        v-if="hass?.user?.is_admin"
-        appearance="filled"
-        variant="brand"
-        @click="emit('import')"
-        >{{ i18n.t("ui.catalog.import_file") }}</ha-button
+      <BreweryEmptyState
+        v-if="empty"
+        icon="mdi:book-open-variant"
+        :panel="panel && !deleteUncertain"
+        :heading="i18n.t('ui.catalog.recipes_empty')"
+        :description="i18n.t('ui.catalog.recipes_empty_description')"
       >
+        <RecipeImportButton v-if="admin" primary @click="emit('import')" />
+      </BreweryEmptyState>
       <section
+        v-else
         :aria-label="i18n.t('ui.catalog.recipes')"
         :aria-busy="recipesLoading"
         class="catalog-region"
       >
-        <h3 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h3>
+        <header class="catalog-heading">
+          <h2 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
+          <RecipeImportButton v-if="admin && !recipesEmpty" @click="emit('import')" />
+        </header>
         <CatalogReadError
           v-if="recipeFailure && !subscriptionFailure"
           :failure="recipeFailure"
@@ -260,14 +382,23 @@ function batchDate(batch: Batch) {
             </button>
           </li>
         </ul>
-        <p v-else-if="recipesRead">{{ i18n.t("ui.card.recipe_count", { count: 0 }) }}</p>
+        <BreweryEmptyState
+          v-else-if="recipesEmpty"
+          section
+          icon="mdi:book-open-variant"
+          :heading="i18n.t('ui.catalog.recipes_empty')"
+          :description="i18n.t('ui.catalog.recipes_empty_description')"
+        >
+          <RecipeImportButton v-if="admin" primary @click="emit('import')" />
+        </BreweryEmptyState>
       </section>
       <section
+        v-if="!empty"
         :aria-label="i18n.t('ui.catalog.batches')"
         :aria-busy="batchesLoading"
         class="catalog-region"
       >
-        <h3 tabindex="-1">{{ i18n.t("ui.catalog.batches") }}</h3>
+        <h2 tabindex="-1">{{ i18n.t("ui.catalog.batches") }}</h2>
         <CatalogReadError
           v-if="batchFailure && !subscriptionFailure"
           :failure="batchFailure"
@@ -298,13 +429,33 @@ function batchDate(batch: Batch) {
             <span slot="end" aria-hidden="true">›</span>
           </ha-list-item-button>
         </ha-list-base>
-        <p v-else-if="batchesRead">{{ i18n.t("ui.catalog.batches_empty") }}</p>
+        <BreweryEmptyState
+          v-else-if="batchesEmpty"
+          section
+          icon="mdi:pot-steam-outline"
+          :heading="i18n.t('ui.catalog.batches_empty')"
+          :description="i18n.t('ui.catalog.batches_empty_description')"
+        />
       </section>
     </RecipeScreen>
   </div>
 </template>
 
 <style scoped>
+.catalog-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.catalog-region + .catalog-region {
+  margin-block-start: 16px;
+}
 .recipes,
 .batches {
   margin-block: 12px;

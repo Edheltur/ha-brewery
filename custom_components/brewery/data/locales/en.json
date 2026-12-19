@@ -1323,6 +1323,7 @@
       "title": "Brewery",
       "current_brew_title": "Current brew",
       "no_active_brews": "No active brews",
+      "no_active_brews_description": "Plan and start a brew in the catalog.",
       "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
     },
     "actions": {
@@ -1365,8 +1366,11 @@
       "failed": "Added: {added}. Failed: {failed}. You can retry the selected items."
     },
     "catalog": {
-      "batches": "Batch catalog",
-      "batches_empty": "No batches yet.",
+      "batches": "Batches",
+      "batches_empty": "No batches",
+      "batches_empty_description": "Choose a recipe to plan a brew.",
+      "recipes_empty": "No recipes",
+      "recipes_empty_description": "Add a BeerJSON recipe to plan a brew.",
       "subscription_failed": "Could not subscribe to catalog updates.",
       "list_stale": "Displayed data may be out of date.",
       "color_unknown": "Recipe color is unknown.",
@@ -1382,7 +1386,7 @@
       "import_uncertain": "The save result is unknown. Check the recipe in the catalog before repeating the import.",
       "empty_file": "This file contains no recipes.",
       "title": "Recipe catalog",
-      "import_file": "Import BeerJSON",
+      "import_short": "Import",
       "import_recipe": "Import recipe",
       "choose_recipe": "Choose a recipe from the file",
       "choose_file": "Choose a BeerJSON file",

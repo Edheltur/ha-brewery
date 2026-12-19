@@ -1,12 +1,18 @@
+<script lang="ts">
+// Lovelace can replace a card while its subscription acknowledgement is still in flight.
+const closingActiveLists = new WeakMap<object, Promise<void>>();
+</script>
+
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { ActiveBrewEntry, ActiveBrewEvent } from "../websocket/models.jsonschema";
+import BreweryEmptyState from "./brewery-empty-state.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ autoOpen: boolean }>();
+const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 
@@ -17,6 +23,11 @@ const disconnected = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reload = ref(0);
 let generation = 0;
+const selection = useTemplateRef<HTMLElement>("selection");
+const empty = computed(
+  () =>
+    read.value && !brews.value.length && !loading.value && !failure.value && !disconnected.value,
+);
 
 function open(brew: ActiveBrewEntry) {
   emit("open", brew.batch_id, brew.recipe_id, brew.recipe_name);
@@ -25,28 +36,40 @@ function open(brew: ActiveBrewEntry) {
 watch(
   [() => hass.value?.connection, () => Boolean(hass.value), reload],
   ([connection, available], _, onCleanup) => {
-    let unsubscribe: (() => Promise<void>) | undefined;
+    let running = false;
+    let subscription: Promise<() => Promise<void>> | undefined;
 
     function stop() {
       generation++;
       loading.value = false;
-      failure.value = undefined;
-      if (unsubscribe) void unsubscribe().catch(() => undefined);
-      unsubscribe = undefined;
+      running = false;
+      const previous = subscription;
+      subscription = undefined;
+      if (!previous || !connection) return;
+      const closed = previous.then((close) => close()).catch(() => undefined);
+      if (!connection.connected) return;
+      const closing = Promise.all([closingActiveLists.get(connection), closed]).then(() => {
+        if (closingActiveLists.get(connection) === closing) closingActiveLists.delete(connection);
+      });
+      closingActiveLists.set(connection, closing);
     }
 
     async function start() {
-      stop();
-      const epoch = generation;
+      if (running) return;
+      const epoch = ++generation;
       const client = hass.value;
-      if (!client || !connection) {
+      if (!client || !connection?.connected) {
         disconnected.value = true;
         return;
       }
+      running = true;
       disconnected.value = false;
       loading.value = true;
       try {
-        const close = await connection.subscribeMessage<ActiveBrewEvent>(
+        const closing = closingActiveLists.get(connection);
+        if (closing) await closing;
+        if (epoch !== generation) return;
+        subscription = connection.subscribeMessage<ActiveBrewEvent>(
           ({ brews: active }) => {
             if (epoch !== generation) return;
             loading.value = false;
@@ -54,16 +77,18 @@ watch(
               failure.value = {};
               return;
             }
+            const firstRead = !read.value;
+            const wasEmpty = read.value && brews.value.length === 0;
             failure.value = undefined;
             brews.value = active;
             read.value = true;
-            if (props.autoOpen && active.length === 1) open(active[0]!);
+            if (((firstRead && props.autoOpen) || wasEmpty) && active.length === 1)
+              open(active[0]!);
           },
           { type: "brewery/brews/subscribe_active" },
           { resubscribe: false },
         );
-        if (epoch === generation) unsubscribe = close;
-        else void close().catch(() => undefined);
+        await subscription;
       } catch (error) {
         if (epoch !== generation) return;
         const message = await breweryWsError(client, error);
@@ -76,6 +101,7 @@ watch(
     function disconnect() {
       stop();
       disconnected.value = true;
+      failure.value = undefined;
     }
 
     onCleanup(() => {
@@ -83,7 +109,10 @@ watch(
       connection?.removeEventListener("disconnected", disconnect);
       stop();
     });
-    if (!available) return;
+    if (!available) {
+      disconnect();
+      return;
+    }
     connection?.addEventListener("ready", start);
     connection?.addEventListener("disconnected", disconnect);
     if (connection?.connected) void start();
@@ -91,48 +120,134 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
+const focusSources = [brews, failure, disconnected] as const;
+let savedFocus: { root: ShadowRoot; control: HTMLElement; neighbors: HTMLElement[] } | undefined;
+
+watch(focusSources, () => {
+  savedFocus = undefined;
+  const root = selection.value?.getRootNode();
+  if (!(root instanceof ShadowRoot)) return;
+  const control = root.activeElement;
+  if (!(control instanceof HTMLElement) || !selection.value?.contains(control)) return;
+  const rows = [...selection.value.querySelectorAll<HTMLElement>("ha-list-item-button")];
+  const index = rows.indexOf(control);
+  if (index < 0 && !control.matches(".current-retry, .empty-heading, h2[tabindex]")) return;
+  savedFocus = {
+    root,
+    control,
+    neighbors: index < 0 ? [] : [...rows.slice(index + 1), ...rows.slice(0, index).reverse()],
+  };
+});
+
+let cancelRestore: (() => void) | undefined;
+onScopeDispose(() => cancelRestore?.());
+
+watch(
+  focusSources,
+  async () => {
+    const saved = savedFocus;
+    savedFocus = undefined;
+    if (!saved || saved.root.activeElement) return;
+    const { root, control, neighbors } = saved;
+    const candidates = [control, ...neighbors];
+    const host = selection.value;
+    if (!host?.isConnected) return;
+    cancelRestore?.();
+    const document = host.ownerDocument;
+    const lifetime = new AbortController();
+    const observer = new MutationObserver(restore);
+
+    function cancel() {
+      lifetime.abort();
+      observer.disconnect();
+      cancelRestore = undefined;
+    }
+
+    function restore() {
+      if (lifetime.signal.aborted) return;
+      if (!host?.isConnected || root.activeElement || document.activeElement !== document.body) {
+        cancel();
+        return;
+      }
+      const target =
+        candidates.find((candidate) => host.contains(candidate)) ??
+        host.querySelector<HTMLElement>(".empty-heading") ??
+        host.querySelector<HTMLElement>("h2");
+      if (!target) {
+        observer.observe(host, { childList: true, subtree: true });
+        return;
+      }
+      cancel();
+      target.focus({ preventScroll: true });
+    }
+
+    cancelRestore = cancel;
+    document.addEventListener("focusin", cancel, { capture: true, signal: lifetime.signal });
+    const target = candidates.find((candidate) => host.contains(candidate));
+    if (target && "updateComplete" in target) await target.updateComplete;
+    restore();
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
-  <RecipeScreen
-    :title="i18n.t('ui.card.current_brew_title')"
-    :pending="loading"
-    :initial-pending="loading && !read"
-    :scroll-ready="read"
-    :retain-content="read"
-    :failure="failure"
-    :requires="brews.length ? ['lists'] : []"
-  >
-    <template v-if="read">
-      <ha-list-base
-        v-if="brews.length"
-        class="current-brews"
-        :aria-label="i18n.t('ui.card.current_brew_title')"
-      >
-        <ha-list-item-button
-          v-for="brew in brews"
-          :key="brew.batch_id"
-          :aria-disabled="loading || disconnected || Boolean(failure)"
-          @click="!loading && !disconnected && !failure && open(brew)"
+  <div ref="selection">
+    <RecipeScreen
+      :title="empty && panel ? undefined : i18n.t('ui.card.current_brew_title')"
+      focusable-title
+      :pending="loading"
+      :initial-pending="loading && !read && !failure"
+      :scroll-ready="read"
+      :retain-content="read"
+      :failure="failure"
+      :requires="brews.length ? ['lists'] : []"
+    >
+      <template v-if="read">
+        <ha-list-base
+          v-if="brews.length"
+          class="current-brews"
+          :aria-label="i18n.t('ui.card.current_brew_title')"
         >
-          <span slot="headline">{{ brew.recipe_name }}</span>
-          <span slot="supporting-text">
-            <time v-if="hass" :datetime="brew.started_at">{{
-              formatDateTime(brew.started_at, hass)
-            }}</time>
-          </span>
-          <span slot="end" aria-hidden="true">›</span>
-        </ha-list-item-button>
-      </ha-list-base>
-      <p v-else-if="!loading && !failure && !disconnected">
-        {{ i18n.t("ui.card.no_active_brews") }}
+          <ha-list-item-button
+            v-for="brew in brews"
+            :key="brew.batch_id"
+            :aria-disabled="loading || disconnected || Boolean(failure)"
+            @click="!loading && !disconnected && !failure && open(brew)"
+          >
+            <span slot="headline">{{ brew.recipe_name }}</span>
+            <span slot="supporting-text">
+              <time v-if="hass" :datetime="brew.started_at">{{
+                formatDateTime(brew.started_at, hass)
+              }}</time>
+            </span>
+            <span slot="end" aria-hidden="true">›</span>
+          </ha-list-item-button>
+        </ha-list-base>
+        <BreweryEmptyState
+          v-else-if="empty"
+          :panel="panel"
+          :section="!panel"
+          icon="mdi:pot-steam-outline"
+          :heading="i18n.t('ui.card.no_active_brews')"
+          :description="i18n.t('ui.card.no_active_brews_description')"
+        />
+      </template>
+      <p v-if="disconnected || (failure && brews.length)" role="status">
+        <span v-if="disconnected">{{ i18n.t("brew.messages.disconnected") }}</span>
+        <template v-if="brews.length"> {{ i18n.t("ui.catalog.list_stale") }} </template>
       </p>
-    </template>
-    <p v-if="disconnected" role="status">{{ i18n.t("brew.messages.disconnected") }}</p>
-    <ha-button appearance="plain" :disabled="loading" @click="reload++">
-      {{ i18n.t(failure ? "ui.actions.retry" : "ui.actions.refresh") }}
-    </ha-button>
-  </RecipeScreen>
+      <ha-button
+        v-if="failure && !disconnected"
+        class="current-retry"
+        appearance="plain"
+        :aria-disabled="loading"
+        @click="!loading && reload++"
+      >
+        {{ i18n.t("ui.actions.retry") }}
+      </ha-button>
+    </RecipeScreen>
+  </div>
 </template>
 
 <style scoped>
