@@ -9,6 +9,7 @@ import { bjcpStyleWithOriginal, type BreweryLocalization } from "./localization"
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
   bjcpStyle?: RecipeResult["bjcp_style"];
+  originalStyleName?: string | undefined;
   styleRanges?: RecipeResult["style_ranges"];
   language: string;
   numberFormat?: string;
@@ -17,7 +18,9 @@ const props = defineProps<{
 }>();
 const styleName = computed(() => {
   const style = props.bjcpStyle;
-  return style ? bjcpStyleWithOriginal(props.i18n, style) : props.recipe.style?.name;
+  return style
+    ? bjcpStyleWithOriginal(props.i18n, style, props.originalStyleName)
+    : props.recipe.style?.name;
 });
 const styleCode = computed(() => {
   if (props.bjcpStyle) return props.bjcpStyle.code;

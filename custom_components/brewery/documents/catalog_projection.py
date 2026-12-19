@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Literal, NotRequired, cast
 from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[import-untyped]
 from typing_extensions import TypedDict
 
-from ..domain.efsm.journal import restore_stage  # noqa: TID252
+from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
 from ..domain.efsm.transfer import transfers  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
 from .schema_loader import DocumentLoader, is_document_name
@@ -54,6 +54,7 @@ class StartedSummary(TypedDict, closed=True):
     started_at: str
     stage: str
     recipe_name: str
+    ended_at: NotRequired[str]
     transfers: NotRequired[list[TransferSummary]]
 
 
@@ -93,7 +94,7 @@ def batch_summary(batch: Batch) -> BatchSummary:
             "planned_at": brew["planned_at"],
             "status": "planned",
         }
-    stage = restore_stage(brew).stage
+    stage, entered_at = restored_stage_fact(brew)
     result: StartedSummary = {
         "recipe_id": brew["recipe"]["id"],
         "planned_at": brew["planned_at"],
@@ -102,6 +103,8 @@ def batch_summary(batch: Batch) -> BatchSummary:
         "status": _started_status(stage),
         "stage": stage,
     }
+    if stage in _TERMINAL:
+        result["ended_at"] = entered_at
     if rows := transfers(brew):
         keys = {
             "id",
@@ -183,7 +186,8 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
         } if (
             recipe_id
             and is_document_name(stage)
-            and extra.keys() <= {"transfers"}
+            and extra.keys() <= {"transfers", "ended_at"}
+            and _valid_end(status, extra)
             and _valid_transfers(extra.get("transfers", []))
             and status == _started_status(stage)
             and _DATES.conforms(planned, "date-time")
@@ -192,6 +196,13 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
             return cast("StartedSummary", summary)
         case _:
             raise StorageFormatError(f"Invalid batch summary for {batch_id!r}")
+
+
+def _valid_end(status: str, extra: dict[object, object]) -> bool:
+    if status not in _TERMINAL:
+        return "ended_at" not in extra
+    ended = extra.get("ended_at")
+    return isinstance(ended, str) and _DATES.conforms(ended, "date-time")
 
 
 def _valid_transfers(rows: object) -> bool:

@@ -6,7 +6,8 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../localization";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
-import { formatDateTime } from "../date-time-format";
+import BatchCalendar from "./batch-calendar.vue";
+import { batchDate, isTerminalStage } from "./batch-calendar";
 import { journalDisplay } from "./brew-display";
 import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -58,6 +59,21 @@ const display = computed(() =>
     ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
     : undefined,
 );
+const calendar = computed(() => {
+  if (!snapshot.value || !display.value) return undefined;
+  const { state, report } = snapshot.value;
+  const stage = display.value.stage(report.stage);
+  return {
+    date: batchDate({
+      status: report.stage,
+      started_at: state.started_at,
+      ended_at: state.stage_started_at,
+    }),
+    status: isTerminalStage(report.stage)
+      ? stage
+      : `${stage} · ${i18n.value.t("brew.report.partial")}`,
+  };
+});
 const transfers = computed(
   () =>
     snapshot.value?.state.journal.flatMap(({ entries }) =>
@@ -133,18 +149,14 @@ const duration = computed(() => {
         <div v-if="styleName">
           {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
         </div>
-        <div>
-          <time :datetime="snapshot.state.started_at">{{
-            hass &&
-            formatDateTime(snapshot.state.started_at, hass, undefined, snapshot.state.time_zone)
-          }}</time>
-        </div>
-        <div>
-          {{ display.stage(snapshot.report.stage) }}
-          <template v-if="!['completed', 'cancelled'].includes(snapshot.report.stage)">
-            · {{ i18n.t("brew.report.partial") }}
-          </template>
-        </div>
+        <BatchCalendar
+          v-if="calendar"
+          :date="calendar.date"
+          :status="calendar.status"
+          :unavailable="i18n.t('ui.states.no_data')"
+          :hass="hass"
+          :time-zone="snapshot.state.time_zone"
+        />
         <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>

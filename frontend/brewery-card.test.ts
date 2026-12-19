@@ -294,12 +294,16 @@ it.each([
 
 it("keeps a cancelled batch on its own snapshot and exposes history only in the overview menu", async () => {
   const planned_at = "2026-12-09T14:00:00Z";
+  const endedAt = "2026-12-19T20:17:42.123456Z";
   const pinned = { ...stout.recipe, beerjson: { ...stout.recipe.beerjson, name: "Pinned stout" } };
   const brewing = {
     recipe: pinned,
     planned_at,
     started_at: planned_at,
-    journal: [{ type: "transition", to: "cancelled", occurred_at: planned_at }],
+    journal: [
+      { type: "transition", to: "cancelled", occurred_at: endedAt },
+      { type: "note", occurred_at: "2026-12-19T20:18:00Z", text: "After cancel" },
+    ],
   };
   const connect = Object.assign(new EventTarget(), {
     connected: true,
@@ -318,6 +322,7 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
             recipe_name: "Pinned stout",
             planned_at,
             status: "cancelled",
+            ended_at: endedAt,
             revision,
           },
         ];
@@ -334,7 +339,8 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   await vi.waitFor(() => expect(row()).toBeTruthy());
   row()!.click();
   await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Pinned stout"));
-  expect(root.querySelector(".batch-state")?.textContent).toBe("Cancelled");
+  expect(root.querySelector(".calendar-status")?.textContent).toBe("Cancelled");
+  expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(endedAt);
   expect(root.querySelector(".batch-actions > ha-button")).toBeNull();
   expect(
     [...root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
@@ -406,7 +412,7 @@ it("opens saved batches independently of recipes and refreshes on return", async
 
   await vi.waitFor(() => expect(rows()).toHaveLength(2));
   expect(root.querySelector("ha-alert")).toBeTruthy();
-  expect([...rows()].map((row) => row.querySelector("[slot=headline]")?.textContent)).toEqual([
+  expect([...rows()].map((row) => row.querySelector(".calendar-name")?.textContent)).toEqual([
     "Dry stout",
     "Dry stout",
   ]);
@@ -539,7 +545,7 @@ it("recovers a refused subscription once and hands off to the failing list after
   expect(retry.getAttribute("aria-disabled")).toBe("true");
   expect(root.activeElement).toBe(retry);
   firstBatches.resolve([]);
-  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2")));
+  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2[tabindex]")));
   expect(root.querySelector("section[aria-label=Recipes] ha-button")?.textContent).toContain(
     "Retry",
   );
@@ -626,7 +632,7 @@ it.each(["recipes", "batches"] as const)(
     expect(actions()).toEqual([shared]);
     expect(root.activeElement).toBe(shared);
     recovered.resolve([]);
-    await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2")));
+    await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector("h2[tabindex]")));
     expect(subscribeMessage).toHaveBeenCalledTimes(4);
 
     const listRetry = actions()[0]!;
@@ -729,6 +735,7 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
     ["cancelled", "Cancelled", "Отменена"],
   ];
   const startedAt = "2026-11-02T10:30:00Z";
+  const endedAt = "2026-12-19T20:17:42Z";
   const entries = [
     planned,
     ...labels.map(([stage]) => ({
@@ -737,37 +744,56 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
       status: ["completed", "cancelled"].includes(stage) ? stage : "active",
       stage,
       started_at: startedAt,
+      ...(["completed", "cancelled"].includes(stage) ? { ended_at: endedAt } : {}),
     })),
   ];
   const callWS = vi.fn(async ({ type }: { type: string }) =>
     type === "brewery/batches/list" ? entries : [],
   ) as HomeAssistant["callWS"];
-  const card = mountCatalog(callWS);
-  const root = card.shadowRoot!;
-  const rows = () => [...root.querySelectorAll(".batches [slot=supporting-text]")];
+  const card = document.createElement("brewery-card") as CardElement;
+  const catalogListeners: ((event: { catalogs: ["batches"] }) => void)[] = [];
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async (receive: (event: { catalogs: ["batches"] }) => void) => {
+      catalogListeners.push(receive);
+      return async () => {};
+    },
+  });
+  const rows = () => [...card.shadowRoot!.querySelectorAll(".batches .batch-calendar")];
   const zone = {
     config: { time_zone: "Asia/Yekaterinburg" },
     locale: { number_format: "language", time_format: "24" as const },
   };
+  card.hass = { ...zone, language: "en", callWS, connection };
+  document.body.append(card);
   for (const [language, index, plannedLabel] of [
     ["en", 1, "Planned"],
     ["ru", 2, "Запланирована"],
   ] as const) {
-    card.hass = { ...zone, language, callWS };
+    card.hass = { ...zone, language, callWS, connection };
     await vi.waitFor(() =>
-      expect(rows().map((row) => row.textContent?.split("·").at(-1)?.trim())).toEqual([
+      expect(rows().map((row) => row.querySelector(".calendar-status")?.textContent)).toEqual([
         plannedLabel,
         ...labels.map((label) => label[index]),
       ]),
     );
     expect(rows().map((row) => row.querySelector("time")?.dateTime)).toEqual([
       planned.planned_at,
-      ...labels.map(() => startedAt),
+      ...labels.map(([stage]) =>
+        ["completed", "cancelled"].includes(stage) ? endedAt : startedAt,
+      ),
     ]);
     expect(rows()[0].querySelector("time")?.textContent).toContain("15:00");
     expect(rows()[1].querySelector("time")?.textContent).toContain("15:30");
   }
-  expect(callWS).toHaveBeenCalledTimes(2);
+  const terminal = () => rows().at(-1)?.querySelector("time");
+  expect(terminal()?.textContent).toMatch(/20 декабря.*01:17/);
+  card.hass = { ...zone, config: { time_zone: "UTC" }, language: "ru", callWS, connection };
+  expect(terminal()?.dateTime).toBe(endedAt);
+  catalogListeners[0]({ catalogs: ["batches"] });
+  await vi.waitFor(() => expect(terminal()?.textContent).toMatch(/19 декабря.*20:17/));
+  expect(terminal()?.dateTime).toBe(endedAt);
+  expect(callWS).toHaveBeenCalledTimes(3);
 });
 
 it("catches up catalog events, retries with the focused row intact and ignores the previous connection", async () => {
@@ -1138,7 +1164,7 @@ it.each(["success", "missing", "manual retry"] as const)(
       fresh.resolve(batch);
       await vi.waitFor(() => {
         expect(root.querySelector("h2")?.textContent).toBe("Fresh plan");
-        expect(root.querySelector(".planned-start time")?.getAttribute("datetime")).toBe(
+        expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(
           planned_at,
         );
       });
@@ -2415,7 +2441,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(waterBox.checked).toBe(true);
   expect(panel.querySelector("time")?.dateTime).toBe("2026-12-03");
   expect(panel.textContent).toContain("Porter {A}");
-  expect(root.textContent).toContain("Freeze ice for the pre-chiller 3–4 days");
+  expect(root.textContent).toContain("Freeze ice 3–4 days");
 
   iceBox.click();
   waterBox.click();
@@ -2905,7 +2931,7 @@ it.each(["active", "completed", "cancelled"] as const)(
     };
     card.hass = { ...client, user: { is_admin: false } };
     const root = card.shadowRoot!;
-    const dateSummary = () => root.querySelector<HTMLTimeElement>(".planned-start time");
+    const dateSummary = () => root.querySelector<HTMLTimeElement>(".batch-calendar time");
     const action = () =>
       [...root.querySelectorAll<HTMLButtonElement>("ha-dropdown-item")].find(
         (button) => button.textContent?.trim() === "Reschedule",
@@ -2935,7 +2961,9 @@ it.each(["active", "completed", "cancelled"] as const)(
       details()!.click();
     }
     await vi.waitFor(() => {
-      expect(dateSummary()?.dateTime).toBe(planned_at);
+      expect(root.querySelector<HTMLTimeElement>(".historical-date time")?.dateTime).toBe(
+        planned_at,
+      );
       expect(root.querySelector("form")).toBeNull();
       expect(action()).toBeUndefined();
     });
@@ -3023,7 +3051,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
         .filter(({ type }) => type === "brewery/batches/reschedule");
     const expectSummary = (date: string) => {
       expect(root.querySelector("form")).toBeNull();
-      expect(root.querySelector<HTMLTimeElement>(".planned-start time")?.dateTime).toBe(date);
+      expect(root.querySelector<HTMLTimeElement>(".batch-calendar time")?.dateTime).toBe(date);
     };
 
     await vi.waitFor(() => expect(row()).toBeTruthy());
@@ -3765,7 +3793,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     },
   });
 
-  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).not.toContain("Freeze ice");
   const coolingWrites = () =>
     callWS.mock.calls
       .map(([request]) => request)
@@ -3785,7 +3813,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   expect(coolingWrites()).toEqual([noChiller]);
   await vi.waitFor(() => expect(root.textContent).toContain("Not applicable"));
-  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).not.toContain("Freeze ice");
   expect(root.textContent).toContain("Water plan accepted.");
 
   await click("Edit cooling");
@@ -3806,7 +3834,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() =>
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Immersion"),
   );
-  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).not.toContain("Freeze ice");
 
   await click("Edit cooling");
   changeSelector(chiller()!, "counterflow");
@@ -3843,7 +3871,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() =>
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Counterflow"),
   );
-  expect(root.textContent).toContain("Freeze ice for the pre-chiller");
+  expect(root.textContent).toContain("Freeze ice");
   expect(root.textContent).toContain("Water plan accepted.");
   checkMineralization("refreshed");
 
@@ -4558,7 +4586,7 @@ it.each([
       await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
       expect(writes()).toHaveLength(1);
     }
-    expect(root.querySelector(".planned-start time")?.getAttribute("datetime")).toBe(
+    expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(
       recipeRevision === 1 ? rescheduledAt : planned.planned_at,
     );
     expect(writes()).toHaveLength(1);
@@ -5307,7 +5335,9 @@ it("retains a late deletion result without redirecting the other recipe", async 
   await vi.waitFor(() => expect(root.querySelector("[inert]")).toBeTruthy());
 
   navigation.replace({ name: "catalog" });
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("No recipes"));
+  await vi.waitFor(() =>
+    expect(root.querySelector(".empty-heading")?.textContent).toBe("No recipes"),
+  );
   navigation.push({ name: "recipe", id: "other" });
   await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Other recipe"));
   deletion.resolve(null);
@@ -9076,6 +9106,8 @@ it("system Back restores the brew screen after its interim report becomes final"
     history.replaceState(original, "");
   });
 
+  const endedAt = "2026-12-19T20:17:42Z";
+  const calendarTime = () => fixture.root.querySelector<HTMLTimeElement>(".report header time");
   let report = brewReport(1, { stage: "lautering" });
   const fixture = brewFixture(brewSnapshot(), ({ type }) => {
     if (type === "brewery/brews/report") return report;
@@ -9091,12 +9123,14 @@ it("system Back restores the brew screen after its interim report becomes final"
     expect(fixture.root.querySelector(".report")?.textContent).toContain("Interim report"),
   );
 
+  expect(calendarTime()?.dateTime).toBe(brewSnapshot().started_at);
   report = brewReport(2);
-  fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
+  fixture.push(brewSnapshot({ stage: "completed", revision: 2, stage_started_at: endedAt }));
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
   );
   expect(fixture.root.querySelector(".report header")?.textContent).not.toContain("Interim report");
+  expect(calendarTime()?.dateTime).toBe(endedAt);
 
   history.back();
   await vi.waitFor(() =>
@@ -9139,6 +9173,8 @@ it.each([true, false])(
     const revision = (rev: number) => ({ ...active, revision: rev });
     const completed = brewSnapshot({ stage: "completed", revision: 3 });
     let attempts = 0;
+    const endedAt = "2026-12-19T20:17:42Z";
+    const calendarTime = () => fixture.root.querySelector<HTMLTimeElement>(".report header time");
     let report = brewReport(1, { stage: "transfer" });
     const fixture = brewFixture(active, ({ type, confirm_skips, expected_revision }) => {
       if (type === "brewery/brews/report") return report;

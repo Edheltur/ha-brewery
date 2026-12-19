@@ -15,11 +15,15 @@ export type BreweryLocalization = LocalizationState<Localization>;
 
 type BjcpStyle = { edition: number; code: string; name: string };
 
-export function bjcpStyleWithOriginal(i18n: BreweryLocalization, style: BjcpStyle) {
+export function bjcpStyleWithOriginal(
+  i18n: BreweryLocalization,
+  style: BjcpStyle,
+  original = style.name,
+) {
   const translation = translateBjcpStyle(i18n, style);
-  return translation === style.name
-    ? style.name
-    : i18n.t("recipe.messages.bjcp_style_with_original", { translation, original: style.name });
+  return translation === original
+    ? original
+    : i18n.t("recipe.messages.bjcp_style_with_original", { translation, original });
 }
 
 export function translateBjcpStyle(i18n: BreweryLocalization, { edition, code, name }: BjcpStyle) {
