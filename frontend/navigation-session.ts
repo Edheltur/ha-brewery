@@ -161,7 +161,7 @@ export function openNavigationSession(view: Window, key: string) {
 
   try {
     const drafts = planningDrafts(view, key);
-    const hasDraft = (id: string) => Boolean(drafts.read(id));
+    const hasDraft = (id: string) => Boolean(drafts.read(id)) || drafts.hasLegacyCreation(id);
     const storage = view.sessionStorage;
     const raw = storage.getItem(key);
     const restored = raw === null ? undefined : decode(raw, key, view.location.href, hasDraft);

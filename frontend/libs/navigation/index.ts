@@ -43,11 +43,16 @@ export function createNavigation<Screen extends object, Context extends object =
       const entry = { key: (reuseNext && entries[cursor + 1]?.key) || nextKey++, screen };
       state.set(snapshot([...entries.slice(0, cursor + 1), entry], cursor + 1));
     },
-    replace(screen: Screen, key = state.get().key, preserveContext = false) {
+    replace(screen: Screen, key = state.get().key, preserveContext: boolean | Context = false) {
       const { entries, cursor } = state.get();
       const index = entries.findIndex((entry) => entry.key === key);
       if (index === -1) return;
-      const context = preserveContext ? entries[index].context : undefined;
+      const context =
+        typeof preserveContext === "boolean"
+          ? preserveContext
+            ? entries[index].context
+            : undefined
+          : preserveContext;
       state.set(snapshot(entries.with(index, { key, screen, context }), cursor));
     },
     updateContext(update: (previous: Readonly<Context> | undefined) => Context | undefined) {
