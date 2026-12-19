@@ -78,7 +78,7 @@ const emit = defineEmits<{
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const { hass, i18n, onlineContext, attached } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
@@ -93,7 +93,7 @@ let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
 let applyingScalePreview = false;
 const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
-const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin;
+const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin !== false;
 const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
   resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
@@ -113,6 +113,11 @@ function clearStart() {
   if (startDraft.value?.batchId === id) startDraft.value = undefined;
 }
 
+function invalidateStart() {
+  clearStart();
+  if (entry.value === "start") entry.value = undefined;
+}
+
 watch(
   entry,
   (next, previous) => {
@@ -123,8 +128,9 @@ watch(
 watch(
   () => hass.value?.user?.is_admin,
   (admin) => {
-    if (admin === false && entry.value === "start") entry.value = undefined;
+    if (admin === false) invalidateStart();
   },
+  { immediate: true, flush: "sync" },
 );
 
 function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
@@ -406,7 +412,7 @@ let connectionEpoch = 0;
 let refreshOnIdle = false;
 onScopeDispose(() => {
   disposed = true;
-  if (onlineContext.value) clearStart();
+  if (attached()) clearStart();
 });
 const brew = computed(() => batch.value?.batch.brew);
 const terminal = computed(() => {
@@ -1046,12 +1052,9 @@ async function read(client: HomeAssistant, preserveForm = false) {
     }
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
-    if (
-      (entry.value === "cooling" || entry.value === "mash_ph" || entry.value === "start") &&
-      !result.edit_form
-    )
+    if ((entry.value === "cooling" || entry.value === "mash_ph") && !result.edit_form)
       entry.value = undefined;
-    if (entry.value === "start" && !result.start_form) entry.value = undefined;
+    if (!result.start_form || !result.edit_form) invalidateStart();
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
