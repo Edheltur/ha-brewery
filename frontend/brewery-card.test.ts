@@ -293,8 +293,8 @@ it.each([
 });
 
 it("keeps a cancelled batch on its own snapshot and exposes history only in the overview menu", async () => {
-  const planned_at = "2026-12-09T14:00:00Z";
-  const endedAt = "2026-12-19T20:17:42.123456Z";
+  const endedAt = "2026-12-19T20:17:42Z";
+  const planned_at = endedAt;
   const pinned = { ...stout.recipe, beerjson: { ...stout.recipe.beerjson, name: "Pinned stout" } };
   const brewing = {
     recipe: pinned,
@@ -305,15 +305,59 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
       { type: "note", occurred_at: "2026-12-19T20:18:00Z", text: "After cancel" },
     ],
   };
-  const connect = Object.assign(new EventTarget(), {
+  const revision = 2;
+  const rejected = Promise.withResolvers<never>();
+  const accepted = Promise.withResolvers<unknown>();
+  const snapshot = () => ({ batch: { id: "cancelled", brew: structuredClone(brewing) }, revision });
+  const read = vi
+    .fn()
+    .mockImplementationOnce(snapshot)
+    .mockReturnValueOnce(rejected.promise)
+    .mockReturnValueOnce(accepted.promise)
+    .mockImplementation(snapshot);
+  let timeZone = "Asia/Yekaterinburg";
+  const connection = Object.assign(new EventTarget(), {
     connected: true,
-    subscribeMessage: async () => async () => {},
+    async subscribeMessage(receive: (state: BrewState) => void, { type }: { type: string }) {
+      if (type === "brewery/brews/subscribe")
+        receive(
+          brewSnapshot({
+            batch_id: "cancelled",
+            revision,
+            stage: "cancelled",
+            stage_started_at: endedAt,
+            started_at: endedAt,
+            observed_at: "2026-12-19T21:00:00Z",
+            time_zone: timeZone,
+            journal: [
+              {
+                stage: "cancelled",
+                entered_at: endedAt,
+                duration_seconds: 0,
+                entries: [
+                  {
+                    entry: {
+                      id: "note",
+                      type: "note",
+                      stage: "cancelled",
+                      occurred_at: endedAt,
+                      text: "After cancel",
+                    },
+                    form: { schema: [], data: {} },
+                    can_delete: false,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+      return async () => {};
+    },
   });
-  let revision = 2;
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
       case "brewery/recipes/list":
-        return revision === 2 ? [recipeEntry(stout)] : [];
+        return [recipeEntry(stout)];
       case "brewery/batches/list":
         return [
           {
@@ -327,13 +371,22 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
           },
         ];
       case "brewery/batches/get":
-        return { batch: { id: "cancelled", brew: structuredClone(brewing) }, revision };
+        return read();
+      case "brewery/brews/report":
+        return brewReport(revision, { batch_id: "cancelled", stage: "cancelled" });
       default:
         throw new Error(type);
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
-  card.hass = { language: "en", callWS: callWS as HomeAssistant["callWS"], connection: connect };
+  const client: HomeAssistant = {
+    language: "en",
+    locale: { number_format: "language", time_format: "24" },
+    config: { time_zone: timeZone },
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as HomeAssistant["connection"],
+  };
+  card.hass = client;
   const root = card.shadowRoot!;
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   await vi.waitFor(() => expect(row()).toBeTruthy());
@@ -362,19 +415,78 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   );
   expect(callWS.mock.calls).toHaveLength(calls);
 
-  revision++;
-  connect.dispatchEvent(new Event("disconnected"));
-  connect.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() =>
-    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
-      2,
-    ),
-  );
+  const dates = () => [
+    ...root.querySelectorAll<HTMLTimeElement>(".batch-calendar time, .historical-date time"),
+  ];
+  const assertDates = (day: number, clock: string) => {
+    expect(dates()).toHaveLength(3);
+    for (const date of dates()) {
+      expect(date.dateTime).toBe(endedAt);
+      expect(date.textContent).toMatch(new RegExp(`December ${day}|${day} December`));
+      expect(date.textContent).toContain(clock);
+    }
+  };
+  assertDates(20, "01:17");
+  const calendar = dates()[0];
+  const callsBeforeRefresh = callWS.mock.calls.length;
+  timeZone = "UTC";
+  card.hass = { ...client, config: { time_zone: timeZone } };
+  await nextTick();
+  assertDates(20, "01:17");
+  expect(callWS.mock.calls).toHaveLength(callsBeforeRefresh);
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  assertDates(20, "01:17");
+  rejected.reject({ code: "planning_unavailable" });
+  const retry = await vi.waitFor(() => {
+    const button = [...root.querySelectorAll<HTMLElement>("ha-button")].find(
+      (button) => button.textContent?.trim() === "Retry",
+    );
+    expect(button).toBeTruthy();
+    return button!;
+  });
+  assertDates(20, "01:17");
+  expect(root.activeElement).toBe(ingredients);
+  retry.tabIndex = 0;
+  retry.focus();
+  expect(root.activeElement).toBe(retry);
+  retry.click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  assertDates(20, "01:17");
+  accepted.resolve(snapshot());
+  await vi.waitFor(() => assertDates(19, "20:17"));
+  expect(dates()[0]).toBe(calendar);
   expect(ingredients.getAttribute("aria-selected")).toBe("true");
-  expect(root.querySelector("h2")?.textContent).toBe("Pinned stout");
-  expect(root.querySelector("#batch-panel-ingredients .ingredient-table")?.textContent).toContain(
-    "Pale malt",
-  );
+  expect(root.activeElement).toBe(ingredients);
+  expect(callWS.mock.calls.slice(callsBeforeRefresh).map(([{ type }]) => type)).toEqual([
+    "brewery/batches/get",
+    "brewery/batches/get",
+  ]);
+
+  overview.click();
+  await nextTick();
+  selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="report"]')!);
+  await vi.waitFor(() => {
+    expect(root.querySelector(".report .batch-calendar time")?.textContent).toContain("20:17");
+    expect(root.querySelector(".report .batch-calendar time")?.getAttribute("datetime")).toBe(
+      endedAt,
+    );
+    expect(root.querySelector(`.report-chronology time[datetime="${endedAt}"]`)?.textContent).toBe(
+      "20:17",
+    );
+  });
+  const back = () =>
+    [...root.querySelectorAll<HTMLElement>("ha-button")].find((button) =>
+      button.textContent?.trim().startsWith("‹"),
+    )!;
+  back().click();
+  await vi.waitFor(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
+  back().click();
+  await vi.waitFor(() => {
+    expect(row()?.querySelector("time")?.textContent).toContain("20:17");
+    expect(row()?.querySelector("time")?.dateTime).toBe(endedAt);
+  });
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
 
@@ -925,87 +1037,105 @@ it("catches up catalog events, retries with the focused row intact and ignores t
   expect(root.activeElement).toBe(root.querySelector('section[aria-label="Batches"] h2'));
 });
 
-it("shows only confirmed empty lists and keeps import focus through a live composition change", async () => {
-  const firstBatches = Promise.withResolvers<never[]>();
-  const recipes = vi
-    .fn()
-    .mockResolvedValueOnce([])
-    .mockResolvedValueOnce([recipeEntry(stout)]);
-  const batches = vi.fn().mockReturnValueOnce(firstBatches.promise);
-  let publish!: (event: { catalogs: string[] }) => void;
-  const connection = Object.assign(new EventTarget(), {
-    connected: true,
-    subscribeMessage: async (callback: typeof publish) => {
-      publish = callback;
-      return async () => {};
-    },
-  });
-  const callWS = vi.fn(async ({ type }: { type: string }) =>
-    type === "brewery/recipes/list" ? recipes() : batches(),
-  );
-  const card = document.createElement("brewery-card") as CardElement;
-  card.layout = undefined;
-  card.preview = false;
-  card.setConfig({});
-  card.hass = {
-    language: "en",
-    callWS: callWS as HomeAssistant["callWS"],
-    connection: connection as HomeAssistant["connection"],
-    user: { is_admin: true },
-  };
-  document.body.append(card);
-  const root = card.shadowRoot!;
-  const action = () => root.querySelector<HTMLElement>(".catalog-import-action")!;
-  await vi.waitFor(() =>
-    expect(root.querySelector(".empty-heading")?.textContent?.trim()).toBe("No recipes"),
-  );
-  expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
-  expect(root.textContent).not.toContain("No batches");
-  firstBatches.resolve([]);
-  await vi.waitFor(() => expect(root.querySelector('section[aria-label="Batches"]')).toBeNull());
-  expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
-  action().tabIndex = 0;
-  action().focus();
-  publish({ catalogs: ["recipes"] });
-  await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
-  expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
-  expect(action().textContent?.trim()).toBe("Import");
-  expect(root.activeElement).toBe(action());
-  expect(recipes).toHaveBeenCalledTimes(2);
-  expect(batches).toHaveBeenCalledOnce();
-  card.hass = {
-    language: "en",
-    callWS: callWS as HomeAssistant["callWS"],
-    connection: connection as HomeAssistant["connection"],
-    user: { is_admin: false },
-  };
-  await vi.waitFor(() => expect(action()).toBeNull());
-  expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
+it.each(["panel", "masonry"])(
+  "shows confirmed empty lists and keeps focus through a live composition change in %s",
+  async (layout) => {
+    const firstBatches = Promise.withResolvers<never[]>();
+    const recipes = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([recipeEntry(stout)]);
+    const batches = vi.fn().mockReturnValueOnce(firstBatches.promise);
+    let publish!: (event: { catalogs: string[] }) => void;
+    const connection = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async (callback: typeof publish) => {
+        publish = callback;
+        return async () => {};
+      },
+    });
+    const callWS = vi.fn(async ({ type }: { type: string }) =>
+      type === "brewery/recipes/list" ? recipes() : batches(),
+    );
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = layout;
+    card.preview = false;
+    card.setConfig({});
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: connection as HomeAssistant["connection"],
+      user: { is_admin: true },
+    };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const action = () => root.querySelector<HTMLElement>(".catalog-import-action")!;
+    await vi.waitFor(() =>
+      expect(root.querySelector(".empty-heading")?.textContent?.trim()).toBe("No recipes"),
+    );
+    expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
+    expect(root.textContent).not.toContain("No batches");
+    firstBatches.resolve([]);
+    await vi.waitFor(() => expect(root.querySelector('section[aria-label="Batches"]')).toBeNull());
+    expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog");
+    expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
+    expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
+    action().tabIndex = 0;
+    action().focus();
+    publish({ catalogs: ["recipes"] });
+    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
+    expect(action().textContent?.trim()).toBe("Import");
+    expect(root.querySelector(".fill-panel")).toBeNull();
+    expect(root.activeElement).toBe(action());
+    expect(recipes).toHaveBeenCalledTimes(2);
+    expect(batches).toHaveBeenCalledOnce();
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: connection as HomeAssistant["connection"],
+      user: { is_admin: false },
+    };
+    await vi.waitFor(() => expect(action()).toBeNull());
+    expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
 
-  batches.mockResolvedValueOnce([
-    {
-      batch_id: "historical",
-      recipe_id: "archived-recipe",
-      recipe_name: "Historical stout",
-      started_at: "2026-12-01T10:00:00Z",
-      status: "completed",
-    },
-  ]);
-  publish({ catalogs: ["batches"] });
-  await vi.waitFor(() =>
-    expect(root.querySelector(".batches")?.textContent).toContain("Historical stout"),
-  );
-  expect(root.querySelector(".empty-state")).toBeNull();
+    batches.mockResolvedValueOnce([
+      {
+        batch_id: "historical",
+        recipe_id: "archived-recipe",
+        recipe_name: "Historical stout",
+        started_at: "2026-12-01T10:00:00Z",
+        status: "completed",
+      },
+    ]);
+    publish({ catalogs: ["batches"] });
+    await vi.waitFor(() =>
+      expect(root.querySelector(".batches")?.textContent).toContain("Historical stout"),
+    );
+    expect(root.querySelector(".empty-state")).toBeNull();
 
-  recipes.mockResolvedValueOnce([]);
-  publish({ catalogs: ["recipes"] });
-  await vi.waitFor(() =>
-    expect(root.querySelector(".empty-heading")?.textContent).toContain("No recipes"),
-  );
-  expect(root.querySelector(".batches")?.textContent).toContain("Historical stout");
-  expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
-  expect(action()).toBeNull();
-});
+    recipes.mockResolvedValueOnce([]);
+    publish({ catalogs: ["recipes"] });
+    await vi.waitFor(() =>
+      expect(root.querySelector(".empty-heading")?.textContent).toContain("No recipes"),
+    );
+    expect(root.querySelector(".batches")?.textContent).toContain("Historical stout");
+    expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
+    expect(action()).toBeNull();
+
+    const row = root.querySelector<HTMLElement>(".batches ha-list-item-button")!;
+    row.tabIndex = 0;
+    row.focus();
+    batches.mockResolvedValueOnce([]);
+    publish({ catalogs: ["batches"] });
+    await vi.waitFor(() => {
+      expect(root.querySelector(".batches")).toBeNull();
+      expect(root.activeElement).toBe(root.querySelector(".catalog-empty .empty-heading"));
+    });
+    expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog");
+    expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
+  },
+);
 
 async function openImport(root: ShadowRoot) {
   await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeTruthy());
@@ -7912,6 +8042,87 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
     expect(creates).toBe(outcome === "rejection" ? 2 : 1);
   },
 );
+
+it("shows only the current saved plan's resolved style through recipe reimports", async () => {
+  const planned_at = "2026-12-19T20:17:42Z";
+  const batch = {
+    batch: {
+      id: "batch-style",
+      brew: { planned_at, recipe_id: stout.recipe.id },
+      recipe_scale: 0.5,
+    },
+    revision: 1,
+    recipe_name: "Dry stout",
+  };
+  const supported = { edition: 2021, code: "18A", name: "Blonde Ale" };
+  const style = { name: "Blonde Ale", style_guide: "BJCP", category_number: 18, style_letter: "A" };
+  const replies = [
+    { ...batch, recipe_revision: 10, scaling_outdated: true, bjcp_style: supported },
+    { ...batch, recipe_revision: 11, scaling_outdated: true },
+    {
+      ...batch,
+      recipe_revision: 12,
+      scaling_outdated: false,
+      bjcp_style: supported,
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: { ...stout.recipe.beerjson, style: { ...style, name: "Original recipe name" } },
+      },
+    },
+  ];
+  const read = vi.fn(() => replies.shift());
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/get") return read();
+    if (type === "brewery/batches/list")
+      return [
+        {
+          batch_id: batch.batch.id,
+          recipe_id: stout.recipe.id,
+          recipe_name: batch.recipe_name,
+          planned_at,
+          status: "planned",
+          revision: 1,
+        },
+      ];
+    if (type === "brewery/recipes/list") return [];
+    throw new Error(type);
+  });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = { language: "ru", connection, callWS: callWS as HomeAssistant["callWS"] };
+  const root = card.shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const heading = () => root.querySelector(".batch-style, .recipe-style");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() =>
+    expect(heading()?.textContent).toMatch(/Блонд-эль \(Blonde Ale\).*BJCP 18A/s),
+  );
+  const refresh = () => {
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.dispatchEvent(new Event("ready"));
+  };
+  refresh();
+  await vi.waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(heading()).toBeNull();
+  });
+  refresh();
+  await vi.waitFor(() => {
+    expect(heading()?.textContent).toMatch(/Блонд-эль \(Original recipe name\).*BJCP 18A/s);
+    expect(heading()?.textContent).not.toContain("Blonde Ale");
+  });
+  expect(callWS.mock.calls.map(([{ type }]) => type)).toEqual([
+    "brewery/recipes/list",
+    "brewery/batches/list",
+    "brewery/batches/get",
+    "brewery/batches/get",
+    "brewery/batches/get",
+  ]);
+});
 
 it("refreshes the scaled batch after refusing export and waits for manual preview", async ({
   onTestFinished,

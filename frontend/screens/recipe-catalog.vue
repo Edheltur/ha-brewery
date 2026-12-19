@@ -278,6 +278,7 @@ function fermentationLine(batch: Batch) {
   <div ref="catalog" class="catalog-region">
     <RecipeScreen
       :title="i18n.t('ui.catalog.title')"
+      :fill-panel="panel && empty && !deleteUncertain"
       :requires="batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"
       :initial-pending="
@@ -314,7 +315,7 @@ function fermentationLine(batch: Batch) {
       <BreweryEmptyState
         v-if="empty"
         icon="mdi:book-open-variant"
-        :panel="panel && !deleteUncertain"
+        class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
         :description="i18n.t('ui.catalog.recipes_empty_description')"
       >
@@ -434,6 +435,9 @@ function fermentationLine(batch: Batch) {
 </template>
 
 <style scoped>
+.catalog-empty {
+  flex: 1;
+}
 .catalog-heading {
   display: flex;
   flex-wrap: wrap;

@@ -1054,7 +1054,14 @@ const grainHeading = useTemplateRef<HTMLElement>("grainHeading");
 watch(
   showReloadRetry,
   (visible) => {
-    if (visible || !reloadRetry.value?.matches(":focus-within")) return;
+    const retry = reloadRetry.value;
+    const root = retry?.getRootNode();
+    if (
+      visible ||
+      !(root instanceof ShadowRoot || root instanceof Document) ||
+      root.activeElement !== retry
+    )
+      return;
     const target =
       (!id
         ? creationHeadingView.value
@@ -1448,6 +1455,7 @@ function start(instruments: string[]) {
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
+      ref="reloadRetry"
       type="button"
       appearance="plain"
       @click="retryReload"

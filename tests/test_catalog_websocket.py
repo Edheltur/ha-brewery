@@ -1189,6 +1189,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         unchanged = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(unchanged["revision"], reset["revision"])
         self.assertEqual(unchanged["batch"], reset["batch"])
+        unknown_recipe = {
+            **original,
+            "style": {**original["style"], "name": "Unlisted ale"},
+        }
+        reimported = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(unknown_recipe),
+            position=0,
+            expected_revision=outdated["recipe_revision"],
+        )
+        self.assertTrue(reimported["success"], reimported)
+        unresolved = (
+            await self._batch_command("get", batch_id=another_scaled["batch"]["id"])
+        )["result"]
+        self.assertTrue(unresolved["scaling_outdated"])
+        self.assertNotIn("effective_recipe", unresolved)
+        self.assertNotIn("bjcp_style", unresolved)
 
     async def _create_batch_id(self, recipe_id: str, planned_at: str) -> str:
         result = await self._batch_command(
