@@ -447,6 +447,7 @@
       "recover": "Recover link",
       "next_step": "On the HA integration page, select Add next to the prepared request.",
       "cancel": "Cancel open form",
+      "device": "Fermentation device",
       "created": "Fermentation created",
       "name_first": "Set a name in the journal",
       "failed": "Could not open, cancel or recover fermentation",
@@ -1132,17 +1133,22 @@
       "freeze_prechiller_ice": "Freeze ice for the pre-chiller · {recipe_name}",
       "collect_ro_water": "Collect reverse-osmosis water · {recipe_name}"
     },
+    "preparation_labels": {
+      "freeze_prechiller_ice": "Freeze ice for the pre-chiller",
+      "collect_ro_water": "Collect reverse-osmosis water"
+    },
     "shopping": {
       "malt": "Malt · {name}, {amount}",
       "hop": "Hops · {name}, {amount}",
       "yeast": "Yeast · {name}, {amount}"
     },
     "actions": {
-      "add_preparation": "Add preparation tasks",
+      "add_preparation": "Add tasks ({count})",
+      "check_todo": "Check to-do lists",
       "open_preparation_list": "Open preparation list",
       "add_shopping": "Add items to shopping list",
       "open_shopping_list": "Open shopping list",
-      "retry_failed": "Retry failed items"
+      "retry_failed": "Retry ({count})"
     },
     "fields": {
       "due_date": "Due date",

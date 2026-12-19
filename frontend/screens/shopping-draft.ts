@@ -13,6 +13,7 @@ export function createShoppingDraft() {
       unconfirmed?: boolean;
     }[];
     sending: boolean;
+    destination?: { entityId: string; userId: string | undefined };
     result?: { added: number; failed: number };
   }>();
 }

@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { createQuantityFormatter } from "../quantity-format";
 import { fermentationStatus, type FermentationData, type TransferLink } from "./fermentation-data";
+import HaDestination from "./ha-destination.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -23,14 +24,17 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
 <template>
   <div class="fermentation-summary">
     <div class="fermentation-heading">
-      <strong>
-        <a
+      <div class="fermentation-label">
+        <HaDestination
           v-if="anchor && admin && value.device"
-          :href="`/config/devices/device/${encodeURIComponent(value.device)}`"
-          >{{ label }}</a
+          :path="`/config/devices/device/${encodeURIComponent(value.device)}`"
+          icon="mdi:check"
+          success
         >
-        <template v-else>{{ label }}</template>
-      </strong>
+          {{ label }}
+        </HaDestination>
+        <strong v-else>{{ label }}</strong>
+      </div>
       <div>
         <span class="fermentation-status">{{ i18n.t(`brew.fermentation.${value.status}`) }}</span>
         <template
@@ -75,9 +79,10 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 0.3em 0.6em;
 }
-.fermentation-heading strong {
+.fermentation-label {
   min-width: 0;
   flex: 1 1 10ch;
 }

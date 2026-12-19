@@ -9,7 +9,6 @@ const props = defineProps<{ hasTargets: boolean; disabled: boolean }>();
 const draft = defineModel<MineralizationDraft>({ required: true });
 const { i18n } = useRecipeScreenUi();
 const mode = computed(() => (props.hasTargets ? draft.value.mode : "direct"));
-const nativeCheckbox = !customElements.get("ha-checkbox");
 const modes = ["inverse", "direct"] as const;
 
 const id = useId();
@@ -61,7 +60,7 @@ function prefer(name: string, base: string, event: MouseEvent) {
   const action = event.currentTarget as HTMLElement;
   const root = action.getRootNode() as Document | ShadowRoot;
   if (root.activeElement === action) {
-    action.closest("li")?.querySelector<HTMLElement>("ha-checkbox, input")?.focus();
+    action.closest("li")?.querySelector<HTMLElement>("ha-checkbox")?.focus();
   }
   const forms = draft.value.forms.filter((form) => form !== name);
   forms.splice(forms.indexOf(before), 0, name);
@@ -137,18 +136,7 @@ function doseError(name: string) {
     >
       <ul v-for="[base, group] in groups" :key="base" class="forms">
         <li v-for="{ name } in group" :key="name">
-          <label v-if="nativeCheckbox">
-            <input
-              type="checkbox"
-              :value="name"
-              :checked="draft.forms.includes(name)"
-              :disabled="disabled"
-              @change="selectForm(name, ($event.target as HTMLInputElement).checked)"
-            />
-            {{ titles[name] }}
-          </label>
           <ha-checkbox
-            v-else
             :disabled.prop="disabled"
             :checked.prop="draft.forms.includes(name)"
             @change="selectForm(name, ($event.currentTarget as HTMLInputElement).checked)"
@@ -248,20 +236,14 @@ ha-tab-group-tab::part(base),
 .forms ha-checkbox {
   display: block;
 }
-.forms ha-checkbox::part(base),
-.forms label {
+.forms ha-checkbox::part(base) {
   min-height: 44px;
   align-items: center;
 }
 .forms ha-checkbox::part(label),
-.forms label,
 .dose label {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-.forms label {
-  display: flex;
-  gap: 8px;
 }
 .preference {
   display: block;

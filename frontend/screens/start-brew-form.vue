@@ -29,8 +29,6 @@ const options = computed(() => {
 const selected = shallowRef(
   Array.isArray(props.definition.data.instruments) ? [...props.definition.data.instruments] : [],
 );
-// Keep the initial control stable if HA registers its checkbox while the form is open.
-const nativeCheckbox = !customElements.get("ha-checkbox");
 
 function toggle(id: string, event: Event) {
   if (props.pending) return;
@@ -65,20 +63,7 @@ function confirm() {
       <fieldset v-if="options.length" class="instruments" :disabled="pending">
         <legend>{{ i18n.t("ui.planning.instruments") }}</legend>
         <template v-for="option in options" :key="option.id">
-          <label v-if="nativeCheckbox" class="native-option">
-            <input
-              type="checkbox"
-              :value="option.id"
-              :checked="selected.includes(option.id)"
-              @change="toggle(option.id, $event)"
-            />
-            <span class="instrument-label">
-              <span>{{ option.title }}</span>
-              <span v-if="option.type" class="instrument-type">{{ option.type }}</span>
-            </span>
-          </label>
           <ha-checkbox
-            v-else
             :value.prop="option.id"
             :disabled.prop="pending"
             :checked.prop="selected.includes(option.id)"
@@ -111,8 +96,7 @@ legend {
 ha-checkbox {
   display: block;
 }
-ha-checkbox::part(base),
-.native-option {
+ha-checkbox::part(base) {
   display: flex;
   align-items: center;
   min-block-size: 44px;
@@ -121,13 +105,6 @@ ha-checkbox::part(label) {
   flex: 1;
   min-inline-size: 0;
   white-space: normal;
-}
-.native-option {
-  gap: 8px;
-}
-.native-option input {
-  flex: none;
-  accent-color: var(--primary-color);
 }
 .instrument-label {
   display: grid;
