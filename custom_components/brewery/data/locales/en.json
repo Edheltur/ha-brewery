@@ -490,7 +490,12 @@
       "recipe_unavailable": "Could not load the recipe saved with this brew.",
       "evaporation_mismatch": "Boil volume imbalance",
       "measurement_time": "Recorded at",
-      "relative_time": "Elapsed time (min:sec)",
+      "time_axis": {
+        "brew_minutes": "Time from brew start, min:s",
+        "brew_hours": "Time from brew start, h:min",
+        "stage_minutes": "Time from stage start, min:s",
+        "stage_hours": "Time from stage start, h:min"
+      },
       "consequence": "Unavailable calculations — {metrics}.",
       "volume_indicators": "Volume indicators",
       "wort_volumes": "Wort volumes",

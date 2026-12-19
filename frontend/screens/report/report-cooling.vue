@@ -11,7 +11,7 @@ import { coolingPoints } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
-const { i18n, text, value } = useReportFormat();
+const { i18n, text, value, timeAxis } = useReportFormat();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const color = computed(() =>
   dark.value ? stageAppearance("cooling")?.dark : stageAppearance("cooling")?.light,
@@ -72,8 +72,8 @@ const chiller = computed(() =>
       :number-format="numberFormat"
       :dark="dark"
       :title="text('brew.measurements.temperature.title')"
-      :time-axis="true"
-      :x-label="text('brew.report.relative_time')"
+      :time-axis="timeAxis('stage')"
+      :x-label="text('brew.report.chart_time')"
       :y-label="text('units.temperature.C')"
       y-unit="C"
       :values-label="text('brew.report.chart_values')"

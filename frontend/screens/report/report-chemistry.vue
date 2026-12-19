@@ -15,11 +15,12 @@ import {
   ogTarget,
 } from "./report-chemistry";
 import { useReportFormat } from "./report-format";
+import { timeDomain, type TimeAxisLayout } from "../../charts/time-axis";
 import { relativeSeconds } from "../../date-time-format";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
-const { i18n, text, value } = useReportFormat();
+const { i18n, text, value, timeAxis } = useReportFormat();
 const scale = ref<"plato" | "sg">("plato");
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const ph = computed(() =>
@@ -148,9 +149,6 @@ const phBand = computed(() =>
 );
 const phAnnotations = computed(() => [...stages.value, ...eventMarks(acidFacts.value)]);
 const densityAnnotations = computed(() => [...stages.value, ...eventMarks(changeFacts.value)]);
-const maxTime = computed(() =>
-  props.report.elapsed_seconds > 0 ? props.report.elapsed_seconds : undefined,
-);
 const unit = computed(() => text(`units.recipe_target.${scale.value}`));
 function details(points: typeof phPoints.value, readings: typeof phFacts.value) {
   const shown = readings.filter(({ reading }) => reading !== "—");
@@ -168,6 +166,25 @@ const target = computed(() =>
     label: `${text("brew.report.og_target")} · ${value(point.y, scale.value)}`,
   })),
 );
+const showPh = computed(() => Boolean(ph.value.length || phBand.value || acids.value.length));
+const showDensity = computed(
+  () =>
+    density.value.some(({ observation }) => observation.density !== null) ||
+    changes.value.length > 0,
+);
+const phLayout = ref<TimeAxisLayout>();
+const densityLayout = ref<TimeAxisLayout>();
+const domain = computed(() =>
+  timeDomain([
+    props.report.elapsed_seconds,
+    ...phPoints.value.map(({ x }) => x),
+    ...densityPoints.value.map(({ x }) => x),
+    ...phAnnotations.value.map(({ value }) => value),
+    ...densityAnnotations.value.map(({ value }) => value),
+    ...target.value.map(({ x }) => x),
+    ...(phBand.value ? [phBand.value.start, phBand.value.end] : []),
+  ]),
+);
 </script>
 
 <template>
@@ -182,7 +199,7 @@ const target = computed(() =>
       }}
     </p>
     <ReportChart
-      v-if="ph.length || phBand || acids.length"
+      v-if="showPh"
       :points="phPoints"
       :point-details="details(phPoints, phFacts)"
       mode="line"
@@ -190,15 +207,17 @@ const target = computed(() =>
       :number-format="numberFormat"
       :dark="dark"
       :title="text('brew.measurements.ph.title')"
-      time-axis
-      :x-label="text('brew.report.relative_time')"
+      :time-axis="timeAxis('brew')"
+      :peer-time-layout="showDensity ? densityLayout : undefined"
+      :x-label="text('brew.report.chart_time')"
       y-label="pH"
       y-unit="ph"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
-      :x-min="0"
-      :x-max="maxTime"
+      :x-min="domain.min"
+      :x-max="domain.max"
       :x-annotations="phAnnotations"
+      @time-layout="phLayout = $event"
       :band="phBand"
       :show-values="false"
       color="#9474D4"
@@ -227,7 +246,7 @@ const target = computed(() =>
       >
     </div>
     <ReportChart
-      v-if="density.some(({ observation }) => observation.density !== null) || changes.length"
+      v-if="showDensity"
       :points="densityPoints"
       :point-details="details(densityPoints, densityFacts)"
       mode="line"
@@ -235,15 +254,17 @@ const target = computed(() =>
       :number-format="numberFormat"
       :dark="dark"
       :title="text('brew.measurements.density.title')"
-      time-axis
-      :x-label="text('brew.report.relative_time')"
+      :time-axis="timeAxis('brew')"
+      :peer-time-layout="showPh ? phLayout : undefined"
+      :x-label="text('brew.report.chart_time')"
       :y-label="unit"
       :y-unit="scale"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
-      :x-min="0"
-      :x-max="maxTime"
+      :x-min="domain.min"
+      :x-max="domain.max"
       :x-annotations="densityAnnotations"
+      @time-layout="densityLayout = $event"
       :point-annotations="target"
       :show-values="false"
       color="#3784DB"

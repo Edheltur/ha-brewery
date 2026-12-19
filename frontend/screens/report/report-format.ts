@@ -17,6 +17,10 @@ export function useReportFormat() {
   );
   return {
     i18n,
+    timeAxis: (origin: "brew" | "stage") => ({
+      minutes: i18n.value.translateDynamic(`brew.report.time_axis.${origin}_minutes`) ?? "",
+      hours: i18n.value.translateDynamic(`brew.report.time_axis.${origin}_hours`) ?? "",
+    }),
     checkpointText: (report: BrewReport, key: string) => {
       const label = (report.start_before_heating ? beforeHeatingLabels[key] : undefined) ?? key;
       return i18n.value.translateDynamic(`brew.report.${label}`) ?? "";

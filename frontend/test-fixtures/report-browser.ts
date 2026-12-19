@@ -2,6 +2,7 @@ import { createApp, h, shallowRef } from "vue";
 import Apex from "../charts/apex";
 import { samplePchip, type ChartPoint } from "../charts/pchip";
 import Card from "../brewery-card.vue";
+import { stageAppearance } from "../screens/brew-stage-appearance";
 import BrewCooling from "../screens/brew-cooling.vue";
 import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import { createCardNavigation } from "../card-navigation";
@@ -462,6 +463,45 @@ async function until(test: () => unknown, message: string) {
   }
 }
 
+function expectTimeGeometry(figure: Element, duration: number, hours: boolean) {
+  const box = figure.getBoundingClientRect();
+  const grid = figure.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+  const labels = [...figure.querySelectorAll(".time-label")];
+  const marks = [...figure.querySelectorAll(".time-tick")];
+  const unit = language === "ru" ? (hours ? "ч:мин" : "мин:с") : hours ? "h:min" : "min:s";
+  check(figure.querySelector(".time-title")?.textContent?.endsWith(unit), "Wrong time-axis unit");
+  check(
+    labels.length === marks.length && labels.length >= 2 && labels.length <= 6,
+    "Missing time ticks",
+  );
+  const seconds = labels.map((label, index) => {
+    const text = label.textContent ?? "";
+    check(/^\d+:\d{2}$/.test(text), "Invalid clock tick " + text);
+    const [main, rest] = text.split(":").map(Number);
+    const tick = (main! * 60 + rest!) * (hours ? 60 : 1);
+    const bounds = label.getBoundingClientRect();
+    const previous = labels[index - 1]?.getBoundingClientRect();
+    check(
+      bounds.left >= box.left - 1 && bounds.right <= box.right + 1,
+      "Clipped time tick " + text,
+    );
+    check(!previous || bounds.left >= previous.right + 1, "Overlapping time tick " + text);
+    check(
+      Math.abs(
+        marks[index]!.getBoundingClientRect().left - (grid.left + (tick / duration) * grid.width),
+      ) < 1,
+      "Time tick missed its SVG coordinate",
+    );
+    return tick;
+  });
+  const step = seconds[1]! - seconds[0]!;
+  check(
+    step > 0 && seconds.every((tick, index) => tick === index * step && tick <= duration),
+    "Uneven time ticks",
+  );
+  return seconds;
+}
+
 async function run() {
   const haModule = settings.get("ha");
   const tags = [
@@ -505,6 +545,29 @@ async function run() {
   const { state: baseState, report: baseReport } = reportPair();
   const { state: revisedState, report: newer } = reportPair(true);
   const verifyFormatting = settings.has("formatting");
+  const chartGeometry = settings.has("chart-geometry");
+  const boilDuration = 3593.25;
+  const firstBoilReading = 11.5;
+  if (chartGeometry) {
+    card.style.fontSize = settings.has("large") ? "28px" : "14px";
+    const boil = baseReport.stages.find(({ stage }) => stage === "boil")!;
+    boil.elapsed_seconds = boilDuration;
+    const mash = baseReport.stages.find(({ stage }) => stage === "mashing")!;
+    mash.elapsed_seconds -= 600;
+    baseReport.stages.splice(baseReport.stages.indexOf(boil), 0, {
+      stage: "pre_boil",
+      entered_at: new Date(Date.parse(boil.entered_at) - 600000).toISOString(),
+      elapsed_seconds: 600,
+      finished: true,
+      planned_seconds: null,
+      delta_seconds: null,
+    });
+    const first = baseReport.boil_conditions[0]!;
+    first.occurred_at = new Date(
+      Date.parse(first.occurred_at) + firstBoilReading * 1000,
+    ).toISOString();
+    baseState.journal[1]!.entries[0] = fact(first);
+  }
   const sampleTime = "2026-12-19T20:17:42Z";
   if (verifyFormatting) {
     for (const [snapshot, timeZone] of [
@@ -758,6 +821,148 @@ async function run() {
   await until(() => get(".plot-footer").style.width, "Lid footer did not align");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
   const figures = [...report.querySelectorAll("figure.report-chart")];
+  if (chartGeometry) {
+    const [ph, density, boil, cooling, wcf] = figures;
+    const expectedPower = [
+      { x: 0, y: null },
+      point(firstBoilReading, 2500),
+      point(1800, 1800),
+      point(boilDuration, 1800),
+    ];
+    await until(
+      () => figures.every((figure) => rendered.has(figure)),
+      "Charts did not finish drawing",
+    );
+    const swatches = [...report.querySelectorAll<HTMLElement>(".swatch")];
+    const timingSection = swatches[0]!.closest("section")!;
+    const expectedColor = (stage: string) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = stageAppearance(stage)![dark ? "dark" : "light"];
+      return probe.style.backgroundColor;
+    };
+    for (const [index, stage] of [
+      [1, "pre_boil"],
+      [2, "boil"],
+    ] as const) {
+      const segment = timingSection.querySelectorAll<HTMLElement>(".track .fill")[index]!;
+      check(
+        segment.style.backgroundColor === expectedColor(stage) &&
+          swatches[index]!.style.backgroundColor === expectedColor(stage),
+        "Timing colors disagree with the stage palette",
+      );
+      check(
+        Math.abs(
+          parseFloat(segment.style.width) -
+            (100 * baseReport.stages[index]!.elapsed_seconds) / (1800 + boilDuration),
+        ) < 0.001,
+        "Timing proportions changed",
+      );
+    }
+    check(
+      expectedColor("pre_boil") !== expectedColor("boil"),
+      "Heating and boiling look identical",
+    );
+    const timing = () => {
+      const phTicks = expectTimeGeometry(ph!, baseReport.elapsed_seconds, true);
+      const densityTicks = expectTimeGeometry(density!, baseReport.elapsed_seconds, true);
+      check(phTicks.join() === densityTicks.join(), "pH and density use different time ticks");
+      const boilTicks = expectTimeGeometry(boil!, boilDuration, false);
+      const coolingTicks = expectTimeGeometry(cooling!, 90, false);
+      const grid = boil!.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+      const spans = [...boil!.querySelectorAll(".lid-history span")];
+      check(
+        spans.map((span) => span.className).join() === "unknown,open,closed",
+        "Wrong lid intervals",
+      );
+      for (const [index, time] of [firstBoilReading, 1800, boilDuration].entries()) {
+        const expected = grid.left + (time / boilDuration) * grid.width;
+        check(
+          Math.abs(spans[index]!.getBoundingClientRect().right - expected) < 1,
+          "Lid interval missed its SVG coordinate",
+        );
+      }
+      const lineEnd = (figure: Element) => {
+        const path = figure.querySelector<SVGPathElement>(
+          ".apexcharts-line-series .apexcharts-line",
+        )!;
+        const end = path.getPointAtLength(path.getTotalLength());
+        return new DOMPoint(end.x, end.y).matrixTransform(path.getScreenCTM()!).x;
+      };
+      check(
+        Math.abs(lineEnd(boil!) - grid.right) < 1,
+        "Power did not end at the observed boundary",
+      );
+      const coolingGrid = cooling!.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+      check(
+        Math.abs(lineEnd(cooling!) - (coolingGrid.left + (60 / 90) * coolingGrid.width)) < 1,
+        "Cooling trace extended past the last reading",
+      );
+      expectPoints(rendered.get(boil!)!.series[0]!.data, expectedPower, "Exact power series");
+      check(
+        !wcf!.querySelector(".time-axis") && wcf!.querySelector(".apexcharts-xaxis-label"),
+        "WCF lost the numeric axis",
+      );
+      return { phTicks, boilTicks, coolingTicks };
+    };
+    const before = timing();
+    const initialDensity = rendered.get(density!)!;
+    sg.focus();
+    sg.click();
+    await until(
+      () => rendered.get(density!)!.updates > initialDensity.updates,
+      "SG did not update",
+    );
+    check(
+      rendered.get(density!)!.chart === initialDensity.chart && root.activeElement === sg,
+      "SG lost chart or focus",
+    );
+    check(
+      expectTimeGeometry(density!, baseReport.elapsed_seconds, true).join() ===
+        before.phTicks.join(),
+      "SG changed the shared time scale",
+    );
+    const previousOps = { ...operations };
+    const requests = ws;
+    publish(baseState.revision, { ...baseState });
+    await frame();
+    check(
+      JSON.stringify(operations) === JSON.stringify(previousOps) && ws === requests,
+      "Equivalent snapshot redrew charts or requested data",
+    );
+    const oldWidth = get(".plot-footer").getBoundingClientRect().width;
+    card.style.width = width - (width === 360 ? 35 : 18) + "px";
+    await until(
+      () => get(".plot-footer").getBoundingClientRect().width !== oldWidth,
+      "No resized plot grid",
+    );
+    await frame();
+    const after = timing();
+    check(
+      operations.render === previousOps.render &&
+        operations.destroy === previousOps.destroy &&
+        ws === requests,
+      "Resize recreated charts or requested data",
+    );
+    app.unmount();
+    const coolingApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => h(BrewCooling, { state: baseState });
+      },
+    });
+    coolingApp.mount(root.appendChild(document.createElement("div")));
+    await until(() => get("figure .time-label"), "Active cooling has no time axis");
+    const active = get("figure");
+    const activeTicks = expectTimeGeometry(active, 60, false);
+    check(
+      getComputedStyle(active.querySelector(".time-label")!).fontSize ===
+        (settings.has("large") ? "28px" : "14px"),
+      "Tick size differs from the requested text size",
+    );
+    coolingApp.unmount();
+    metrics.push({ language, width, dark, before, after, activeTicks, ha: Boolean(haModule) });
+    return;
+  }
   if (metrology) {
     const groups = [...report.querySelectorAll<HTMLElement>(".metrology .instrument-group")];
     const disclosures = groups.map((group) => group.querySelector("details")!);

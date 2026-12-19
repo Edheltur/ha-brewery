@@ -490,7 +490,12 @@
       "recipe_unavailable": "Не удалось загрузить рецепт, закреплённый за варкой.",
       "evaporation_mismatch": "Невязка объёмов при кипячении",
       "measurement_time": "Время записи",
-      "relative_time": "Относительное время (мин:сек)",
+      "time_axis": {
+        "brew_minutes": "Время от начала варки, мин:с",
+        "brew_hours": "Время от начала варки, ч:мин",
+        "stage_minutes": "Время от начала этапа, мин:с",
+        "stage_hours": "Время от начала этапа, ч:мин"
+      },
       "consequence": "Недоступны расчёты — {metrics}.",
       "volume_indicators": "Расчётные показатели",
       "wort_volumes": "Объёмы сусла",
