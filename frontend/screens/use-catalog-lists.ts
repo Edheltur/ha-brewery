@@ -28,6 +28,7 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
   const connected = shallowRef(false);
   const starting = shallowRef(false);
   const subscriptionFailure = shallowRef<CatalogFailure>();
+  let closing: Promise<void> | undefined;
   let retry = (_catalog?: Catalog) => {};
 
   watch(
@@ -35,7 +36,7 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
     ([visible, connection, available], _, onCleanup) => {
       if (!visible || !available) return;
 
-      let session: { ready: boolean; close?: () => Promise<void> } | undefined;
+      let session: { ready: boolean; subscription?: Promise<() => Promise<void>> } | undefined;
       let readers: Record<Catalog, () => Promise<void>> | undefined;
 
       function stop() {
@@ -43,7 +44,13 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
         session = undefined;
         readers = undefined;
         starting.value = recipes.loading.value = batches.loading.value = false;
-        if (previous?.close) void previous.close().catch(() => undefined);
+        if (!previous?.subscription) return;
+        const closed = previous.subscription.then((close) => close()).catch(() => undefined);
+        if (!connection?.connected) return;
+        const pending = Promise.all([closing, closed]).then(() => {
+          if (closing === pending) closing = undefined;
+        });
+        closing = pending;
       }
 
       async function start() {
@@ -93,7 +100,9 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
         };
         if (connection) {
           try {
-            const close = await connection.subscribeMessage(
+            if (closing) await closing;
+            if (session !== current) return;
+            current.subscription = connection.subscribeMessage(
               (event: CatalogEvent) => {
                 if (session === current && current.ready) {
                   for (const catalog of event.catalogs) void currentReaders[catalog]();
@@ -102,11 +111,8 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
               { type: "brewery/catalog/subscribe" },
               { resubscribe: false },
             );
-            if (session !== current) {
-              void close().catch(() => undefined);
-              return;
-            }
-            current.close = close;
+            await current.subscription;
+            if (session !== current) return;
           } catch (error) {
             if (session !== current) return;
             const failure = await breweryWsError(hass.value, error);

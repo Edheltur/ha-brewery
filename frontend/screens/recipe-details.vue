@@ -27,7 +27,7 @@ const emit = defineEmits<{
   catalog: [uncertain?: boolean];
   reimport: [target: ReimportTarget];
 }>();
-const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 
 type Load =
   | { phase: "idle" | "loading" }
@@ -119,7 +119,7 @@ async function selectMoreAction(
 }
 
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection, () => props.id],
+  [onlineContext, () => hass.value?.connection, () => props.id],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
     const invalidate = () => {

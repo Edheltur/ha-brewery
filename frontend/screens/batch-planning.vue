@@ -70,7 +70,7 @@ const emit = defineEmits<{
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
@@ -1011,6 +1011,8 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
 }
 
 async function read(client: HomeAssistant, preserveForm = false, source?: "grain-preview") {
+  if (!onlineContext.value || disposed) return;
+  client = hass.value ?? client;
   const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
   if (id) {
@@ -1088,7 +1090,7 @@ async function run(
   localFailure?: (message: CatalogFailure) => void,
 ) {
   const client = hass.value;
-  if (!client || running.value || (!loading && pending.value)) return;
+  if (!onlineContext.value || !client || running.value || (!loading && pending.value)) return;
   running.value = true;
   refreshing.value = loading;
   refreshingShopping.value = reloadRequired.value || loading;
@@ -1182,7 +1184,7 @@ async function refresh(client: HomeAssistant) {
 }
 
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection],
+  [onlineContext, () => hass.value?.connection],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
     function disconnected() {

@@ -14,7 +14,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 
 const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
@@ -34,7 +34,7 @@ function open(brew: ActiveBrewEntry) {
 }
 
 watch(
-  [() => hass.value?.connection, () => Boolean(hass.value), reload],
+  [() => hass.value?.connection, onlineContext, reload],
   ([connection, available], _, onCleanup) => {
     let running = false;
     let subscription: Promise<() => Promise<void>> | undefined;

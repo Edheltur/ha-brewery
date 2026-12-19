@@ -71,6 +71,12 @@ export function createCardNavigation(
   interrupted: readonly WriteMarker[] = [],
 ) {
   const navigation = createNavigation<Screen, ScreenContext>({ name: "catalog" }, restored);
+  let attached = true;
+  const confirmations: (() => void)[] = [];
+  function whenAttached(confirm: () => void) {
+    if (attached) confirm();
+    else confirmations.push(confirm);
+  }
   const writes = atom<readonly WriteMarker[]>(interrupted);
   const needsReview = atom<readonly WriteMarker[]>(interrupted);
 
@@ -142,9 +148,11 @@ export function createCardNavigation(
         state.set({ request: original, phase: "uncertain" });
         return;
       }
-      navigation.replace({ ...screen, batchId }, target.key);
-      markWrite(marker, false);
-      clear();
+      whenAttached(() => {
+        navigation.replace({ ...screen, batchId }, target.key);
+        markWrite(marker, false);
+        clear();
+      });
     }
     return {
       state: readonlyType(state),
@@ -164,6 +172,14 @@ export function createCardNavigation(
 
   return {
     ...navigation,
+    isPaused: () => !attached,
+    pause() {
+      attached = false;
+    },
+    resume() {
+      attached = true;
+      for (const confirm of confirmations.splice(0)) confirm();
+    },
     setScroll(scroll: number) {
       navigation.updateContext((context) =>
         (context?.scroll ?? 0) === scroll ? context : { ...context, scroll },
@@ -194,8 +210,12 @@ export function createCardNavigation(
             if (importAttempts.get()[key] !== token) return;
             if (uncertain) needsReview.set([...needsReview.get(), marker]);
             else {
-              confirmed?.();
-              markWrite(marker, false);
+              whenAttached(() => {
+                importAttempts.setKey(key, undefined);
+                confirmed?.();
+                markWrite(marker, false);
+              });
+              return;
             }
             importAttempts.setKey(key, undefined);
           };
@@ -243,7 +263,7 @@ export function createCardNavigation(
             return;
           }
           recipeCreations.setKey(batchId, { phase: "created", id });
-          open();
+          whenAttached(open);
           markWrite(marker, false);
         },
       };

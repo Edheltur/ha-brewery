@@ -17,7 +17,7 @@ export function useDeletion(options: {
   refresh: (client: HomeAssistant) => Promise<void>;
   leave: (uncertain?: boolean) => void;
 }) {
-  const { hass, i18n } = useRecipeScreenUi();
+  const { hass, i18n, onlineContext } = useRecipeScreenUi();
   const lifetime = new AbortController();
   onScopeDispose(() => lifetime.abort());
   const { operation } = options;
@@ -56,10 +56,17 @@ export function useDeletion(options: {
   }
 
   watch(
-    [outcome, () => Boolean(hass.value)],
-    async ([result], _, onCleanup) => {
+    [outcome, onlineContext],
+    async ([result, enabled], _, onCleanup) => {
       const client = hass.value;
-      if (!client || !result || result.phase === "pending" || result.phase === "uncertain") return;
+      if (
+        !enabled ||
+        !client ||
+        !result ||
+        result.phase === "pending" ||
+        result.phase === "uncertain"
+      )
+        return;
       let active = true;
       onCleanup(() => {
         active = false;
@@ -127,6 +134,7 @@ export function useDeletion(options: {
   ) {
     const trigger = event instanceof HTMLElement ? event : event.currentTarget;
     if (
+      !onlineContext.value ||
       !(trigger instanceof HTMLElement) ||
       !options.available() ||
       options.busy() ||
@@ -153,6 +161,7 @@ export function useDeletion(options: {
       accept: () => {
         const client = hass.value;
         if (
+          onlineContext.value &&
           operation.isCurrent() &&
           client?.user?.is_admin &&
           options.available() &&

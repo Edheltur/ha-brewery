@@ -19,8 +19,12 @@ const emit = defineEmits<{
   openJournal: [batchId: string];
   openReport: [reason: "manual" | "finished" | "alreadyCompleted"];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
-const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const { state, live, loading, failure, accept, refresh } = useBrewState(
+  hass,
+  props.batchId,
+  onlineContext,
+);
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
 const pending = computed(() => Boolean(editor.value?.blocked));
 defineExpose({ pending });

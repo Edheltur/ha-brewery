@@ -5,8 +5,11 @@ import type { breweryWsError, HomeAssistant } from "../websocket/home-assistant"
 export type CatalogFailure = Awaited<ReturnType<typeof breweryWsError>>;
 const screenUi: InjectionKey<ReturnType<typeof createScreenUi>> = Symbol();
 
-export function provideRecipeScreenUi(hass: () => HomeAssistant | undefined) {
-  const ui = createScreenUi(hass);
+export function provideRecipeScreenUi(
+  hass: () => HomeAssistant | undefined,
+  attached = () => true,
+) {
+  const ui = createScreenUi(hass, attached);
   provide(screenUi, ui);
   return ui;
 }
@@ -15,9 +18,10 @@ export function useRecipeScreenUi() {
   return inject(screenUi)!;
 }
 
-function createScreenUi(getHass: () => HomeAssistant | undefined) {
+function createScreenUi(getHass: () => HomeAssistant | undefined, attached: () => boolean) {
   const hass = toRef(getHass);
   const available = computed(() => Boolean(hass.value));
+  const onlineContext = computed(() => attached() && available.value);
   const language = computed<string>((previous) => hass.value?.language ?? previous ?? "en");
   const numberFormat = computed<string | undefined>((previous) =>
     hass.value ? hass.value.locale?.number_format : previous,
@@ -35,5 +39,5 @@ function createScreenUi(getHass: () => HomeAssistant | undefined) {
     numberFormat: numberFormat.value,
     timeFormat: timeFormat.value,
   }));
-  return { hass, available, language, numberFormat, dark, admin, i18n, formatting };
+  return { hass, available, onlineContext, language, numberFormat, dark, admin, i18n, formatting };
 }

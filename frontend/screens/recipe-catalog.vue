@@ -33,7 +33,7 @@ const emit = defineEmits<{
   open: [id: string];
   openBatch: [recipeId: string, batchId: string];
 }>();
-const { hass, i18n, admin } = useRecipeScreenUi();
+const { hass, i18n, admin, onlineContext } = useRecipeScreenUi();
 
 const active = ref(false);
 onActivated(() => (active.value = true));
@@ -46,7 +46,10 @@ const {
   starting,
   subscriptionFailure,
   retry,
-} = useCatalogLists(hass, active);
+} = useCatalogLists(
+  hass,
+  computed(() => active.value && onlineContext.value),
+);
 
 const descriptionId = useId();
 const catalog = useTemplateRef<HTMLElement>("catalog");

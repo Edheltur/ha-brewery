@@ -19,7 +19,7 @@ import MoreActions from "./more-actions.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{ batchId: string; link: TransferLink; data: FermentationData }>();
-const { hass, admin, i18n } = useRecipeScreenUi();
+const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
 type Action = "open" | "cancel" | "recover";
@@ -74,7 +74,15 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 async function refresh() {
   const client = hass.value;
   const generation = ++readGeneration;
-  if (!client || !admin.value || !online.value || linked.value || !props.link.name || pending.value)
+  if (
+    !onlineContext.value ||
+    !client ||
+    !admin.value ||
+    !online.value ||
+    linked.value ||
+    !props.link.name ||
+    pending.value
+  )
     return;
   reading.value = true;
   try {
@@ -118,8 +126,9 @@ watch(
 );
 
 watch(
-  () => hass.value?.connection,
-  (connection, _, onCleanup) => {
+  [() => hass.value?.connection, onlineContext],
+  ([connection, attached], _, onCleanup) => {
+    if (!attached) return;
     const ready = () => {
       online.value = true;
       void refresh();
@@ -137,9 +146,9 @@ watch(
 );
 
 watch(
-  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name)],
-  ([connection, authorized, saved, named], _, onCleanup) => {
-    if (!connection || !authorized || saved || !named) return;
+  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name), onlineContext],
+  ([connection, authorized, saved, named, attached], _, onCleanup) => {
+    if (!attached || !connection || !authorized || saved || !named) return;
     let disposed = false;
     const stops: (() => Promise<void>)[] = [];
     function track(subscription: Promise<() => Promise<void>>) {
@@ -215,7 +224,7 @@ function selectMoreAction(value: string) {
 async function act(action: Action) {
   const client = hass.value;
   const origin = window.location.href;
-  if (!client || blocked.value || !admin.value || linked.value) return;
+  if (!onlineContext.value || !client || blocked.value || !admin.value || linked.value) return;
   const applicable =
     action === "cancel"
       ? status.value === "form"

@@ -18,7 +18,7 @@ interface FermentationBatch {
 }
 
 export function useFermentations(links: () => readonly TransferLink[]) {
-  const { hass } = useRecipeScreenUi();
+  const { hass, onlineContext } = useRecipeScreenUi();
   const batches = shallowRef<FermentationBatch[]>([]);
   const linked = computed(() =>
     links()
@@ -28,11 +28,11 @@ export function useFermentations(links: () => readonly TransferLink[]) {
   );
 
   watch(
-    [() => hass.value?.connection, () => hass.value?.user?.id, linked],
-    ([connection, , enabled], _, onCleanup) => {
+    [() => hass.value?.connection, () => hass.value?.user?.id, linked, onlineContext],
+    ([connection, , enabled, attached], _, onCleanup) => {
       batches.value = [];
       const client = hass.value;
-      if (!client || !enabled) return;
+      if (!attached || !client || !enabled) return;
       let generation = 0;
       const reset = () => {
         generation++;
@@ -60,7 +60,7 @@ export function useFermentations(links: () => readonly TransferLink[]) {
       });
       if (connection?.connected !== false) void refresh();
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
   return computed(() => ({
     states: hass.value?.states,

@@ -16,7 +16,7 @@ type CardElement = HTMLElement & {
   hass: HomeAssistant;
   layout?: string;
   preview: boolean;
-  setConfig(config: { navigation_history?: boolean }): void;
+  setConfig(config: { navigation_history?: boolean; navigation_session_key?: string }): void;
 };
 
 const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
@@ -92,7 +92,17 @@ beforeAll(() => {
   }
 });
 afterAll(() => vi.unstubAllGlobals());
-afterEach(() => document.body.replaceChildren());
+afterEach(() => {
+  const cards = document.querySelectorAll<CardElement>("brewery-card, brewery-current-brew-card");
+  document.body.replaceChildren();
+  for (const card of cards) {
+    // End the retained context before the next test resets its mocks and DOM.
+    card.hass = {
+      language: "en",
+      user: { id: "disposed-test-context", is_admin: false },
+    } as HomeAssistant;
+  }
+});
 
 it("waits for the first catalog before showing interactive controls", async ({
   onTestFinished,
@@ -1351,13 +1361,14 @@ it("reads from updated hass on reconnect without refreshing on replacement alone
     [{ type: "brewery/batches/list" }],
   ]);
 
+  const section = root.querySelector("section");
   card.remove();
-  expect(root.querySelector("section")).toBeNull();
+  expect(root.querySelector("section")).toBe(section);
   document.body.append(card);
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  expect(updated).toHaveBeenCalledTimes(4);
+  await vi.waitFor(() => expect(updated).toHaveBeenCalledTimes(4));
 });
 
 it("keeps the previous catalog on return and discards a refresh from the previous visit", async () => {
@@ -5756,12 +5767,14 @@ it("keeps the active plan and its create warning across detach and reattach", as
   const create = vi.fn(() => submitted.promise);
   const { card, root, confirm, callWS } = await openBatchCreation(create);
 
+  const original = confirm();
   confirm().click();
   card.remove();
   document.body.append(card);
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(true));
+  expect(confirm()).toBe(original);
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
-    2,
+    1,
   );
   submitted.reject({ code: 3, message: "Connection lost" });
 
@@ -6267,7 +6280,7 @@ it.each([
     document.body.append(card);
     await vi.waitFor(() => expect(root.querySelector("[inert]")).toBeTruthy());
     expect(calls(get)).toHaveLength(1);
-    expect(trigger()).toBeNull();
+    expect(!trigger() || trigger()?.disabled || trigger()?.closest("[inert]")).toBeTruthy();
     expect(root.querySelector("ha-button")?.disabled).toBe(true);
 
     if (result === "success") {
@@ -8839,6 +8852,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
     await fixture.click("Batch details");
     await fixture.click(label);
     await vi.waitFor(() => expect(selector()?.disabled).toBe(false));
+    const original = selector();
     enter("Refined stout");
     submit();
     submit();
@@ -8848,8 +8862,8 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
     await vi.waitFor(() =>
       expect(fixture.button("Export refined BeerJSON")).toMatchObject({ disabled: true }),
     );
-    expect(fixture.button(label)).toBeUndefined();
-    expect(selector()).toBeNull();
+    expect(selector()).toBe(original);
+    expect(selector()?.disabled).toBe(true);
 
     if (outcome === "other screen") {
       await fixture.click("‹ Back to catalog");
@@ -12451,3 +12465,167 @@ it("returns to the recipe after discarding a malformed nested draft and can open
   plan.button("Plan a batch")!.click();
   await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
 });
+
+it.each(["panel", "masonry"])(
+  "retains the catalog across live and disconnected reattachment in %s",
+  async (layout) => {
+    const latest = Promise.withResolvers<ReturnType<typeof recipeEntry>[]>();
+    const subscriptions: ((event: { catalogs: string[] }) => void)[] = [];
+    const close = vi.fn(async () => {});
+    const socket = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: vi.fn(async (receive: (typeof subscriptions)[number]) => {
+        subscriptions.push(receive);
+        return close;
+      }),
+    });
+    const recipes = vi
+      .fn()
+      .mockResolvedValueOnce([recipeEntry(stout)])
+      .mockResolvedValueOnce([recipeEntry(stout)])
+      .mockReturnValueOnce(latest.promise);
+    const callWS = vi.fn(({ type }: { type: string }) =>
+      type === "brewery/recipes/list" ? recipes() : Promise.resolve([]),
+    );
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = layout;
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      user: { id: `retention-${layout}`, is_admin: false },
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: socket as HomeAssistant["connection"],
+    };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const row = () => root.querySelector(".recipe-row");
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    const original = row();
+
+    card.remove();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    subscriptions[0]({ catalogs: ["recipes"] });
+    expect(recipes).toHaveBeenCalledOnce();
+    document.body.append(card);
+    await vi.waitFor(() => expect(recipes).toHaveBeenCalledTimes(2));
+    expect(row()).toBe(original);
+
+    card.remove();
+    socket.connected = false;
+    socket.dispatchEvent(new Event("disconnected"));
+    document.body.append(card);
+    await nextTick();
+    expect(recipes).toHaveBeenCalledTimes(2);
+    expect(row()).toBe(original);
+    socket.connected = true;
+    socket.dispatchEvent(new Event("ready"));
+    socket.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => expect(recipes).toHaveBeenCalledTimes(3));
+    expect(row()).toBe(original);
+    expect(root.querySelector(".initial")).toBeNull();
+    subscriptions[1]({ catalogs: ["recipes"] });
+    latest.resolve([recipeEntry(stout)]);
+    await nextTick();
+    expect(row()).toBe(original);
+    expect(socket.subscribeMessage).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(["timeout", "frozen clock", "cancelled timeout"])(
+  "uses the detach deadline safely with a %s",
+  async (scenario) => {
+    const call = vi.fn(async ({ type }: { type: string }) =>
+      type === "brewery/recipes/list" ? [recipeEntry(stout)] : [],
+    );
+    const card = mountCatalog(call as HomeAssistant["callWS"]);
+    // Only the catalog recipe rows are needed for the lifecycle assertion.
+    const root = card.shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    const original = root.querySelector(".recipe-row");
+    const now = Date.now();
+    const timeout = vi.spyOn(window, "setTimeout");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+      timeout.mockRestore();
+    });
+    card.remove();
+    const expire = timeout.mock.calls.find(([, delay]) => delay === 300_000)?.[0] as () => void;
+    expect(expire).toBeTypeOf("function");
+    if (scenario !== "cancelled timeout") clock.mockReturnValue(now + 300_000);
+    if (scenario === "timeout") {
+      expire();
+      expect(root.querySelector("section")).toBeNull();
+      expire();
+    }
+    document.body.append(card);
+    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    if (scenario === "cancelled timeout") {
+      clock.mockReturnValue(now + 300_000);
+      expire();
+      expect(root.querySelector(".recipe-row")).toBe(original);
+    } else {
+      expect(root.querySelector(".recipe-row")).not.toBe(original);
+    }
+  },
+);
+
+it.each(["user", "rights", "view", "config", "another owner"])(
+  "discards the retained application after a change of %s",
+  async (change) => {
+    const locationBefore = location.href;
+    const historyBefore = history.state;
+    const client = {
+      language: "en",
+      user: { id: `retained-${change}`, is_admin: true },
+      callWS: vi.fn(async ({ type }: { type: string }) => {
+        if (type === "brewery/recipes/list") return [recipeEntry(stout)];
+        if (type === "brewery/recipes/get") return stout;
+        return [];
+      }) as HomeAssistant["callWS"],
+    };
+    const create = () => {
+      const element = document.createElement("brewery-card") as CardElement;
+      element.layout = "panel";
+      element.preview = false;
+      element.setConfig({ navigation_history: false });
+      element.hass = client;
+      document.body.append(element);
+      return element;
+    };
+    onTestFinished(() => history.replaceState(historyBefore, "", locationBefore));
+    const card = create();
+    const root = card.shadowRoot!;
+    const row = () => root.querySelector<HTMLButtonElement>(".recipe-row");
+    await vi.waitFor(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+    const original = root.querySelector(".card");
+    card.remove();
+
+    let competing: CardElement | undefined;
+    if (change === "user" || change === "rights") {
+      card.hass = {
+        ...client,
+        user: { id: change === "user" ? "another-user" : client.user.id, is_admin: false },
+      };
+    } else if (change === "view") {
+      history.replaceState(null, "", "/different-view");
+    } else if (change === "config") {
+      card.setConfig({ navigation_history: false, navigation_session_key: "different-card" });
+    } else {
+      competing = create();
+      await vi.waitFor(() =>
+        expect(competing!.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout"),
+      );
+    }
+
+    document.body.append(card);
+    await vi.waitFor(() => expect(root.querySelector(".card")).not.toBe(original));
+    if (change === "another owner") {
+      expect(competing!.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout");
+      await vi.waitFor(() => expect(row()).toBeTruthy());
+    }
+  },
+);

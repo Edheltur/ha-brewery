@@ -21,7 +21,7 @@ const props = defineProps<{
   confirmImport?: (id: string) => void;
 }>();
 const emit = defineEmits<{ back: []; reimported: [] }>();
-const { hass, i18n, language } = useRecipeScreenUi();
+const { hass, onlineContext, i18n, language } = useRecipeScreenUi();
 const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
 
 type Draft = {
@@ -99,6 +99,14 @@ function acceptDrop(event: DragEvent) {
   if (event.type === "drop" && canDrop) void previewFile(transfer.files[0]);
 }
 
+watch(
+  onlineContext,
+  (attached) => {
+    if (attached || state.value.phase !== "previewing") return;
+    state.value = { phase: "preview-failed", file: state.value.file, failure: {} };
+  },
+  { flush: "sync" },
+);
 watch(allowed, (canImport) => {
   if (!canImport && state.value.phase !== "submitting") state.value = { phase: "empty" };
 });
@@ -107,6 +115,7 @@ async function previewFile(chosen?: File) {
   const client = hass.value;
   if (
     !client ||
+    !onlineContext.value ||
     !allowed.value ||
     !chosen ||
     props.operation.locked() ||
@@ -152,7 +161,14 @@ async function previewFile(chosen?: File) {
 async function importSelected() {
   const client = hass.value;
   const current = state.value;
-  if (!client || !allowed.value || current.phase !== "ready") return;
+  if (
+    !client ||
+    !onlineContext.value ||
+    client.connection?.connected === false ||
+    !allowed.value ||
+    current.phase !== "ready"
+  )
+    return;
   const { draft } = current;
   if (draft.position === undefined) return;
 
@@ -174,8 +190,8 @@ async function importSelected() {
     finish(false, () => {
       if (!disposed) state.value = { phase: "empty" };
       if (confirmImport) confirmImport(result.recipe.id);
+      else if (!disposed && allowed.value) emit("reimported");
     });
-    if (!confirmImport && !disposed && allowed.value) emit("reimported");
   } catch (error) {
     const code = wsErrorCode(error);
     const uncertain = typeof code !== "string" || code === "unknown_error";

@@ -34,7 +34,7 @@ const emit = defineEmits<{
   draftChange: [draft: GrainInput];
   previewPaused: [paused: boolean];
 }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
+const { onlineContext, hass, i18n, formatting } = useRecipeScreenUi();
 const nativeCheckbox = !customElements.get("ha-checkbox");
 const initialSelection = props.initialDraft?.selection;
 const selectionOutdated =
@@ -133,7 +133,7 @@ function toggle(index: number, selected: boolean) {
 
 const connectionReady = ref(false);
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection],
+  [onlineContext, () => hass.value?.connection],
   ([available, connection], _, onCleanup) => {
     const ready = () => (connectionReady.value = true);
     const disconnected = () => (connectionReady.value = false);

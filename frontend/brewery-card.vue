@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, provide, ref, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  provide,
+  ref,
+  useTemplateRef,
+  watch,
+  type Ref,
+} from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { ShoppingSession } from "./screens/shopping-draft";
@@ -19,6 +29,8 @@ import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
 
 const props = defineProps<{
   hass?: HomeAssistant;
+  client?: Ref<HomeAssistant | undefined>;
+  attached?: Ref<boolean>;
   navigation: CardNavigation;
   back: () => void;
   currentBrew?: boolean;
@@ -31,7 +43,9 @@ const props = defineProps<{
 const { navigation } = props;
 const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
-const { i18n } = provideRecipeScreenUi(() => props.hass);
+const attached = () => props.attached?.value ?? true;
+const hass = computed(() => (props.client ? props.client.value : props.hass));
+const { i18n } = provideRecipeScreenUi(() => hass.value, attached);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const returningFromImport = ref(false);
@@ -50,11 +64,30 @@ const restoreScroll = useCardScroll(
   inView,
 );
 onMounted(restoreScroll);
-watch([() => current.value.key, screen], restoreScroll, { flush: "post" });
+watch(
+  attached,
+  (connected, _, onCleanup) => {
+    if (!connected) {
+      restoreScroll();
+      return;
+    }
+    let current = true;
+    onCleanup(() => (current = false));
+    void nextTick(() => {
+      if (current) restoreScroll(true);
+    });
+  },
+  { flush: "sync" },
+);
+watch([() => current.value.key, screen], () => restoreScroll(), { flush: "post" });
 const active = useTemplateRef<{ pending: boolean }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
-    if (newValue.key !== navigation.state.get().key && active.value?.pending) abort();
+    if (
+      navigation.isPaused() ||
+      (newValue.key !== navigation.state.get().key && active.value?.pending)
+    )
+      abort();
   }),
 );
 
