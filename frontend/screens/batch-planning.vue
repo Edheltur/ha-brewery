@@ -90,10 +90,9 @@ const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start"
 );
 
 function saveDraft(update: Partial<PlanningDraft>) {
-  if (!props.drafts || disposed || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
-    return;
+  if (disposed || !hass.value?.user?.is_admin || (id && entry.value !== "volumes")) return;
   draft = { ...draft, ...update };
-  props.drafts.save(props.recipeId, id, draft);
+  props.drafts?.save(props.recipeId, id, draft);
 }
 function saveDraftFocus(focus?: string) {
   saveDraft({ focus });
@@ -604,7 +603,8 @@ const form = computed<FormDefinition | undefined>(() => {
 const creationFields = computed(() => {
   const base = creationPlan.value?.form;
   if (!base) return undefined;
-  const data = { ...base.data };
+  const { planned_at } = base.data;
+  const data: FormValues = planned_at === undefined ? {} : { planned_at };
   const defaults: FormValues = {};
   const schema = base.schema.flatMap((field) => {
     if (field.name === "planned_at") return [field];
@@ -614,12 +614,11 @@ const creationFields = computed(() => {
       Object.assign(defaults, values);
       return [];
     }
-    delete data[field.name];
     return field.name === "sparge_water_reserve_volume" || "depends_on" in field
       ? []
       : [{ ...field, helper_key: "ui.planning.volume_input_needed" }];
   });
-  return { definition: { schema, data }, defaults };
+  return { definition: { schema, data }, defaults, key: schema.map(({ name }) => name).join(",") };
 });
 
 const creationHeading = computed(() => creationPlan.value?.recipe_heading);
@@ -1006,8 +1005,20 @@ async function read(client: HomeAssistant, preserveForm = false) {
       recipe_id: props.recipeId,
     });
     if (disposed || epoch !== connectionEpoch) return;
+    const previousKey = creationFields.value?.key;
     creationPlan.value = result;
-    if (!draft) saveDraft({});
+    const fields = creationFields.value;
+    if (fields && fields.key !== previousKey) {
+      // The form owns its input state until the set of fields changes.
+      const names = new Set(fields.definition.schema.map(({ name }) => name));
+      const applicable = <T>(values?: Record<string, T>) =>
+        Object.fromEntries(Object.entries(values ?? {}).filter(([name]) => names.has(name)));
+      saveDraft({
+        form: { edits: applicable(draft?.form?.edits), numbers: applicable(draft?.form?.numbers) },
+        focus: draft?.focus && names.has(draft.focus) ? draft.focus : undefined,
+      });
+      restored.value = draft;
+    }
   }
   reloadRequired.value = false;
 }
@@ -1205,9 +1216,17 @@ function waterVolumes(values: Partial<FormValues>) {
   }
 }
 
+const canRepeatCreate = computed(
+  () =>
+    !id &&
+    Boolean(uncertainCreate.value && creationPlan.value && hass.value?.user?.is_admin) &&
+    !reloadRequired.value &&
+    !running.value &&
+    !pending.value,
+);
+
 function repeatCreate() {
-  const request = uncertainCreate.value;
-  if (!request || id || reloadRequired.value) return;
+  if (!canRepeatCreate.value) return;
   void run(async (client) => {
     if (client.user?.is_admin && (await props.creation.repeat(client))) clearDraft();
   });
@@ -1458,7 +1477,7 @@ function start(instruments: string[]) {
           v-if="hass?.user?.is_admin"
           type="button"
           appearance="filled"
-          :disabled.prop="pending"
+          :disabled.prop="!canRepeatCreate"
           @click="repeatCreate"
         >
           {{ i18n.t("ui.planning.repeat_create") }}
@@ -1467,8 +1486,9 @@ function start(instruments: string[]) {
       <BreweryForm
         v-if="creationFields && hass?.user?.is_admin"
         v-show="!uncertainCreate"
+        :key="creationFields.key"
         :definition="creationFields.definition"
-        :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
+        :initial-draft="restored?.form ?? {}"
         :restore-focus="restored?.focus"
         :hass="hass"
         :i18n="i18n"

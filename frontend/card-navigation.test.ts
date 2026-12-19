@@ -15,6 +15,7 @@ it("binds a late success to its own entry without moving the current cursor", as
   navigation.push({ name: "recipe", id: "stout" });
   navigation.openPlanning("stout");
   const { key } = navigation.state.get();
+  navigation.setScroll(420);
   const operation = navigation.creation(key, { name: "planning", recipeId: "stout" });
   const reply = Promise.withResolvers<{ batch: { id: string } }>();
   const callWS = vi.fn(() => reply.promise);

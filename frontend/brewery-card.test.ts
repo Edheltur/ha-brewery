@@ -3957,6 +3957,7 @@ async function openBatchCreation(
     list?: () => unknown;
     get?: () => unknown;
     history?: boolean;
+    sessionUser?: string;
     connection?: HomeAssistant["connection"];
     readForm?: () => unknown;
   } = {},
@@ -3993,11 +3994,15 @@ async function openBatchCreation(
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  if (options.sessionUser) {
+    card.layout = "panel";
+    card.setConfig({ navigation_history: Boolean(options.history) });
+  }
   card.hass = {
     language: "en",
     connection: options.connection,
     callWS: callWS as HomeAssistant["callWS"],
-    user: { is_admin: true },
+    user: { id: options.sessionUser, is_admin: true },
     config: { time_zone: "Europe/Riga" },
     loadBackendTranslation: async () => (key) =>
       key === "component.brewery.exceptions.invalid_planning.message" ? "Invalid plan" : undefined,
@@ -4008,6 +4013,12 @@ async function openBatchCreation(
   const confirm = () => root.querySelector<HTMLButtonElement>("form .confirm")!;
   await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
   return { card, root, confirm, callWS };
+}
+
+function creationDraftKey(user: string) {
+  return Object.keys(sessionStorage).find(
+    (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
+  )!;
 }
 
 function waterEditor(root: ShadowRoot) {
@@ -4606,16 +4617,23 @@ it("keeps the active plan and its create warning across detach and reattach", as
 it("uses the saved ID after create completes while the card is detached", async () => {
   const submitted = Promise.withResolvers<{ batch: { id: string } }>();
   const create = vi.fn(() => submitted.promise);
-  const { card, root, confirm, callWS } = await openBatchCreation(create);
+  const { card, root, confirm, callWS } = await openBatchCreation(create, {
+    sessionUser: "late-create-success",
+  });
+  const key = creationDraftKey("late-create-success");
+  expect(sessionStorage.getItem(key)).not.toBeNull();
 
   confirm().click();
   card.remove();
   submitted.resolve({ batch: { id: "batch-1" } });
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(callWS.mock.calls.some(([r]) => r.type === "brewery/batches/get")).toBe(false);
+  expect(sessionStorage.getItem(key)).toBeNull();
   document.body.append(card);
 
-  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  await vi.waitFor(() =>
+    expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true"),
+  );
   expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: "batch-1" });
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
     1,
@@ -4696,6 +4714,9 @@ it("finds the saved batch after losing the create response", async () => {
   await vi.waitFor(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: saved.batch_id }),
   );
+  await vi.waitFor(() =>
+    expect(root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe("true"),
+  );
   expect(create).toHaveBeenCalledOnce();
 });
 
@@ -4748,20 +4769,35 @@ it("preserves the uncertain create through the catalog until explicit retry", as
     .mockRejectedValueOnce({ code: 3, message: "Connection lost" })
     .mockResolvedValueOnce({ batch: { id: "batch-1" } });
   let revision = 1;
-  const { root, confirm, callWS } = await openBatchCreation(create, {
-    readForm: () => ({
+  let formReads = 0;
+  const rejectedRead = Promise.withResolvers<never>();
+  const retryRead = Promise.withResolvers<unknown>();
+  function projection() {
+    return {
       ...batchCreateForm({
         schema: planningSchema,
         data: {
           planned_at: "2026-12-09T14:00:00",
-          mash_water_volume: revision === 1 ? 20 : 23,
+          mash_water_volume: revision === 1 ? 20 : -1,
           sparge_water_volume: revision === 1 ? 0 : 17,
           sparge_water_reserve_volume: 2,
         },
       }),
       recipe_revision: revision,
-    }),
+    };
+  }
+  const { root, confirm, callWS } = await openBatchCreation(create, {
+    sessionUser: "uncertain-create-retry",
+    readForm: () => {
+      formReads++;
+      if (formReads === 2) return rejectedRead.promise;
+      if (formReads === 3) return retryRead.promise;
+      return projection();
+    },
   });
+  const key = creationDraftKey("uncertain-create-retry");
+  const { action, click } = waterEditor(root);
+  const retryLabel = "Create again despite duplicate risk";
   confirm().click();
   await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
 
@@ -4770,15 +4806,29 @@ it("preserves the uncertain create through the catalog until explicit retry", as
   root.querySelector("ha-button")!.click(); // Back to catalog
   revision = 2;
   await openPlanFromCatalog(root);
-  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  await vi.waitFor(() => expect(formReads).toBe(2));
+  expect(action(retryLabel)?.disabled).not.toBe(false);
+  expect(create).toHaveBeenCalledOnce();
+  rejectedRead.reject(new Error("Cannot read planning proposal"));
+  await vi.waitFor(() => expect(action("Retry")?.disabled).toBe(false));
+  expect(action(retryLabel).disabled).toBe(true);
+  action(retryLabel).click();
+  expect(create).toHaveBeenCalledOnce();
+  await click("Retry");
+  await vi.waitFor(() => expect(formReads).toBe(3));
+  expect(action(retryLabel)?.disabled).not.toBe(false);
+  retryRead.resolve(projection());
+  await vi.waitFor(() => expect(action(retryLabel).disabled).toBe(false));
   expect(confirm().disabled).toBe(true);
   expect(confirm().closest("form")?.style.display).toBe("none");
   expect(create).toHaveBeenCalledOnce();
 
-  [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")]
-    .find((button) => button.textContent?.trim() === "Create again despite duplicate risk")!
-    .click();
-  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  expect(sessionStorage.getItem(key)).not.toBeNull();
+  await click(retryLabel);
+  await vi.waitFor(() =>
+    expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true"),
+  );
+  expect(sessionStorage.getItem(key)).toBeNull();
   const writes = callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/create");
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
@@ -11219,4 +11269,137 @@ it("rereads the whole creation proposal on conflict and waits for an explicit ne
     { expected_recipe_revision: 1, mash_water_volume: 20, sparge_water_volume: 15 },
     { expected_recipe_revision: 2, mash_water_volume: 23, sparge_water_volume: 17 },
   ]);
+});
+
+it.each(
+  (["mash_water_volume", "sparge_water_volume"] as const).flatMap((field) =>
+    [0, 20].flatMap((proposal) =>
+      (["conflict", "reconnect", "read retry"] as const).map((route) => ({
+        field,
+        proposal,
+        route,
+      })),
+    ),
+  ),
+)(
+  "requires manual $field after $route changes proposal $proposal",
+  async ({ field, proposal, route }) => {
+    const other = field === "mash_water_volume" ? "sparge_water_volume" : "mash_water_volume";
+    const socket = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async () => async () => {},
+    });
+    let revision = 1;
+    let failRead = route === "read retry";
+    const create = vi.fn(async () => {
+      if (revision === 1) {
+        revision++;
+        throw { code: "planning_conflict" };
+      }
+      return { batch: { id: "batch-1" }, revision: 1 };
+    });
+    const { root, confirm, callWS } = await openBatchCreation(create, {
+      connection: socket,
+      readForm: () => {
+        if (revision === 2 && failRead) {
+          failRead = false;
+          throw new Error("Cannot read planning proposal");
+        }
+        return {
+          ...batchCreateForm({
+            schema: planningSchema,
+            data: {
+              planned_at: "2026-12-09T14:00:00",
+              [field]: revision === 1 ? proposal : proposal === 0 ? undefined : -1,
+              [other]: revision === 1 ? 15 : 17,
+              sparge_water_reserve_volume: 2,
+            },
+          }),
+          recipe_revision: revision,
+        };
+      },
+    });
+    const { action, click, enter, input } = waterEditor(root);
+    const writes = () =>
+      callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/create");
+    expect(input(field)).toBeNull();
+    enter("planned_at", "2026-12-11T12:15");
+    await nextTick();
+    if (route === "conflict") confirm().click();
+    else {
+      revision++;
+      socket.connected = false;
+      socket.dispatchEvent(new Event("disconnected"));
+      socket.connected = true;
+      socket.dispatchEvent(new Event("ready"));
+    }
+    if (route === "read retry") {
+      await vi.waitFor(() => expect(action("Retry")?.disabled).toBe(false));
+      expect(confirm().disabled).toBe(true);
+      expect(input(field)).toBeNull();
+      confirm().click();
+      expect(writes()).toHaveLength(0);
+      await click("Retry");
+    }
+    await vi.waitFor(() => expect(input(field)?.value).toBe(""));
+    expect(input("planned_at").value).toBe("2026-12-11T12:15");
+    const before = route === "conflict" ? 1 : 0;
+    expect(writes()).toHaveLength(before);
+    confirm().click();
+    expect(writes()).toHaveLength(before);
+    enter(field, "21,50");
+    await nextTick();
+    confirm().click();
+    await vi.waitFor(() => expect(writes()).toHaveLength(before + 1));
+    expect(writes().at(-1)).toMatchObject({
+      planned_at: "2026-12-11T12:15:00+02:00",
+      [field]: 21.5,
+      [other]: 17,
+      sparge_water_reserve_volume: 2,
+      expected_recipe_revision: 2,
+    });
+  },
+);
+
+it("keeps applicable manual input but drops it once the proposal replaces its field", async () => {
+  const socket = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  let revision = 1;
+  const create = vi.fn();
+  const { root, callWS } = await openBatchCreation(create, {
+    connection: socket,
+    readForm: () => ({
+      ...batchCreateForm({
+        schema: planningSchema,
+        data: {
+          planned_at: "2026-12-09T14:00:00",
+          mash_water_volume: revision === 2 ? 0 : -1,
+          sparge_water_reserve_volume: 2,
+        },
+      }),
+      recipe_revision: revision,
+    }),
+  });
+  const { enter, input } = waterEditor(root);
+  enter("mash_water_volume", "21,50");
+  enter("sparge_water_volume", "14,75");
+  async function reconnect() {
+    revision++;
+    socket.dispatchEvent(new Event("disconnected"));
+    socket.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() =>
+      expect(
+        callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form"),
+      ).toHaveLength(revision),
+    );
+  }
+  await reconnect();
+  await vi.waitFor(() => expect(input("mash_water_volume")).toBeNull());
+  expect(input("sparge_water_volume").value).toBe("14,75");
+  await reconnect();
+  await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe(""));
+  expect(input("sparge_water_volume").value).toBe("14,75");
+  expect(create).not.toHaveBeenCalled();
 });
