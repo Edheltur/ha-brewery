@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="2210" viewBox="0 0 1134 2210" role="img" aria-labelledby="title desc">
-  <title id="title">Партия — обзор, технология, состав</title>
-  <desc id="desc">Три вкладки сохранённой запланированной партии, единая шапка без меню, внизу обзора одна строка с основным действием и горизонтальным многоточием дополнительных действий, сетка плановых показателей 2+3 с плотностью °P/SG и ориентировочным образцом SRM, компактные технологические сводки, состав рецепта и партии, заголовок сохранённого профиля воды и сравнение рецептур, пример объединённой строки покупок с AA и контекстный редактор водоподготовки с компактным итогом и вкладками минерализации; отдельно показаны фрагменты не начатого расчёта, выбора форм и прямого расчёта, блокирующего предупреждения и примеров семантических сообщений. Значения и альфа-кислоты условны; состояния и поведение определяются UX-15.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="2600" viewBox="0 0 1134 2600" role="img" aria-labelledby="title desc">
+  <title id="title">Создание партии — обзор, технология, состав</title>
+  <desc id="desc">Два варианта минимального создания партии: цветной бокал и компактные показатели в шапке как в каталоге, дата, только недостающие объёмы; после создания открывается технология. Три вкладки сохранённой запланированной партии, единая шапка без меню, внизу обзора одна строка с основным действием и горизонтальным многоточием дополнительных действий, сетка плановых показателей 2+3 с плотностью °P/SG и ориентировочным образцом SRM, компактные технологические сводки, состав рецепта и партии, заголовок сохранённого профиля воды и сравнение рецептур, пример объединённой строки покупок с AA и контекстный редактор водоподготовки с компактным итогом и вкладками минерализации; отдельно показаны фрагменты не начатого расчёта, выбора форм и прямого расчёта, блокирующего предупреждения и примеров семантических сообщений. Значения и альфа-кислоты условны; состояния и поведение определяются UX-15.</desc>
   <style>
     text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
     .heading { font-size: 18px; font-weight: 700; }
@@ -19,7 +19,53 @@
     <symbol id="yeast" viewBox="0 0 16 16"><path d="M4 13c-5-4 4-13 9-9s-4 13-9 9Z" fill="none" stroke="#5e5e5e"/><circle cx="7" cy="10" r="1" fill="#5e5e5e"/><circle cx="10" cy="7" r="1" fill="#5e5e5e"/></symbol>
     <symbol id="water" viewBox="0 0 16 16"><path d="M8 1C6 4 3 7 3 10a5 5 0 0 0 10 0c0-3-3-6-5-9Z" fill="#5e5e5e"/></symbol>
   </defs>
-  <rect width="1134" height="2210" fill="#fafafa"/>
+  <rect width="1134" height="2600" fill="#fafafa"/>
+  <text x="16" y="23" class="muted">Создание · известные объёмы · 360</text>
+  <text x="394" y="23" class="muted">Создание · неизвестная промывка · 320</text>
+  <g transform="translate(8 34)">
+    <rect width="362" height="228" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="26" class="link">‹ Назад к рецепту</text>
+    <svg x="16" y="42" width="36" height="44" viewBox="0 0 40 48" role="img" aria-label="Светлый пильзнер, цветность 4 SRM"><defs><clipPath id="create-pils"><path d="M6 3H34L23 36H17Z"/></clipPath></defs><g clip-path="url(#create-pils)"><path d="M0 10H40V48H0Z" fill="#edc04c"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M6 3H34L23 36H17Z" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M17 36V41L9 44H31L23 41V36" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <text x="64" y="58" class="heading">Северный свет</text>
+    <text x="64" y="78" class="muted">German Pils · 25 л · 35 IBU · 4,8%</text>
+    <path d="M16 98H346" class="rule"/>
+    <rect x="16" y="112" width="330" height="54" rx="6" class="field"/>
+    <text x="28" y="130" class="muted">Плановое начало</text>
+    <text x="28" y="151">19.12.2026, 14:00</text>
+    <g transform="translate(312 128)" fill="none" stroke="#5e5e5e" stroke-width="1.5"><rect x="0" y="2" width="20" height="19" rx="2"/><path d="M0 8H20M5 0V5M15 0V5"/></g>
+    <text x="147" y="199" class="link" text-anchor="middle">Отмена</text>
+    <rect x="194" y="178" width="152" height="44" rx="22" fill="#009ac7"/>
+    <text x="270" y="205" class="action" text-anchor="middle">Создать партию</text>
+  </g>
+  <g transform="translate(386 34)">
+    <rect width="320" height="328" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="26" class="link">‹ Назад к рецепту</text>
+    <svg x="16" y="42" width="36" height="44" viewBox="0 0 40 48" role="img" aria-label="Тёмный стаут, цветность 30 SRM"><defs><clipPath id="create-stout"><path d="M5 3H35L34 9Q39 12 34 16L29 43H11L6 16Q1 12 6 9Z"/></clipPath></defs><g clip-path="url(#create-stout)"><path d="M0 10H40V48H0Z" fill="#26130d"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M5 3H35L34 9Q39 12 34 16L29 43H11L6 16Q1 12 6 9Z" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <text x="64" y="58" class="heading">Чёрный фермент</text>
+    <text x="64" y="76" class="muted">Oatmeal Stout · 20 л · 30 IBU · 5,2%</text>
+    <path d="M16 98H304" class="rule"/>
+    <rect x="16" y="112" width="288" height="54" rx="6" class="field"/>
+    <text x="28" y="130" class="muted">Плановое начало</text>
+    <text x="28" y="151">19.12.2026, 14:00</text>
+    <g transform="translate(270 128)" fill="none" stroke="#5e5e5e" stroke-width="1.5"><rect x="0" y="2" width="20" height="19" rx="2"/><path d="M0 8H20M5 0V5M15 0V5"/></g>
+    <g transform="translate(16 177)" fill="none" stroke="#007a9e" stroke-width="1.5"><circle cx="9" cy="9" r="8"/><path d="M9 8V14M9 4V6"/></g>
+    <text x="42" y="187" class="muted">В рецепте не указан объём</text>
+    <text x="42" y="202" class="muted">промывочной воды.</text>
+    <rect x="16" y="215" width="288" height="54" rx="6" class="field"/>
+    <text x="28" y="234" class="muted">Промывочная вода</text>
+    <text x="28" y="255" class="muted">—</text>
+    <text x="290" y="255" class="muted" text-anchor="end">л</text>
+    <text x="105" y="300" class="link" text-anchor="middle">Отмена</text>
+    <rect x="152" y="279" width="152" height="44" rx="22" fill="#e6e6e6"/>
+    <text x="228" y="306" class="muted" text-anchor="middle">Создать партию</text>
+  </g>
+  <text x="772" y="60" class="group">После создания</text>
+  <text x="772" y="86">Сохранённая партия · «Технология»</text>
+  <text x="772" y="106" class="muted">Back возвращает к рецепту.</text>
+  <text x="772" y="135" class="muted">Бокалы и показатели — как в каталоге.</text>
+  <text x="772" y="152" class="muted">Объём — исходный выход рецепта.</text>
+  <text x="772" y="169" class="muted">Известные объёмы воды не редактируем здесь.</text>
+  <g transform="translate(0 390)">
   <text x="16" y="23" class="muted">Обзор · сохранённый план</text>
   <text x="394" y="23" class="muted">Технология · сохранённый план</text>
   <g transform="translate(8 34)">
@@ -246,5 +292,6 @@
     <use href="#hop" x="16" y="142" width="14" height="14"/><text x="37" y="153">Cascade</text><text x="270" y="153" text-anchor="end">30 г</text><text x="346" y="153" class="value" text-anchor="end">18,75 г</text>
     <use href="#hop" x="16" y="164" width="14" height="14"/><text x="37" y="175">Cascade</text><text x="270" y="175" text-anchor="end">70 г</text><text x="346" y="175" class="value" text-anchor="end">43,75 г</text>
     <use href="#yeast" x="16" y="186" width="14" height="14"/><text x="37" y="197">SafAle US-05</text><text x="270" y="197" text-anchor="end">18 г</text><text x="346" y="197" class="value" text-anchor="end">11,25 г</text>
+  </g>
   </g>
 </svg>
