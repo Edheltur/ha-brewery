@@ -3722,6 +3722,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
                           label_key: "instruments.refractometer_brix_atc_32.title",
                         },
                         {
+                          value: "ph818",
+                          label_key: "instruments.ph818.title",
+                        },
+                        {
                           value: "new_profile",
                           label: "New instrument profile",
                           label_key: "instruments.new_profile.title",
@@ -4221,25 +4225,32 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   await vi.waitFor(expectInstrumentLabels);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, false, false]);
-  expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 0"]);
+  expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 1"]);
   await toggleGroup(0);
   await toggleGroup(1);
-  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
+  await toggleGroup(2);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, true]);
   await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500", "hydrometer_sg_20c"]);
-  expect(counts()).toEqual(["2 of 2", "0 of 1", "0 of 0"]);
+  expect(counts()).toEqual(["2 of 2", "0 of 1", "0 of 1"]);
   await choose("refractometer", ["refractometer_brix_atc_32", "hydrometer_sg_20c"]);
+  await choose("ph_meter", ["ph818"]);
   await choose("instruments", ["new_profile"]);
   await toggleGroup(0);
-  expect(counts()).toEqual(["2 of 2", "1 of 1", "0 of 0"]);
+  expect(counts()).toEqual(["2 of 2", "1 of 1", "1 of 1"]);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
   await toggleGroup(0);
   expect(instrumentList("hydrometer").value).toEqual([
     "hydrometer_sg_20c",
     "stevenson_reeves_s1500",
   ]);
   await choose("hydrometer", ["stevenson_reeves_s1500"]);
-  expect(counts()).toEqual(["1 of 2", "1 of 1", "0 of 0"]);
+  expect(counts()).toEqual(["1 of 2", "1 of 1", "1 of 1"]);
   expect(instrumentList("refractometer").value).toEqual(["refractometer_brix_atc_32"]);
   expect(instrumentList("instruments").value).toEqual(["new_profile"]);
+  await choose("refractometer", []);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
+  await toggleGroup(0);
   const groupBeforeReconnect = groupPanels()[0];
   const readsBeforeReconnect = callWS.mock.calls.filter(
     ([r]) => r.type === "brewery/batches/get",
@@ -4257,8 +4268,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     readsBeforeReconnect + 1,
   );
   expect(groupPanels()[0]).toBe(groupBeforeReconnect);
-  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
-  expect(counts()).toEqual(["1 of 2", "1 of 1", "0 of 0"]);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
   expect(instrumentList("instruments").value).toEqual(["new_profile"]);
   const readsBeforeReplacement = callWS.mock.calls.filter(
     ([r]) => r.type === "brewery/batches/get",
@@ -4275,8 +4287,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     readsBeforeReplacement + 1,
   );
   expect(groupPanels()[0]).not.toBe(groupBeforeReconnect);
-  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
-  expect(counts()).toEqual(["1 of 2", "1 of 1", "0 of 0"]);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
   expect(instrumentList("instruments").value).toEqual(["new_profile"]);
   await click("Cancel");
   expect(
@@ -4320,6 +4333,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await choose("hydrometer", ["hydrometer_sg_20c"]);
   await choose("refractometer", ["refractometer_brix_atc_32"]);
   await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500"]);
+  await choose("ph_meter", ["ph818"]);
   await choose("instruments", ["new_profile"]);
   await confirm();
   const starts = () =>
@@ -4335,6 +4349,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       "hydrometer_sg_20c",
       "refractometer_brix_atc_32",
       "stevenson_reeves_s1500",
+      "ph818",
       "new_profile",
     ],
   };
