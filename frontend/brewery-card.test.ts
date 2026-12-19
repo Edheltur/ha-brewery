@@ -942,6 +942,30 @@ it("shows only confirmed empty lists and keeps import focus through a live compo
   };
   await vi.waitFor(() => expect(action()).toBeNull());
   expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
+
+  batches.mockResolvedValueOnce([
+    {
+      batch_id: "historical",
+      recipe_id: "archived-recipe",
+      recipe_name: "Historical stout",
+      started_at: "2026-12-01T10:00:00Z",
+      status: "completed",
+    },
+  ]);
+  publish({ catalogs: ["batches"] });
+  await vi.waitFor(() =>
+    expect(root.querySelector(".batches")?.textContent).toContain("Historical stout"),
+  );
+  expect(root.querySelector(".empty-state")).toBeNull();
+
+  recipes.mockResolvedValueOnce([]);
+  publish({ catalogs: ["recipes"] });
+  await vi.waitFor(() =>
+    expect(root.querySelector(".empty-heading")?.textContent).toContain("No recipes"),
+  );
+  expect(root.querySelector(".batches")?.textContent).toContain("Historical stout");
+  expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
+  expect(action()).toBeNull();
 });
 
 async function openImport(root: ShadowRoot) {
@@ -1224,7 +1248,7 @@ it("shows the catalog to a non-admin without offering import", async () => {
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  expect(root.textContent).not.toContain("Import recipe");
+  expect(root.querySelector(".catalog-import-action")).toBeNull();
 });
 
 it("explains an empty BeerJSON preview", async () => {

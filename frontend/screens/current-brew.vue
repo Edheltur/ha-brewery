@@ -155,7 +155,10 @@ watch(
         />
       </div>
     </template>
-    <p v-if="disconnected" role="status">{{ i18n.t("brew.messages.disconnected") }}</p>
+    <p v-if="disconnected || (failure && brews.length)" role="status">
+      <span v-if="disconnected">{{ i18n.t("brew.messages.disconnected") }}</span>
+      <template v-if="brews.length"> {{ i18n.t("ui.catalog.list_stale") }} </template>
+    </p>
     <ha-button
       v-if="failure && !disconnected"
       ref="retryButton"
