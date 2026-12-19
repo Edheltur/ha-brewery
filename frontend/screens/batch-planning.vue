@@ -13,6 +13,7 @@ import { recipeMetrics, colorDescription } from "./recipe-heading";
 import RecipeGlass from "./recipe-glass.vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import StartBrewForm from "./start-brew-form.vue";
+import type { StartBrewDraft, StartBrewSession } from "./start-brew-draft";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter, createRegionalNumberFormatter } from "../quantity-format";
 import {
@@ -67,6 +68,7 @@ const props = defineProps<{
   recipeCreation?: RecipeCreation;
   drafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
+  startSession?: StartBrewSession;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
@@ -90,8 +92,39 @@ const restored = shallowRef(
 let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
 let applyingScalePreview = false;
+const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
+const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin;
 const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
-  id && draft ? "volumes" : undefined,
+  resumeStart ? "start" : id && draft ? "volumes" : undefined,
+);
+
+function openStart() {
+  const instruments = batch.value?.start_form?.data.instruments;
+  if (!id) return;
+  startDraft.value = {
+    batchId: id,
+    instruments: Array.isArray(instruments) ? [...new Set(instruments)] : [],
+    expanded: [],
+  };
+  entry.value = "start";
+}
+
+function clearStart() {
+  if (startDraft.value?.batchId === id) startDraft.value = undefined;
+}
+
+watch(
+  entry,
+  (next, previous) => {
+    if (previous === "start" && next !== "start") clearStart();
+  },
+  { flush: "sync" },
+);
+watch(
+  () => hass.value?.user?.is_admin,
+  (admin) => {
+    if (admin === false && entry.value === "start") entry.value = undefined;
+  },
 );
 
 function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
@@ -371,7 +404,10 @@ const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
 let connectionEpoch = 0;
 let refreshOnIdle = false;
-onScopeDispose(() => (disposed = true));
+onScopeDispose(() => {
+  disposed = true;
+  if (onlineContext.value) clearStart();
+});
 const brew = computed(() => batch.value?.batch.brew);
 const terminal = computed(() => {
   const current = batch.value?.batch.brew;
@@ -1015,6 +1051,7 @@ async function read(client: HomeAssistant, preserveForm = false) {
       !result.edit_form
     )
       entry.value = undefined;
+    if (entry.value === "start" && !result.start_form) entry.value = undefined;
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
@@ -1602,10 +1639,14 @@ function start(instruments: string[]) {
           @sending="preparationPending = $event"
           @stale="reloadPreparation"
         />
-        <template v-if="entry === 'start' && batch.start_form && hass?.user?.is_admin">
+        <template
+          v-if="entry === 'start' && startDraft && batch.start_form && hass?.user?.is_admin"
+        >
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
           <StartBrewForm
             :definition="batch.start_form"
+            :draft="startDraft"
+            @draft="startDraft = $event"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
@@ -1673,7 +1714,7 @@ function start(instruments: string[]) {
                 appearance="filled"
                 variant="brand"
                 :disabled.prop="pending || reloadRequired || !canStart"
-                @click="entry = 'start'"
+                @click="openStart"
               >
                 {{ i18n.t("ui.planning.start") }}
               </ha-button>

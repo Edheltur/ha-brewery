@@ -1,27 +1,31 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed } from "vue";
 import BreweryForm from "../forms/brewery-form.vue";
 import { useHaComponents, type HaComponentGroup, type HaSelectorConfig } from "../ha-components";
 import type { FormDefinition } from "../forms/models.jsonschema";
 import type { BreweryLocalization } from "../localization";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import { instrumentPrinciple } from "./instrument-display";
+import {
+  instrumentPrinciples,
+  type InstrumentPrinciple,
+  type StartBrewDraft,
+} from "./start-brew-draft";
 
 const props = defineProps<{
   definition: FormDefinition;
+  draft: StartBrewDraft;
   hass: HomeAssistant;
   i18n: BreweryLocalization;
   pending: boolean;
   confirmDisabled: boolean;
 }>();
-const emit = defineEmits<{ confirm: [instruments: string[]]; cancel: [] }>();
+const emit = defineEmits<{
+  confirm: [instruments: string[]];
+  cancel: [];
+  draft: [draft: StartBrewDraft];
+}>();
 const actions: FormDefinition = { schema: [], data: {} };
-const principles = ["hydrometer", "refractometer", "ph_meter"] as const;
-const selected = shallowRef(
-  Array.isArray(props.definition.data.instruments)
-    ? [...new Set(props.definition.data.instruments)]
-    : [],
-);
 const options = computed(() => {
   const field = props.definition.schema.find(({ name }) => name === "instruments");
   const selector = field && "selector" in field ? field.selector : undefined;
@@ -41,14 +45,16 @@ function instrumentList(options: { value: string; label: string }[]) {
 }
 
 const groups = computed(() =>
-  principles.map((principle) => ({
+  instrumentPrinciples.map((principle) => ({
     principle,
     ...instrumentList(options.value.filter((option) => option.principle === principle)),
   })),
 );
 const unclassified = computed(() =>
   instrumentList(
-    options.value.filter(({ principle }) => principles.every((known) => known !== principle)),
+    options.value.filter(({ principle }) =>
+      instrumentPrinciples.every((known) => known !== principle),
+    ),
   ),
 );
 const required = (): HaComponentGroup[] =>
@@ -61,17 +67,26 @@ const mountLists = computed(
 const inputsDisabled = computed(() => props.pending || components.value !== "ready");
 
 function selectedFor(ids: ReadonlySet<string>) {
-  return selected.value.filter((id) => ids.has(id));
+  return props.draft.instruments.filter((id) => ids.has(id));
 }
 
 function replaceSelection(ids: ReadonlySet<string>, value: unknown) {
   if (inputsDisabled.value || !Array.isArray(value)) return;
   const choices = new Set(value);
-  const next = new Set(selected.value.filter((id) => !ids.has(id) || choices.has(id)));
+  const next = new Set(props.draft.instruments.filter((id) => !ids.has(id) || choices.has(id)));
   for (const id of ids) {
     if (choices.has(id)) next.add(id);
   }
-  selected.value = [...next];
+  emit("draft", { ...props.draft, instruments: [...next] });
+}
+
+function toggleGroup(principle: InstrumentPrinciple, expanded: boolean) {
+  const groups = props.draft.expanded;
+  if (groups.includes(principle) === expanded) return;
+  emit("draft", {
+    ...props.draft,
+    expanded: expanded ? [...groups, principle] : groups.filter((entry) => entry !== principle),
+  });
 }
 
 function confirm() {
@@ -98,6 +113,8 @@ function confirm() {
           <ha-expansion-panel
             v-for="group in groups"
             :key="group.principle"
+            :expanded="draft.expanded.includes(group.principle)"
+            @expanded-changed="toggleGroup(group.principle, $event.detail.expanded)"
             :header="i18n.t(`ui.planning.instrument_groups.${group.principle}`)"
             :secondary="
               i18n.t('ui.planning.instrument_groups.count', {

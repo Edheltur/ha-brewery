@@ -12,6 +12,7 @@ import {
 } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
+import type { StartBrewSession } from "./screens/start-brew-draft";
 import type { ShoppingSession } from "./screens/shopping-draft";
 import type { PlanningDrafts } from "./planning-draft";
 import type { CardNavigation } from "./card-navigation";
@@ -39,6 +40,7 @@ const props = defineProps<{
   panelScroll?: boolean;
   planningDrafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
+  startSession?: StartBrewSession;
 }>();
 const { navigation } = props;
 const current = useStore(navigation.state);
@@ -216,6 +218,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     @tab="navigation.setBatchTab"
     :drafts="planningDrafts"
     :shopping-session="shoppingSession"
+    :start-session="startSession"
     :report-on-open="screen.reportOnOpen"
     :recipe-creation="
       screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined

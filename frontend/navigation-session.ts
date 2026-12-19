@@ -6,16 +6,17 @@ import {
   type Screen,
   type WriteMarker,
 } from "./card-navigation";
-import { toRaw } from "vue";
+import { shallowRef, toRaw } from "vue";
 import { planningDrafts } from "./planning-draft";
 import { createShoppingDraft, type ShoppingSession } from "./screens/shopping-draft";
+import type { StartBrewDraft, StartBrewSession } from "./screens/start-brew-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;
 // Only the latest saved batch in a navigation scope can resume shopping after
 // Lovelace replaces its element. No shopping data is written to browser storage.
 const shoppingSessions = new WeakMap<Window, Map<string, ShoppingSession>>();
-const owners = new WeakMap<Window, Map<string, { active: boolean }>>();
+const owners = new WeakMap<Window, Map<string, { active: boolean; start: StartBrewSession }>>();
 
 export function sessionKey(user: string, path: string, type: string, explicit?: string) {
   return `ha-brewery/navigation:${JSON.stringify([version, user, path, type, explicit ?? null])}`;
@@ -158,7 +159,8 @@ function decode(
 export function openNavigationSession(view: Window, key: string) {
   let active = owners.get(view);
   if (!active) owners.set(view, (active = new Map()));
-  if (active.get(key)?.active) return;
+  const previous = active.get(key);
+  if (previous?.active) return;
 
   try {
     const drafts = planningDrafts(view, key);
@@ -167,8 +169,16 @@ export function openNavigationSession(view: Window, key: string) {
     const raw = storage.getItem(key);
     const restored = raw === null ? undefined : decode(raw, key, view.location.href, hasDraft);
     if (raw !== null && !restored) return;
-    const replacingRetained = active.has(key);
-    const lease = { active: true };
+    const plan = restored?.stack.entries[restored.stack.cursor]?.screen;
+    const draft = previous?.start.draft.value;
+    // Lovelace can replace its card on reconnect. Handoff stays in memory and scoped to the open batch.
+    const start: StartBrewSession = {
+      draft: shallowRef<StartBrewDraft | undefined>(
+        draft && plan?.name === "planning" && plan.batchId === draft.batchId ? draft : undefined,
+      ),
+    };
+    const replacingRetained = Boolean(previous);
+    const lease = { active: true, start };
     active.set(key, lease);
     let shoppingByKey = shoppingSessions.get(view);
     if (!shoppingByKey) shoppingSessions.set(view, (shoppingByKey = new Map()));
@@ -195,6 +205,7 @@ export function openNavigationSession(view: Window, key: string) {
         },
       },
       shopping,
+      start,
       save(
         navigation: CardNavigation,
         binding?: HistoryBinding,

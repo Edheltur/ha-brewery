@@ -3798,19 +3798,27 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       }
     },
   );
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   const socket = Object.assign(new EventTarget(), {
     connected: true,
     subscribeMessage: async () => async () => {},
   });
-  card.hass = {
-    language: "en",
-    callWS: callWS as HomeAssistant["callWS"],
-    user: { is_admin: true },
-    connection: socket,
-    config: { time_zone: "Europe/Riga" },
-    locale: { number_format: "language", time_format: "24" },
+  const mountStartCatalog = () => {
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { id: "brew-0171", is_admin: true },
+      connection: socket,
+      config: { time_zone: "Europe/Riga" },
+      locale: { number_format: "language", time_format: "24" },
+    };
+    document.body.append(card);
+    return card;
   };
+  const card = mountStartCatalog();
   let root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
@@ -4203,21 +4211,27 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     instrumentList(group).dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
     await nextTick();
   };
-  const toggleGroup = (index: number) =>
-    groupPanels()[index].shadowRoot!.querySelector("button")!.click();
+  const toggleGroup = async (index: number) => {
+    const panel = groupPanels()[index];
+    panel.shadowRoot!.querySelector("button")!.click();
+    panel.dispatchEvent(
+      new CustomEvent("expanded-changed", { detail: { expanded: panel.expanded } }),
+    );
+    await nextTick();
+  };
   await vi.waitFor(expectInstrumentLabels);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, false, false]);
   expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 0"]);
-  toggleGroup(0);
-  toggleGroup(1);
+  await toggleGroup(0);
+  await toggleGroup(1);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
   await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500", "hydrometer_sg_20c"]);
   expect(counts()).toEqual(["2 of 2", "0 of 1", "0 of 0"]);
   await choose("refractometer", ["refractometer_brix_atc_32", "hydrometer_sg_20c"]);
   await choose("instruments", ["new_profile"]);
-  toggleGroup(0);
+  await toggleGroup(0);
   expect(counts()).toEqual(["2 of 2", "1 of 1", "0 of 0"]);
-  toggleGroup(0);
+  await toggleGroup(0);
   expect(instrumentList("hydrometer").value).toEqual([
     "hydrometer_sg_20c",
     "stevenson_reeves_s1500",
@@ -4243,6 +4257,24 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     readsBeforeReconnect + 1,
   );
   expect(groupPanels()[0]).toBe(groupBeforeReconnect);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
+  expect(counts()).toEqual(["1 of 2", "1 of 1", "0 of 0"]);
+  expect(instrumentList("instruments").value).toEqual(["new_profile"]);
+  const readsBeforeReplacement = callWS.mock.calls.filter(
+    ([r]) => r.type === "brewery/batches/get",
+  ).length;
+  card.remove();
+  onTestFinished(() => {
+    card.hass = { ...card.hass, user: { id: "disposed-start-card", is_admin: false } };
+  });
+  root = mountStartCatalog().shadowRoot!;
+  await vi.waitFor(() =>
+    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+  );
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
+    readsBeforeReplacement + 1,
+  );
+  expect(groupPanels()[0]).not.toBe(groupBeforeReconnect);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, false]);
   expect(counts()).toEqual(["1 of 2", "1 of 1", "0 of 0"]);
   expect(instrumentList("instruments").value).toEqual(["new_profile"]);
