@@ -8210,6 +8210,12 @@ it.each([
       fermentation_batch_id: "fermentation-1",
       fermentation_device_id: "device-1",
     };
+    const second = {
+      id: "transfer-2",
+      name: "Split",
+      fermentation_batch_id: "fermentation-2",
+      fermentation_device_id: "device-2",
+    };
     const roles = {
       abv: "sensor.abv",
       extract: "sensor.extract",
@@ -8223,13 +8229,16 @@ it.each([
             stage: "transfer",
             entered_at: brewStart,
             duration_seconds: null,
-            entries: [
-              {
-                entry: { ...link, type: "transfer", stage: "transfer", occurred_at: brewObserved },
-                can_delete: false,
-                form: { schema: [], data: {} },
+            entries: [link, second].map((transfer) => ({
+              entry: {
+                ...transfer,
+                type: "transfer",
+                stage: "transfer",
+                occurred_at: brewObserved,
               },
-            ],
+              can_delete: false,
+              form: { schema: [], data: {} },
+            })),
           },
         ],
       }),
@@ -8237,15 +8246,13 @@ it.each([
         if (type === "brewery/brews/report") return brewReport(1);
         if (type === "fermentation/batches")
           return {
-            batches: [
-              {
-                id: link.fermentation_batch_id,
-                device: link.fermentation_device_id,
-                start: 1,
-                end: null,
-                roles,
-              },
-            ],
+            batches: [link, second].map((transfer) => ({
+              id: transfer.fermentation_batch_id,
+              device: transfer.fermentation_device_id,
+              start: 1,
+              end: null,
+              roles,
+            })),
           };
         throw new Error(String(type));
       },
@@ -8273,18 +8280,22 @@ it.each([
     await fixture.open();
     await fixture.click(openReport);
     const values = () =>
-      [...fixture.root.querySelectorAll(".report .fermentation-metrics dd")].map(
-        (node) => node.textContent,
-      );
+      [
+        ...fixture.root.querySelectorAll(
+          ".report .fermentation-row:first-of-type .fermentation-metrics dd",
+        ),
+      ].map((node) => node.textContent);
     await vi.waitFor(() => expect(values()).toEqual([abv, "0", `< +${step}`]));
     expect(fixture.root.querySelector(".report .fermentation-heading")?.textContent).toContain(
       days,
     );
     const beforeOpen = fixture.callWS.mock.calls.length;
-    expectDestination(
-      fixture.root.querySelector<HTMLElement>(".report .fermentation-heading")!,
-      "/config/devices/device/device-1",
+    const [mainHeading, splitHeading] = fixture.root.querySelectorAll<HTMLElement>(
+      ".report .fermentation-heading",
     );
+    expectDestination(mainHeading, "/config/devices/device/device-1");
+    expect(splitHeading.querySelector(".ha-destination")?.textContent?.trim()).toBe("Split");
+    expectDestination(splitHeading, "/config/devices/device/device-2");
     expect(fixture.callWS).toHaveBeenCalledTimes(beforeOpen);
     fixture.card.hass = {
       ...client,
