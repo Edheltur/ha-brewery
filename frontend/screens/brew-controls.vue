@@ -987,7 +987,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           </span>
           <BrewAdditionRow
             v-if="row.entry.yeast_index !== undefined"
-            icon="mdi:flask-outline"
+            kind="culture"
             :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
             :detail="
               row.entry.yeast_occurred_at

@@ -77,13 +77,10 @@ def grain_context(recipe: Recipe, clarifications: Clarifications) -> Grain:
     milling_items: list[MillingItem] = []
     for index, addition, amount in _grain_additions(recipe):
         mill = _eligible_for_milling(addition) and (indices is None or index in indices)
-        items.append(
-            {
-                "name": addition["name"],
-                "mass": amount.copy(),
-                "mill": mill,
-            }
-        )
+        item: Item = {"name": addition["name"], "mass": amount.copy(), "mill": mill}
+        if "color" in addition:
+            item["color"] = addition["color"].copy()
+        items.append(item)
         if mill:
             milling_items.append({"name": addition["name"], "mass": amount.copy()})
 

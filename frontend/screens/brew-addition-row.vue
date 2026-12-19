@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
+import type { IngredientColor, IngredientKind } from "../ingredient-appearance";
 import { computed } from "vue";
 import BrewOperationRow from "./brew-operation-row.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
-  icon: string;
+  kind: IngredientKind;
+  color?: IngredientColor;
   label: string;
   accessibleLabel?: string;
   amount?: string;
@@ -34,7 +37,7 @@ const amountParts = computed(() => {
     @toggle="$emit('toggle')"
   >
     <span class="addition-content">
-      <ha-icon :icon="icon" aria-hidden="true" />
+      <IngredientIcon :kind="kind" :color="color" />
       <span class="addition-text">
         <span class="addition-main">
           <span class="addition-name">{{ label }}</span>

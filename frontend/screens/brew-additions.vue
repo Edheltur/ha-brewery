@@ -20,7 +20,6 @@ const props = defineProps<{
   disabled: boolean;
 }>();
 defineEmits<{ toggle: [row: Row] }>();
-const icons = { hop: "mdi:hops", malt: "mdi:barley", miscellaneous: "mdi:flask-outline" };
 
 const { i18n } = useRecipeScreenUi();
 
@@ -48,7 +47,8 @@ function condition(position: Position) {
       :pressed="Boolean(row.fact)"
       :pending="pending === row.key"
       :disabled="disabled || (row.fact ? !row.fact.can_delete : !row.command)"
-      :icon="icons[row.position.kind]"
+      :kind="row.position.kind"
+      :color="row.position.color"
       :detail="condition(row.position)"
       @toggle="$emit('toggle', row)"
     />

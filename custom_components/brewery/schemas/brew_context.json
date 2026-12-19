@@ -18,6 +18,7 @@
                 "minLength": 1
               },
               "mill": { "type": "boolean" },
+              "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
               "mass": {
                 "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
                 "properties": {

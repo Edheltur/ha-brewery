@@ -164,9 +164,7 @@ def project(
     context = build_brew_context(batch)
     commands = _commands(journal, batch, brew, stage, observed_at, plan, context)
     recipe = brew["recipe"]["beerjson"]
-    additions = addition_rows(
-        plan, stage.stage, recipe["boil"]["boil_time"] if "boil" in recipe else None
-    )
+    additions = addition_rows(brew, plan, stage.stage)
     program = stage_program(batch, brew, stage.stage, plan, context)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)

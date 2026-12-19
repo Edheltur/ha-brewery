@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
 import { computed, ref, shallowRef } from "vue";
 import WaterProfilePicker from "./water-profile-picker.vue";
 import { recognizeProfile, type Targets } from "./water-profile-selection";
@@ -91,7 +92,7 @@ async function save(targets?: Targets) {
     @expanded-will-change="mountBeforeMeasurement($event.detail.expanded)"
     @expanded-changed="setExpanded($event.detail.expanded)"
   >
-    <ha-icon slot="leading-icon" icon="mdi:water" aria-hidden="true" />
+    <IngredientIcon slot="leading-icon" kind="water" />
     <WaterProfilePicker
       v-if="editor"
       :water="editor.water"

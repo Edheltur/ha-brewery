@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "./ingredient-icon.vue";
 import { computed } from "vue";
 import type { BreweryLocalization } from "./localization";
 import { createQuantityFormatter } from "./quantity-format";
@@ -14,17 +15,16 @@ const props = defineProps<{
 }>();
 
 const categories = [
-  ["fermentable_additions", "ui.catalog.fermentables", "mdi:barley", "fermentable"],
-  ["hop_additions", "ui.catalog.hops", "mdi:hops", "ingredientDose"],
-  ["culture_additions", "ui.catalog.cultures", "mdi:bacteria-outline", "ingredientDose"],
-  ["miscellaneous_additions", "ui.catalog.miscellaneous", "mdi:flask-outline", "ingredientDose"],
-  ["water_additions", "ui.catalog.water", "mdi:water", "waterPlan"],
+  ["fermentable_additions", "ui.catalog.fermentables", "malt", "fermentable"],
+  ["hop_additions", "ui.catalog.hops", "hop", "ingredientDose"],
+  ["culture_additions", "ui.catalog.cultures", "culture", "ingredientDose"],
+  ["miscellaneous_additions", "ui.catalog.miscellaneous", "miscellaneous", "ingredientDose"],
 ] as const;
 const format = computed(() =>
   createQuantityFormatter(props.i18n, props.language, props.numberFormat),
 );
 const rows = computed(() =>
-  categories.flatMap(([field, label, icon, context]) => {
+  categories.flatMap(([field, label, kind, context]) => {
     const source = props.recipe.ingredients[field] ?? [];
     const effective = props.comparison?.ingredients[field];
     // Scaling preserves the order of every addition within its category.
@@ -36,7 +36,8 @@ const rows = computed(() =>
               key: `${field}:${index}`,
               name: item.name,
               label: props.i18n.t(label),
-              icon,
+              kind,
+              color: "color" in item ? item.color : undefined,
               amount: item.amount && format.value.quantity(item.amount, context),
               effective:
                 effective?.[index]?.amount &&
@@ -71,7 +72,7 @@ const authorWaterTreatment = computed(() =>
       <tr v-for="row in rows" :key="row.key">
         <th scope="row">
           <span class="ingredient">
-            <ha-icon :icon="row.icon" role="img" :aria-label="row.label" :title="row.label" />
+            <IngredientIcon :kind="row.kind" :color="row.color" :label="row.label" />
             <span>{{ row.name }}</span>
           </span>
         </th>
@@ -89,7 +90,7 @@ const authorWaterTreatment = computed(() =>
       <tr v-for="(item, index) in authorWaterTreatment" :key="index">
         <th scope="row">
           <span class="ingredient">
-            <ha-icon icon="mdi:water" aria-hidden="true" />
+            <IngredientIcon kind="water" />
             <span>{{ item.name }}</span>
           </span>
         </th>
@@ -139,7 +140,9 @@ thead .amount {
 .ingredient ha-icon {
   flex: none;
   --mdc-icon-size: 1em;
-  color: var(--secondary-text-color, inherit);
+}
+.ingredient > span {
+  min-inline-size: 0;
 }
 .reference {
   padding-block-start: 0.65em;
@@ -149,5 +152,6 @@ thead .amount {
   display: block;
   color: var(--secondary-text-color, inherit);
   font-weight: normal;
+  font-size: 0.875em;
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { GrainInput } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
@@ -261,7 +262,9 @@ watch(
         :key="option.index"
         class="grain-option"
       >
-        <span>{{ option.name }}</span>
+        <span class="grain-name"
+          ><IngredientIcon kind="malt" :color="option.color" /><span>{{ option.name }}</span></span
+        >
         <span>{{ formatter.quantity(option.mass, "source") }}</span>
       </li>
     </ul>
@@ -274,7 +277,11 @@ watch(
           @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
         >
           <span class="grain-option">
-            <span>{{ option.name }}</span>
+            <span class="grain-name"
+              ><IngredientIcon kind="malt" :color="option.color" /><span>{{
+                option.name
+              }}</span></span
+            >
             <span>{{ formatter.quantity(option.mass, "source") }}</span>
           </span>
         </ha-checkbox>
@@ -359,11 +366,20 @@ fieldset {
 }
 .grain-option {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
   align-items: center;
   gap: 0.5em;
   min-height: 44px;
   overflow-wrap: anywhere;
+}
+.grain-name {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25em;
+}
+.grain-name ha-icon {
+  --mdc-icon-size: 1em;
 }
 ha-checkbox {
   display: block;

@@ -351,6 +351,7 @@
             }
           ]
         },
+        "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
         "number": {"type": "integer", "minimum": 1},
         "command": {"type": "string"},
         "phase": {"enum": ["mash", "boil", "cooling"]},
@@ -1691,6 +1692,7 @@
             "properties": {
               "index": { "type": "integer" },
               "name": { "type": "string" },
+              "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
               "mass": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType" }
             },
             "required": ["index", "name", "mass"],
