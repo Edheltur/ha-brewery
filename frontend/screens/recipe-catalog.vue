@@ -220,7 +220,9 @@ watch(
         saved.region.querySelector<HTMLElement>(".catalog-row"));
     const target =
       adjacent ??
-      (saved.region.isConnected ? saved.region.querySelector<HTMLElement>("h2, h3") : undefined) ??
+      (saved.region.isConnected
+        ? saved.region.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]")
+        : undefined) ??
       catalog.value?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
     target?.focus({ preventScroll: true });
   },
