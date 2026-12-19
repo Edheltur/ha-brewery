@@ -127,12 +127,14 @@ provide(missingBatchRoute, leaveMissingBatch);
   <CurrentBrew
     v-if="screen.name === 'catalog' && currentBrew"
     :auto-open="!current.canForward && !missingBatch"
+    :panel="panelScroll"
     @open="openCurrentBrew"
   />
   <KeepAlive>
     <RecipeCatalog
       v-if="screen.name === 'catalog' && !currentBrew"
       :delete-uncertain="deleteUncertain"
+      :panel="panelScroll"
       @import="navigation.push({ name: 'import' })"
       @open="(id) => navigation.push({ name: 'recipe', id })"
       @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId, true)"

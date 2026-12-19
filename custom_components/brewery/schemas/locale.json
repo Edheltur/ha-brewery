@@ -1306,6 +1306,9 @@
             "title": { "$ref": "#/$defs/message" },
             "batches": { "$ref": "#/$defs/message" },
             "batches_empty": { "$ref": "#/$defs/message" },
+            "batches_empty_description": { "$ref": "#/$defs/message" },
+            "recipes_empty": { "$ref": "#/$defs/message" },
+            "recipes_empty_description": { "$ref": "#/$defs/message" },
             "subscription_failed": { "$ref": "#/$defs/message" },
             "list_stale": { "$ref": "#/$defs/message" },
             "color_unknown": { "$ref": "#/$defs/message" },
@@ -1315,7 +1318,7 @@
             "batch_completed": { "$ref": "#/$defs/message" },
             "batch_cancelled": { "$ref": "#/$defs/message" },
             "batch_planned": { "$ref": "#/$defs/message" },
-            "import_file": { "$ref": "#/$defs/message" },
+            "import_short": { "$ref": "#/$defs/message" },
             "import_recipe": { "$ref": "#/$defs/message" },
             "choose_recipe": { "$ref": "#/$defs/message" },
             "choose_file": { "$ref": "#/$defs/message" },
@@ -1334,7 +1337,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_file", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {
@@ -1343,12 +1346,13 @@
             "title": { "$ref": "#/$defs/message" },
             "current_brew_title": { "$ref": "#/$defs/message" },
             "no_active_brews": { "$ref": "#/$defs/message" },
+            "no_active_brews_description": { "$ref": "#/$defs/message" },
             "recipe_count": {
               "$ref": "#/$defs/message",
               "description": "Параметр count — количество рецептов; ICU plural."
             }
           },
-          "required": ["title", "current_brew_title", "no_active_brews", "recipe_count"],
+          "required": ["title", "current_brew_title", "no_active_brews", "no_active_brews_description", "recipe_count"],
           "additionalProperties": false
         },
         "actions": {

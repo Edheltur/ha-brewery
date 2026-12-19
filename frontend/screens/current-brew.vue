@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { formatDateTime } from "../date-time-format";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { ActiveBrewEntry, ActiveBrewEvent } from "../websocket/models.jsonschema";
+import BreweryEmptyState from "./brewery-empty-state.vue";
 import RecipeScreen from "./recipe-screen.vue";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-const props = defineProps<{ autoOpen: boolean }>();
+const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
 const { hass, i18n } = useRecipeScreenUi();
 
@@ -17,6 +18,12 @@ const disconnected = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reload = ref(0);
 let generation = 0;
+const retryButton = useTemplateRef<HTMLElement>("retryButton");
+const emptyState = useTemplateRef<HTMLElement>("emptyState");
+const empty = computed(
+  () =>
+    read.value && !brews.value.length && !loading.value && !failure.value && !disconnected.value,
+);
 
 function open(brew: ActiveBrewEntry) {
   emit("open", brew.batch_id, brew.recipe_id, brew.recipe_name);
@@ -30,7 +37,6 @@ watch(
     function stop() {
       generation++;
       loading.value = false;
-      failure.value = undefined;
       if (unsubscribe) void unsubscribe().catch(() => undefined);
       unsubscribe = undefined;
     }
@@ -39,7 +45,7 @@ watch(
       stop();
       const epoch = generation;
       const client = hass.value;
-      if (!client || !connection) {
+      if (!client || !connection?.connected) {
         disconnected.value = true;
         return;
       }
@@ -54,8 +60,19 @@ watch(
               failure.value = {};
               return;
             }
+            const button = retryButton.value;
+            const root = button?.getRootNode();
+            const wasFocused = root instanceof ShadowRoot && root.activeElement === button;
             failure.value = undefined;
             brews.value = active;
+            if (wasFocused && active.length === 0) {
+              void nextTick(() => {
+                if (!root.activeElement && document.activeElement === document.body)
+                  emptyState.value
+                    ?.querySelector<HTMLElement>(".empty-heading")
+                    ?.focus({ preventScroll: true });
+              });
+            }
             read.value = true;
             if (props.autoOpen && active.length === 1) open(active[0]!);
           },
@@ -76,6 +93,7 @@ watch(
     function disconnect() {
       stop();
       disconnected.value = true;
+      failure.value = undefined;
     }
 
     onCleanup(() => {
@@ -83,7 +101,10 @@ watch(
       connection?.removeEventListener("disconnected", disconnect);
       stop();
     });
-    if (!available) return;
+    if (!available) {
+      disconnect();
+      return;
+    }
     connection?.addEventListener("ready", start);
     connection?.addEventListener("disconnected", disconnect);
     if (connection?.connected) void start();
@@ -95,9 +116,9 @@ watch(
 
 <template>
   <RecipeScreen
-    :title="i18n.t('ui.card.current_brew_title')"
+    :title="empty && panel ? undefined : i18n.t('ui.card.current_brew_title')"
     :pending="loading"
-    :initial-pending="loading && !read"
+    :initial-pending="loading && !read && !failure"
     :scroll-ready="read"
     :retain-content="read"
     :failure="failure"
@@ -124,13 +145,25 @@ watch(
           <span slot="end" aria-hidden="true">›</span>
         </ha-list-item-button>
       </ha-list-base>
-      <p v-else-if="!loading && !failure && !disconnected">
-        {{ i18n.t("ui.card.no_active_brews") }}
-      </p>
+      <div v-else-if="empty" ref="emptyState">
+        <BreweryEmptyState
+          :panel="panel"
+          :section="!panel"
+          icon="mdi:pot-steam-outline"
+          :heading="i18n.t('ui.card.no_active_brews')"
+          :description="i18n.t('ui.card.no_active_brews_description')"
+        />
+      </div>
     </template>
     <p v-if="disconnected" role="status">{{ i18n.t("brew.messages.disconnected") }}</p>
-    <ha-button appearance="plain" :disabled="loading" @click="reload++">
-      {{ i18n.t(failure ? "ui.actions.retry" : "ui.actions.refresh") }}
+    <ha-button
+      v-if="failure && !disconnected"
+      ref="retryButton"
+      appearance="plain"
+      :aria-disabled="loading"
+      @click="!loading && reload++"
+    >
+      {{ i18n.t("ui.actions.retry") }}
     </ha-button>
   </RecipeScreen>
 </template>

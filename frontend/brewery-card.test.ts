@@ -41,6 +41,11 @@ class ExpansionPanel extends HTMLElement {
 
 class HaButton extends HTMLElement {
   disabled = false;
+
+  override focus(options?: FocusOptions) {
+    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    super.focus(options);
+  }
 }
 
 beforeAll(() => {
@@ -109,7 +114,7 @@ it("waits for the first catalog before showing interactive controls", async ({
   expect(card.shadowRoot!.querySelector("ha-button")).toBeNull();
 
   catalog.resolve();
-  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import BeerJSON"));
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import recipe"));
 });
 
 it("lists Brewery in the Lovelace card picker", () => {
@@ -422,9 +427,9 @@ it("retries a batch catalog error without replacing the recipe catalog", async (
 
   await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog."));
   expect(root.querySelector(".recipes")).toBeTruthy();
-  expect(root.textContent).not.toContain("No batches yet.");
+  expect(root.textContent).not.toContain("No batches");
   root.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(root.textContent).toContain("No batches yet."));
+  await vi.waitFor(() => expect(root.textContent).toContain("No batches"));
   expect(root.querySelector(".recipes")).toBeTruthy();
 });
 
@@ -447,7 +452,7 @@ it("retains independent retry actions through refusal and transfers focus only o
     root.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
   await vi.waitFor(() => expect(root.querySelectorAll("ha-alert")).toHaveLength(2));
   const recipeSection = section("Recipes");
-  const batchSection = section("Batch catalog");
+  const batchSection = section("Batches");
   const recipeRetry = recipeSection.querySelector("ha-button")!;
   const batchRetry = batchSection.querySelector("ha-button")!;
   expect(recipeRetry.textContent).toContain("Retry");
@@ -464,12 +469,12 @@ it("retains independent retry actions through refusal and transfers focus only o
   expect(batches).toHaveBeenCalledTimes(1);
 
   recipeRetry.click();
-  await vi.waitFor(() => expect(root.activeElement).toBe(recipeSection.querySelector("h3")));
+  await vi.waitFor(() => expect(root.activeElement).toBe(recipeSection.querySelector("h2")));
   expect(recipeSection.querySelector("ha-alert")).toBeNull();
   expect(batchSection.querySelector("ha-button")).toBe(batchRetry);
-  batchRetry.click(); // Background activation leaves the user's focus on Recipes.
-  await vi.waitFor(() => expect(batchSection.querySelector("ha-alert")).toBeNull());
-  expect(root.activeElement).toBe(recipeSection.querySelector("h3"));
+  batchRetry.click();
+  await vi.waitFor(() => expect(root.querySelector("[role=alert]")).toBeNull());
+  expect(root.activeElement).toBe(root.querySelector(".empty-heading"));
 });
 
 it("recovers a refused subscription once and hands off to the failing list after both reads", async () => {
@@ -614,7 +619,7 @@ it.each(["recipes", "batches"] as const)(
     const listRetry = actions()[0]!;
     expect(actions()).toHaveLength(1);
     expect(listRetry.closest("section[aria-label]")?.getAttribute("aria-label")).toBe(
-      failed === "recipes" ? "Recipes" : "Batch catalog",
+      failed === "recipes" ? "Recipes" : "Batches",
     );
     listRetry.click();
     await vi.waitFor(() => expect(actions()).toHaveLength(0));
@@ -878,14 +883,70 @@ it("catches up catalog events, retries with the focused row intact and ignores t
   batches.mockResolvedValueOnce([]);
   publish();
   await vi.waitFor(() => expect(row()).toBeNull());
-  expect(root.activeElement).toBe(root.querySelector('section[aria-label="Batch catalog"] h3'));
+  expect(root.activeElement).toBe(root.querySelector('section[aria-label="Batches"] h2'));
+});
+
+it("shows only confirmed empty lists and keeps import focus through a live composition change", async () => {
+  const firstBatches = Promise.withResolvers<never[]>();
+  const recipes = vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([recipeEntry(stout)]);
+  const batches = vi.fn().mockReturnValueOnce(firstBatches.promise);
+  let publish!: (event: { catalogs: string[] }) => void;
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async (callback: typeof publish) => {
+      publish = callback;
+      return async () => {};
+    },
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list" ? recipes() : batches(),
+  );
+  const card = document.createElement("brewery-card") as CardElement;
+  card.layout = undefined;
+  card.preview = false;
+  card.setConfig({});
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as HomeAssistant["connection"],
+    user: { is_admin: true },
+  };
+  document.body.append(card);
+  const root = card.shadowRoot!;
+  const action = () => root.querySelector<HTMLElement>(".catalog-import-action")!;
+  await vi.waitFor(() =>
+    expect(root.querySelector(".empty-heading")?.textContent?.trim()).toBe("No recipes"),
+  );
+  expect(root.querySelector('section[aria-label="Batches"]')).toBeTruthy();
+  expect(root.textContent).not.toContain("No batches");
+  firstBatches.resolve([]);
+  await vi.waitFor(() => expect(root.querySelector('section[aria-label="Batches"]')).toBeNull());
+  expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
+  action().tabIndex = 0;
+  action().focus();
+  publish({ catalogs: ["recipes"] });
+  await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+  expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
+  expect(action().textContent?.trim()).toBe("Import");
+  expect(root.activeElement).toBe(action());
+  expect(recipes).toHaveBeenCalledTimes(2);
+  expect(batches).toHaveBeenCalledOnce();
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as HomeAssistant["connection"],
+    user: { is_admin: false },
+  };
+  await vi.waitFor(() => expect(action()).toBeNull());
+  expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
 });
 
 async function openImport(root: ShadowRoot) {
-  await vi.waitFor(() =>
-    expect(root.querySelector("ha-button")?.textContent).toContain("Import BeerJSON"),
-  );
-  root.querySelector("ha-button")?.click();
+  await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeTruthy());
+  root.querySelector<HTMLElement>(".catalog-import-action")?.click();
   await nextTick();
   return root.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
@@ -1163,7 +1224,7 @@ it("shows the catalog to a non-admin without offering import", async () => {
   await vi.waitFor(() =>
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
-  expect(root.textContent).not.toContain("Import BeerJSON");
+  expect(root.textContent).not.toContain("Import recipe");
 });
 
 it("explains an empty BeerJSON preview", async () => {
@@ -6211,7 +6272,7 @@ it("retains a late deletion result without redirecting the other recipe", async 
   await vi.waitFor(() => expect(root.querySelector("[inert]")).toBeTruthy());
 
   navigation.replace({ name: "catalog" });
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Recipe catalog"));
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("No recipes"));
   navigation.push({ name: "recipe", id: "other" });
   await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Other recipe"));
   deletion.resolve(null);
@@ -10305,6 +10366,17 @@ it("opens a newly started sole brew from the live empty state", async () => {
     expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging"),
   );
   await vi.waitFor(() => expect(fixture.lists.size).toBe(0));
+  fixture.publish([currentBatch("batch-1"), currentBatch("batch-2")]);
+  await nextTick();
+  expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
+  currentButton(card, "‹ batch-1")!.click();
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(2));
+  fixture.publish([currentBatch("batch-2")]);
+  await vi.waitFor(() => expect(currentRows(card)).toHaveLength(1));
+  fixture.publish([]);
+  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
+  expect(currentButton(card, "Refresh")).toBeUndefined();
+  expect(fixture.lists.size).toBe(1);
   expect(fixture.callWS).not.toHaveBeenCalled();
 });
 
