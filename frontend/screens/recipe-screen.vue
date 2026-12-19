@@ -10,6 +10,7 @@ const props = defineProps<{
   scrollReady?: boolean;
   title?: string;
   focusableTitle?: boolean;
+  fillPanel?: boolean;
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
@@ -44,6 +45,7 @@ const initial = computed(
     class="card"
     :class="{
       initial,
+      'fill-panel': fillPanel && !initial,
       'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
     }"
     :aria-busy="initial || loading || i18n.status === 'switching'"
@@ -59,7 +61,7 @@ const initial = computed(
       <h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2>
       <slot name="heading-action" />
     </div>
-    <div v-if="!initial && components === 'ready'" :inert="blockActions">
+    <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
       <slot />
     </div>
     <div v-if="initial || (loading && !inlinePending)" role="status" class="status loading">
@@ -89,6 +91,17 @@ const initial = computed(
   border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
   border-radius: var(--ha-card-border-radius, 12px);
   overflow-wrap: anywhere;
+}
+.fill-panel {
+  box-sizing: border-box;
+  min-block-size: calc(100dvh - var(--header-height, 56px));
+  display: flex;
+  flex-direction: column;
+}
+.fill-panel > .screen-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 .initial {
   box-sizing: border-box;

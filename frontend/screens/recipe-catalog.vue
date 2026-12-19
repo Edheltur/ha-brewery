@@ -11,7 +11,8 @@ import {
   watchPostEffect,
   nextTick,
 } from "vue";
-import { formatDateTime } from "../date-time-format";
+import BatchCalendar from "./batch-calendar.vue";
+import { batchDate } from "./batch-calendar";
 import type { Commands } from "../websocket/models.jsonschema";
 import { createQuantityFormatter } from "../quantity-format";
 import { colorSwatch } from "../recipe-color";
@@ -42,7 +43,13 @@ onDeactivated(() => (active.value = false));
 
 const {
   recipes: { rows: recipes, loading: recipesLoading, failure: recipeFailure, read: recipesRead },
-  batches: { rows: batches, loading: batchesLoading, failure: batchFailure, read: batchesRead },
+  batches: {
+    rows: batches,
+    timeZone: batchTimeZone,
+    loading: batchesLoading,
+    failure: batchFailure,
+    read: batchesRead,
+  },
   connected,
   starting,
   subscriptionFailure,
@@ -129,7 +136,7 @@ async function focusImport(root: Document | ShadowRoot) {
       await nextTick();
       if (request !== importFocusRequest || !canRestoreFocus(root)) return;
       if (button !== importButton()) continue;
-      const target = button ?? catalog.value?.querySelector<HTMLElement>("h2");
+      const target = button ?? catalog.value?.querySelector<HTMLElement>("h2[tabindex]");
       target?.focus({ preventScroll: true });
       return;
     }
@@ -213,8 +220,10 @@ watch(
         saved.region.querySelector<HTMLElement>(".catalog-row"));
     const target =
       adjacent ??
-      (saved.region.isConnected ? saved.region.querySelector<HTMLElement>("h2, h3") : undefined) ??
-      catalog.value?.querySelector<HTMLElement>("h2, h3");
+      (saved.region.isConnected
+        ? saved.region.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]")
+        : undefined) ??
+      catalog.value?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
     target?.focus({ preventScroll: true });
   },
   { flush: "post" },
@@ -263,15 +272,13 @@ function fermentationLine(batch: Batch) {
     .map(([status, count]) => `${t(`brew.fermentation.${status}`)}: ${count}`)
     .join(" · ");
 }
-
-function batchDate(batch: Batch) {
-  return batch.status === "planned" ? batch.planned_at : batch.started_at;
-}
 </script>
 
 <template>
   <div ref="catalog" class="catalog-region">
     <RecipeScreen
+      :title="i18n.t('ui.catalog.title')"
+      :fill-panel="panel && empty && !deleteUncertain"
       :requires="batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"
       :initial-pending="
@@ -308,7 +315,7 @@ function batchDate(batch: Batch) {
       <BreweryEmptyState
         v-if="empty"
         icon="mdi:book-open-variant"
-        :panel="panel && !deleteUncertain"
+        class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
         :description="i18n.t('ui.catalog.recipes_empty_description')"
       >
@@ -398,16 +405,19 @@ function batchDate(batch: Batch) {
             class="catalog-row"
             @click="emit('openBatch', batch.recipe_id, batch.batch_id)"
           >
-            <span slot="headline">{{ batch.recipe_name }}</span>
-            <div slot="supporting-text">
-              <time v-if="hass && batchDate(batch)" :datetime="batchDate(batch)">{{
-                formatDateTime(batchDate(batch)!, hass)
-              }}</time>
-              ·
-              {{ batchStatus(batch) }}
-              <div v-if="batch.transfers?.length" class="fermentation-line">
-                {{ fermentationLine(batch) }}
-              </div>
+            <div slot="headline">
+              <BatchCalendar
+                :name="batch.recipe_name"
+                :date="batchDate(batch)"
+                :status="batchStatus(batch)"
+                :unavailable="i18n.t('ui.states.no_data')"
+                :hass="hass"
+                :time-zone="batchTimeZone"
+              >
+                <div v-if="batch.transfers?.length" class="fermentation-line">
+                  {{ fermentationLine(batch) }}
+                </div>
+              </BatchCalendar>
             </div>
             <span slot="end" aria-hidden="true">›</span>
           </ha-list-item-button>
@@ -425,6 +435,9 @@ function batchDate(batch: Batch) {
 </template>
 
 <style scoped>
+.catalog-empty {
+  flex: 1;
+}
 .catalog-heading {
   display: flex;
   flex-wrap: wrap;

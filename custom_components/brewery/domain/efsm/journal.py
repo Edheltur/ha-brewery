@@ -13,14 +13,18 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.brew import StartedBrew
 
 
-def restore_stage(brew: StartedBrew) -> StageState:
-    """Find the last accepted transition in append order."""
+def restored_stage_fact(brew: StartedBrew) -> tuple[str, str]:
+    """Return the restored stage and its original timestamp in append order."""
     for entry in reversed(brew["journal"]):
         if entry["type"] == "transition":
-            return StageState(entry["to"], datetime.fromisoformat(entry["occurred_at"]))
-    return StageState(
-        brew["process"]["initial_stage"], datetime.fromisoformat(brew["started_at"])
-    )
+            return entry["to"], entry["occurred_at"]
+    return brew["process"]["initial_stage"], brew["started_at"]
+
+
+def restore_stage(brew: StartedBrew) -> StageState:
+    """Restore the current stage and parse its entry time."""
+    stage, occurred_at = restored_stage_fact(brew)
+    return StageState(stage, datetime.fromisoformat(occurred_at))
 
 
 def confirmed_operations(brew: StartedBrew, stage: str) -> frozenset[str]:

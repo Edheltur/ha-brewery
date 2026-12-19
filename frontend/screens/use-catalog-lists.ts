@@ -10,6 +10,7 @@ function catalogList<Result>(list: (client: HomeAssistant) => Promise<Result>, e
     list,
     read: shallowRef(false),
     rows: shallowRef(empty),
+    timeZone: shallowRef<string>(),
     loading: shallowRef(false),
     failure: shallowRef<CatalogFailure>(),
   };
@@ -79,6 +80,7 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
               try {
                 const rows = await catalog.list(client);
                 if (session === current && !dirty) {
+                  catalog.timeZone.value = client.config?.time_zone ?? "UTC";
                   catalog.rows.value = rows;
                   catalog.read.value = true;
                   setFailure(key, undefined);

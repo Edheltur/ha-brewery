@@ -2,6 +2,9 @@
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import BatchCalendar from "./batch-calendar.vue";
+import { batchDate, isTerminalStage } from "./batch-calendar";
+import { bjcpStyleWithOriginal } from "../localization";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
 import { collectValues } from "../forms/form-values";
@@ -371,12 +374,10 @@ let refreshOnIdle = false;
 onScopeDispose(() => (disposed = true));
 const brew = computed(() => batch.value?.batch.brew);
 const terminal = computed(() => {
-  const current = brew.value;
+  const current = batch.value?.batch.brew;
   if (!current || !("recipe" in current)) return undefined;
   const last = current.journal?.findLast((entry) => entry.type === "transition");
-  return last?.type === "transition" && (last.to === "completed" || last.to === "cancelled")
-    ? last
-    : undefined;
+  return last?.type === "transition" && isTerminalStage(last.to) ? last : undefined;
 });
 const batchState = computed(() => {
   if (batch.value?.completed_brew) return "completed";
@@ -473,23 +474,23 @@ async function selectTabFromKey(event: KeyboardEvent, index: number) {
   tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
 }
 
-const brewDates = computed<
-  {
-    label: "brew.fields.planned_at" | "brew.fields.started_at" | "brew.report.ended_at";
-    date: string;
-  }[]
->(() => {
+const displayDate = computed(() => {
   const current = batch.value?.batch.brew;
-  if (!current) return [];
-  return [
-    { label: "brew.fields.planned_at", date: current.planned_at },
-    ...("started_at" in current
-      ? [{ label: "brew.fields.started_at" as const, date: current.started_at }]
-      : []),
-    ...(terminal.value
-      ? [{ label: "brew.report.ended_at" as const, date: terminal.value.occurred_at }]
-      : []),
-  ];
+  return batchDate({
+    status: batchState.value,
+    planned_at: current?.planned_at,
+    started_at: current && "started_at" in current ? current.started_at : undefined,
+    ended_at: terminal.value?.occurred_at,
+  });
+});
+const batchTimeZone = ref<string>();
+const historicalDates = computed(() => {
+  const current = brew.value;
+  if (!current || !("started_at" in current)) return [];
+  const dates = [{ label: "brew.fields.planned_at" as const, date: current.planned_at }];
+  return isTerminalStage(batchState.value)
+    ? [...dates, { label: "brew.fields.started_at" as const, date: current.started_at }]
+    : dates;
 });
 const savedDoses = computed(() =>
   (["mash", "sparge"] as const).flatMap((vessel) =>
@@ -1001,6 +1002,7 @@ async function read(client: HomeAssistant, preserveForm = false) {
   if (id) {
     const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed || epoch !== connectionEpoch) return;
+    batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
     if (entry.value === "volumes" && !result.edit_form) {
       clearDraft();
@@ -1052,7 +1054,14 @@ const grainHeading = useTemplateRef<HTMLElement>("grainHeading");
 watch(
   showReloadRetry,
   (visible) => {
-    if (visible || !reloadRetry.value?.matches(":focus-within")) return;
+    const retry = reloadRetry.value;
+    const root = retry?.getRootNode();
+    if (
+      visible ||
+      !(root instanceof ShadowRoot || root instanceof Document) ||
+      root.activeElement !== retry
+    )
+      return;
     const target =
       (!id
         ? creationHeadingView.value
@@ -1412,6 +1421,7 @@ function start(instruments: string[]) {
       expected_recipe_revision,
       instruments,
     });
+    batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
     entry.value = undefined;
     startedId = result.batch.id;
@@ -1445,6 +1455,7 @@ function start(instruments: string[]) {
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
+      ref="reloadRetry"
       type="button"
       appearance="plain"
       @click="retryReload"
@@ -1457,11 +1468,27 @@ function start(instruments: string[]) {
         part="style"
         :recipe="savedRecipe.beerjson"
         :bjcp-style="batch.bjcp_style"
+        :original-style-name="savedRecipe.beerjson.style?.name"
         :language="hass.language"
         :number-format="hass.locale?.number_format"
         :i18n="i18n"
       />
-      <p class="batch-state">{{ i18n.t(`ui.planning.batch_states.${batchState}`) }}</p>
+      <p v-else-if="batch.bjcp_style" class="batch-style">
+        {{ bjcpStyleWithOriginal(i18n, batch.bjcp_style) }} · BJCP {{ batch.bjcp_style.code }}
+      </p>
+      <BatchCalendar
+        :date="displayDate"
+        :status="i18n.t(`ui.planning.batch_states.${batchState}`)"
+        :unavailable="i18n.t('ui.states.no_data')"
+        :hass="hass"
+        :time-zone="batchTimeZone"
+      />
+      <ContextMessage
+        v-if="batchState === 'planned' && batch.suggest_ice"
+        severity="info"
+        icon="mdi:snowflake"
+        >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
+      >
       <div ref="tablist" class="batch-tabs" role="tablist" :aria-label="i18n.t('batch.title')">
         <button
           v-for="(item, index) in tabs"
@@ -1539,14 +1566,11 @@ function start(instruments: string[]) {
           :number-format="hass.locale?.number_format"
           :i18n="i18n"
         />
-        <p
-          v-for="({ label, date }, index) in brewDates"
-          v-show="entry !== 'date' || index !== 0"
-          :key="label"
-          :class="{ 'planned-start': index === 0 }"
-        >
+        <p v-for="{ label, date } in historicalDates" :key="label" class="historical-date">
           {{ i18n.t(label) }}:
-          <time v-if="hass" :datetime="date">{{ formatDateTime(date, hass) }}</time>
+          <time v-if="hass" :datetime="date">{{
+            formatDateTime(date, hass, undefined, batchTimeZone)
+          }}</time>
         </p>
         <BreweryForm
           v-if="entry === 'date' && dateForm && hass"
@@ -1578,7 +1602,6 @@ function start(instruments: string[]) {
           @sending="preparationPending = $event"
           @stale="reloadPreparation"
         />
-        <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
         <template v-if="entry === 'start' && batch.start_form && hass?.user?.is_admin">
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
           <StartBrewForm
@@ -2179,9 +2202,6 @@ function start(instruments: string[]) {
   clip-path: inset(50%);
 }
 
-.batch-state {
-  color: var(--secondary-text-color, inherit);
-}
 .batch-tabs,
 .batch-actions {
   display: grid;
@@ -2292,7 +2312,8 @@ function start(instruments: string[]) {
   overflow-wrap: anywhere;
 }
 
-.planned-start,
+.historical-date,
+.batch-style,
 .water-volumes,
 .cooling-values {
   overflow-wrap: anywhere;

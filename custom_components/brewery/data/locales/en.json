@@ -1398,7 +1398,7 @@
       "reimport_conflict": "The recipe changed. Open its card again before replacing it.",
       "import_uncertain": "The save result is unknown. Check the recipe in the catalog before repeating the import.",
       "empty_file": "This file contains no recipes.",
-      "title": "Recipe catalog",
+      "title": "Catalog",
       "import_short": "Import",
       "import_recipe": "Import recipe",
       "choose_recipe": "Choose a recipe from the file",

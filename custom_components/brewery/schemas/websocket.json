@@ -1534,9 +1534,13 @@
         "status": { "enum": ["planned", "active", "completed", "cancelled"] },
         "stage": { "type": "string" },
         "transfers": {"type": "array", "items": {"$ref": "#/$defs/TransferSummary"}},
-        "started_at": { "type": "string", "format": "date-time" }
+        "started_at": { "type": "string", "format": "date-time" },
+        "ended_at": { "type": "string", "format": "date-time" }
       },
       "required": ["batch_id", "revision", "recipe_id", "recipe_name", "planned_at", "status"],
+      "if": { "properties": { "status": { "enum": ["completed", "cancelled"] } } },
+      "then": { "required": ["ended_at"] },
+      "else": { "not": { "required": ["ended_at"] } },
       "additionalProperties": false
     },
     "RecipePreview": {

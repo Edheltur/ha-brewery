@@ -1050,6 +1050,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         original = {
             **self.original,
             "batch_size": {"value": 28, "unit": "l"},
+            "style": {
+                "name": "Blonde Ale",
+                "category": "Beer",
+                "type": "beer",
+                "style_guide": "BJCP 2021",
+            },
             "mash": {
                 "name": "Mash",
                 "grain_temperature": temperature,
@@ -1105,6 +1111,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(current["effective_recipe"], preview["effective"])
         self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
         self.assertFalse(current["scaling_outdated"])
+        style = {"edition": 2021, "code": "18A", "name": "Blonde Ale"}
+        self.assertEqual(current["bjcp_style"], style)
         exported = (await self._batch_command("export", batch_id=batch_id))["result"]
         [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
         self.assertEqual(beerjson["batch_size"], {"value": 14, "unit": "l"})
@@ -1156,6 +1164,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         self.assertTrue(outdated["scaling_outdated"])
         self.assertNotIn("effective_recipe", outdated)
+        self.assertEqual(outdated["bjcp_style"], style)
         blocked_export = await self._batch_command(
             "export", batch_id=another_scaled["batch"]["id"]
         )
@@ -1180,6 +1189,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         unchanged = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(unchanged["revision"], reset["revision"])
         self.assertEqual(unchanged["batch"], reset["batch"])
+        unknown_recipe = {
+            **original,
+            "style": {**original["style"], "name": "Unlisted ale"},
+        }
+        reimported = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(unknown_recipe),
+            position=0,
+            expected_revision=outdated["recipe_revision"],
+        )
+        self.assertTrue(reimported["success"], reimported)
+        unresolved = (
+            await self._batch_command("get", batch_id=another_scaled["batch"]["id"])
+        )["result"]
+        self.assertTrue(unresolved["scaling_outdated"])
+        self.assertNotIn("effective_recipe", unresolved)
+        self.assertNotIn("bjcp_style", unresolved)
 
     async def _create_batch_id(self, recipe_id: str, planned_at: str) -> str:
         result = await self._batch_command(
@@ -1418,6 +1445,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
             planned = json.loads(planned_json)
             active = json.loads(started_json)
+            ended = "2026-12-19T20:17:42.123456789+00:00"
+            cancelled = {**active, "status": "cancelled", "stage": "cancelled"}
             no_name = {
                 key: value for key, value in active.items() if key != "recipe_name"
             }
@@ -1434,6 +1463,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     started_id,
                     json.dumps({**active, "status": "cancelled", "stage": "completed"}),
                 ),
+                (planned_id, json.dumps({**planned, "ended_at": ended})),
+                (started_id, json.dumps({**active, "ended_at": ended})),
+                (started_id, json.dumps(cancelled)),
+                (started_id, json.dumps({**cancelled, "ended_at": ended[:-6]})),
                 (started_id, json.dumps(no_name)),
                 (started_id, json.dumps({**active, "stage": "not a stage"})),
             ):
@@ -4165,6 +4198,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             return next(row for row in rows if row["batch_id"] == batch_id)
 
         initial = await projection(first_id)
+        self.assertNotIn("ended_at", initial)
         request = {
             "batch_id": first_id,
             "action": "cancel_brew",
@@ -4189,6 +4223,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         cancelled = await projection(first_id)
         self.assertEqual(cancelled["stage"], "cancelled")
         self.assertEqual(cancelled["status"], "cancelled")
+        cancelled_state = (
+            await self._command("get", namespace="brews", batch_id=first_id)
+        )["result"]
+        self.assertEqual(cancelled["ended_at"], cancelled_state["stage_started_at"])
         stale = await self._command("execute", namespace="brews", **request)
         self.assertTrue(stale["success"])
         self.assertEqual(stale["result"]["outcome"], "revision_conflict")
@@ -4243,6 +4281,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         terminal = await projection(second_id)
         self.assertEqual(terminal["stage"], "completed")
         self.assertEqual(terminal["status"], "completed")
+        self.assertEqual(terminal["ended_at"], state["stage_started_at"])
         self.assertEqual(terminal["revision"], revision + 1)
         self.assertEqual(await self.hass.data[STORAGE].async_run(active_brews), [])
 
@@ -4577,7 +4616,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     async def test_skip_mash_water_measurement_on_core(self) -> None:
         await self._check_mash_water_snapshot(legacy=False, skip=True)
 
-    async def test_legacy_mash_water_snapshot_in_sqlite_10(self) -> None:
+    async def test_legacy_mash_water_snapshot_in_current_sqlite(self) -> None:
         await self._check_mash_water_snapshot(legacy=True)
 
     async def _check_mash_water_snapshot(
@@ -4596,7 +4635,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     )
                 ) as connection:
                     self.assertEqual(
-                        connection.execute("PRAGMA user_version").fetchone(), (10,)
+                        connection.execute("PRAGMA user_version").fetchone(), (11,)
                     )
                 with store.transaction():
                     stored = store.read("batch", batch_id)

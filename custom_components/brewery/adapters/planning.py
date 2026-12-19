@@ -26,7 +26,7 @@ from ..domain.calculations.brew_context import (
 )
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
-from ..domain.calculations.recipe_style import find_bjcp_style
+from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     liters,
@@ -217,6 +217,8 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
         if summary["status"] != "planned":
             entry["stage"] = summary["stage"]
             entry["started_at"] = summary["started_at"]
+            if "ended_at" in summary:
+                entry["ended_at"] = summary["ended_at"]
             if "transfers" in summary:
                 entry["transfers"] = summary["transfers"]
         entries.append(entry)
@@ -254,17 +256,15 @@ def _get(
                 raise RecipeNotFoundError(brew["recipe_id"])
 
     result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
-    if (
-        "recipe" in brew
-        and (style := brew["recipe"]["beerjson"].get("style")) is not None
-    ):
+    style_recipe = recipe.payload if recipe is not None else brew.get("recipe")
+    if style_recipe is not None and (style := style_recipe["beerjson"].get("style")):
         catalog = bjcp_catalog()
-        match = find_bjcp_style(catalog, style)
+        match, _ = resolve_bjcp_style(catalog, style)
         # The recipe resolver can confirm a unique code alone. A historical
         # report also requires the pinned name to identify the style.
-        if (
-            match is not None
-            and match["name"].casefold() == style["name"].strip().casefold()
+        if match is not None and (
+            recipe is not None
+            or match["name"].casefold() == style["name"].strip().casefold()
         ):
             result["bjcp_style"] = {
                 "edition": catalog["edition"],

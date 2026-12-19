@@ -93,13 +93,13 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         with open_document_store(path) as store:
             store.insert("recipe", "id", {"name": "Legacy"}, summary={})
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 10")
+            connection.execute("PRAGMA user_version = 11")
 
         def migrate(connection: sqlite3.Connection) -> None:
             connection.execute("UPDATE documents SET payload = '{}'")
 
         with (
-            patch.dict(sqlite._MIGRATIONS, {11: migrate}),
+            patch.dict(sqlite._MIGRATIONS, {12: migrate}),
             self.assertRaises(DocumentValidationError),
         ):
             await async_setup_entry(self.hass, self.entry)
@@ -107,7 +107,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
 
         with closing(sqlite3.connect(path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (10,)
+                connection.execute("PRAGMA user_version").fetchone(), (11,)
             )
         with closing(sqlite3.connect(path)) as connection:
             document = DocumentStore(connection).read("recipe", "id")
