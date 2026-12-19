@@ -276,12 +276,20 @@ function expectWholeWords(element: Element) {
 function expectMetrology(report: HTMLElement, groups: HTMLElement[]) {
   const bounds = card.getBoundingClientRect();
   const locale = language === "ru" ? "ru" : "en";
+  const dateTime = new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    dateStyle: "short",
+    timeStyle: "medium",
+  });
   const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const factors = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  const contextText = (index: number) => metrologyContexts[index]![locale];
+  const contextText = (index: number) => {
+    const { at, [locale]: title } = metrologyContexts[index]!;
+    return `${title} · ${dateTime.format(new Date(`2026-12-14T${at}Z`))}`;
+  };
   const expectedTerms =
     locale === "ru"
       ? ["Ареометр", "Рефрактометр", "WCF", "Рефрактометр"]
