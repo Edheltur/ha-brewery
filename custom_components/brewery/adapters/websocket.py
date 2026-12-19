@@ -38,7 +38,10 @@ from ..documents.beerjson_export import (
 )
 from ..documents.beerjson_import import MissingYeastError, load_recipes
 from ..documents.brew_journal import BrewNotStartedError
-from ..documents.catalog_projection import recipe_summaries
+from ..documents.catalog_projection import (
+    recipe_summaries,
+    recipe_summary,
+)
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -77,6 +80,7 @@ if TYPE_CHECKING:
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
+    from ..models.generated.recipe_summary import RecipeSummary
     from ..models.generated.salts import SaltCatalog
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
@@ -451,31 +455,41 @@ def _async_subscribe_catalog(
     connection.send_result(msg_id)
 
 
+def _recipe_list_entry(
+    recipe_id: str, revision: int, summary: RecipeSummary
+) -> RecipeListEntry:
+    row: RecipeListEntry = {
+        "id": recipe_id,
+        "revision": revision,
+        "name": summary["name"],
+        "glass": "pint",
+    }
+    if "style" in summary:
+        identity = summary["style"]
+        row["style"] = identity["name"]
+        match, _ = resolve_bjcp_style(_bjcp_catalog(), identity)
+        if match is not None:
+            row["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
+    if "alcohol_by_volume" in summary:
+        row["alcohol_by_volume"] = summary["alcohol_by_volume"]
+    if "ibu" in summary:
+        row["ibu"] = summary["ibu"]
+    if "color_estimate" in summary:
+        row["color_estimate"] = summary["color_estimate"]
+    return row
+
+
+def _create_recipe_heading(
+    recipe_id: str, revision: int, recipe: Recipe
+) -> RecipeListEntry:
+    return _recipe_list_entry(recipe_id, revision, recipe_summary(recipe))
+
+
 def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
-    glassware = _glassware()
-    bjcp = _bjcp_catalog()
-    rows: list[RecipeListEntry] = []
-    for recipe_id, (revision, summary) in recipe_summaries(store).items():
-        row: RecipeListEntry = {
-            "id": recipe_id,
-            "revision": revision,
-            "name": summary["name"],
-            "glass": "pint",
-        }
-        if "style" in summary:
-            identity = summary["style"]
-            row["style"] = identity["name"]
-            match, _ = resolve_bjcp_style(bjcp, identity)
-            if match is not None:
-                row["glass"] = glassware[f"{match['code']}:{match['name']}"]
-        if "alcohol_by_volume" in summary:
-            row["alcohol_by_volume"] = summary["alcohol_by_volume"]
-        if "ibu" in summary:
-            row["ibu"] = summary["ibu"]
-        if "color_estimate" in summary:
-            row["color_estimate"] = summary["color_estimate"]
-        rows.append(row)
-    return rows
+    return [
+        _recipe_list_entry(recipe_id, revision, summary)
+        for recipe_id, (revision, summary) in recipe_summaries(store).items()
+    ]
 
 
 @websocket_api.async_response
@@ -672,7 +686,7 @@ async def _async_planning(
     try:
         result = await storage.async_run(
             lambda store: run_planning_command(
-                store, _loader(), msg, time_zone, _bjcp_catalog
+                store, _loader(), msg, time_zone, _bjcp_catalog, _create_recipe_heading
             )
         )
     except UnscalableIngredientError as error:

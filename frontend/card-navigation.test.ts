@@ -30,6 +30,7 @@ it("binds a late success to its own entry without moving the current cursor", as
   expect(navigation.state.get()).toMatchObject({
     key,
     screen: { name: "planning", recipeId: "stout", batchId: "batch-1" },
+    context: { tab: "technology", scroll: 0 },
     canForward: false,
   });
 });

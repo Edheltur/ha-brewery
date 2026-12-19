@@ -90,10 +90,13 @@ function validDraft(value: unknown): value is PlanningDraft {
 }
 
 export function planningDrafts(view: Window, scope: string) {
-  function key(recipeId: string, batchId?: string) {
-    return `ha-brewery/planning:${JSON.stringify([1, scope, batchId ? "water" : "create", batchId ?? recipeId])}`;
+  function key(recipeId: string, batchId?: string, version = batchId ? 1 : 2) {
+    return `ha-brewery/planning:${JSON.stringify([version, scope, batchId ? "water" : "create", batchId ?? recipeId])}`;
   }
   return {
+    hasLegacyCreation(recipeId: string) {
+      return view.sessionStorage.getItem(key(recipeId, undefined, 1)) !== null;
+    },
     read(recipeId: string, batchId?: string): PlanningDraft | undefined {
       try {
         const raw = view.sessionStorage.getItem(key(recipeId, batchId));
@@ -107,6 +110,7 @@ export function planningDrafts(view: Window, scope: string) {
     save(recipeId: string, batchId: string | undefined, draft?: PlanningDraft) {
       try {
         const storage = view.sessionStorage;
+        if (!batchId) storage.removeItem(key(recipeId, undefined, 1));
         if (draft) storage.setItem(key(recipeId, batchId), JSON.stringify(draft));
         else storage.removeItem(key(recipeId, batchId));
       } catch {

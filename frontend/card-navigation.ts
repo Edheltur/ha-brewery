@@ -142,9 +142,10 @@ export function createCardNavigation(
         state.set({ request: original, phase: "uncertain" });
         return;
       }
-      navigation.replace({ ...screen, batchId }, target.key);
+      navigation.replace({ ...screen, batchId }, target.key, { tab: "technology", scroll: 0 });
       markWrite(marker, false);
       clear();
+      return true;
     }
     return {
       state: readonlyType(state),
