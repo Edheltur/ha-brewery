@@ -1202,6 +1202,17 @@
             "start": {"type": "string"},
             "started": {"type": "string"},
             "instruments": {"type": "string"},
+            "instrument_groups": {
+              "type": "object",
+              "properties": {
+                "hydrometer": {"type": "string"},
+                "refractometer": {"type": "string"},
+                "ph_meter": {"type": "string"},
+                "count": {"type": "string"}
+              },
+              "required": ["hydrometer", "refractometer", "ph_meter", "count"],
+              "additionalProperties": false
+            },
             "instruments_notice": {"type": "string"},
             "status": {
               "type": "object",
@@ -1310,6 +1321,7 @@
             "start",
             "started",
             "instruments",
+            "instrument_groups",
             "instruments_notice",
             "status"
           ],

@@ -442,3 +442,30 @@ it.each(["versioned", "legacy"] as const)(
     replacement.release();
   },
 );
+
+it("hands off the start selection only within the retained session and its open batch", () => {
+  const scope = sessionKey("start-owner", "/", "brewery-card");
+  const original = openNavigationSession(window, scope)!;
+  const nav = restoredNavigation(original);
+  nav.openPlanning("stout", "batch-a");
+  original.start.draft.value = {
+    batchId: "batch-a",
+    instruments: ["ph818"],
+    expanded: ["ph_meter"],
+  };
+  original.save(nav);
+  original.pause();
+
+  const other = openNavigationSession(window, sessionKey("other-owner", "/", "brewery-card"))!;
+  expect(other.start.draft.value).toBeUndefined();
+  other.release();
+  const replacement = openNavigationSession(window, scope)!;
+  expect(replacement.start.draft.value).toEqual(original.start.draft.value);
+  const next = restoredNavigation(replacement);
+  next.openPlanning("stout", "batch-b");
+  replacement.save(next);
+  replacement.pause();
+  const differentBatch = openNavigationSession(window, scope)!;
+  expect(differentBatch.start.draft.value).toBeUndefined();
+  differentBatch.release();
+});

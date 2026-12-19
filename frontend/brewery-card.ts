@@ -391,6 +391,7 @@ class BreweryCard extends HTMLElement {
           panelScroll: panel,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
+          startSession: this.#session?.start,
         }),
     });
     this.#app.mount(this.#mount);

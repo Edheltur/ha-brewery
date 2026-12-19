@@ -3607,6 +3607,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   } = { mash_water_volume: 18.5, sparge_water_volume: 0 };
   let recipeRevision = 1;
   let rejectNextRead = false;
+  let startAvailable = true;
   let rejectWaterSave = true;
   let status = "required";
   let date = "2026-12-09T14:00:00";
@@ -3699,30 +3700,45 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             recipe_revision: recipeRevision,
             water_targets: targets,
             water_plan_status: status,
-            start_form: {
-              data: { instruments: [] },
-              schema: [
-                {
-                  name: "instruments",
-                  label_key: "ui.planning.instruments",
-                  selector: {
-                    select: {
-                      multiple: true,
-                      options: [
-                        {
-                          value: "hydrometer_sg_20c",
-                          label_key: "instruments.hydrometer_sg_20c.title",
+            start_form: startAvailable
+              ? {
+                  data: { instruments: [] },
+                  schema: [
+                    {
+                      name: "instruments",
+                      label_key: "ui.planning.instruments",
+                      selector: {
+                        select: {
+                          multiple: true,
+                          options: [
+                            {
+                              value: "hydrometer_sg_20c",
+                              label_key: "instruments.hydrometer_sg_20c.title",
+                            },
+                            {
+                              value: "stevenson_reeves_s1500",
+                              label_key: "instruments.stevenson_reeves_s1500.title",
+                            },
+                            {
+                              value: "refractometer_brix_atc_32",
+                              label_key: "instruments.refractometer_brix_atc_32.title",
+                            },
+                            {
+                              value: "ph818",
+                              label_key: "instruments.ph818.title",
+                            },
+                            {
+                              value: "new_profile",
+                              label: "New instrument profile",
+                              label_key: "instruments.new_profile.title",
+                            },
+                          ],
                         },
-                        {
-                          value: "refractometer_brix_atc_32",
-                          label_key: "instruments.refractometer_brix_atc_32.title",
-                        },
-                      ],
+                      },
                     },
-                  },
-                },
-              ],
-            },
+                  ],
+                }
+              : undefined,
             edit_form: {
               schema: [...planningSchema, ...coolingSchema],
               data: {
@@ -3789,14 +3805,28 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       }
     },
   );
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
-  card.hass = {
+  const socket = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const startHass = (isAdmin: boolean): HomeAssistant => ({
     language: "en",
     callWS: callWS as HomeAssistant["callWS"],
-    user: { is_admin: true },
+    user: { id: "brew-0171", is_admin: isAdmin },
+    connection: socket,
     config: { time_zone: "Europe/Riga" },
     locale: { number_format: "language", time_format: "24" },
+  });
+  const mountStartCatalog = (isAdmin = true) => {
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: false });
+    card.hass = startHass(isAdmin);
+    document.body.append(card);
+    return card;
   };
+  const card = mountStartCatalog();
   let root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
@@ -4154,40 +4184,181 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
 
   await click("Start brew");
   expect(root.textContent).toContain("The selected instruments are fixed");
-  const instrumentOptions = () =>
-    Array.from(root.querySelectorAll<HaCheckbox>("form .instruments ha-checkbox"), (control) => ({
-      control,
-      label: Array.from(control.querySelectorAll(".instrument-label > span"), (span) =>
-        span.textContent?.trim(),
-      ),
-    }));
-  const expectInstrumentLabels = () =>
-    expect(instrumentOptions().map(({ control, label }) => [control.value, label])).toEqual([
-      ["hydrometer_sg_20c", ["Vinoferm 013.007.0", "Hydrometer"]],
-      ["refractometer_brix_atc_32", ["RHB-32 ATC", "Refractometer"]],
+  type InstrumentList = HTMLElement & {
+    value: string[];
+    selector: {
+      select: { mode: string; multiple: boolean; options: { value: string; label: string }[] };
+    };
+  };
+  const groupPanels = () => [
+    ...root.querySelectorAll<ExpansionPanel>(".instruments ha-expansion-panel"),
+  ];
+  const instrumentList = (name: string) =>
+    root.querySelector<InstrumentList>(`.instruments ha-selector[name="${name}"]`)!;
+  const counts = () => groupPanels().map(({ secondary }) => secondary);
+  const expectInstrumentLabels = () => {
+    expect(groupPanels().map(({ header }) => header)).toEqual([
+      "Hydrometers",
+      "Refractometers",
+      "pH meters",
     ]);
-  await vi.waitFor(expectInstrumentLabels);
-  expect(root.querySelector("form ha-selector, form ha-expansion-panel")).toBeNull();
-  const checkedInstruments = () =>
-    instrumentOptions()
-      .filter(({ control }) => control.checked)
-      .map(({ control }) => control.value);
-  const toggleInstrument = async (index: number) => {
-    instrumentOptions()[index].control.click();
+    const hydrometers = instrumentList("hydrometer").selector.select;
+    expect(hydrometers).toMatchObject({ mode: "list", multiple: true });
+    expect(hydrometers.options.map(({ label }) => label)).toEqual([
+      "Vinoferm 013.007.0",
+      "Stevenson Reeves S1500",
+    ]);
+    expect(
+      instrumentList("refractometer").selector.select.options.map(({ label }) => label),
+    ).toEqual(["RHB-32 ATC"]);
+    expect(instrumentList("instruments").selector.select.options.map(({ label }) => label)).toEqual(
+      ["New instrument profile"],
+    );
+  };
+  const choose = async (group: string, value: string[]) => {
+    instrumentList(group).dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
     await nextTick();
   };
-  expect(checkedInstruments()).toEqual([]);
-  await toggleInstrument(0);
-  expect(checkedInstruments()).toEqual(["hydrometer_sg_20c"]);
-  expectInstrumentLabels();
-  await toggleInstrument(0);
-  expect(checkedInstruments()).toEqual([]);
-  await toggleInstrument(1);
+  const toggleGroup = async (index: number) => {
+    const panel = groupPanels()[index];
+    panel.shadowRoot!.querySelector("button")!.click();
+    panel.dispatchEvent(
+      new CustomEvent("expanded-changed", { detail: { expanded: panel.expanded } }),
+    );
+    await nextTick();
+  };
+  await vi.waitFor(expectInstrumentLabels);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, false, false]);
+  expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 1"]);
+  await toggleGroup(0);
+  await toggleGroup(1);
+  await toggleGroup(2);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([true, true, true]);
+  await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500", "hydrometer_sg_20c"]);
+  expect(counts()).toEqual(["2 of 2", "0 of 1", "0 of 1"]);
+  await choose("refractometer", ["refractometer_brix_atc_32", "hydrometer_sg_20c"]);
+  await choose("ph_meter", ["ph818"]);
+  await choose("instruments", ["new_profile"]);
+  await toggleGroup(0);
+  expect(counts()).toEqual(["2 of 2", "1 of 1", "1 of 1"]);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
+  await toggleGroup(0);
+  expect(instrumentList("hydrometer").value).toEqual([
+    "hydrometer_sg_20c",
+    "stevenson_reeves_s1500",
+  ]);
+  await choose("hydrometer", ["stevenson_reeves_s1500"]);
+  expect(counts()).toEqual(["1 of 2", "1 of 1", "1 of 1"]);
+  expect(instrumentList("refractometer").value).toEqual(["refractometer_brix_atc_32"]);
+  expect(instrumentList("instruments").value).toEqual(["new_profile"]);
+  await choose("refractometer", []);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
+  await toggleGroup(0);
+  const groupBeforeReconnect = groupPanels()[0];
+  const readsBeforeReconnect = callWS.mock.calls.filter(
+    ([r]) => r.type === "brewery/batches/get",
+  ).length;
+  socket.connected = false;
+  socket.dispatchEvent(new Event("disconnected"));
+  await nextTick();
+  expect(root.querySelector("form .confirm")).toHaveProperty("disabled", true);
+  socket.connected = true;
+  socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() =>
+    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+  );
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
+    readsBeforeReconnect + 1,
+  );
+  expect(groupPanels()[0]).toBe(groupBeforeReconnect);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
+  expect(instrumentList("instruments").value).toEqual(["new_profile"]);
+  const readsBeforeReplacement = callWS.mock.calls.filter(
+    ([r]) => r.type === "brewery/batches/get",
+  ).length;
+  card.remove();
+  onTestFinished(() => {
+    card.hass = { ...card.hass, user: { id: "disposed-start-card", is_admin: false } };
+  });
+  let mountedStartCard = mountStartCatalog();
+  root = mountedStartCard.shadowRoot!;
+  await vi.waitFor(() =>
+    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+  );
+  expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
+    readsBeforeReplacement + 1,
+  );
+  expect(groupPanels()[0]).not.toBe(groupBeforeReconnect);
+  expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
+  expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
+  expect(instrumentList("ph_meter").value).toEqual(["ph818"]);
+  expect(instrumentList("instruments").value).toEqual(["new_profile"]);
+  const startReads = () =>
+    callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/get").length;
+  const assertCleanSelection = () => {
+    expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 1"]);
+    expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, false, false]);
+    expect(instrumentList("ph_meter").value).toEqual([]);
+  };
+  const rereadStart = async () => {
+    const before = callWS.mock.calls.length;
+    socket.connected = false;
+    socket.dispatchEvent(new Event("disconnected"));
+    socket.connected = true;
+    socket.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => expect(button("Retry")).toBeUndefined());
+    const requests = callWS.mock.calls.slice(before).map(([request]) => request.type);
+    expect(requests.filter((type) => type === "brewery/batches/get")).toHaveLength(1);
+    expect(
+      requests.filter((type) => type === "brewery/batches/preview_grain").length,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      requests.every(
+        (type) => type === "brewery/batches/get" || type === "brewery/batches/preview_grain",
+      ),
+    ).toBe(true);
+  };
+  startAvailable = false;
+  await rereadStart();
+  expect(groupPanels()).toHaveLength(0);
+  startAvailable = true;
+  await rereadStart();
+  expect(groupPanels()).toHaveLength(0);
+  await click("Start brew");
+  assertCleanSelection();
+  await choose("ph_meter", ["ph818"]);
+
+  const replaceStartCard = async (isAdmin: boolean) => {
+    const before = startReads();
+    const previous = mountedStartCard;
+    previous.remove();
+    onTestFinished(() => {
+      previous.hass = { ...startHass(false), user: { id: "disposed-start-card", is_admin: false } };
+    });
+    mountedStartCard = mountStartCatalog(isAdmin);
+    root = mountedStartCard.shadowRoot!;
+    await vi.waitFor(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
+    expect(startReads()).toBe(before + 1);
+    expect(groupPanels()).toHaveLength(0);
+  };
+  startAvailable = false;
+  await replaceStartCard(false);
+  startAvailable = true;
+  mountedStartCard.hass = startHass(true);
+  await nextTick();
+  await replaceStartCard(true);
+  await click("Start brew");
+  assertCleanSelection();
+  await choose("ph_meter", ["ph818"]);
   await click("Cancel");
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
   ).toHaveLength(0);
   await click("Start brew");
+  assertCleanSelection();
   await confirm();
   expect(callWS).toHaveBeenCalledWith(
     expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
@@ -4222,8 +4393,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(button("Start brew")).toHaveProperty("disabled", false);
   await click("Start brew");
   await vi.waitFor(expectInstrumentLabels);
-  await toggleInstrument(0);
-  await toggleInstrument(1);
+  await choose("hydrometer", ["hydrometer_sg_20c"]);
+  await choose("refractometer", ["refractometer_brix_atc_32"]);
+  await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500"]);
+  await choose("ph_meter", ["ph818"]);
+  await choose("instruments", ["new_profile"]);
   await confirm();
   const starts = () =>
     callWS.mock.calls
@@ -4234,7 +4408,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     batch_id: "batch-1",
     expected_revision: 10,
     expected_recipe_revision: 2,
-    instruments: ["hydrometer_sg_20c", "refractometer_brix_atc_32"],
+    instruments: [
+      "hydrometer_sg_20c",
+      "refractometer_brix_atc_32",
+      "stevenson_reeves_s1500",
+      "ph818",
+      "new_profile",
+    ],
   };
   await vi.waitFor(() => expect(button("Retry")).toBeDefined());
   expect(starts()).toHaveLength(2);

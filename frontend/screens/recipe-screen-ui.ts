@@ -39,5 +39,16 @@ function createScreenUi(getHass: () => HomeAssistant | undefined, attached: () =
     numberFormat: numberFormat.value,
     timeFormat: timeFormat.value,
   }));
-  return { hass, available, onlineContext, language, numberFormat, dark, admin, i18n, formatting };
+  return {
+    hass,
+    available,
+    attached,
+    onlineContext,
+    language,
+    numberFormat,
+    dark,
+    admin,
+    i18n,
+    formatting,
+  };
 }

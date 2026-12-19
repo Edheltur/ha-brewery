@@ -1306,6 +1306,12 @@
       "edit_volumes": "Изменить водоподготовку",
       "start": "Начать варку",
       "instruments": "Измерительные приборы",
+      "instrument_groups": {
+        "hydrometer": "Ареометры",
+        "refractometer": "Рефрактометры",
+        "ph_meter": "pH-метры",
+        "count": "{count} из {total}"
+      },
       "instruments_notice": "Набор приборов закрепляется на всю варку. Без приборов взять пробу нельзя.",
       "started": "Варка начата",
       "status": {
