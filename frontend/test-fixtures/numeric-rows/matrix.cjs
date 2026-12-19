@@ -142,6 +142,7 @@ async function descriptions(page, mode) {
     const method = await helper.textContent();
     const controls = await row.locator(input).all();
     assert.equal(controls.length, 2);
+    assert.equal(await row.locator(".field").nth(1).locator("label").textContent(), "Temperature");
     for (const control of controls) {
       assert.equal(await control.evaluate((element) => element.matches("ha-input")), !mode);
     }

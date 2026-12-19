@@ -7,7 +7,7 @@ import { batchDate, isTerminalStage } from "./batch-calendar";
 import { bjcpStyleWithOriginal } from "../localization";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
-import { collectValues } from "../forms/form-values";
+import { collectValues, decimalFormatter } from "../forms/form-values";
 import { colorSwatch } from "../recipe-color";
 import { recipeMetrics, colorDescription } from "./recipe-heading";
 import RecipeGlass from "./recipe-glass.vue";
@@ -231,6 +231,21 @@ const phNumber = computed(
       maximumFractionDigits: 20,
     }).format,
 );
+const phInputNumber = computed(() => {
+  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
+  const separator = format(0.1).slice(1, -1);
+  return (value: number) => {
+    const text = format(value);
+    const fraction = text.split(separator)[1];
+    return fraction === undefined
+      ? `${text}${separator}00`
+      : fraction.length === 1
+        ? `${text}0`
+        : text;
+  };
+});
+const restoreIcon =
+  "M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7 7 7 0 0 1-4.9-2L6.7 18.4A9 9 0 1 0 13 3m-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z";
 const authorMashPh = computed(() => batch.value?.author_mash_ph);
 
 function mashPhTarget(values: FormValues) {
@@ -255,17 +270,34 @@ function editMashPh() {
   entry.value = "mash_ph";
 }
 
-function restoreMashPh() {
+const mashPhDefaults = computed(() => {
   const defaults = mashPhBase.value?.data;
-  if (
-    typeof defaults?.mash_ph_lower_default !== "number" ||
-    typeof defaults.mash_ph_upper_default !== "number"
-  )
-    return;
-  const values = {
-    mash_ph_lower: defaults.mash_ph_lower_default,
-    mash_ph_upper: defaults.mash_ph_upper_default,
-  };
+  const lower = defaults?.mash_ph_lower_default;
+  const upper = defaults?.mash_ph_upper_default;
+  return typeof lower === "number" && typeof upper === "number" ? { lower, upper } : undefined;
+});
+const restoreMashPhLabel = computed(() => {
+  const defaults = mashPhDefaults.value;
+  if (!defaults) return i18n.value.t("ui.planning.mash_ph_target");
+  return i18n.value.t("ui.planning.restore_mash_ph", {
+    range: `${phInputNumber.value(defaults.lower)}–${phInputNumber.value(defaults.upper)}`,
+  });
+});
+const canRestoreMashPh = computed(() => {
+  const defaults = mashPhDefaults.value;
+  const current = mashPhDraft.value ?? mashPhForm.value?.data;
+  return (
+    !!defaults &&
+    !pending.value &&
+    !reloadRequired.value &&
+    (current?.mash_ph_lower !== defaults.lower || current?.mash_ph_upper !== defaults.upper)
+  );
+});
+
+function restoreMashPh() {
+  const defaults = mashPhDefaults.value;
+  if (!defaults || !canRestoreMashPh.value) return;
+  const values = { mash_ph_lower: defaults.lower, mash_ph_upper: defaults.upper };
   mashPhFormView.value?.setNumbers(values);
   mashPhDraft.value = values;
 }
@@ -1737,9 +1769,17 @@ function start(instruments: string[]) {
         :tabindex="id ? 0 : undefined"
       >
         <section v-if="batch.edit_form || displayVolumes || hasTargets">
-          <h3 v-if="id">
-            {{ i18n.t("ui.planning.water_preparation") }}
-          </h3>
+          <div v-if="id" class="editor-heading">
+            <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
+            <ha-icon-button
+              v-if="form && hass?.user?.is_admin"
+              :path="restoreIcon"
+              :label="i18n.t('ui.planning.restore_original_volumes')"
+              :title="i18n.t('ui.planning.restore_original_volumes')"
+              :disabled.prop="pending || reloadRequired"
+              @click="previewScale(true)"
+            />
+          </div>
           <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
             {{ i18n.t("ui.planning.water_total") }}
             <strong>{{ liters(totalWater(savedWater)) }}</strong>
@@ -1810,14 +1850,6 @@ function start(instruments: string[]) {
           >
             <template #after-group="{ fieldName }">
               <div v-if="fieldName === volumes[0]" class="planning-group water-editor">
-                <ha-button
-                  type="button"
-                  appearance="plain"
-                  :disabled="pending || reloadRequired"
-                  @click="previewScale(true)"
-                >
-                  {{ i18n.t("ui.planning.restore_original_volumes") }}
-                </ha-button>
                 <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
                 <p v-else-if="scaleError" role="alert">
                   {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
@@ -2043,11 +2075,22 @@ function start(instruments: string[]) {
           </ha-button>
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
-          <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+          <div class="editor-heading">
+            <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+            <ha-icon-button
+              v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+              :path="restoreIcon"
+              :label="restoreMashPhLabel"
+              :title="restoreMashPhLabel"
+              :disabled.prop="!canRestoreMashPh"
+              @click="restoreMashPh"
+            />
+          </div>
           <BreweryForm
             v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
             ref="mashPhFormView"
             :definition="mashPhForm"
+            :format-number="phInputNumber"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
@@ -2058,13 +2101,7 @@ function start(instruments: string[]) {
             @cancel="cancelForm"
           >
             <template #before-actions>
-              <MashPhReference
-                :points="authorMashPh"
-                :number="phNumber"
-                :invalid="invalidMashPh"
-                :disabled="pending || reloadRequired"
-                @restore="restoreMashPh"
-              />
+              <MashPhReference :points="authorMashPh" :number="phNumber" :invalid="invalidMashPh" />
             </template>
           </BreweryForm>
           <template v-else>
@@ -2256,6 +2293,25 @@ function start(instruments: string[]) {
 }
 :deep([data-form-row="mash_ph_lower"] > .field) {
   margin-bottom: 8px;
+}
+
+.editor-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  --ha-icon-button-size: 44px;
+}
+.editor-heading ha-icon-button {
+  flex-shrink: 0;
+}
+:deep([data-form-row="mash_water_volume"]) {
+  flex-direction: column;
+  row-gap: 8px;
+}
+:deep([data-form-row="mash_water_volume"] > .field) {
+  flex: none;
+  margin-bottom: 0;
 }
 
 .water-editor {

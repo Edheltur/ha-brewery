@@ -150,16 +150,14 @@ it("updates PoC form labels without replacing the input or losing the draft", as
   });
 
   root.querySelector("button")!.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector("form")?.textContent).toContain("Mash water volume"),
-  );
+  await vi.waitFor(() => expect(root.querySelector("form")?.textContent).toContain("Mash water"));
   const input = root.querySelector<HTMLInputElement>("form input")!;
   input.value = "26.512345";
   input.dispatchEvent(new Event("input"));
   [...root.querySelectorAll("button")].find((button) => button.textContent === "EN / RU")!.click();
 
   await vi.waitFor(() =>
-    expect(root.querySelector("form")?.textContent).toContain("Объём воды для затора"),
+    expect(root.querySelector("form")?.textContent).toContain("Заторная вода"),
   );
   expect(root.querySelector("form input")).toBe(input);
   expect(input.value).toBe("26.512345");
@@ -490,6 +488,8 @@ it("describes both hydrometer inputs with one method even when temperature is in
   });
 
   const [reading, temperature, optics, ph] = root.querySelectorAll("input");
+  expect(temperature.labels?.[0]?.textContent?.trim()).toBe("Temperature");
+  expect(temperature.getAttribute("aria-label")).toBe("Hydrometer sample temperature");
   const helper = root.querySelector(".row-help")!;
   expect(helper.previousElementSibling).toBe(temperature.closest(".field"));
   root.querySelector("form")!.requestSubmit();
