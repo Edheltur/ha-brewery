@@ -5,8 +5,18 @@ import { useBrewState } from "./use-brew-state";
 
 export type BrewReport = Commands["brewery/brews/report"]["result"];
 
-export function useBrewReport(hass: Ref<HomeAssistant | undefined>, batchId: string) {
-  const { state, live, failure: stateFailure, loading, refresh } = useBrewState(hass, batchId);
+export function useBrewReport(
+  hass: Ref<HomeAssistant | undefined>,
+  batchId: string,
+  onlineContext: Ref<boolean>,
+) {
+  const {
+    state,
+    live,
+    failure: stateFailure,
+    loading,
+    refresh,
+  } = useBrewState(hass, batchId, onlineContext);
   const snapshot = shallowRef<{ state: BrewState; report: BrewReport }>();
   const failure = shallowRef<Awaited<ReturnType<typeof breweryWsError>>>();
   const mismatch = shallowRef(false);

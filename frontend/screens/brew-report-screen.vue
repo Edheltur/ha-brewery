@@ -29,8 +29,12 @@ const props = defineProps<{
   canOpenBatch: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
-const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(hass, props.batchId);
+const { hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
+const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
+  hass,
+  props.batchId,
+  onlineContext,
+);
 const readError = computed(
   () =>
     failure.value ??

@@ -21,7 +21,7 @@ const props = defineProps<{
   stale?: boolean;
 }>();
 const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
+const { hass, onlineContext, i18n, formatting } = useRecipeScreenUi();
 const yeastTypes = new Set(["ale", "brett", "champagne", "kveik", "lager", "wheat", "wine"]);
 const unitFamilies: readonly Readonly<Record<string, number | undefined>>[] = [
   ...unitFactors,
@@ -150,7 +150,15 @@ function currentDisconnected() {
 async function send() {
   const client = hass.value;
   const submitted = draft.value;
-  if (!client || !submitted || props.disabled || submitted.sending || !canSend.value) return;
+  if (
+    !onlineContext.value ||
+    !client ||
+    !submitted ||
+    props.disabled ||
+    submitted.sending ||
+    !canSend.value
+  )
+    return;
 
   const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
   const items = quantities.value.map(({ row, quantity }) => ({
@@ -166,6 +174,13 @@ async function send() {
   const connection = client.connection;
   const onDisconnect = () => (disconnected = true);
   connection?.addEventListener("disconnected", onDisconnect);
+  const stop = watch(
+    onlineContext,
+    (attached) => {
+      if (!attached) onDisconnect();
+    },
+    { flush: "sync" },
+  );
   const isCurrent = () => !disposed && draft.value === submitted;
   try {
     const entities = await client.callWS<
@@ -218,6 +233,7 @@ async function send() {
     // The entity lookup failed before any write was attempted.
     if (isCurrent()) unavailable.value = true;
   } finally {
+    stop();
     connection?.removeEventListener("disconnected", onDisconnect);
     if (!disposed) submitted.sending = false;
     submission = undefined;

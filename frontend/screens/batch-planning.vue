@@ -73,7 +73,7 @@ const emit = defineEmits<{
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
@@ -85,22 +85,28 @@ const restored = shallowRef(
   hass.value?.user?.is_admin ? props.drafts?.read(props.recipeId, id) : undefined,
 );
 let draft: PlanningDraft | undefined = restored.value;
+let savingVolumes = false;
+let applyingScalePreview = false;
 const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
   id && draft ? "volumes" : undefined,
 );
 
-function saveDraft(update: Partial<PlanningDraft>) {
-  if (disposed || !hass.value?.user?.is_admin || (id && entry.value !== "volumes")) return;
+function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
+  if (disposed || savingVolumes || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
+    return;
   draft = { ...draft, ...update };
-  props.drafts?.save(props.recipeId, id, draft);
+  props.drafts?.save(props.recipeId, id, draft, applyingScalePreview ? "derived" : source);
 }
 function saveDraftFocus(focus?: string) {
-  saveDraft({ focus });
+  saveDraft({ focus }, "derived");
   if (restored.value?.focus) restored.value = { ...restored.value, focus: undefined };
 }
-function clearDraft() {
+function resetDraft() {
   draft = undefined;
   restored.value = undefined;
+}
+function clearDraft() {
+  resetDraft();
   props.drafts?.save(props.recipeId, id);
 }
 function editVolumes() {
@@ -395,11 +401,14 @@ const {
   kind: "batch",
   available: () => canDelete.value,
   busy: () => busy.value,
-  refresh: async (client) => {
+  refresh: async (client, stillCurrent) => {
     try {
       await read(client);
     } catch (error) {
-      failure.value = await breweryWsError(client, error);
+      if (!stillCurrent()) return false;
+      const message = await breweryWsError(client, error);
+      if (!stillCurrent()) return false;
+      failure.value = message;
       throw error;
     }
   },
@@ -734,7 +743,7 @@ watch(
     );
     anchor = restored.value?.anchor ?? defaultAnchor();
     if (formView.value) {
-      saveDraft({});
+      if (!id || !draft) saveDraft({});
       if (
         savedPreview?.phase === "invalid" ||
         (savedPreview?.phase === "failed" &&
@@ -812,7 +821,7 @@ async function previewScale(restore = false) {
   const intent = restore ? "restore" : "preview";
   const markFailed = (phase: "failed" | "invalid") => {
     failedScale.value = phase === "invalid" ? phase : intent;
-    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase } });
+    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase } }, "derived");
   };
   const client = hass.value;
   const view = formView.value;
@@ -836,7 +845,7 @@ async function previewScale(restore = false) {
   const current = batch.value;
   const brew = current?.batch.brew;
   activeScale.value = intent;
-  saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase: "pending" } });
+  saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase: "pending" } }, "derived");
   try {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/preview_scaling",
@@ -871,7 +880,12 @@ async function previewScale(restore = false) {
         patch.mash_water_volume = result.volumes.mash ?? undefined;
       if (restore || anchor === "mash_water_volume")
         patch.sparge_water_volume = result.volumes.sparge ?? undefined;
-      view.setNumbers(patch);
+      applyingScalePreview = true;
+      try {
+        view.setNumbers(patch);
+      } finally {
+        applyingScalePreview = false;
+      }
       const next = { ...scaledDraft.value };
       for (const [field, value] of Object.entries(patch)) {
         if (value === undefined) delete next[field];
@@ -880,7 +894,7 @@ async function previewScale(restore = false) {
       scaledDraft.value = next;
     }
     scaling.value = result;
-    saveDraft({ scalePreview: { intent: "preview", phase: "ready" } });
+    saveDraft({ scalePreview: { intent: "preview", phase: "ready" } }, "derived");
   } catch (error) {
     if (disposed || request !== scaleRequest || view !== formView.value) return;
     activeScale.value = undefined;
@@ -980,6 +994,8 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
 }
 
 async function read(client: HomeAssistant, preserveForm = false) {
+  if (!onlineContext.value || disposed) return;
+  client = hass.value ?? client;
   const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
   if (id) {
@@ -1064,7 +1080,7 @@ async function run(
   localFailure?: (message: CatalogFailure) => void,
 ) {
   const client = hass.value;
-  if (!client || running.value || (!loading && pending.value)) return;
+  if (!onlineContext.value || !client || running.value || (!loading && pending.value)) return;
   running.value = true;
   refreshing.value = loading;
   refreshingShopping.value = reloadRequired.value || loading;
@@ -1156,7 +1172,7 @@ async function refresh(client: HomeAssistant) {
 }
 
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection],
+  [onlineContext, () => hass.value?.connection],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
     function disconnected() {
@@ -1319,15 +1335,22 @@ function submit(values: FormValues) {
     } else if (current && entry.value === "volumes") {
       const water = waterVolumes(values);
       if (!water) return;
-      await callBreweryWS(client, {
-        type: "brewery/batches/set_water_volumes",
-        ...revision(current),
-        ...water,
-        expected_recipe_revision: current.recipe_revision,
-        ...scalingFields,
-        ...acceptedFields,
-      });
-      if (!disposed) clearDraft();
+      const clearConfirmed = props.drafts?.clearOnConfirmation(props.recipeId, current.batch.id);
+      savingVolumes = true;
+      try {
+        await callBreweryWS(client, {
+          type: "brewery/batches/set_water_volumes",
+          ...revision(current),
+          ...water,
+          expected_recipe_revision: current.recipe_revision,
+          ...scalingFields,
+          ...acceptedFields,
+        });
+        clearConfirmed?.();
+        if (!disposed) resetDraft();
+      } finally {
+        savingVolumes = false;
+      }
     }
     entry.value = undefined;
     quote.value = undefined;

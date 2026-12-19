@@ -13,7 +13,7 @@ export function useCardScroll(
   inView: () => boolean,
 ) {
   let stop = () => {};
-  function restore() {
+  function restore(retained = false) {
     stop();
     const view = host?.ownerDocument.defaultView;
     const scroller = panel ? host?.ownerDocument.scrollingElement : host;
@@ -33,7 +33,7 @@ export function useCardScroll(
 
     // Zero is also an entry position. Sample after our reset so a queued scroll
     // event from that reset cannot cancel the pending restore.
-    scroller.scrollTo({ top: 0, behavior: "instant" });
+    scroller.scrollTo({ top: retained ? target : 0, behavior: "instant" });
     let baseline = position();
     let waiting = target > 0;
     let frame = 0;

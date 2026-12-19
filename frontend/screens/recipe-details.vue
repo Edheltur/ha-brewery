@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "../recipe-catalog-api";
-import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
+import {
+  breweryWsError,
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "../websocket/home-assistant";
 import type { CardDeletion, ReimportTarget } from "../card-navigation";
 import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
 import { deleteIcon, useDeletion } from "./use-deletion";
@@ -27,7 +32,7 @@ const emit = defineEmits<{
   catalog: [uncertain?: boolean];
   reimport: [target: ReimportTarget];
 }>();
-const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 
 type Load =
   | { phase: "idle" | "loading" }
@@ -66,14 +71,7 @@ const {
   kind: "recipe",
   available: () => Boolean(recipe.value),
   busy: () => busy.value,
-  refresh: async (client) => {
-    try {
-      load.value = { phase: "ready", recipe: await recipeCatalog(client).get(props.id) };
-    } catch (error) {
-      load.value = { phase: "failed", failure: await breweryWsError(client, error) };
-      throw error;
-    }
-  },
+  refresh: loadRecipe,
   leave: (uncertain) => emit("catalog", uncertain),
 });
 
@@ -119,7 +117,7 @@ async function selectMoreAction(
 }
 
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection, () => props.id],
+  [onlineContext, () => hass.value?.connection, () => props.id],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
     const invalidate = () => {
@@ -127,7 +125,7 @@ watch(
       load.value = { phase: "idle" };
     };
     const read = () => {
-      if (!deletePending.value) void loadRecipe();
+      if (!deletePending.value) void loadRecipe(hass.value);
     };
     connection?.addEventListener("ready", read);
     connection?.addEventListener("disconnected", invalidate);
@@ -141,23 +139,27 @@ watch(
   { immediate: true, flush: "sync" },
 );
 
-async function loadRecipe() {
-  const client = hass.value;
-  if (!client || client.connection?.connected === false) return;
+async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
+  if (!client || !onlineContext.value || client.connection?.connected === false) return false;
 
   const request = { phase: "loading" } as const;
   load.value = request;
+  const current = () => load.value === request && onlineContext.value && (verifying?.() ?? true);
   try {
     const recipe = await recipeCatalog(client).get(props.id);
-    if (load.value === request) load.value = { phase: "ready", recipe };
+    if (!current()) return false;
+    load.value = { phase: "ready", recipe };
   } catch (error) {
-    if (load.value !== request) return;
+    if (!current()) return false;
     if (wsErrorCode(error) === "recipe_not_found") {
+      if (verifying) throw error;
       leaveAfterMissing();
       return;
     }
-    const failure = await breweryWsError(hass.value, error);
-    if (load.value === request) load.value = { phase: "failed", failure };
+    const failure = await breweryWsError(client, error);
+    if (!current()) return false;
+    load.value = { phase: "failed", failure };
+    if (verifying) throw error;
   }
 }
 function waterSaved(result: RecipeResult) {
@@ -272,7 +274,7 @@ function waterSaved(result: RecipeResult) {
       <ha-alert v-if="dialog === 'error'" alert-type="error" role="alert">
         {{ i18n.t("ui.states.component_unavailable") }}
       </ha-alert>
-      <ha-button v-if="load.phase === 'failed'" :disabled="pending" @click="loadRecipe">
+      <ha-button v-if="load.phase === 'failed'" :disabled="pending" @click="loadRecipe(hass)">
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
     </template>
