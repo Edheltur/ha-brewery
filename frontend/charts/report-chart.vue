@@ -113,15 +113,15 @@ const annotationGroups = computed(() => [
 const structure = computed(() => {
   const marker = props.xAnnotations?.some((annotation) => annotation.marker);
   if (!samples.value.length && !props.band && !marker) return undefined;
-  // Apex merges x-axis options and ignores undefined bounds on updates.
+  // Only numeric axes need a new instance when an optional bound is removed.
+  // Time axes always supply both resolved bounds to Apex.
   return JSON.stringify([
     props.mode,
     Boolean(props.band),
     Boolean(marker),
-    props.xMin !== undefined,
-    props.xMax !== undefined,
-    props.xTicks !== undefined,
-    hasTimeAxis.value,
+    hasTimeAxis.value
+      ? "time"
+      : [props.xMin !== undefined, props.xMax !== undefined, props.xTicks !== undefined],
   ]);
 });
 
@@ -141,10 +141,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     props.yUnit,
     props.automaticYTicks,
     props.color,
-    props.xMin,
-    props.xMax,
-    props.xTicks,
-    domain.value,
+    domain.value ?? [props.xMin, props.xMax, props.xTicks],
     props.symmetricY,
     props.pointDetails,
     props.xAnnotations,

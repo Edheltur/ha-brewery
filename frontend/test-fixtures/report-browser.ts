@@ -3,6 +3,8 @@ import Apex from "../charts/apex";
 import { samplePchip, type ChartPoint } from "../charts/pchip";
 import Card from "../brewery-card.vue";
 import { stageAppearance } from "../screens/brew-stage-appearance";
+import BrewControls from "../screens/brew-controls.vue";
+import BrewJournal from "../screens/brew-journal.vue";
 import BrewCooling from "../screens/brew-cooling.vue";
 import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import { createCardNavigation } from "../card-navigation";
@@ -463,15 +465,16 @@ async function until(test: () => unknown, message: string) {
   }
 }
 
-function expectTimeGeometry(figure: Element, duration: number, hours: boolean) {
+function expectTimeGeometry(figure: Element, duration: number, hours: boolean, locale = language) {
   const box = figure.getBoundingClientRect();
   const grid = figure.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
   const labels = [...figure.querySelectorAll(".time-label")];
   const marks = [...figure.querySelectorAll(".time-tick")];
-  const unit = language === "ru" ? (hours ? "ч:мин" : "мин:с") : hours ? "h:min" : "min:s";
+  const unit = locale === "ru" ? (hours ? "ч:мин" : "мин:с") : hours ? "h:min" : "min:s";
   check(figure.querySelector(".time-title")?.textContent?.endsWith(unit), "Wrong time-axis unit");
   check(
-    labels.length === marks.length && labels.length >= 2 && labels.length <= 6,
+    labels.length === marks.length &&
+      (duration < 1 ? labels.length === 1 : labels.length >= 2 && labels.length <= 6),
     "Missing time ticks",
   );
   const seconds = labels.map((label, index) => {
@@ -488,18 +491,67 @@ function expectTimeGeometry(figure: Element, duration: number, hours: boolean) {
     check(!previous || bounds.left >= previous.right + 1, "Overlapping time tick " + text);
     check(
       Math.abs(
-        marks[index]!.getBoundingClientRect().left - (grid.left + (tick / duration) * grid.width),
+        marks[index]!.getBoundingClientRect().left -
+          (grid.left + (tick / (duration || 1)) * grid.width),
       ) < 1,
       "Time tick missed its SVG coordinate",
     );
     return tick;
   });
-  const step = seconds[1]! - seconds[0]!;
+  const step = duration < 1 ? 1 : seconds[1]! - seconds[0]!;
   check(
     step > 0 && seconds.every((tick, index) => tick === index * step && tick <= duration),
     "Uneven time ticks",
   );
   return seconds;
+}
+
+function gridBox(figure: Element) {
+  return figure.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+}
+
+function expectMarkerX(figure: Element, domain: number, points: readonly ChartPoint[]) {
+  const box = gridBox(figure);
+  const markers = [...figure.querySelectorAll(".apexcharts-series-markers .apexcharts-marker")]
+    .map((marker) => marker.getBoundingClientRect())
+    .filter(({ width }) => width > 0);
+  check(markers.length === points.length, "Unexpected number of visible SVG markers");
+  for (const [index, { x }] of points.entries()) {
+    const marker = markers[index]!;
+    const expected = box.left + (x / (domain || 1)) * box.width;
+    check(Math.abs(marker.left + marker.width / 2 - expected) < 1, "SVG marker shifted at " + x);
+  }
+  return markers;
+}
+
+function relativeLuminance(color: string) {
+  const rgb = color
+    .match(/\d+(?:\.\d+)?/g)
+    ?.slice(0, 3)
+    .map(Number);
+  check(rgb?.length === 3, "Missing rendered RGB color: " + color);
+  return rgb
+    .map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    })
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0);
+}
+
+function expectStageContrast(colors: readonly string[]) {
+  const background = relativeLuminance(getComputedStyle(card).backgroundColor);
+  for (const color of colors) {
+    const foreground = relativeLuminance(color);
+    check(
+      (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05) >= 3,
+      "Insufficient stage contrast: " + color,
+    );
+  }
+  const channels = colors.map((color) => color.match(/\d+/g)!.slice(0, 3).map(Number));
+  check(
+    Math.hypot(...channels[0]!.map((value, index) => value - channels[1]![index]!)) >= 40,
+    "Stage colors are too similar",
+  );
 }
 
 async function run() {
@@ -550,6 +602,7 @@ async function run() {
   const firstBoilReading = 11.5;
   if (chartGeometry) {
     card.style.fontSize = settings.has("large") ? "28px" : "14px";
+    card.style.backgroundColor = "var(--card-background-color)";
     const boil = baseReport.stages.find(({ stage }) => stage === "boil")!;
     boil.elapsed_seconds = boilDuration;
     const mash = baseReport.stages.find(({ stage }) => stage === "mashing")!;
@@ -567,6 +620,20 @@ async function run() {
       Date.parse(first.occurred_at) + firstBoilReading * 1000,
     ).toISOString();
     baseState.journal[1]!.entries[0] = fact(first);
+    baseState.journal.splice(1, 0, {
+      stage: "pre_boil",
+      entered_at: baseReport.stages[1]!.entered_at,
+      duration_seconds: 600,
+      entries: [
+        fact({
+          id: "heating-note",
+          stage: "pre_boil",
+          type: "note",
+          occurred_at: baseReport.stages[1]!.entered_at,
+          text: "Heating",
+        }),
+      ],
+    });
   }
   const sampleTime = "2026-12-19T20:17:42Z";
   if (verifyFormatting) {
@@ -835,33 +902,34 @@ async function run() {
     );
     const swatches = [...report.querySelectorAll<HTMLElement>(".swatch")];
     const timingSection = swatches[0]!.closest("section")!;
-    const expectedColor = (stage: string) => {
+    const expectedColor = (stage: string, isDark: boolean) => {
       const probe = document.createElement("span");
-      probe.style.backgroundColor = stageAppearance(stage)![dark ? "dark" : "light"];
+      probe.style.backgroundColor = stageAppearance(stage)![isDark ? "dark" : "light"];
       return probe.style.backgroundColor;
     };
-    for (const [index, stage] of [
-      [1, "pre_boil"],
-      [2, "boil"],
-    ] as const) {
-      const segment = timingSection.querySelectorAll<HTMLElement>(".track .fill")[index]!;
-      check(
-        segment.style.backgroundColor === expectedColor(stage) &&
-          swatches[index]!.style.backgroundColor === expectedColor(stage),
-        "Timing colors disagree with the stage palette",
-      );
-      check(
-        Math.abs(
-          parseFloat(segment.style.width) -
-            (100 * baseReport.stages[index]!.elapsed_seconds) / (1800 + boilDuration),
-        ) < 0.001,
-        "Timing proportions changed",
-      );
+    const stages = ["pre_boil", "boil"] as const;
+    function expectReportColors(isDark: boolean) {
+      const colors = stages.map((stage, offset) => {
+        const index = offset + 1;
+        const segment = timingSection.querySelectorAll<HTMLElement>(".track .fill")[index]!;
+        const color = expectedColor(stage, isDark);
+        check(
+          getComputedStyle(segment).backgroundColor === color &&
+            getComputedStyle(swatches[index]!).backgroundColor === color,
+          "Timing colors disagree with the stage palette",
+        );
+        check(
+          Math.abs(
+            parseFloat(segment.style.width) -
+              (100 * baseReport.stages[index]!.elapsed_seconds) / (1800 + boilDuration),
+          ) < 0.001,
+          "Timing proportions changed",
+        );
+        return color;
+      });
+      expectStageContrast(colors);
     }
-    check(
-      expectedColor("pre_boil") !== expectedColor("boil"),
-      "Heating and boiling look identical",
-    );
+    expectReportColors(dark);
     const timing = () => {
       const phTicks = expectTimeGeometry(ph!, baseReport.elapsed_seconds, true);
       const densityTicks = expectTimeGeometry(density!, baseReport.elapsed_seconds, true);
@@ -943,6 +1011,201 @@ async function run() {
         ws === requests,
       "Resize recreated charts or requested data",
     );
+    const originalCharts = figures.map((figure) => rendered.get(figure)!.chart);
+    const stableCharts = () =>
+      figures.every((figure, index) => rendered.get(figure)?.chart === originalCharts[index]);
+    card.style.width = width + "px";
+    await until(
+      () => Math.abs(get(".plot-footer").getBoundingClientRect().width - oldWidth) < 1,
+      "No expanded plot grid",
+    );
+    timing();
+    check(
+      stableCharts() && root.activeElement === sg && ws === requests,
+      "Width round trip lost context",
+    );
+    const numericWcf = JSON.stringify(rendered.get(wcf!)!.series);
+    async function installReport(payload: BrewReport, snapshot: BrewState) {
+      const index = reports.length;
+      const before = ws;
+      const plots = [boil!, cooling!];
+      const updates = plots.map((plot) => rendered.get(plot)!.updates);
+      publish(payload.revision, snapshot);
+      await reportRequests(index + 1);
+      reports[index]!.resolve(payload);
+      await until(
+        () => plots.every((plot, index) => rendered.get(plot)!.updates > updates[index]!),
+        "Accepted revision replaced or did not update a plot",
+      );
+      await frame();
+      check(
+        stableCharts() && root.activeElement === sg && ws === before + 1,
+        "Revision lost chart/focus or changed the request count",
+      );
+      check(
+        JSON.stringify(rendered.get(wcf!)!.series) === numericWcf,
+        "Revision changed the numeric WCF series",
+      );
+    }
+    let previousY: number | undefined;
+    for (const [index, duration] of [0, 0.75, 4, 0.75, 0].entries()) {
+      const payload = structuredClone(baseReport);
+      const snapshot = structuredClone(baseState);
+      payload.revision = index + 2;
+      const boilStage = payload.stages.find(({ stage }) => stage === "boil")!;
+      const coolingStage = payload.stages.find(({ stage }) => stage === "cooling")!;
+      boilStage.elapsed_seconds = coolingStage.elapsed_seconds = duration;
+      const boilFacts = payload.boil_conditions;
+      for (const fact of boilFacts) fact.occurred_at = boilStage.entered_at;
+      snapshot.journal.find(({ stage }) => stage === "boil")!.entries = boilFacts.map(fact);
+      const values = [point(0, 95), point(0, 42.5)];
+      if (duration === 4) values.push(point(0.5, 65), point(1, 23), point(2, 9));
+      else if (duration > 0) values.push(point(duration / 2, 39));
+      payload.cooling = values.map(({ x, y }) => ({
+        occurred_at: new Date(Date.parse(coolingStage.entered_at) + x * 1000).toISOString(),
+        temperature_c: y!,
+      }));
+      snapshot.cooling = payload.cooling;
+      const coolingEntries = snapshot.journal.find(({ stage }) => stage === "cooling")!.entries;
+      coolingEntries.splice(
+        0,
+        coolingEntries.length,
+        ...payload.cooling.map((reading, n) =>
+          fact({
+            id: "edge-temperature-" + n,
+            type: "measurement",
+            stage: "cooling",
+            metric: "temperature",
+            occurred_at: reading.occurred_at,
+            value: { value: reading.temperature_c, unit: "C" },
+          }),
+        ),
+      );
+      await installReport(payload, snapshot);
+      const power = duration ? [point(0, 1800), point(duration, 1800)] : [point(0, 1800)];
+      expectPoints(rendered.get(boil!)!.series[0]!.data, power, "Coincident boil facts");
+      const powerCells = [...boil!.closest("section")!.querySelectorAll("tbody td:nth-child(2)")];
+      check(
+        powerCells.map((cell) => cell.textContent?.replace(/\D/g, "")).join() === "2500,1800",
+        "Coincident boil facts disappeared from the table",
+      );
+      expectPoints(rendered.get(cooling!)!.series[1]!.data, values, "Coincident cooling facts");
+      expectPoints(
+        rendered.get(cooling!)!.series[0]!.data,
+        samplePchip(values),
+        "Cooling interpolation",
+      );
+      const markers = expectMarkerX(cooling!, duration, values);
+      check(
+        Math.abs(markers[0]!.top - markers[1]!.top) > 1,
+        "Coincident temperature facts lost their distinct Y positions",
+      );
+      expectMarkerX(boil!, duration, power);
+      expectTimeGeometry(boil!, duration, false);
+      expectTimeGeometry(cooling!, duration, false);
+      const band = boil!.querySelector(".lid-history");
+      check(
+        duration
+          ? band?.firstElementChild?.className === "closed" &&
+              Math.abs(band.getBoundingClientRect().right - gridBox(boil!).right) < 1
+          : !band,
+        "Lid band extended outside the observed interval",
+      );
+      const markerY =
+        markers[1]!.top - cooling!.querySelector(".apexcharts-svg")!.getBoundingClientRect().top;
+      if (duration === 4)
+        check(Math.abs(markerY - previousY!) > 1, "Report revision did not change SVG Y geometry");
+      previousY = markerY;
+    }
+    await installReport({ ...baseReport, revision: 7 }, baseState);
+    timing();
+    const oppositeLanguage = language === "ru" ? "en" : "ru";
+    const nextDark = !dark;
+    const beforeTheme = ws;
+    const scrollPosition = 40;
+    sg.focus();
+    scrollTo(0, scrollPosition);
+    await frame();
+    document.documentElement.classList.toggle("dark", nextDark);
+    hass.value = { ...client, language: oppositeLanguage, themes: { darkMode: nextDark } };
+    const newUnit = oppositeLanguage === "ru" ? "мин:с" : "min:s";
+    await until(
+      () =>
+        boil!.querySelector(".time-title")?.textContent?.endsWith(newUnit) &&
+        getComputedStyle(swatches[1]!).backgroundColor === expectedColor("pre_boil", nextDark) &&
+        figures.every((figure) =>
+          figure.querySelector(
+            `.apexcharts-canvas.apexcharts-theme-${nextDark ? "dark" : "light"}`,
+          ),
+        ),
+      "Live locale or theme did not reach the report",
+    );
+    await frame();
+    expectTimeGeometry(boil!, boilDuration, false, oppositeLanguage);
+    expectTimeGeometry(cooling!, 90, false, oppositeLanguage);
+    expectReportColors(nextDark);
+    check(
+      stableCharts() &&
+        ws === beforeTheme &&
+        scrollY === scrollPosition &&
+        root.activeElement === sg &&
+        sg.getAttribute("aria-pressed") === "true",
+      "Theme or locale lost report context",
+    );
+
+    const activeState = shallowRef<BrewState>({ ...baseState, stage: "pre_boil", commands: [] });
+    const stageApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => [
+          h(BrewControls, {
+            state: activeState.value,
+            live: false,
+            refresh: () => {},
+            mutate: async () => {
+              throw Error("Unexpected mutation");
+            },
+          }),
+          h(BrewJournal, { state: activeState.value, readOnly: true }),
+        ];
+      },
+    });
+    const stageRoot = root.appendChild(document.createElement("div"));
+    stageApp.mount(stageRoot);
+    for (const isDark of [nextDark, dark]) {
+      document.documentElement.classList.toggle("dark", isDark);
+      hass.value = { ...client, themes: { darkMode: isDark } };
+      for (const stage of stages) {
+        activeState.value = { ...activeState.value, stage };
+        const color = expectedColor(stage, isDark);
+        await until(
+          () => getComputedStyle(stageRoot.querySelector(".brew-controls .stage")!).color === color,
+          "Wrong active stage color",
+        );
+        check(
+          stageRoot.querySelector(".brew-controls .stage ha-icon")?.getAttribute("icon") ===
+            stageAppearance(stage)!.icon,
+          "Wrong active stage icon",
+        );
+      }
+      const journal = [...stageRoot.querySelectorAll<HTMLElement>("ha-expansion-panel")].filter(
+        (panel) => panel.style.getPropertyValue("--journal-stage-color"),
+      );
+      for (const [index, stage] of stages.entries()) {
+        const panel = journal[index + 1]!;
+        if (haModule && !panel.hasAttribute("expanded")) {
+          panel.shadowRoot!.querySelector<HTMLElement>("#summary")!.click();
+        }
+        const icon = panel.querySelector(".entry-content > ha-icon")!;
+        await until(
+          () => getComputedStyle(icon).color === expectedColor(stage, isDark),
+          "Wrong journal stage color " + stage,
+        );
+      }
+      expectStageContrast(stages.map((stage) => expectedColor(stage, isDark)));
+    }
+    stageApp.unmount();
+    stageRoot.remove();
     app.unmount();
     const coolingApp = createApp({
       setup() {
@@ -960,7 +1223,17 @@ async function run() {
       "Tick size differs from the requested text size",
     );
     coolingApp.unmount();
-    metrics.push({ language, width, dark, before, after, activeTicks, ha: Boolean(haModule) });
+    metrics.push({
+      language,
+      width,
+      dark,
+      before,
+      after,
+      activeTicks,
+      edgeDomains: "0 → 0.75 → 4 → 0.75 → 0",
+      liveThemeAndLocale: true,
+      ha: Boolean(haModule),
+    });
     return;
   }
   if (metrology) {
