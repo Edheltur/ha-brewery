@@ -186,6 +186,8 @@ export function openNavigationSession(view: Window, key: string) {
     return {
       restored,
       drafts: {
+        clearOnConfirmation: (...args: Parameters<typeof drafts.clearOnConfirmation>) =>
+          owned() ? drafts.clearOnConfirmation(...args) : undefined,
         read: (...args: Parameters<typeof drafts.read>) =>
           owned() ? drafts.read(...args) : undefined,
         save: (...args: Parameters<typeof drafts.save>) => {

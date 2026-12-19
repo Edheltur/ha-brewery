@@ -415,3 +415,24 @@ it("restores scroll and the saved batch tab per entry without pushing browser hi
     next.release();
   }
 });
+
+it("keeps the submitted draft identity across replacement preview and focus updates", () => {
+  const first = openNavigationSession(window, key)!;
+  const draft = { form: { edits: { mash_water_volume: 24 } } };
+  first.drafts.save("stout", "batch", draft);
+  const clearConfirmed = first.drafts.clearOnConfirmation("stout", "batch")!;
+  first.release();
+
+  const replacement = openNavigationSession(window, key)!;
+  const derived = {
+    form: { edits: { mash_water_volume: 24, sparge_water_volume: 16 } },
+    focus: "sparge_water_volume",
+  };
+  replacement.drafts.save("stout", "batch", derived, "derived");
+  expect(replacement.drafts.read("stout", "batch")).toEqual(derived);
+  clearConfirmed();
+  expect(replacement.drafts.read("stout", "batch")).toBeUndefined();
+  replacement.drafts.save("stout", "batch", derived, "derived");
+  expect(replacement.drafts.read("stout", "batch")).toBeUndefined();
+  replacement.release();
+});

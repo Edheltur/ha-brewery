@@ -14,7 +14,7 @@ export function useDeletion(options: {
   operation: CardDeletion;
   available: () => boolean;
   busy: () => boolean;
-  refresh: (client: HomeAssistant) => Promise<void>;
+  refresh: (client: HomeAssistant, stillCurrent: () => boolean) => Promise<void | false>;
   leave: (uncertain?: boolean) => void;
 }) {
   const { hass, i18n, onlineContext } = useRecipeScreenUi();
@@ -55,23 +55,58 @@ export function useDeletion(options: {
     }
   }
 
+  const verification = shallowRef<{ ready: boolean }>({ ready: false });
   watch(
-    [outcome, onlineContext],
-    async ([result, enabled], _, onCleanup) => {
+    [onlineContext, () => hass.value?.connection],
+    ([enabled, connection], _, onCleanup) => {
+      let connected = false;
+      const ready = () => {
+        if (connected) return;
+        connected = true;
+        verification.value = { ready: true };
+      };
+      const disconnected = () => {
+        connected = false;
+        verification.value = { ready: false };
+      };
+      if (!enabled) {
+        disconnected();
+        return;
+      }
+      connection?.addEventListener("ready", ready);
+      connection?.addEventListener("disconnected", disconnected);
+      onCleanup(() => {
+        connection?.removeEventListener("ready", ready);
+        connection?.removeEventListener("disconnected", disconnected);
+      });
+      if (connection?.connected === false) disconnected();
+      else ready();
+    },
+    { immediate: true, flush: "sync" },
+  );
+
+  watch(
+    [outcome, verification],
+    async ([result, connection], _, onCleanup) => {
       const client = hass.value;
       if (
-        !enabled ||
+        !onlineContext.value ||
         !client ||
         !result ||
         result.phase === "pending" ||
-        result.phase === "uncertain"
+        result.phase === "uncertain" ||
+        (result.phase === "failed" && !connection.ready)
       )
         return;
       let active = true;
       onCleanup(() => {
         active = false;
       });
-      const stillCurrent = () => active && operation.isCurrent();
+      const stillCurrent = () =>
+        active &&
+        verification.value === connection &&
+        outcome.value === result &&
+        operation.isCurrent();
       await nextTick();
       if (!stillCurrent()) return;
       if (result.phase === "deleted") {
@@ -112,7 +147,7 @@ export function useDeletion(options: {
 
       if (reload) {
         try {
-          await options.refresh(client);
+          if ((await options.refresh(client, stillCurrent)) === false) return;
         } catch (readError) {
           if (!stillCurrent()) return;
           if (wsErrorCode(readError) === missing) {

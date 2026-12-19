@@ -11932,6 +11932,7 @@ function planningReviewFixture(
   batchId?: string,
   originalSparge = 15,
   previewGrain?: (request: Record<string, unknown>) => unknown,
+  saveVolumes?: (request: Record<string, unknown>) => unknown,
 ) {
   const planned_at = "2026-12-10T12:15:00";
   const { form } = batchCreateForm({
@@ -11995,7 +11996,7 @@ function planningReviewFixture(
       }
       case "brewery/batches/create":
       case "brewery/batches/set_water_volumes":
-        return Promise.withResolvers<never>().promise;
+        return saveVolumes ? saveVolumes(request) : Promise.withResolvers<never>().promise;
       default:
         throw new Error(String(request.type));
     }
@@ -12057,6 +12058,7 @@ function planningReviewFixture(
       await nextTick();
       button("Add water preparation")!.click();
     },
+    card: () => card,
     replace(between?: () => void) {
       card.remove();
       between?.();
@@ -12627,5 +12629,197 @@ it.each(["user", "rights", "view", "config", "another owner"])(
       expect(competing!.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout");
       await vi.waitFor(() => expect(row()).toBeTruthy());
     }
+  },
+);
+
+it.each([
+  "reattach",
+  "expiry before ACK",
+  "expiry after ACK",
+  "replacement before ACK",
+  "replacement after ACK",
+  "competing edit",
+])("clears only the submitted volume draft on successful ACK across %s", async (scenario) => {
+  const submitted = Promise.withResolvers<null>();
+  const user = `volume-ack-${scenario}`;
+  const plan = planningReviewFixture(user, "saved-batch", 15, undefined, () => submitted.promise);
+  const mash = 'input[id$="-mash_water_volume"]';
+  const storedDraftKey = () =>
+    Object.keys(sessionStorage).find(
+      (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
+    );
+  await plan.open();
+  await vi.waitFor(() => expect(plan.input(mash)).toBeTruthy());
+  plan.enter(mash, "24");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  const key = storedDraftKey()!;
+  expect(sessionStorage.getItem(key)).toContain("24");
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+
+  const card = plan.card();
+  const timers = vi.spyOn(window, "setTimeout");
+  onTestFinished(() => timers.mockRestore());
+  card.remove();
+  const expire = timers.mock.calls.find(([, delay]) => delay === 300_000)?.[0] as () => void;
+  expect(expire).toBeTypeOf("function");
+  if (scenario === "expiry before ACK") {
+    expire();
+    expect(card.shadowRoot!.querySelector("section")).toBeNull();
+  }
+  if (scenario === "replacement before ACK" || scenario === "competing edit") {
+    plan.replace();
+    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    if (scenario === "competing edit") {
+      const old = sessionStorage.getItem(key);
+      plan.enter(mash, "25");
+      await nextTick();
+      plan.enter(mash, "24");
+      await vi.waitFor(() => {
+        expect(sessionStorage.getItem(key)).not.toBe(old);
+        expect(JSON.parse(sessionStorage.getItem(key)!).form.numbers.mash_water_volume).toBe("24");
+      });
+    }
+  }
+
+  const beforeAck = sessionStorage.getItem(key);
+  submitted.resolve(null);
+  await vi.waitFor(() =>
+    expect(sessionStorage.getItem(key)).toBe(scenario === "competing edit" ? beforeAck : null),
+  );
+  if (scenario === "replacement before ACK") {
+    plan.input(mash).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  }
+  if (scenario === "reattach") {
+    document.body.append(card);
+    await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+    expect(plan.input(mash)).toBeNull();
+  }
+  if (scenario === "expiry after ACK") {
+    expire();
+    expect(card.shadowRoot!.querySelector("section")).toBeNull();
+  }
+  plan.replace();
+  await vi.waitFor(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
+  if (scenario === "competing edit") {
+    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+  } else {
+    await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+    expect(plan.input(mash)).toBeNull();
+  }
+  expect(plan.writes()).toHaveLength(1);
+});
+
+it.each(["success", "error", "localized error", "reconnect"] as const)(
+  "keeps the fresh recipe after a stale deletion verification %s",
+  async (late) => {
+    const dialog = manageDeleteDialog(onTestFinished);
+    const first = Promise.withResolvers<typeof stout>();
+    const second = Promise.withResolvers<typeof stout>();
+    const translation = Promise.withResolvers<() => string>();
+    const finalDelete = Promise.withResolvers<null>();
+    const translations = vi.fn(() => translation.promise);
+    const reads = vi
+      .fn()
+      .mockResolvedValueOnce(stout)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const writes = vi
+      .fn()
+      .mockRejectedValueOnce({ code: "revision_conflict" })
+      .mockReturnValueOnce(finalDelete.promise);
+    const socket = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async () => async () => {},
+    });
+    const callWS = vi.fn(async (request: { type: string }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/batches/list":
+          return [];
+        case "brewery/recipes/get":
+          return reads();
+        case "brewery/recipes/delete":
+          return writes(request);
+        default:
+          throw new Error(request.type);
+      }
+    });
+    const card = mountCatalog(callWS as HomeAssistant["callWS"], true, translations);
+    card.hass = {
+      language: "en",
+      user: { is_admin: true },
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: socket,
+      loadBackendTranslation: translations,
+    };
+    const root = card.shadowRoot!;
+    const trigger = () => root.querySelector<HTMLElement & { disabled: boolean }>("ha-icon-button");
+    const confirm = async () => {
+      await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
+      trigger()!.click();
+      await vi.waitFor(() =>
+        expect(dialog()?.shadowRoot?.querySelector("[variant=danger]")).toBeTruthy(),
+      );
+      return dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!;
+    };
+    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    root.querySelector<HTMLElement>(".recipe-row")!.click();
+    (await confirm()).click();
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+
+    const failure = {
+      code: "catalog_unavailable",
+      translation_domain: "brewery",
+      translation_key: "catalog_unavailable",
+    };
+    if (late === "localized error") {
+      first.reject(failure);
+      await vi.waitFor(() => expect(translations).toHaveBeenCalledOnce());
+    }
+    if (late === "reconnect") {
+      socket.connected = false;
+      socket.dispatchEvent(new Event("disconnected"));
+      socket.connected = true;
+      socket.dispatchEvent(new Event("ready"));
+      socket.dispatchEvent(new Event("ready"));
+    } else {
+      card.remove();
+      await nextTick();
+      document.body.append(card);
+    }
+    await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+    const updated = {
+      revision: 2,
+      recipe: { ...stout.recipe, beerjson: { ...stout.recipe.beerjson, name: "Fresh stout" } },
+    };
+    second.resolve(updated);
+    await vi.waitFor(() => {
+      expect(root.querySelector("h2")?.textContent).toBe("Fresh stout");
+      expect(trigger()?.disabled).toBe(false);
+    });
+    if (late === "error") first.reject(failure);
+    else if (late === "localized error") translation.resolve(() => "Stale localized error");
+    else first.resolve(stout);
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelector("h2")?.textContent).toBe("Fresh stout");
+    expect(root.textContent).not.toContain("Stale localized error");
+    expect(root.textContent).not.toContain("Could not complete the request");
+    if (late === "error") expect(translations).not.toHaveBeenCalled();
+    expect(writes).toHaveBeenCalledOnce();
+    const next = await confirm();
+    expect(writes).toHaveBeenCalledOnce();
+    next.click();
+    expect(writes).toHaveBeenLastCalledWith({
+      type: "brewery/recipes/delete",
+      recipe_id: "stout",
+      expected_revision: 2,
+    });
+    finalDelete.resolve(null);
+    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
   },
 );

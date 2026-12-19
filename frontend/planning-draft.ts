@@ -89,26 +89,79 @@ function validDraft(value: unknown): value is PlanningDraft {
   );
 }
 
+type StoredPlanningDraft = PlanningDraft & { version?: string };
+
+function storedDraft(raw: string | null): StoredPlanningDraft | undefined {
+  if (raw === null) return;
+  try {
+    const draft: unknown = JSON.parse(raw);
+    if (validDraft(draft) && (!("version" in draft) || typeof draft.version === "string"))
+      return draft;
+  } catch {
+    return undefined;
+  }
+}
+
+function draftContent({ focus: _focus, version: _version, ...draft }: StoredPlanningDraft) {
+  return JSON.stringify(draft);
+}
+
 export function planningDrafts(view: Window, scope: string) {
   function key(recipeId: string, batchId?: string) {
     return `ha-brewery/planning:${JSON.stringify([1, scope, batchId ? "water" : "create", batchId ?? recipeId])}`;
   }
+
   return {
-    read(recipeId: string, batchId?: string): PlanningDraft | undefined {
+    clearOnConfirmation(recipeId: string, batchId: string) {
       try {
-        const raw = view.sessionStorage.getItem(key(recipeId, batchId));
-        if (raw === null) return;
-        const draft: unknown = JSON.parse(raw);
-        return validDraft(draft) ? draft : undefined;
+        const storage = view.sessionStorage;
+        const draftKey = key(recipeId, batchId);
+        const submitted = storage.getItem(draftKey);
+        const version = storedDraft(submitted)?.version;
+        if (submitted === null) return;
+        // The confirmation may outlive the session lease. Clear only the stored
+        // version captured on submission, even after unmount.
+        return () => {
+          try {
+            const current = storage.getItem(draftKey);
+            if (version ? storedDraft(current)?.version === version : current === submitted)
+              storage.removeItem(draftKey);
+          } catch {
+            // Storage can become unavailable between submission and confirmation.
+          }
+        };
       } catch {
         return undefined;
       }
     },
-    save(recipeId: string, batchId: string | undefined, draft?: PlanningDraft) {
+    read(recipeId: string, batchId?: string): PlanningDraft | undefined {
+      try {
+        const saved = storedDraft(view.sessionStorage.getItem(key(recipeId, batchId)));
+        if (!saved) return;
+        const { version: _version, ...draft } = saved;
+        return draft;
+      } catch {
+        return undefined;
+      }
+    },
+    save(recipeId: string, batchId: string | undefined, draft?: PlanningDraft, source?: "derived") {
       try {
         const storage = view.sessionStorage;
-        if (draft) storage.setItem(key(recipeId, batchId), JSON.stringify(draft));
-        else storage.removeItem(key(recipeId, batchId));
+        const draftKey = key(recipeId, batchId);
+        if (!draft) storage.removeItem(draftKey);
+        else if (!batchId) storage.setItem(draftKey, JSON.stringify(draft));
+        else {
+          const previous = storedDraft(storage.getItem(draftKey));
+          // A preview or focus update belongs to the existing edit. In particular,
+          // it must not recreate a draft cleared by an ACK in another instance.
+          if (source === "derived" && !previous) return;
+          const version =
+            (previous &&
+              (source === "derived" || draftContent(previous) === draftContent(draft)) &&
+              previous.version) ||
+            [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+          storage.setItem(draftKey, JSON.stringify({ ...draft, version }));
+        }
       } catch {
         // Storage is optional even when the browser exposes sessionStorage.
       }
