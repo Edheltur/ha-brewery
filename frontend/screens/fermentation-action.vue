@@ -37,6 +37,7 @@ const blocked = computed(() => !online.value || busy.value || readFailed.value);
 const row = useTemplateRef<HTMLElement>("row");
 const primaryButton = useTemplateRef<HTMLElement>("primaryButton");
 let previousFocus: Element | null = null;
+const fallbackFocused = ref(false);
 
 onBeforeUpdate(() => {
   const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
@@ -44,21 +45,46 @@ onBeforeUpdate(() => {
   previousFocus = row.value?.contains(active) ? active : null;
 });
 
-onUpdated(() => {
-  const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
-  const active = root?.activeElement;
-  const document = row.value?.ownerDocument;
+function focusTarget() {
+  const primary = primaryButton.value;
+  return primary?.getAttribute("aria-disabled") === "false"
+    ? primary
+    : row.value?.querySelector<HTMLElement>(".ha-destination:not([disabled])");
+}
+
+onUpdated(async () => {
+  const host = row.value;
+  if (!host) return;
+  const root = host.getRootNode() as Document | ShadowRoot;
+  const document = host.ownerDocument;
   if (
-    !previousFocus ||
-    (active && active !== document?.body) ||
-    (document?.activeElement && document.activeElement !== document.body)
+    previousFocus &&
+    (!root.activeElement || root.activeElement === document.body) &&
+    document.activeElement === document.body
+  ) {
+    host.focus({ preventScroll: true });
+    fallbackFocused.value = root.activeElement === host;
+  }
+
+  const target = focusTarget();
+  if (!target || !fallbackFocused.value || root.activeElement !== host) return;
+
+  const context = [props.batchId, props.link.id, hass.value?.user?.id];
+  await (target as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
+  if (
+    !fallbackFocused.value ||
+    !onlineContext.value ||
+    !host.isConnected ||
+    root.activeElement !== host ||
+    target !== focusTarget() ||
+    context[0] !== props.batchId ||
+    context[1] !== props.link.id ||
+    context[2] !== hass.value?.user?.id
   )
     return;
-  const target = primaryButton.value;
-  const destination = row.value?.querySelector<HTMLElement>(".ha-destination");
-  (target?.getAttribute("aria-disabled") === "false" ? target : (destination ?? row.value))?.focus({
-    preventScroll: true,
-  });
+
+  const control = target.shadowRoot?.querySelector<HTMLButtonElement>('button[part~="base"]');
+  (control ?? target).focus({ preventScroll: true });
 });
 const canReopen = ref(false);
 let readGeneration = 0;
@@ -276,7 +302,7 @@ async function act(action: Action) {
 </script>
 
 <template>
-  <div ref="row" class="fermentation-action" tabindex="-1">
+  <div ref="row" class="fermentation-action" tabindex="-1" @blur.self="fallbackFocused = false">
     <template v-if="linked || status === 'linked'">
       <slot v-if="linked && $slots.linked" name="linked" />
       <HaDestination

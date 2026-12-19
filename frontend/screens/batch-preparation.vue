@@ -38,6 +38,17 @@ function markUnconfirmed(row: (typeof rows.value)[number]) {
   row.selected = false;
 }
 let inFlight: typeof rows.value | undefined;
+const entityId = ref<string>();
+watch(
+  [() => props.batchId, () => hass.value?.user?.id],
+  () => {
+    inFlight = undefined;
+    entityId.value = undefined;
+    rows.value = props.suggestions.map(newRow);
+    stale.value = false;
+  },
+  { flush: "sync" },
+);
 watch(
   () => props.suggestions,
   (suggestions) => {
@@ -48,17 +59,12 @@ watch(
         newRow(task),
     );
     if (next.length !== rows.value.length || next.some((row, i) => row !== rows.value[i])) {
-      for (const row of inFlight ?? []) {
-        if (!next.includes(row)) continue;
-        markUnconfirmed(row);
-      }
       rows.value = next;
       stale.value = false;
     }
   },
   { flush: "sync" },
 );
-const entityId = ref<string>();
 const exactList = computed(() => {
   const id = entityId.value;
   const state = id && hass.value?.states?.[id];
@@ -121,6 +127,7 @@ async function send(submitted: typeof rows.value) {
   const client = hass.value;
   if (!client || blocked.value || !submitted.length) return;
 
+  const { revision, recipeRevision } = props;
   const plan = rows.value;
   inFlight = submitted;
   sending.value = true;
@@ -129,20 +136,26 @@ async function send(submitted: typeof rows.value) {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/send_preparation",
       batch_id: props.batchId,
-      expected_revision: props.revision,
-      expected_recipe_revision: props.recipeRevision,
+      expected_revision: revision,
+      expected_recipe_revision: recipeRevision,
       selected: submitted.map(({ task }) => task.kind),
     });
-    if (rows.value === plan) applyResult(result, submitted);
+    if (inFlight !== submitted) return;
+    const matched = submitted.filter((row) => rows.value.includes(row));
+    if (matched.length) applyResult(result, matched);
   } catch (error) {
-    if (rows.value !== plan) return;
+    if (inFlight !== submitted) return;
     const code = wsErrorCode(error);
-    stale.value =
+    const rejected =
       code === "planning_conflict" ||
       code === "batch_not_found" ||
       code === "recipe_not_found" ||
       code === "batch_started";
-    if (!stale.value) submitted.forEach(markUnconfirmed);
+    if (rejected) {
+      if (rows.value === plan) stale.value = true;
+    } else {
+      submitted.filter((row) => rows.value.includes(row)).forEach(markUnconfirmed);
+    }
   } finally {
     inFlight = undefined;
     sending.value = false;

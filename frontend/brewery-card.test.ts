@@ -2622,6 +2622,98 @@ it("keeps a returning preparation proposal reserved after its response is lost",
   expect(calls).toHaveBeenCalledOnce();
 });
 
+it.each(["added", "failed"] as const)(
+  "applies a late %s result to the returning preparation proposal",
+  async (outcome) => {
+    const write = Promise.withResolvers<unknown>();
+    const calls = vi
+      .fn()
+      .mockReturnValueOnce(write.promise)
+      .mockResolvedValueOnce({
+        entity_id: "todo.renamed",
+        added: ["collect_ro_water"],
+        failed: [],
+        uncertain: [],
+      });
+    const { panel, refresh, request, water } = await openPreparation(calls, true);
+    panel.querySelector("ha-button")!.click();
+    await refresh({ volume: 31 });
+    await refresh({ volume: 26.125, prechiller: true });
+    write.resolve({
+      entity_id: "todo.renamed",
+      added: outcome === "added" ? [water] : [],
+      failed: outcome === "failed" ? [water] : [],
+      uncertain: [],
+    });
+
+    const [iceRow, waterRow] = panel.querySelectorAll("li");
+    await vi.waitFor(() =>
+      expect(waterRow.textContent).toContain(
+        outcome === "added" ? "Added" : "Could not add this item",
+      ),
+    );
+    expectDestination(panel, "/todo?entity_id=todo.renamed");
+    expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
+    expect(panel.textContent).not.toContain("Outcome unconfirmed");
+    expect(calls.mock.calls).toEqual([[{ ...request, selected: [water] }]]);
+
+    const retry = [...panel.querySelectorAll("ha-button")].find((button) =>
+      button.textContent.includes("Retry (1)"),
+    );
+    if (outcome === "added") {
+      expect(retry).toBeUndefined();
+      expect(waterRow.querySelector("ha-checkbox")).toBeNull();
+      return;
+    }
+    const choice = waterRow.querySelector<HaCheckbox>("ha-checkbox")!;
+    choice.click();
+    await nextTick();
+    expect(retry?.disabled).toBe(true);
+    choice.click();
+    await nextTick();
+    retry?.click();
+    expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [water] }]);
+    await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+    expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
+  },
+);
+
+it("applies a late result while only a neighboring preparation proposal changes", async () => {
+  const write = Promise.withResolvers<unknown>();
+  const calls = vi.fn().mockReturnValueOnce(write.promise);
+  const { panel, refresh, request, ice, water } = await openPreparation(calls);
+  panel.querySelector("ha-button")!.click();
+  await refresh({ dueDate: "2026-12-04" });
+  write.resolve({ entity_id: "todo.brewery", added: [ice, water], failed: [], uncertain: [] });
+  const [iceRow, waterRow] = panel.querySelectorAll("li");
+  await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+  expect(iceRow.querySelector("time")?.dateTime).toBe("2026-12-04");
+  expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
+  expect(iceRow.textContent).not.toContain("Added");
+  expectDestination(panel, "/todo?entity_id=todo.brewery");
+  expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
+});
+
+it("requires a fresh plan after a preparation revision conflict before retrying", async () => {
+  const calls = vi
+    .fn()
+    .mockRejectedValueOnce({ code: "planning_conflict" })
+    .mockResolvedValueOnce({ added: ["collect_ro_water"], failed: [], uncertain: [] });
+  const { panel, refresh, request, water } = await openPreparation(calls, true);
+  const add = panel.querySelector("ha-button")!;
+  add.click();
+  await vi.waitFor(() => expect(add.disabled).toBe(true));
+  expect(panel.textContent).not.toContain("Outcome unconfirmed");
+  add.click();
+  expect(calls).toHaveBeenCalledOnce();
+
+  await refresh({ volume: 31 });
+  await vi.waitFor(() => expect(add.disabled).toBe(false));
+  add.click();
+  expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [water] }]);
+  await vi.waitFor(() => expect(panel.textContent).toContain("Added"));
+});
+
 async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unknown>) {
   const recipe = {
     ...stout,
