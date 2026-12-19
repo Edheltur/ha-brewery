@@ -150,14 +150,16 @@ it("updates PoC form labels without replacing the input or losing the draft", as
   });
 
   root.querySelector("button")!.click();
-  await vi.waitFor(() => expect(root.querySelector("form")?.textContent).toContain("Mash water"));
+  await vi.waitFor(() =>
+    expect(root.querySelector("form")?.textContent).toContain("Mash water volume"),
+  );
   const input = root.querySelector<HTMLInputElement>("form input")!;
   input.value = "26.512345";
   input.dispatchEvent(new Event("input"));
   [...root.querySelectorAll("button")].find((button) => button.textContent === "EN / RU")!.click();
 
   await vi.waitFor(() =>
-    expect(root.querySelector("form")?.textContent).toContain("Заторная вода"),
+    expect(root.querySelector("form")?.textContent).toContain("Объём воды для затора"),
   );
   expect(root.querySelector("form input")).toBe(input);
   expect(input.value).toBe("26.512345");

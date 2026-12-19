@@ -2285,15 +2285,6 @@ function start(instruments: string[]) {
 .editor-heading ha-icon-button {
   flex-shrink: 0;
 }
-:deep([data-form-row="mash_water_volume"]) {
-  flex-direction: column;
-  row-gap: 8px;
-}
-:deep([data-form-row="mash_water_volume"] > .field) {
-  flex: none;
-  margin-bottom: 0;
-}
-
 .water-editor {
   flex: 0 0 100%;
 }

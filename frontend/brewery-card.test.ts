@@ -3854,7 +3854,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     [...root.querySelectorAll(".water-volumes li")].map((row) =>
       row.textContent?.trim().replace(/\s+/g, " "),
     ),
-  ).toEqual(["Mash water: 18.5 L", "Sparge water: 0 L", "Sparge water reserve: Unknown"]);
+  ).toEqual([
+    "Mash water volume: 18.5 L",
+    "Sparge water volume: 0 L",
+    "Sparge water reserve: Unknown",
+  ]);
 
   await click("Add water preparation");
   expect(input("sparge_water_volume").value).toBe("0");
