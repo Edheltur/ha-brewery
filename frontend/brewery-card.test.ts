@@ -2441,7 +2441,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(waterBox.checked).toBe(true);
   expect(panel.querySelector("time")?.dateTime).toBe("2026-12-03");
   expect(panel.textContent).toContain("Porter {A}");
-  expect(root.textContent).toContain("Freeze ice 3–4 days");
+  expect(root.textContent).toContain("Freeze ice for the pre-chiller 3–4 days");
 
   iceBox.click();
   waterBox.click();
@@ -3793,7 +3793,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     },
   });
 
-  expect(root.textContent).not.toContain("Freeze ice");
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
   const coolingWrites = () =>
     callWS.mock.calls
       .map(([request]) => request)
@@ -3813,7 +3813,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   expect(coolingWrites()).toEqual([noChiller]);
   await vi.waitFor(() => expect(root.textContent).toContain("Not applicable"));
-  expect(root.textContent).not.toContain("Freeze ice");
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
 
   await click("Edit cooling");
@@ -3834,7 +3834,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() =>
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Immersion"),
   );
-  expect(root.textContent).not.toContain("Freeze ice");
+  expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
 
   await click("Edit cooling");
   changeSelector(chiller()!, "counterflow");
@@ -3871,7 +3871,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() =>
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Counterflow"),
   );
-  expect(root.textContent).toContain("Freeze ice");
+  expect(root.textContent).toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
   checkMineralization("refreshed");
 
