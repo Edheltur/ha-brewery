@@ -14,7 +14,7 @@ const rows = computed(() => {
       actual: value(volumes.transferred_l, "l"),
     },
     {
-      label: "OG · °P",
+      label: "OG",
       plan: value(extract.target_density?.plato ?? null, "plato"),
       actual: value(extract.fermenters_estimate.density?.plato ?? null, "plato"),
     },

@@ -28,11 +28,13 @@ const total = computed(() => segments.value.reduce((sum, segment) => sum + segme
     <h3>{{ i18n.t("brew.report.timing") }}</h3>
     <dl>
       <dt>{{ i18n.t("brew.fields.started_at") }}</dt>
-      <dd><time :datetime="state.started_at">{{ display.time(state.started_at) }}</time></dd>
+      <dd><time :datetime="state.started_at">{{ display.eventTime(state.started_at) }}</time></dd>
       <template v-if="['completed', 'cancelled'].includes(report.stage)">
         <dt>{{ i18n.t("brew.report.ended_at") }}</dt>
         <dd>
-          <time :datetime="state.stage_started_at">{{ display.time(state.stage_started_at) }}</time>
+          <time :datetime="state.stage_started_at">{{
+            display.eventTime(state.stage_started_at)
+          }}</time>
         </dd>
       </template>
     </dl>

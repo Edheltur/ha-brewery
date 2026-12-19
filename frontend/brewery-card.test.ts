@@ -1580,7 +1580,7 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
     await vi.waitFor(() => expect(root.textContent).toContain("10 SRM"));
 
     if (hasRange) {
-      expect(root.textContent).toContain("1.04 SG");
+      expect(root.textContent).toContain("1.040 SG");
     }
     expect(root.textContent?.includes("3–6 SRM")).toBe(hasRange);
     expect(root.textContent?.match(/BJCP 18A/g) ?? []).toHaveLength(scenario === "missing" ? 0 : 1);
@@ -7460,7 +7460,7 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
   };
   fixture.push({ ...changed, revision: 3 });
   await vi.waitFor(() => {
-    expect(fixture.root.querySelector("s")?.textContent).toContain("1.06 SG");
+    expect(fixture.root.querySelector("s")?.textContent).toContain("1.060 SG");
     expect(fixture.root.textContent).toContain("≈ 22");
     expect(fixture.root.textContent).not.toContain("Recommended top-up:");
   });

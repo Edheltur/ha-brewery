@@ -4,11 +4,11 @@ export function formatDateTime(
   timestamp: string,
   hass: Pick<HomeAssistant, "language" | "config" | "locale">,
   now = new Date(),
+  timeZone = hass.config?.time_zone ?? "UTC",
 ): string | undefined {
   const instant = new Date(timestamp);
   if (!Number.isFinite(instant.getTime())) return undefined;
 
-  const timeZone = hass.config?.time_zone ?? "UTC";
   const calendar = new Intl.DateTimeFormat("sv-SE", {
     timeZone,
     year: "numeric",
@@ -39,6 +39,19 @@ export function formatDateTime(
     minute: "2-digit",
     hourCycle: hour12 === undefined ? undefined : hour12 ? "h12" : "h23",
   }).format(instant);
+}
+
+export function createEventTimeFormatter(language: string, timeZone: string) {
+  const clock = new Intl.DateTimeFormat(language, {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  return (timestamp: string) => {
+    const instant = Date.parse(timestamp);
+    return Number.isFinite(instant) ? clock.format(instant) : undefined;
+  };
 }
 
 function submillisecond(value: string) {

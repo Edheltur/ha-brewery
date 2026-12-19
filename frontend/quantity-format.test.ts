@@ -24,7 +24,7 @@ it.each([
 it("uses the same precision and unit for a target and its BJCP bounds", async () => {
   const formatter = createQuantityFormatter(await localization("en"), "en");
   expect(formatter.quantity({ value: 1.0405, unit: "sg" }, "recipeTarget")).toBe("1.041 SG");
-  expect(formatter.range(1.0405, 1.0495, "sg", "recipeTarget")).toBe("1.041–1.05 SG");
+  expect(formatter.range(1.0405, 1.0495, "sg", "recipeTarget")).toBe("1.041–1.050 SG");
   expect(formatter.quantity({ value: -4.25, unit: "%" }, "recipeTarget")).toBe("-4.3 %");
 });
 
@@ -50,7 +50,7 @@ it("distinguishes missing, unusable, and zero readings in the active brew", asyn
 it("uses the display step for the context and keeps the supplied unit", async () => {
   const formatter = createQuantityFormatter(await localization("en"), "en");
   const amount = { value: 1.23456, unit: "kg" };
-  expect(formatter.quantity(amount, "fermentable")).toBe("1.235 kg");
+  expect(formatter.quantity(amount, "fermentable")).toBe("1.23 kg");
   expect(formatter.quantity(amount, "ingredientDose")).toBe("1.2346 kg");
   expect(amount.value).toBe(1.23456);
   expect(formatter.quantity({ value: 15, unit: "mg" }, "saltDose")).toBe("20 mg");
@@ -110,4 +110,25 @@ it("formats report results without confusing a rounded small result with zero", 
   expect(result(20.24, "C")).toBe("20,2 °C");
   expect(result(3.24, "l_per_hour")).toBe("3,2 л/ч");
   expect(format.quantity({ value: 12.345, unit: "brix" }, "source")).toBe("12,345 °Bx");
+});
+
+it("separates canonical summary steps, water preparation, and exact readings", async () => {
+  const i18n = await localization("ru");
+  const format = createQuantityFormatter(i18n, "ru", "decimal_comma");
+  const display = brewDisplay(i18n, { language: "ru", numberFormat: "decimal_comma" }, "UTC");
+  const volume = { value: 1.0814957348507455, unit: "l" };
+  expect(format.quantity(volume, "brewReport")).toBe("1,1 л");
+  expect(format.quantity(volume, "calculatedWater")).toBe("1,08 л");
+  expect(format.quantity(volume, "source")).toBe("1,0814957348507455 л");
+  expect(format.quantity({ value: 6.386307076422063, unit: "c_per_min" }, "brewReport")).toBe(
+    "6,4 °C/мин",
+  );
+  expect(display.measurement({ value: 5.2, unit: "pH" })).toBe("5,20");
+  expect(display.measurement({ value: 20.239, unit: "F" })).toBe("20,2\u00a0°F");
+  expect(display.quantity({ value: 5.23456, unit: "gal" })).toMatch(/^5,23456/);
+  expect(display.quantity({ value: 12.34567890123456, unit: "g" })).toBe("12,34567890123456 г");
+  expect(format.range(1.01, 1.05, "sg", "recipeTarget")).toBe("1,010–1,050 SG");
+  expect(format.number(-0.02, "l", "calculatedWater")).toBe("-0,02");
+  expect(format.number(-0.002, "l", "calculatedWater")).toBe(">\u00a0-0,01");
+  expect(format.number(0.002, "l", "calculatedWater")).toBe("<\u00a00,01");
 });

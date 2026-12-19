@@ -276,20 +276,12 @@ function expectWholeWords(element: Element) {
 function expectMetrology(report: HTMLElement, groups: HTMLElement[]) {
   const bounds = card.getBoundingClientRect();
   const locale = language === "ru" ? "ru" : "en";
-  const dateTime = new Intl.DateTimeFormat(locale, {
-    timeZone: "UTC",
-    dateStyle: "short",
-    timeStyle: "medium",
-  });
   const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const factors = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  const contextText = (index: number) => {
-    const { at, [locale]: title } = metrologyContexts[index]!;
-    return `${title} · ${dateTime.format(new Date(`2026-12-14T${at}Z`))}`;
-  };
+  const contextText = (index: number) => metrologyContexts[index]![locale];
   const expectedTerms =
     locale === "ru"
       ? ["Ареометр", "Рефрактометр", "WCF", "Рефрактометр"]
@@ -464,7 +456,14 @@ async function until(test: () => unknown, message: string) {
 
 async function run() {
   const haModule = settings.get("ha");
-  const tags = ["ha-expansion-panel", "ha-button", "ha-alert", "ha-spinner"];
+  const tags = [
+    "ha-expansion-panel",
+    "ha-button",
+    "ha-alert",
+    "ha-spinner",
+    "ha-dropdown",
+    "ha-dropdown-item",
+  ];
   if (haModule) {
     const script = document.createElement("script");
     script.type = "module";
@@ -497,6 +496,30 @@ async function run() {
   const batchB = "batch-2";
   const { state: baseState, report: baseReport } = reportPair();
   const { state: revisedState, report: newer } = reportPair(true);
+  const verifyFormatting = settings.has("formatting");
+  const sampleTime = "2026-12-19T20:17:42Z";
+  if (verifyFormatting) {
+    for (const [snapshot, timeZone] of [
+      [baseState, "Asia/Yekaterinburg"],
+      [revisedState, "UTC"],
+    ] as const) {
+      snapshot.time_zone = timeZone;
+      snapshot.started_at = sampleTime;
+      snapshot.journal[0]!.entries.push(
+        fact({
+          id: "zone-marker",
+          stage: "mashing",
+          type: "note",
+          occurred_at: sampleTime,
+          text: "zone marker",
+        }),
+      );
+    }
+    baseState.cooling_c_per_minute =
+      baseReport.cooling_c_per_minute =
+      newer.cooling_c_per_minute =
+        6.386307076422063;
+  }
   const metrology = settings.has("metrology");
   if (metrology) addMetrologyPairs(baseState, baseReport);
   let state = baseState;
@@ -542,6 +565,10 @@ async function run() {
   };
   const client = {
     language,
+    ...(verifyFormatting && {
+      config: { time_zone: "Asia/Yekaterinburg" },
+      locale: { number_format: "decimal_comma", time_format: "24" } as const,
+    }),
     themes: { darkMode: dark },
     connection: connection as unknown as HomeAssistant["connection"],
     callWS: callWS as HomeAssistant["callWS"],
@@ -583,12 +610,85 @@ async function run() {
   await reportRequests(1);
   recipes[0]!.resolve(pinned(batchA, "Pinned A"));
   reports[0]!.resolve(baseReport);
+  await until(() => heading() === "Pinned A", "Report heading did not load");
+  const report = get(".report");
+  if (verifyFormatting) {
+    check(
+      Intl.DateTimeFormat().resolvedOptions().timeZone === "Europe/Berlin",
+      "Wrong browser zone",
+    );
+    const header = get(".report header time");
+    const logTime = () => [
+      ...root.querySelectorAll<HTMLTimeElement>(
+        `.report-chronology time[datetime="${sampleTime}"]`,
+      ),
+    ];
+    const coolingRate = language === "ru" ? "6,4 °C/мин" : "6,4 °C/min";
+    const fits = () => report.scrollWidth <= report.clientWidth;
+    const assertRead = (day: number, clock: string) => {
+      const expectedDay =
+        language === "ru" ? `${day} декабря` : new RegExp(`(?:December ${day}|${day} December)`);
+      check(
+        header.getAttribute("datetime") === sampleTime &&
+          header.textContent!.includes(clock) &&
+          (typeof expectedDay === "string"
+            ? header.textContent!.includes(expectedDay)
+            : expectedDay.test(header.textContent!)) &&
+          !header.textContent!.includes(":42"),
+        "Calendar header ignored the HA reading zone",
+      );
+      check(
+        logTime().length > 0 && logTime().every((time) => time.textContent === clock),
+        "Journal did not display the same instant at minute precision",
+      );
+      check(
+        report.textContent!.includes(coolingRate) && fits(),
+        "Cooling summary or width regressed",
+      );
+    };
+    assertRead(20, "01:17");
+    hass.value = { ...client, config: { time_zone: "UTC" } };
+    publish(2);
+    await reportRequests(2);
+    reports[1]!.resolve(newer);
+    await until(
+      () => header.textContent!.includes("20:17"),
+      "Report did not refresh its reading zone",
+    );
+    assertRead(19, "20:17");
+    const reportFontSize = getComputedStyle(report).fontSize;
+    app.unmount();
+    const host = root.appendChild(document.createElement("div"));
+    const coolingApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => h(BrewCooling, { state: baseState });
+      },
+    });
+    coolingApp.mount(host);
+    await until(
+      () => host.textContent?.includes(coolingRate),
+      "Active cooling rounded differently",
+    );
+    check(host.scrollWidth <= host.clientWidth, "Active cooling overflows");
+    coolingApp.unmount();
+    metrics.push({
+      language,
+      width,
+      fontSize: reportFontSize,
+      browserZone: "Europe/Berlin",
+      initial: "20 01:17",
+      reread: "19 20:17",
+      coolingRate,
+      ha: Boolean(haModule),
+    });
+    return;
+  }
   await until(
     () => chartCount() === (metrology ? 4 + metrologyGroups.length : 5) && heading() === "Pinned A",
     "Expected all real charts",
   );
   await until(() => get(".plot-footer").style.width, "Lid footer did not align");
-  const report = get(".report");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
   const figures = [...report.querySelectorAll("figure.report-chart")];
   if (metrology) {

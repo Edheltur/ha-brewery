@@ -7,7 +7,7 @@ const facts = computed(() => props.display.facts(props.row).filter(Boolean).join
 </script>
 
 <template>
-  <time :datetime="row.entry.occurred_at">{{ display.time(row.entry.occurred_at) }}</time>
+  <time :datetime="row.entry.occurred_at">{{ display.eventTime(row.entry.occurred_at) }}</time>
   <strong>{{ display.label(row) }}</strong>
   <span v-if="facts">{{ facts }}</span>
   <span v-if="row.volume_at_20_c_l !== undefined">{{

@@ -59,7 +59,8 @@ const chiller = computed(() =>
       <template v-if="points.length === 1">
         <dt>{{ text("brew.report.measurement_time") }}</dt>
         <dd>
-          {{ display.duration(points[0].x) }} · {{ display.time(report.cooling[0].occurred_at) }}
+          {{ display.duration(points[0].x) }} ·
+          {{ display.eventTime(report.cooling[0].occurred_at) }}
         </dd>
       </template>
     </dl>
@@ -86,7 +87,7 @@ const chiller = computed(() =>
         report.cooling.map((reading, index) =>
           [
             display.duration(points[index].x),
-            display.time(reading.occurred_at),
+            display.eventTime(reading.occurred_at),
             value(reading.temperature_c, 'C'),
           ].join('\n'),
         )
@@ -95,8 +96,10 @@ const chiller = computed(() =>
     <ha-expansion-panel v-if="points.length" :header="text('brew.report.chart_values') ?? ''">
       <dl>
         <template v-for="(reading, index) in report.cooling" :key="index">
-          <dt>{{ display.duration(points[index].x) }} · {{ display.time(reading.occurred_at) }}</dt>
-          <dd>{{ display.quantity({ value: reading.temperature_c, unit: "C" }) }}</dd>
+          <dt>
+            {{ display.duration(points[index].x) }} · {{ display.eventTime(reading.occurred_at) }}
+          </dt>
+          <dd>{{ value(reading.temperature_c, "C") }}</dd>
         </template>
       </dl>
     </ha-expansion-panel>

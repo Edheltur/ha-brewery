@@ -29,20 +29,20 @@ function age(elapsed: number | undefined) {
   <div v-if="last">
     <p>
       {{ text("brew.measurements.temperature.title") }} ·
-      {{ value(last.temperature_c, text("units.temperature.C")) }}
+      {{ value(last.temperature_c, "C") }}
     </p>
     <BrewClock v-slot="{ elapsed }">
       <p>
         {{
           text("brew.messages.last_wort_reading", {
-            time: value(age(elapsed), text("brew.report.seconds")) ?? "",
+            time: value(age(elapsed), "sec") ?? "",
           })
         }}
       </p>
     </BrewClock>
     <p v-if="state.cooling_c_per_minute != null">
       {{ text("brew.fields.cooling_rate") }} ·
-      {{ value(state.cooling_c_per_minute, text("brew.report.c_per_min")) }}
+      {{ value(state.cooling_c_per_minute, "c_per_min") }}
     </p>
     <ReportChart
       show-caption
@@ -54,6 +54,8 @@ function age(elapsed: number | undefined) {
       :dark="dark"
       :title="text('brew.measurements.temperature.title')"
       :x-label="text('brew.report.chart_time')"
+      y-unit="C"
+      automatic-y-ticks
       :y-label="text('units.temperature.C')"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"

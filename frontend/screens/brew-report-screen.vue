@@ -6,6 +6,7 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../localization";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
+import { formatDateTime } from "../date-time-format";
 import { journalDisplay } from "./brew-display";
 import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -130,7 +131,8 @@ const duration = computed(() => {
         </div>
         <div>
           <time :datetime="snapshot.state.started_at">{{
-            display.time(snapshot.state.started_at)
+            hass &&
+            formatDateTime(snapshot.state.started_at, hass, undefined, snapshot.state.time_zone)
           }}</time>
         </div>
         <div>

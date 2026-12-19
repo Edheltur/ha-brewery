@@ -9,38 +9,42 @@ const regionalLocales: ReadonlyMap<string, string | undefined> = new Map([
   ["system", undefined],
 ]);
 
+const summaryDigits = {
+  sg: 3,
+  ph: 2,
+  wcf: 2,
+  plato: 1,
+  brix: 1,
+  "%": 1,
+  pp: 1,
+  l: 1,
+  kg: 2,
+  C: 1,
+  F: 1,
+  IBUs: 0,
+  c_per_min: 1,
+  l_per_hour: 1,
+  pct_per_hour: 1,
+  count: 0,
+};
+
 const fractionDigits = {
-  recipeTarget: { sg: 3, plato: 1, brix: 1, IBUs: 0, EBC: 1, SRM: 1, Lovi: 1, "%": 1 },
-  fermentable: { mg: -3, g: 0, kg: 3 },
+  recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
+  fermentable: { mg: -3, g: 0, kg: summaryDigits.kg },
+  conditioningWater: { g: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
   calculatedWater: { l: 2 },
-  measuredVolume: { l: 1, ml: -2 },
+  measuredVolume: { l: summaryDigits.l, ml: -2 },
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
   spargeRemainder: { l: 2 },
   waterPlanConcentration: { "mg/l": 0 },
   waterPlanDeviation: { "mg/l": 1 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
-  brewReport: {
-    l: 1,
-    sg: 3,
-    plato: 1,
-    brix: 1,
-    "%": 1,
-    pp: 1,
-    kg: 2,
-    "l/kg": 2,
-    "l/l": 2,
-    "kg/kg": 3,
-    C: 1,
-    c_per_min: 1,
-    l_per_hour: 1,
-    pct_per_hour: 1,
-    ph: 2,
-    wcf: 2,
-    count: 0,
-  },
+  measurement: { ...summaryDigits, ml: 0 },
+  brewReport: { ...summaryDigits, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
+  sourceReading: {},
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;
 
@@ -53,16 +57,41 @@ const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
 type QuantityContext = keyof typeof fractionDigits;
 type Quantity = Readonly<{ value: number; unit: string }>;
 
-const fixedReportDigits = new Set(["sg", "ph", "wcf"]);
+const fixedDigits = new Set(["sg", "ph", "wcf"]);
+const exactSmallDoses = new Set<QuantityContext>([
+  "fermentable",
+  "ingredientDose",
+  "saltDose",
+  "liquidAcidDose",
+  "spargeRemainder",
+]);
+
+function precision(unit: string, context: QuantityContext) {
+  const digits = (fractionDigits[context] as Readonly<Record<string, number>>)[unit];
+  if (digits === undefined) return;
+  return {
+    minimumFractionDigits: fixedDigits.has(unit) ? digits : 0,
+    maximumFractionDigits: Math.max(0, digits),
+    roundingIncrement: roundingIncrements[digits] ?? 1,
+    roundingMode: "halfExpand",
+  } satisfies Intl.NumberFormatOptions;
+}
 
 export function reportNumberOptions(unit: string) {
-  const digits = (fractionDigits.brewReport as Readonly<Record<string, number>>)[unit];
-  return digits === undefined
-    ? undefined
-    : {
-        minimumFractionDigits: fixedReportDigits.has(unit) ? digits : 0,
-        maximumFractionDigits: digits,
-      };
+  return precision(unit, "brewReport");
+}
+
+export function formatCompactNumber(
+  value: number,
+  formatter: Intl.NumberFormat,
+  step: number,
+  sign = "",
+  spacing = " ",
+) {
+  if (value !== 0 && Math.abs(value) < step / 2) {
+    return `${value < 0 ? ">" : "<"}${spacing}${sign}${formatter.format(Math.sign(value) * step)}`;
+  }
+  return sign + formatter.format(value === 0 ? 0 : value);
 }
 
 export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labelKey?: string) {
@@ -79,7 +108,12 @@ export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labe
     case "each":
       return i18n.t("ui.catalog.pieces");
     case "C":
-      return i18n.t("units.temperature.C");
+    case "F":
+      return i18n.t(`units.temperature.${unit}`);
+    case "W":
+      return i18n.t("units.power.W");
+    case "sec":
+      return i18n.t("brew.report.seconds");
     case "c_per_min":
     case "l_per_hour":
     case "pct_per_hour":
@@ -154,48 +188,36 @@ export function createQuantityFormatter(
   const sourcePrecision = createRegionalNumberFormatter(language, regionalFormat, {
     maximumSignificantDigits: 21,
   });
-  const reportFormatters = new Map<string, Intl.NumberFormat>();
-  const roundedFormatters = new Map<number, Intl.NumberFormat>();
+  const roundedFormatters = new Map<string, Intl.NumberFormat>();
 
-  function number(value: number, unit: string, context: QuantityContext): string {
-    const digits = (fractionDigits[context] as Readonly<Record<string, number>>)[unit];
-    // Source precision also covers units without an applicable display step.
-    if (digits === undefined) return sourcePrecision.format(value);
-    if (
-      (context === "waterPlanConcentration" || context === "waterPlanDeviation") &&
-      value !== 0 &&
-      Math.abs(value) < 0.5 / 10 ** digits
-    ) {
-      return "<" + number(10 ** -digits, unit, context);
-    }
-    // Keep a dose visible when its normal display step would round it to zero.
-    if (
-      context !== "recipeTarget" &&
-      context !== "brewReport" &&
-      context !== "measuredVolume" &&
-      context !== "calculatedWater" &&
-      value !== 0 &&
-      Math.abs(value) < 0.5 / 10 ** digits
-    ) {
-      return sourcePrecision.format(value);
-    }
+  function number(value: number, unit: string, context: QuantityContext, signed = false): string {
+    if (unit === "pH") unit = "ph";
+    const sign = signed && value > 0 ? "+" : "";
+    const options = precision(unit, context);
+    if (!options) return sign + sourcePrecision.format(value);
+    const step = options.roundingIncrement / 10 ** options.maximumFractionDigits;
+    const small = value !== 0 && Math.abs(value) < step / 2;
+    if (small && exactSmallDoses.has(context)) return sign + sourcePrecision.format(value);
 
-    let rounded = roundedFormatters.get(digits);
+    const key = `${options.minimumFractionDigits}/${options.maximumFractionDigits}/${options.roundingIncrement}`;
+    let rounded = roundedFormatters.get(key);
     if (!rounded) {
-      rounded = createRegionalNumberFormatter(language, regionalFormat, {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: Math.max(0, digits),
-        roundingIncrement: roundingIncrements[digits] ?? 1,
-        roundingMode: "halfExpand",
-      });
-      roundedFormatters.set(digits, rounded);
+      rounded = createRegionalNumberFormatter(language, regionalFormat, options);
+      roundedFormatters.set(key, rounded);
     }
-    return rounded.format(value);
+    const ion = context === "waterPlanConcentration" || context === "waterPlanDeviation";
+    return formatCompactNumber(
+      value,
+      rounded,
+      step,
+      sign,
+      ion ? "" : context === "measurement" ? " " : " ",
+    );
   }
 
-  function withUnit(text: string, unit: string) {
-    const label = quantityUnitLabel(i18n, unit);
-    return label ? `${text} ${label}` : text;
+  function withUnit(text: string, unit: string, separator = " ") {
+    const label = quantityUnitLabel(i18n, unit === "pH" ? "ph" : unit);
+    return label ? `${text}${separator}${label}` : text;
   }
 
   return {
@@ -207,26 +229,12 @@ export function createQuantityFormatter(
     },
     quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
-      if (context === "brewReport") {
-        const { value, unit } = amount;
-        const options = reportNumberOptions(unit);
-        if (options) {
-          let decimals = reportFormatters.get(unit);
-          if (!decimals) {
-            decimals = createRegionalNumberFormatter(language, regionalFormat, options);
-            reportFormatters.set(unit, decimals);
-          }
-          const step = 10 ** -options.maximumFractionDigits;
-          const sign = signed && value > 0 ? "+" : "";
-          if (value !== 0 && Math.abs(value) < step / 2) {
-            const relation = value < 0 ? ">" : "<";
-            return withUnit(`${relation} ${sign}${decimals.format(Math.sign(value) * step)}`, unit);
-          }
-          return withUnit(sign + decimals.format(value === 0 ? 0 : value), unit);
-        }
-      }
-      const text = number(amount.value, amount.unit, context);
-      return withUnit(signed && amount.value > 0 ? "+" + text : text, amount.unit);
+      const text = number(amount.value, amount.unit, context, signed);
+      return withUnit(
+        text,
+        amount.unit,
+        context === "measurement" || context === "sourceReading" ? " " : " ",
+      );
     },
     range(min: number, max: number, unit: string, context: QuantityContext) {
       return withUnit(`${number(min, unit, context)}–${number(max, unit, context)}`, unit);

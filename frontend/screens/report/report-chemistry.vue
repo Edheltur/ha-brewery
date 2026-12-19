@@ -84,7 +84,7 @@ function fact(
     x,
     occurredAt,
     elapsed: format.duration(x),
-    localTime: format.time(occurredAt) ?? occurredAt,
+    localTime: format.eventTime(occurredAt),
     stage: format.stage(stage),
     label: row ? format.label(row) : undefined,
     reading,

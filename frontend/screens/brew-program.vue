@@ -43,7 +43,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
             />
           </td>
           <td>{{ grain.name }}</td>
-          <td class="quantity">{{ display.quantity(grain.mass) }}</td>
+          <td class="quantity">{{ display.quantity(grain.mass, "fermentable") }}</td>
         </tr>
       </tbody>
     </table>
@@ -58,7 +58,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     v-if="section === 'water' && program.salts?.length"
     :doses="program.salts"
     :volumes="{
-      mash: display.quantity(program.mash_water),
+      mash: display.quantity(program.mash_water, 'waterPlan'),
       sparge:
         program.sparge_with_reserve &&
         display.volumeAtReference(program.sparge_with_reserve.value, 'calculatedWater'),
@@ -70,15 +70,15 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   <dl v-if="section === 'brewery' || section === 'heating'">
     <template v-if="program.mash_water">
       <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
-      <dd>{{ display.quantity(program.mash_water) }}</dd>
+      <dd>{{ display.quantity(program.mash_water, "waterPlan") }}</dd>
     </template>
     <template v-if="program.heating_temperature">
       <dt>{{ i18n.t("brew.preparation.heating_temperature") }}</dt>
-      <dd>{{ display.quantity(program.heating_temperature) }}</dd>
+      <dd>{{ display.quantity(program.heating_temperature, "measurement") }}</dd>
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
-      <dd>{{ display.quantity(program.initial_grain) }}</dd>
+      <dd>{{ display.quantity(program.initial_grain, "fermentable") }}</dd>
     </template>
     <template
       v-for="addition in program.initial_other_additions"
@@ -93,7 +93,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   <dl v-if="!section && program.mash_water && program.mash_water_source">
     <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
     <dd>
-      {{ display.quantity(program.mash_water) }}
+      {{ display.quantity(program.mash_water, "waterPlan") }}
       ({{ i18n.t(`brew.report.mash_water_${program.mash_water_source}`) }})
     </dd>
   </dl>
@@ -107,7 +107,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <tbody>
         <tr v-for="(rest, index) in program.mash.rests" :key="index">
           <td>{{ rest.name }}</td>
-          <td class="quantity">{{ display.quantity(rest.temperature) }}</td>
+          <td class="quantity">{{ display.quantity(rest.temperature, "measurement") }}</td>
           <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
         </tr>
       </tbody>
