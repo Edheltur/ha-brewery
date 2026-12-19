@@ -63,6 +63,7 @@ if TYPE_CHECKING:
         BatchPlanningResult,
         BatchResult,
         GrainPreview,
+        Option,
         PreparationTask,
         RecipeListEntry,
         RecipeScalingPreview,
@@ -411,13 +412,13 @@ def _preview_grain(planning: BatchPlanning, msg: dict[str, Any]) -> GrainPreview
     )
     clarifications = _grain_clarifications(msg)
     validate_milling_selection(recipe, clarifications.get("milling_indices", []))
-    return {
-        "options": [
-            {"index": index, "name": addition["name"], "mass": amount}
-            for index, addition, amount in milling_options(recipe)
-        ],
-        "grain": grain_context(recipe, clarifications),
-    }
+    options: list[Option] = []
+    for index, addition, amount in milling_options(recipe):
+        option: Option = {"index": index, "name": addition["name"], "mass": amount}
+        if "color" in addition:
+            option["color"] = addition["color"]
+        options.append(option)
+    return {"options": options, "grain": grain_context(recipe, clarifications)}
 
 
 def _preview_scaling(

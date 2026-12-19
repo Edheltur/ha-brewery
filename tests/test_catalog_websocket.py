@@ -857,15 +857,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     {
                         **self.original["ingredients"]["fermentable_additions"][0],
                         "name": name,
+                        "color": {"value": color, "unit": "Lovi"},
                         "type": "grain",
                         "grain_group": group,
                         "amount": {"value": mass, "unit": unit},
                     }
-                    for name, group, mass, unit in (
-                        ("Whole malt", "base", 4, "kg"),
-                        ("Flaked oats", "flaked", 0.5, "kg"),
-                        ("Crushed malt", "base", 0.5, "kg"),
-                        ("Volume-based grain", "base", 1, "l"),
+                    for name, group, mass, unit, color in (
+                        ("Malt", "base", 4, "kg", 2),
+                        ("Flaked oats", "flaked", 0.5, "kg", 3),
+                        ("Malt", "base", 0.5, "kg", 80),
+                        ("Volume-based grain", "base", 1, "l", 5),
                     )
                 ],
             },
@@ -883,7 +884,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             await self._batch_command("preview_grain", **fields, milling_indices=[0])
         )["result"]
         self.assertEqual([option["index"] for option in result["options"]], [0, 2])
+        self.assertEqual(
+            [option["color"]["value"] for option in result["options"]], [2, 80]
+        )
         grain = result["grain"]
+        self.assertEqual(
+            [item["color"]["value"] for item in grain["items"]], [2, 3, 80]
+        )
         self.assertEqual(grain["total_mass"], {"value": 2.5, "unit": "kg"})
         self.assertEqual(grain["milling_mass"], {"value": 2, "unit": "kg"})
         self.assertEqual(
@@ -956,6 +963,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "start", **(basis | {"expected_revision": corrected["revision"]})
         )
         self.assertIn("started_at", started["result"]["batch"]["brew"])
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        self.assertEqual(
+            [
+                item["color"]["value"]
+                for item in state["stage_program"]["grain"]["items"]
+            ],
+            [2, 3, 80],
+        )
 
     async def test_creation_form_projects_one_recipe_revision_with_raw_water_proposals(
         self,

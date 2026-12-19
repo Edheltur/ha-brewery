@@ -8,6 +8,7 @@ from ..domain.efsm.addition_timing import (  # noqa: TID252
     duration_seconds,
     has_mash_water_heating,
     initial_charge,
+    recipe_ingredient,
     time_only,
 )
 from ..domain.efsm.report_measurements import mash_water_balance  # noqa: TID252
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
     from ..models.generated.brew import StartedBrew  # noqa: TID252
     from ..models.generated.brew_context import BrewContext  # noqa: TID252
     from ..models.generated.vendor.beerjson.mash_step import MashStepType  # noqa: TID252
-    from ..models.generated.vendor.beerjson.measureable_units import TimeType  # noqa: TID252
 
 
 def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
@@ -113,23 +113,25 @@ def stage_program(
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     result["boil"] = {
         "seconds": duration_seconds(boil_time) if boil_time is not None else None,
-        "additions": addition_rows(plan, "boil", boil_time),
+        "additions": addition_rows(brew, plan, "boil"),
     }
     result["other_additions"] = [
         {"stage": name, "additions": rows}
         for name in dict.fromkeys(
             row.stage for row in plan if row.stage not in {None, "boil"}
         )
-        if name is not None and (rows := addition_rows(plan, name, boil_time))
+        if name is not None and (rows := addition_rows(brew, plan, name))
     ]
     result["incomplete_additions"] = any(row.stage is None for row in plan)
     return result
 
 
 def addition_rows(
-    plan: tuple[PlannedActionTime, ...], stage: str, boil_time: TimeType | None
+    brew: StartedBrew, plan: tuple[PlannedActionTime, ...], stage: str
 ) -> list[dict[str, object]]:
     """Project the same numbered positions for preparation and active controls."""
+    recipe = brew["recipe"]["beerjson"]
+    boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     positions: list[dict[str, object]] = []
     for row in plan:
         addition = row.addition
@@ -139,6 +141,11 @@ def addition_rows(
         relative_step = (
             addition.timing.get("step") if time_only(addition.timing) else None
         )
+        grain = (
+            recipe_ingredient(brew, addition.kind, addition.index)
+            if addition.kind == "malt"
+            else None
+        )
         positions.append(
             {
                 "kind": addition.kind,
@@ -147,6 +154,11 @@ def addition_rows(
                 "name": addition.name,
                 "amount": addition.amount,
                 "command": row.command,
+                **(
+                    {"color": grain["color"]}
+                    if grain is not None and "color" in grain
+                    else {}
+                ),
                 "from_start_seconds": start
                 if row.phase == "boil"
                 else row.elapsed_seconds,

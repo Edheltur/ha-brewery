@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import unitFactors from "../shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
@@ -256,6 +257,7 @@ async function send() {
     :key="source.key"
     :header="i18n.t('ui.shopping.title') ?? ''"
   >
+    <IngredientIcon slot="leading-icon" kind="shopping" />
     <div
       v-for="(row, index) in rows"
       :key="index"
