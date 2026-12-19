@@ -404,19 +404,20 @@ function fermentationLine(batch: Batch) {
             class="catalog-row"
             @click="emit('openBatch', batch.recipe_id, batch.batch_id)"
           >
-            <BatchCalendar
-              slot="headline"
-              :name="batch.recipe_name"
-              :date="batchDate(batch)"
-              :status="batchStatus(batch)"
-              :unavailable="i18n.t('ui.states.no_data')"
-              :hass="hass"
-              :time-zone="batchTimeZone"
-            >
-              <div v-if="batch.transfers?.length" class="fermentation-line">
-                {{ fermentationLine(batch) }}
-              </div>
-            </BatchCalendar>
+            <div slot="headline">
+              <BatchCalendar
+                :name="batch.recipe_name"
+                :date="batchDate(batch)"
+                :status="batchStatus(batch)"
+                :unavailable="i18n.t('ui.states.no_data')"
+                :hass="hass"
+                :time-zone="batchTimeZone"
+              >
+                <div v-if="batch.transfers?.length" class="fermentation-line">
+                  {{ fermentationLine(batch) }}
+                </div>
+              </BatchCalendar>
+            </div>
             <span slot="end" aria-hidden="true">›</span>
           </ha-list-item-button>
         </ha-list-base>

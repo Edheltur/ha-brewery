@@ -758,7 +758,7 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
       catalogListeners.push(receive);
       return async () => {};
     },
-  });
+  }) as HomeAssistant["connection"];
   const rows = () => [...card.shadowRoot!.querySelectorAll(".batches .batch-calendar")];
   const zone = {
     config: { time_zone: "Asia/Yekaterinburg" },
@@ -9173,8 +9173,6 @@ it.each([true, false])(
     const revision = (rev: number) => ({ ...active, revision: rev });
     const completed = brewSnapshot({ stage: "completed", revision: 3 });
     let attempts = 0;
-    const endedAt = "2026-12-19T20:17:42Z";
-    const calendarTime = () => fixture.root.querySelector<HTMLTimeElement>(".report header time");
     let report = brewReport(1, { stage: "transfer" });
     const fixture = brewFixture(active, ({ type, confirm_skips, expected_revision }) => {
       if (type === "brewery/brews/report") return report;

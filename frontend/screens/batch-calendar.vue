@@ -5,8 +5,8 @@ import type { HomeAssistant } from "../websocket/home-assistant";
 
 const props = defineProps<{
   date?: string | undefined;
-  status: string;
-  unavailable: string;
+  status: string | undefined;
+  unavailable: string | undefined;
   hass?: HomeAssistant;
   timeZone?: string | undefined;
   name?: string;
