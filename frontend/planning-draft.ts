@@ -102,6 +102,10 @@ function storedDraft(raw: string | null): StoredPlanningDraft | undefined {
   }
 }
 
+function newDraftVersion() {
+  return [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+}
+
 function draftContent({ focus: _focus, version: _version, ...draft }: StoredPlanningDraft) {
   return JSON.stringify(draft);
 }
@@ -119,15 +123,18 @@ export function planningDrafts(view: Window, scope: string) {
       try {
         const storage = view.sessionStorage;
         const draftKey = key(recipeId, batchId);
-        const submitted = storage.getItem(draftKey);
-        const version = storedDraft(submitted)?.version;
-        if (submitted === null) return;
+        const submitted = storedDraft(storage.getItem(draftKey));
+        if (!submitted) return;
+        const version = submitted.version || newDraftVersion();
+        // An older draft may be submitted without edits. Give it an identity
+        // before a replacement lease can persist a derived update.
+        if (!submitted.version)
+          storage.setItem(draftKey, JSON.stringify({ ...submitted, version }));
         // The confirmation may outlive the session lease. Clear only the stored
         // version captured on submission, even after unmount.
         return () => {
           try {
-            const current = storage.getItem(draftKey);
-            if (version ? storedDraft(current)?.version === version : current === submitted)
+            if (storedDraft(storage.getItem(draftKey))?.version === version)
               storage.removeItem(draftKey);
           } catch {
             // Storage can become unavailable between submission and confirmation.
@@ -163,7 +170,7 @@ export function planningDrafts(view: Window, scope: string) {
             (previous &&
               (source === "derived" || draftContent(previous) === draftContent(draft)) &&
               previous.version) ||
-            [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+            newDraftVersion();
           storage.setItem(draftKey, JSON.stringify({ ...draft, version }));
         }
       } catch {

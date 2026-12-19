@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "
 import { createApp, h, nextTick, shallowRef } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";
+import { sessionKey } from "./navigation-session";
 import "./brewery-card";
 import { stylesheetUrl } from "./stylesheet-url";
 import type { HomeAssistant } from "./websocket/home-assistant";
@@ -11025,15 +11026,17 @@ function planningReviewFixture(
       ...requests("brewery/batches/set_water_volumes"),
     ],
     confirm: () => root.querySelector<HTMLButtonElement>("form .confirm")!,
-    async open() {
+    async open(edit = true) {
       if (!batchId) return openPlanFromCatalog(root);
       const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
       await vi.waitFor(() => expect(row()).toBeTruthy());
       row()!.click();
-      await vi.waitFor(() => expect(button("Add water preparation")).toBeTruthy());
-      root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
+      const technology = () => root.querySelector<HTMLElement>("#batch-tab-technology");
+      await vi.waitFor(() => expect(technology()).toBeTruthy());
+      if (edit) await vi.waitFor(() => expect(button("Add water preparation")).toBeTruthy());
+      technology()!.click();
       await nextTick();
-      button("Add water preparation")!.click();
+      if (edit) button("Add water preparation")!.click();
     },
     card: () => card,
     replace(between?: () => void) {
@@ -11733,6 +11736,74 @@ it.each([
   }
   expect(plan.writes()).toHaveLength(1);
 });
+
+it.each(["derived focus", "competing edit"] as const)(
+  "settles an unversioned volume draft across replacement with %s",
+  async (change) => {
+    const submitted = Promise.withResolvers<null>();
+    const user = `legacy-water-ack-${change}`;
+    const batch = "saved-batch";
+    const scope = sessionKey(user, location.pathname, "brewery-card");
+    const key = `ha-brewery/planning:${JSON.stringify([1, scope, "water", batch])}`;
+    const legacy = JSON.stringify({
+      form: { edits: { mash_water_volume: 24 }, numbers: { mash_water_volume: "24" } },
+    });
+    sessionStorage.setItem(key, legacy);
+    onTestFinished(() => sessionStorage.removeItem(key));
+
+    const plan = planningReviewFixture(user, batch, 15, undefined, () => submitted.promise);
+    const mash = 'input[id$="-mash_water_volume"]';
+    await plan.open(false);
+    await vi.waitFor(() => {
+      expect(plan.input(mash)?.value).toBe("24");
+      expect(plan.confirm()?.disabled).toBe(false);
+    });
+    expect(sessionStorage.getItem(key)).toBe(legacy);
+    expect(plan.previews).toHaveLength(0);
+
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    expect(plan.writes()[0]).toMatchObject({ mash_water_volume: 24 });
+    const accepted = JSON.parse(sessionStorage.getItem(key)!);
+
+    plan.replace();
+    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    plan.input(mash).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem(key)!).focus).toBe("mash_water_volume"),
+    );
+    expect(JSON.parse(sessionStorage.getItem(key)!).version).toBe(accepted.version);
+
+    if (change === "competing edit") {
+      plan.enter(mash, "25");
+      const intermediate = JSON.parse(sessionStorage.getItem(key)!).version;
+      expect(intermediate).not.toBe(accepted.version);
+      await nextTick();
+      plan.enter(mash, "24");
+      await vi.waitFor(() => {
+        const current = JSON.parse(sessionStorage.getItem(key)!);
+        expect(current.form.numbers.mash_water_volume).toBe("24");
+        expect(current.version).not.toBe(intermediate);
+        expect(current.version).not.toBe(accepted.version);
+      });
+    }
+    const beforeAck = sessionStorage.getItem(key);
+    submitted.resolve(null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(accepted.version).toEqual(expect.any(String));
+    expect(sessionStorage.getItem(key)).toBe(change === "competing edit" ? beforeAck : null);
+
+    plan.replace();
+    await vi.waitFor(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
+    if (change === "competing edit") {
+      await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    } else {
+      await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+      expect(plan.input(mash)).toBeNull();
+    }
+    expect(plan.writes()).toHaveLength(1);
+  },
+);
 
 it.each(["success", "error", "localized error", "reconnect"] as const)(
   "keeps the fresh recipe after a stale deletion verification %s",
