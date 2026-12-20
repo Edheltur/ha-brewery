@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
 
 import { createApp, h, nextTick, onBeforeUnmount, ref } from "vue";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import ExpandableSection from "./expandable-section.vue";
 
-it("unmounts closed controls immediately and reopens without retaining the old DOM", async () => {
+it("replaces the editor immediately, reverses from visible height and yields to a native panel", async () => {
   const host = document.createElement("div");
   const open = ref(true);
-  const animate = ref(false);
   let unmounts = 0;
   const Editor = {
     setup() {
@@ -17,7 +16,9 @@ it("unmounts closed controls immediately and reopens without retaining the old D
   };
   const app = createApp({
     render: () =>
-      h(ExpandableSection, { open: open.value, animate: animate.value }, () => h(Editor)),
+      h(ExpandableSection, { open: open.value, animate: true, swap: true }, () =>
+        open.value ? h(Editor) : h("ha-expansion-panel"),
+      ),
   });
   document.body.append(host);
   app.mount(host);
@@ -26,33 +27,49 @@ it("unmounts closed controls immediately and reopens without retaining the old D
     host.remove();
   });
 
-  const section = host.querySelector<HTMLElement>(".expandable-section")!;
-  const closed = host.querySelector<HTMLElement>(".expandable-content")!;
-  expect(section.classList.contains("moving")).toBe(false);
-  const transition = Promise.withResolvers<void>();
-  Object.defineProperty(section, "getAnimations", {
-    value: () => [{ transitionProperty: "grid-template-rows", finished: transition.promise }],
+  const box = host.querySelector<HTMLElement>(".expandable-section")!;
+  const content = host.querySelector<HTMLElement>(".expandable-content")!;
+  const closed = host.querySelector("button")!;
+  let visibleHeight = 400;
+  const baseline = vi
+    .spyOn(box, "getBoundingClientRect")
+    .mockImplementation(() => DOMRect.fromRect({ height: visibleHeight }));
+  vi.spyOn(content, "getBoundingClientRect").mockImplementation(() =>
+    DOMRect.fromRect({ height: open.value ? 400 : 100 }),
+  );
+  const closing = Promise.withResolvers<void>();
+  const opening = Promise.withResolvers<void>();
+  const animations = [
+    { transitionProperty: "height", finished: closing.promise },
+    { transitionProperty: "height", finished: opening.promise },
+  ];
+  Object.defineProperty(box, "getAnimations", {
+    value: () => [animations[Number(open.value)]],
   });
 
-  animate.value = true;
+  expect(box.style.height).toBe("");
   open.value = false;
   await nextTick();
   expect(unmounts).toBe(1);
-  expect(closed.isConnected).toBe(true);
-  expect(closed.inert).toBe(true);
-  expect(closed.getAttribute("aria-hidden")).toBe("true");
+  expect(closed.isConnected).toBe(false);
+  await nextTick();
+  expect(box.style.height).toBe("100px");
 
+  visibleHeight = 225;
+  baseline.mockImplementationOnce(() => DOMRect.fromRect({ height: visibleHeight }));
   open.value = true;
   await nextTick();
-  expect(closed.isConnected).toBe(false);
-  expect(host.querySelector<HTMLElement>(".expandable-content")?.inert).toBe(false);
+  expect(box.style.height).toBe("225px");
+  await nextTick();
+  expect(box.style.height).toBe("400px");
+  closing.reject(new Error("reversed"));
+  await nextTick();
+  expect(box.style.height).toBe("400px");
 
-  transition.resolve();
-  await nextTick();
-  await nextTick();
-  animate.value = false;
-  open.value = false;
-  await nextTick();
-  expect(unmounts).toBe(2);
-  expect(host.querySelector("button")).toBeNull();
+  const panel = document.createElement("ha-expansion-panel");
+  content.append(panel);
+  panel.dispatchEvent(new CustomEvent("expanded-will-change", { bubbles: true }));
+  expect(box.style.height).toBe("");
+  expect(box.classList.contains("moving")).toBe(false);
+  opening.resolve();
 });

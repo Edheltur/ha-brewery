@@ -1,87 +1,103 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, useTemplateRef, watch } from "vue";
 
-const props = defineProps<{ open: boolean; animate: boolean }>();
+const props = defineProps<{ open: boolean; animate: boolean; swap?: boolean }>();
 const section = useTemplateRef<HTMLElement>("section");
-const moving = ref(false);
+const content = useTemplateRef<HTMLElement>("content");
+let animation: Animation | undefined;
+let observer: ResizeObserver | undefined;
+let revision = 0;
 
-function heightTransition(element: Element) {
-  return element
+function finish() {
+  revision++;
+  observer?.disconnect();
+  observer = undefined;
+  animation = undefined;
+  section.value?.classList.remove("moving");
+  section.value?.style.removeProperty("height");
+}
+
+function followHeight() {
+  const box = section.value;
+  const inner = content.value;
+  if (!box || !inner) {
+    finish();
+    return;
+  }
+  const height = `${inner.getBoundingClientRect().height}px`;
+  if (box.style.height === height && animation) return;
+  box.style.height = height;
+  const transition = box
     .getAnimations?.()
     .find(
-      (animation) =>
-        "transitionProperty" in animation && animation.transitionProperty === "grid-template-rows",
+      (candidate) => "transitionProperty" in candidate && candidate.transitionProperty === "height",
     );
+  if (!transition) {
+    finish();
+    return;
+  }
+  animation = transition;
+  const settle = () => {
+    if (animation === transition) finish();
+  };
+  void transition.finished.then(settle, settle);
 }
 
 watch(
   () => props.open,
-  async (_, __, onCleanup) => {
-    let current = true;
-    onCleanup(() => (current = false));
-    // An ancestor already changing this content's height takes precedence.
-    let parent = section.value?.parentElement?.closest(".expandable-section");
-    while (parent && !heightTransition(parent))
-      parent = parent.parentElement?.closest(".expandable-section");
-    moving.value = props.animate && !parent;
-    if (!moving.value) return;
+  async () => {
+    const box = section.value;
+    if (!box) return;
+    if (!props.animate || box.parentElement?.closest(".expandable-section.moving")) {
+      finish();
+      return;
+    }
+    // Read the outgoing layout (or the current interpolated height on reversal)
+    // before Vue patches the slot. The outgoing controls are removed in that patch.
+    const from = box.getBoundingClientRect().height;
+    finish();
+    const turn = revision;
+    box.style.height = `${from}px`;
+    box.getBoundingClientRect(); // Commit the starting height before enabling the transition.
+    box.classList.add("moving");
     await nextTick();
-    const animation = section.value && heightTransition(section.value);
-    await animation?.finished.catch(() => {});
-    if (current) moving.value = false;
+    if (turn !== revision) return;
+    followHeight();
+    if (animation && content.value && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        if (animation) followHeight();
+      });
+      observer.observe(content.value);
+    }
   },
 );
 
-function leave(element: Element, done: () => void) {
-  (element as HTMLElement).inert = true;
-  element.setAttribute("aria-hidden", "true");
-  if (!moving.value) {
-    done();
-    return;
-  }
-  // Vue unmounts the slot immediately. Only its inert DOM remains during collapse.
-  void nextTick(() => {
-    const animation = section.value && heightTransition(section.value);
-    if (animation) void animation.finished.then(done, done);
-    else done();
-  });
+function yieldToPanel(event: Event) {
+  // HA emits this from the host before starting its own height transition.
+  if ((event.target as Element | null)?.localName === "ha-expansion-panel") finish();
 }
+
+defineExpose({ finish });
+onBeforeUnmount(finish);
 </script>
 
 <template>
-  <div ref="section" class="expandable-section" :class="{ open, moving }">
-    <Transition :css="false" @leave="leave">
-      <div v-if="open" class="expandable-content"><slot /></div>
+  <div ref="section" class="expandable-section" @expanded-will-change="yieldToPanel">
+    <Transition :css="false">
+      <div v-if="open || swap" ref="content" class="expandable-content"><slot /></div>
     </Transition>
   </div>
 </template>
 
 <style scoped>
-.expandable-section {
-  display: grid;
-  grid-template-rows: 0fr;
-  min-inline-size: 0;
-}
-.expandable-section.open {
-  grid-template-rows: 1fr;
-}
-.expandable-section.moving {
-  transition: grid-template-rows 300ms cubic-bezier(0.4, 0, 0.2, 1);
-}
+.expandable-section,
 .expandable-content {
   display: flow-root;
-  min-block-size: 0;
   min-inline-size: 0;
 }
-.expandable-section:not(.open) > .expandable-content {
+.expandable-section.moving {
   overflow: clip;
-}
-.expandable-section.open.moving > .expandable-content {
-  overflow: clip;
-}
-/* Closing a parent also stops any motion still running in retained child DOM. */
-.expandable-section:not(.open) :deep(.expandable-section.moving) {
-  transition: none;
+  transition: height 300ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 @media (prefers-reduced-motion: reduce) {
   .expandable-section.moving {

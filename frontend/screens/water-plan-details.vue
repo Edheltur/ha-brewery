@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useTemplateRef } from "vue";
 import ExpandableSection from "../expandable-section.vue";
 import ContextMessage from "../context-message.vue";
 import catalog from "../../custom_components/brewery/data/water_profiles.json";
@@ -22,6 +22,7 @@ const props = defineProps<{
   targets?: Targets;
   volumes?: Partial<Record<"mash" | "sparge", string | undefined>>;
 }>();
+const previewSection = useTemplateRef<InstanceType<typeof ExpandableSection>>("previewSection");
 const { formatting, i18n } = useRecipeScreenUi();
 const concentrationHeader = computed(
   () =>
@@ -100,13 +101,19 @@ const shared = computed(() => {
       {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
     </ContextMessage>
   </template>
-  <ExpandableSection v-if="livePreview" :open="Boolean(preview)" :animate="Boolean(animatePreview)">
+  <ExpandableSection
+    v-if="livePreview"
+    ref="previewSection"
+    :open="Boolean(preview)"
+    :animate="Boolean(animatePreview)"
+  >
     <WaterSaltTable :doses="doses" :volumes="volumes" />
   </ExpandableSection>
   <WaterSaltTable v-else-if="preview" :doses="doses" :volumes="volumes" />
   <ha-expansion-panel
     v-if="preview || !livePreview"
     :header="preview ? concentrationHeader : i18n.t('ui.planning.water_details')"
+    @expanded-will-change="previewSection?.finish()"
   >
     <WaterSaltTable v-if="!preview" :doses="doses" :volumes="volumes" />
     <h4 v-if="!preview">{{ concentrationHeader }}</h4>
