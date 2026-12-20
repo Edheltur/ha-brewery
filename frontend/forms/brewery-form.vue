@@ -374,7 +374,14 @@ function confirm() {
         :key="group.key"
         :class="[group.grouped ? 'field-row' : 'ungrouped', { 'compact-row': group.compact }]"
         v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
-        :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
+        :style="
+          group.grouped
+            ? {
+                '--field-count': group.fields.length,
+                '--reading-width': `${group.compact ? Math.max(...group.fields.map(({ field }) => readingWidths[field.name] ?? 0)) : 0}px`,
+              }
+            : undefined
+        "
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">
           <slot name="before-field" :field-name="group.fields[0].field.name" />
@@ -384,11 +391,6 @@ function confirm() {
           :key="`${row.field.name}:${row.revision}`"
           :inert="pending ?? false"
           :class="['field', { 'number-field': row.control === 'number' }]"
-          :style="
-            group.compact && row.control === 'number'
-              ? { '--reading-width': `${readingWidths[row.field.name] ?? 0}px` }
-              : undefined
-          "
         >
           <slot
             v-if="!group.grouped || row !== group.fields[0]"
@@ -605,7 +607,7 @@ form {
   column-gap: var(--field-gap);
 }
 .field-row.compact-row {
-  --field-min-width: 8em;
+  --field-min-width: max(8em, var(--reading-width));
 }
 .field-row .field {
   /* Switch every field to a full line when the whole row cannot fit. */
@@ -617,7 +619,7 @@ form {
   overflow-wrap: anywhere;
 }
 .compact-row .field {
-  flex: 1 1 min(100%, max(var(--field-min-width), var(--reading-width, 0px)));
+  flex: 1 1 min(100%, var(--field-min-width));
 }
 .row-help {
   color: var(--secondary-text-color);

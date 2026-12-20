@@ -172,18 +172,17 @@ function doseError(name: string) {
   >
     <div v-for="{ name } in saltForms" :key="name" class="dose">
       <label :for="`${id}-dose-${name}`" @click="focusDose">{{ titles[name] }}</label>
-      <div class="dose-input">
-        <DecimalInput
-          :field-id="`${id}-dose-${name}`"
-          :value="draft.doses[name] ?? ''"
-          :label="i18n.t('water.fields.dosage')"
-          :accessible-label="`${i18n.t('water.fields.dosage')} · ${titles[name]}`"
-          :unit="i18n.t('ui.planning.dose_unit')"
-          :error="doseError(name)"
-          :disabled="disabled"
-          @input="draft = { ...draft, doses: { ...draft.doses, [name]: $event } }"
-        />
-      </div>
+      <DecimalInput
+        class="dose-input"
+        :field-id="`${id}-dose-${name}`"
+        :value="draft.doses[name] ?? ''"
+        :label="i18n.t('water.fields.dosage')"
+        :accessible-label="`${i18n.t('water.fields.dosage')} · ${titles[name]}`"
+        :unit="i18n.t('ui.planning.dose_unit')"
+        :error="doseError(name)"
+        :disabled="disabled"
+        @input="draft = { ...draft, doses: { ...draft.doses, [name]: $event } }"
+      />
     </div>
   </div>
 </template>
@@ -279,11 +278,11 @@ ha-button::part(label) {
   gap: 4px 8px;
 }
 .dose label {
-  flex: 1 1 8em;
+  flex: 1 1 7em;
   min-width: 0;
 }
 .dose-input {
-  width: min(100%, max(7em, 104px));
+  width: min(100%, max(9.5em, 104px, var(--decimal-reading-width)));
   margin-inline-start: auto;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowReactive, shallowRef, useId, watch } from "vue";
+import { computed, ref, shallowRef, useId, watch } from "vue";
 import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
@@ -41,7 +41,6 @@ const draftSelected = ref(selected.value === "custom");
 const selectedTargetsInvalid = ref(false);
 const draft = shallowRef<Partial<Record<(typeof ions)[number], string>>>();
 const authorIndex = ref(0);
-const readingWidths = shallowReactive<Partial<Record<(typeof ions)[number], number>>>({});
 const format = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -355,9 +354,7 @@ function photo(name: string) {
             :disabled="disabled"
             :error="custom.invalid.has(ion) ? i18n.t('ui.form.invalid') : undefined"
             :described-by="`${id}-unit`"
-            :style="{ '--reading-width': `${readingWidths[ion] ?? 0}px` }"
             @input="edit(ion, $event)"
-            @reading-width="readingWidths[ion] = $event"
           />
         </div>
         <span :id="`${id}-unit`" class="visually-hidden">{{
@@ -501,10 +498,9 @@ function photo(name: string) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  --decimal-reading-padding: 3px;
 }
 .concentrations > * {
-  flex: 1 1 min(100%, max(8em, 42%, var(--reading-width)));
+  flex: 1 1 min(100%, max(8em, 42%, var(--decimal-reading-width)));
 }
 button,
 select,

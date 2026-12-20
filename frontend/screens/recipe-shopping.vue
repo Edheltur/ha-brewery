@@ -133,11 +133,16 @@ const selected = computed(() => rows.value.filter((row) => row.selected && !row.
 const quantities = computed(() =>
   selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
 );
-const canSend = computed(
+const invalidQuantities = computed(
   () =>
-    !props.stale &&
-    quantities.value.length > 0 &&
-    quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
+    new Set(
+      quantities.value
+        .filter(({ quantity }) => quantity === undefined || quantity <= 0)
+        .map(({ row }) => row),
+    ),
+);
+const canSend = computed(
+  () => !props.stale && quantities.value.length > 0 && invalidQuantities.value.size === 0,
 );
 function alphaAcidSuffix(row: (typeof rows.value)[number]) {
   return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
@@ -275,16 +280,16 @@ async function send() {
           <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
         </span>
       </ha-checkbox>
-      <div class="quantity">
-        <DecimalInput
-          :value="row.quantity"
-          :label="i18n.t('ui.fields.amount')"
-          :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
-          :unit="quantityUnitLabel(i18n, row.unit)"
-          :disabled="disabled || sending || row.unconfirmed || !row.selected"
-          @input="row.quantity = $event"
-        />
-      </div>
+      <DecimalInput
+        class="quantity"
+        :value="row.quantity"
+        :label="i18n.t('ui.fields.amount')"
+        :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
+        :unit="quantityUnitLabel(i18n, row.unit)"
+        :disabled="disabled || sending || row.unconfirmed || !row.selected"
+        :error="invalidQuantities.has(row) ? i18n.t('ui.form.invalid') : undefined"
+        @input="row.quantity = $event"
+      />
     </div>
     <ha-button :disabled="disabled || sending || !canSend" @click="send">
       <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
@@ -329,7 +334,7 @@ ha-checkbox::part(label) {
   font-size: 0.875em;
 }
 .quantity {
-  flex: 0 1 14ch;
+  flex: 0 1 min(100%, max(16ch, var(--decimal-reading-width)));
   min-width: 0;
   margin-inline-start: auto;
 }

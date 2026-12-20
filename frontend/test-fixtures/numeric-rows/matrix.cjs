@@ -27,7 +27,6 @@ async function geometry(page, name, language, width, size) {
     assert.equal(await fields.count(), 2, name);
     const [left, right] = await Promise.all([0, 1].map((i) => fields.nth(i).boundingBox()));
     const longHistoricalVolume =
-      width === 320 &&
       name.startsWith("journal ") &&
       (await fields.first().locator(input).count()) &&
       (await fields.first().getByRole("textbox").inputValue()).length > 15;
@@ -38,6 +37,7 @@ async function geometry(page, name, language, width, size) {
         `${name} ${width} ${size} ${language} ${await row.getAttribute("data-form-row")} ${JSON.stringify([left, right])}`,
       );
       assert.ok(left.x + left.width < right.x, name);
+      assert.ok(Math.abs(left.width - right.width) < 1, name);
     } else {
       assert.ok(
         left.y + left.height <= right.y,

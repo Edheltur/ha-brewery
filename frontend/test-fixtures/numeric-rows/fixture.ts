@@ -28,6 +28,9 @@ for (const style of styles) root.append(style.cloneNode(true));
 const container = document.createElement("div");
 root.append(container);
 const { state, setLocale } = createBreweryLocalization();
+const languageState = shallowRef({ language: "en", number_format: "language" });
+const currentLocale = shallowRef(state.get());
+state.subscribe((i18n) => (currentLocale.value = i18n));
 const errors = shallowRef<Record<string, string>>({});
 const submissions: (FormValues | "cancel")[] = [];
 let app: App | undefined;
@@ -43,18 +46,28 @@ const matrix = {
     if (selector && "selector" in selector)
       selector.helper_key = "brew.sample.temperature_required";
   },
+  async locale(language: string, number_format: string) {
+    languageState.value = { language, number_format };
+    await setLocale(language);
+    await nextTick();
+  },
   async mount(name: string, language: string, size: number) {
     app?.unmount();
     submissions.length = 0;
     errors.value = {};
     shell.setAttribute("style", `font-size: ${size}px`);
-    await setLocale(language);
+    await matrix.locale(language, "language");
     app = createApp({
       render: () =>
         h(BreweryForm, {
           definition: cases[name],
-          hass: { language, localize: () => undefined, callWS: async <T>() => ({}) as T },
-          i18n: state.get(),
+          hass: {
+            ...languageState.value,
+            locale: languageState.value,
+            localize: () => undefined,
+            callWS: async <T>() => ({}) as T,
+          },
+          i18n: currentLocale.value,
           errors: errors.value,
           initialDraft: {},
           onConfirm(values) {

@@ -32,12 +32,12 @@ const frame = useTemplateRef<HTMLElement>("frame");
 const measure = useTemplateRef<HTMLElement>("measure");
 const measureValue = useTemplateRef<HTMLElement>("measureValue");
 const stacked = shallowRef(false);
+const readingWidth = shallowRef(0);
 watchPostEffect((onCleanup) => {
   const box = frame.value;
   const content = measure.value;
   const reading = measureValue.value;
   if (!box || !content || !reading || typeof ResizeObserver === "undefined") return;
-  let previousWidth = 0;
   // The clipped measurement is independent of the current layout and keeps
   // the same native input mounted when the value or available space changes.
   const observer = new ResizeObserver(() => {
@@ -50,8 +50,8 @@ watchPostEffect((onCleanup) => {
       content.clientWidth +
       parseFloat(probe.paddingInlineStart) +
       parseFloat(probe.paddingInlineEnd);
-    if (minWidth !== previousWidth) {
-      previousWidth = minWidth;
+    if (minWidth !== readingWidth.value) {
+      readingWidth.value = minWidth;
       emit("readingWidth", minWidth);
     }
   });
@@ -118,7 +118,13 @@ let restored = false;
 </script>
 
 <template>
-  <div ref="frame" class="decimal" :class="{ stacked, invalid: error, disabled }" v-bind="$attrs">
+  <div
+    ref="frame"
+    class="decimal"
+    :class="{ stacked, invalid: error, disabled }"
+    :style="{ '--decimal-reading-width': `${readingWidth}px` }"
+    v-bind="$attrs"
+  >
     <div class="measurement" aria-hidden="true">
       <div ref="measure" class="measure">
         <span v-if="label">{{ label }}</span>
@@ -171,9 +177,14 @@ let restored = false;
       :disabled.prop="disabled ?? false"
       @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
     >
-      <span v-if="!stacked && label" class="start" slot="start" aria-hidden="true">{{
-        label
-      }}</span>
+      <span
+        v-if="!stacked && label"
+        class="start"
+        slot="start"
+        aria-hidden="true"
+        @click="control?.focus()"
+        >{{ label }}</span
+      >
       <span v-if="!stacked && unit" class="unit" slot="end">{{ unit }}</span>
     </ha-input>
     <small v-if="!native && error && helper" class="helper">{{ helper }}</small>
@@ -295,7 +306,12 @@ input {
 .stacked ha-input::part(wa-base),
 .stacked .native {
   gap: 0;
-  padding-inline: var(--decimal-reading-padding, var(--field-padding));
+  /* Give the reading its measured width in a tighter, nested editor. */
+  padding-inline: clamp(
+    3px,
+    calc((100% - var(--decimal-reading-width) + 2 * var(--field-padding)) / 2),
+    var(--field-padding)
+  );
   border-top: 0;
   border-start-start-radius: 0;
   border-start-end-radius: 0;
