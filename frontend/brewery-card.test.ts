@@ -7066,6 +7066,35 @@ const spargeCommands: BrewState["commands"] = [
   },
 ];
 
+it.each([
+  [0.01234, "Add 0.01234 L"],
+  [0.003, "Add 0.003 L"],
+])("shows the exact offered sparge portion %s on its button", async (portion, label) => {
+  const commands = spargeCommands.map((command) =>
+    command.kind === "action"
+      ? {
+          ...command,
+          parameters: {
+            volume: {
+              volume: { value: portion, unit: "l" },
+              temperature: { value: 80, unit: "C" },
+            },
+          },
+        }
+      : command,
+  );
+  const initial = brewSnapshot({ commands });
+  const fixture = brewFixture(initial, () => ({ outcome: "applied", state: initial }));
+  await fixture.open();
+  await fixture.click(label);
+  expect(fixture.callWS).toHaveBeenCalledWith({
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    expected_revision: 1,
+    action: "add_sparge_water",
+  });
+});
+
 it("records a planned sparge portion with one tap and confirms skipped operations against the same revision", async ({
   onTestFinished,
 }) => {
@@ -8245,8 +8274,8 @@ it.each(["mark", "remove"] as const)(
   },
 );
 
-it("renders the rounded top-up recommendation from the pair and sends full precision", async () => {
-  const reading = { value: 2.12547, unit: "l" };
+it("shows and records the server top-up proposal, with manual entry below one step", async () => {
+  const reading = { value: 2.3, unit: "l" };
   const temperature = { value: 20, unit: "C" };
   const snapshot = brewSnapshot({
     stage: "boil",
@@ -8293,7 +8322,7 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
     state: { ...snapshot, revision: 2 },
   }));
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 20 °C"));
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.3 L at 20 °C"));
   const changed = structuredClone(snapshot);
   changed.revision++;
   const action = changed.commands[0]!;
@@ -8303,7 +8332,7 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
     temperature: { value: 68, unit: "F" },
   };
   fixture.push(changed);
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.13 L at 68 °F"));
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.3 L at 68 °F"));
   delete action.parameters.recommended_top_up_volume;
   action.parameters.kettle = {
     volume_l: 22,
@@ -8318,16 +8347,27 @@ it("renders the rounded top-up recommendation from the pair and sends full preci
     expect(fixture.root.textContent).toContain("≈ 22");
     expect(fixture.root.textContent).not.toContain("Recommended top-up:");
   });
-  fixture.push({ ...snapshot, revision: 4 });
+  action.parameters.top_up_below_step = { volume: { value: 0.04, unit: "l" }, temperature };
+  action.form!.data = { temperature: 20 };
+  fixture.push({ ...changed, revision: 4 });
+  await vi.waitFor(() => expect(fixture.root.textContent).toContain("< 0.1 L"));
   await fixture.click("Top up with water");
-  expect(fixture.input("volume").value).toBe("2.12547");
+  expect(fixture.input("volume").value).toBe("");
+  await fixture.click("Confirm");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+  await fixture.click("Cancel");
+  fixture.push({ ...snapshot, revision: 5 });
+  await fixture.click("Top up with water");
+  expect(fixture.input("volume").value).toBe("2.3");
   await fixture.click("Confirm");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
-    expected_revision: 4,
+    expected_revision: 5,
     action: "add_top_up_water",
-    values: { volume: 2.12547, temperature: 20 },
+    values: { volume: 2.3, temperature: 20 },
   });
 });
 
@@ -12039,6 +12079,8 @@ function planningReviewFixture(
     readFails: false,
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
+    savedSparge: originalSparge,
+    savedScale: undefined as number | undefined,
     language: "en",
     layout: "panel",
   };
@@ -12079,10 +12121,17 @@ function planningReviewFixture(
               ),
             ),
             mash_water_volume: state.savedMash,
+            sparge_water_volume: state.savedSparge,
+            scale_recipe: state.savedScale !== undefined,
           },
         };
         return {
-          batch: { id: batchId, brew: { planned_at: planned_at + "Z" } },
+          batch: {
+            id: batchId,
+            brew: { planned_at: planned_at + "Z" },
+            recipe_scale: state.savedScale,
+          },
+          effective_recipe: stout.recipe,
           recipe_revision: state.revision,
           revision: state.batchRevision,
           edit_form: editForm,
@@ -12152,6 +12201,10 @@ function planningReviewFixture(
     button,
     input,
     requests,
+    lastRead: () =>
+      callWS.mock.results[
+        callWS.mock.calls.findLastIndex(([request]) => request.type === "brewery/batches/get")
+      ]?.value,
     root: () => root,
     enter(selector: string, value: string) {
       const field = input(selector);
@@ -12193,6 +12246,78 @@ function planningReviewFixture(
     },
   };
 }
+
+it.each([
+  [15.2, 12, "0.8"],
+  [16, 12.63, "0.842"],
+])("shows a compact water plan for %s L of mash water", async (mash, summary, factor) => {
+  const scale = mash / 19;
+  const sparge = 15 * scale;
+  const id = `precision-${mash}`;
+  const plan = planningReviewFixture(id, id, 15, undefined, (request) => {
+    plan.state.savedMash = request.mash_water_volume as number;
+    plan.state.savedSparge = request.sparge_water_volume as number;
+    plan.state.savedScale = request.recipe_scale as number;
+    plan.state.batchRevision++;
+    return {};
+  });
+  plan.state.basis = { mash: 19, sparge: 15 };
+  plan.state.savedMash = mash;
+  plan.state.savedSparge = sparge;
+  plan.state.savedScale = scale;
+  await plan.open(false);
+  await vi.waitFor(() => {
+    expect(plan.root().querySelector(".water-volumes")?.textContent).toContain(
+      `Sparge water volume: ${summary} L`,
+    );
+    expect(plan.root().querySelector(".water-metrics")?.textContent).toContain(`×${factor}`);
+  });
+  const edit = plan.button("Add water preparation") ?? plan.button("Edit water preparation");
+  edit!.click();
+  await vi.waitFor(() =>
+    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
+  );
+  expect(plan.writes()).toHaveLength(0);
+  if (mash !== 16) return;
+
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  plan.previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash, sparge },
+    original: stout.recipe,
+    effective: stout.recipe,
+  });
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  const reads = () => plan.requests("brewery/batches/get");
+  const count = reads().length;
+  plan.confirm().click();
+  await vi.waitFor(() => {
+    expect(reads()).toHaveLength(count + 1);
+    expect(plan.root().querySelector(".water-volumes")?.textContent).toContain(
+      "Sparge water volume: 12.63 L",
+    );
+  });
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      type: "brewery/batches/set_water_volumes",
+      batch_id: id,
+      expected_revision: 10,
+      mash_water_volume: 16,
+      sparge_water_volume: sparge,
+      recipe_scale: scale,
+    }),
+  ]);
+  expect(await plan.lastRead()).toMatchObject({
+    batch: { recipe_scale: scale },
+    edit_form: { data: { sparge_water_volume: sparge } },
+    revision: 11,
+  });
+  (plan.button("Add water preparation") ?? plan.button("Edit water preparation"))!.click();
+  await vi.waitFor(() =>
+    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
+  );
+});
 
 it("explains an unavailable scale from the latest batch read and omits it from the write", async () => {
   const plan = planningReviewFixture("water-basis", "water-basis", 0, undefined, () => ({}));
@@ -12381,7 +12506,7 @@ it("compares restored raw water input with the latest confirmed plan", async () 
   plan.button("Добавить водоподготовку")!.click();
   await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("23"));
   expect(dirty()).toBeNull();
-  plan.enter(mash, "24");
+  plan.enter(mash, "2,125470");
   await vi.waitFor(() => expect(dirty()).not.toBeNull());
   const reads = plan.requests("brewery/batches/get").length;
   plan.confirm().click();
@@ -12393,13 +12518,18 @@ it("compares restored raw water input with the latest confirmed plan", async () 
     expect(plan.requests("brewery/batches/get")).toHaveLength(reads + 1);
     expect(plan.confirm().disabled).toBe(false);
   });
-  expect(plan.input(mash).value).toBe("24");
+  expect(plan.input(mash).value).toBe("2,125470");
   plan.enter(mash, "23");
   await nextTick();
   expect(dirty()).not.toBeNull();
   plan.enter(mash, "25");
   await vi.waitFor(() => expect(dirty()).toBeNull());
-  expect(plan.writes()).toHaveLength(1);
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      type: "brewery/batches/set_water_volumes",
+      mash_water_volume: 2.12547,
+    }),
+  ]);
 });
 
 it("discards only the mineralization draft and rejects a preview from before reconnect", async () => {

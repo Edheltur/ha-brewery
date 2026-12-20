@@ -2,11 +2,7 @@
 import { computed, ref, useSlots, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
-import {
-  createRegionalNumberFormatter,
-  formatCompactNumber,
-  reportNumberOptions,
-} from "../quantity-format";
+import { createRegionalNumberFormatter, reportNumberOptions } from "../quantity-format";
 import {
   timeDomain,
   timeTickLabel,
@@ -102,7 +98,10 @@ const numbers = computed(() =>
   createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumSignificantDigits: 21 }),
 );
 const axisNumbers = computed(() =>
-  createRegionalNumberFormatter(props.locale, props.numberFormat, { maximumFractionDigits: 3 }),
+  createRegionalNumberFormatter(props.locale, props.numberFormat, {
+    maximumFractionDigits: 3,
+    signDisplay: "negative",
+  }),
 );
 const samples = computed(() => props.points.filter((point) => point.y !== null));
 const annotationGroups = computed(() => [
@@ -166,11 +165,13 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
   const timeRange = domain.value;
   const yPrecision = props.yUnit ? reportNumberOptions(props.yUnit) : undefined;
   const yNumber = yPrecision
-    ? createRegionalNumberFormatter(props.locale, props.numberFormat, yPrecision)
+    ? createRegionalNumberFormatter(props.locale, props.numberFormat, {
+        ...yPrecision,
+        signDisplay: "negative",
+      })
     : undefined;
   const yStep = yPrecision ? 10 ** -yPrecision.maximumFractionDigits : undefined;
-  const yLabels = (tick: number) =>
-    yNumber && yStep !== undefined ? formatCompactNumber(tick, yNumber, yStep) : axisLabel(tick);
+  const yLabels = yNumber?.format ?? axisLabel;
   const annotationLabel = ({ label }: { label?: string }) =>
     label === undefined
       ? undefined

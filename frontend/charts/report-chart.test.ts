@@ -362,6 +362,14 @@ it("updates the existing density plot with the new scale and tooltip data", asyn
   expect(card.measurements()).toEqual(["1", "12.5"]);
 });
 
+it("labels an Apex floating-point residual at the zero tick as zero", async () => {
+  const card = await ready({ yUnit: "l_per_hour" });
+  const axis = card.chart().options.yaxis;
+  if (!axis || Array.isArray(axis)) throw new Error("Missing numeric axis");
+  expect(axis.labels?.formatter?.(-2.220446049250313e-16)).toBe("0");
+  expect(axis.labels?.formatter?.(0.1)).toBe("0.1");
+});
+
 it("serializes data changes during render and update, skipping equal inputs", async () => {
   const card = await ready();
   const chart = card.chart();

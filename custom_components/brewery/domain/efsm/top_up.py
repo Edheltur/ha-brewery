@@ -1,6 +1,7 @@
 """Record water added during the boil to adjust wort gravity."""
 
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,8 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 from .report_measurements import journal_order, observed_density
+
+_TOP_UP_STEP_L = Decimal("0.1")
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -143,7 +146,14 @@ class TopUpWaterHandler:
             ):
                 parameters["density_unavailable"] = readings.density
             if recommended is not None:
-                parameters["recommended_top_up_volume"] = recommended
+                liters = Decimal(str(recommended["volume"]["value"]))
+                if liters < _TOP_UP_STEP_L / 2:
+                    parameters["top_up_below_step"] = recommended
+                else:
+                    recommended["volume"]["value"] = float(
+                        liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
+                    )
+                    parameters["recommended_top_up_volume"] = recommended
             parameters["kettle"] = {
                 "volume_l": readings.volume_l,
                 "volume_estimated": readings.volume_estimated,

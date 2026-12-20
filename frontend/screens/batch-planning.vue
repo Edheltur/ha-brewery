@@ -1146,7 +1146,7 @@ function ratio(value?: number) {
 }
 
 function scaleLabel(value?: number) {
-  return value === undefined ? "—" : `×${formatter.value.number(value, "1", "source")}`;
+  return value === undefined ? "—" : `×${formatter.value.number(value, "1", "recipeScale")}`;
 }
 
 function vesselVolumes(water: ReturnType<typeof waterVolumes>) {

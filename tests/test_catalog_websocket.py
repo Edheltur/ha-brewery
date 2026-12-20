@@ -1084,7 +1084,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                         "step_time": {"value": 10, "unit": "min"},
                         "amount": {"value": value, "unit": "l"},
                     }
-                    for kind, value in (("infusion", 23), ("sparge", 15))
+                    for kind, value in (("infusion", 19), ("sparge", 15))
                 ],
             },
         }
@@ -1093,27 +1093,46 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         recipe_id = recipe["recipe"]["id"]
         self.client = self._connect(admin=False)
+        compact = (
+            await self._batch_command(
+                "preview_scaling",
+                recipe_id=recipe_id,
+                enabled=True,
+                anchor="mash",
+                volume=15.2,
+                reserve=2,
+            )
+        )["result"]
+        self.assertAlmostEqual(compact["volumes"]["sparge"], 12)
+        self.assertAlmostEqual(compact["recipe_scale"], 0.8)
         response = await self._batch_command(
             "preview_scaling",
             recipe_id=recipe_id,
             enabled=True,
-            anchor="sparge",
-            volume=7.5,
+            anchor="mash",
+            volume=16,
             reserve=2,
         )
         preview = response["result"]
-        self.assertEqual(preview["volumes"], {"mash": 11.5, "sparge": 7.5})
-        self.assertEqual(preview["recipe_scale"], 0.5)
-        self.assertEqual(preview["preparation_l"], 21)
+        scale = 16 / 19
+        sparge = 15 * scale
+        self.assertEqual(preview["volumes"], {"mash": 16, "sparge": sparge})
+        self.assertEqual(preview["recipe_scale"], scale)
+        self.assertEqual(preview["preparation_l"], 16 + sparge + 2)
+        original_malt = original["ingredients"]["fermentable_additions"][0]["amount"]
+        preview_malt = preview["effective"]["beerjson"]["ingredients"][
+            "fermentable_additions"
+        ][0]["amount"]
+        self.assertEqual(preview_malt["value"], original_malt["value"] * scale)
         self.assertEqual((await self._batch_command("list"))["result"], [])
         fields = {
             "recipe_id": recipe_id,
             "planned_at": "2026-12-10T12:15:00Z",
-            "mash_water_volume": 11.5,
-            "sparge_water_volume": 7.5,
+            "mash_water_volume": 16,
+            "sparge_water_volume": sparge,
             "sparge_water_reserve_volume": 2,
             "expected_recipe_revision": preview["recipe_revision"],
-            "recipe_scale": 0.5,
+            "recipe_scale": scale,
         }
         denied = await self._batch_command("create", **fields)
         self.assertEqual(denied["error"]["code"], "unauthorized")
@@ -1126,16 +1145,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         batch_id = created["batch"]["id"]
         current = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(current["effective_recipe"], preview["effective"])
+        self.assertEqual(current["edit_form"]["data"]["sparge_water_volume"], sparge)
         self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
         self.assertFalse(current["scaling_outdated"])
         style = {"edition": 2021, "code": "18A", "name": "Blonde Ale"}
         self.assertEqual(current["bjcp_style"], style)
         exported = (await self._batch_command("export", batch_id=batch_id))["result"]
         [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
-        self.assertEqual(beerjson["batch_size"], {"value": 14, "unit": "l"})
+        self.assertEqual(beerjson["batch_size"], {"value": 28 * scale, "unit": "l"})
 
         manual = {
-            "mash_water_volume": 23,
+            "mash_water_volume": 19,
             "sparge_water_volume": 15,
             "sparge_water_reserve_volume": 2,
         }
@@ -1151,7 +1171,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 reserve=2,
             )
         )["result"]
-        self.assertEqual(restored["volumes"], {"mash": 23, "sparge": 15})
+        self.assertEqual(restored["volumes"], {"mash": 19, "sparge": 15})
         reset = (
             await self._batch_command(
                 "set_water_volumes",
@@ -3105,14 +3125,47 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 if action["name"] == "add_top_up_water"
             )
 
+        def top_up(state: dict) -> dict:
+            return next(
+                action
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        await record("observe_wort", value=20, temperature=20)
+        tiny = top_up(
+            await record(
+                "measure_sample",
+                **{**hydro, "hydrometer": 1.0501, "hydrometer_temperature": 20},
+            )
+        )
+        self.assertAlmostEqual(
+            tiny["parameters"]["top_up_below_step"]["volume"]["value"], 0.04
+        )
+        self.assertNotIn("recommended_top_up_volume", tiny["parameters"])
+        self.assertNotIn("volume", tiny["form"]["data"])
+
+        state = await record(
+            "measure_sample",
+            **{**hydro, "hydrometer": 1.05574, "hydrometer_temperature": 20},
+        )
+        proposal = top_up(state)
+        self.assertEqual(
+            proposal["parameters"]["recommended_top_up_volume"]["volume"]["value"], 2.3
+        )
+        self.assertEqual(proposal["form"]["data"], {"volume": 2.3, "temperature": 20})
         initial = kettle(state)["volume_l"]
-        diluted = await record("add_top_up_water", volume=2, temperature=20)
+        diluted = await record("add_top_up_water", **proposal["form"]["data"])
+        self.assertEqual(
+            diluted["journal"][-1]["entries"][-1]["entry"]["volume"]["volume"]["value"],
+            2.3,
+        )
         self.assertIsNone(recommendation(diluted))
         self.assertTrue(kettle(diluted)["density_stale"])
         self.assertTrue(kettle(diluted)["volume_estimated"])
-        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2)
+        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2.3)
         diluted_again = await record("add_top_up_water", volume=1, temperature=20)
-        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3.3)
         addition = diluted_again["journal"][-1]["entries"][-1]["entry"]
         corrected = await command(
             "correct_entry",
@@ -3128,7 +3181,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(corrected["success"], corrected)
         diluted_again = corrected["result"]["state"]
         revision = diluted_again["revision"]
-        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.5)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.8)
         self.assertIsNone((await command("report"))["result"]["volumes"]["boil_end_l"])
         temperature_only = await record("observe_wort", temperature=99)
         self.assertEqual(kettle(temperature_only), kettle(diluted_again))
