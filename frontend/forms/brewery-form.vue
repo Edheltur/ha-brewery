@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { vDescribe } from "../ha-button-description";
-import { computed, shallowRef, shallowReactive, useId } from "vue";
+import { computed, nextTick, shallowRef, shallowReactive, useId, useTemplateRef } from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import {
   selectorGroup,
@@ -10,6 +10,8 @@ import {
 } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { quantityUnitLabel } from "../quantity-format";
+import { fieldErrorMessage } from "./error-message";
+import { formControl, vSelectorError } from "./field-control";
 import DecimalInput from "./decimal-input.vue";
 import {
   decimalFormatter,
@@ -329,10 +331,31 @@ function dateChanged(row: FormRow, event: Event) {
   }
 }
 
+const form = useTemplateRef<HTMLFormElement>("form");
+const fieldErrors = computed(() => {
+  const messages = new Map<string, string>();
+  for (const row of rows.value) {
+    const { name, selector } = row.field;
+    const key = props.errors?.[name];
+    const code = attempted.value && result.value.errors[name];
+    const message = key
+      ? translateDynamic(key)
+      : code
+        ? fieldErrorMessage(
+            t,
+            decimal.value,
+            selector,
+            code,
+            row.control === "number" ? row.unit : undefined,
+          )
+        : undefined;
+    if (message) messages.set(name, message);
+  }
+  return messages;
+});
+
 function errorMessage(name: string) {
-  const code = attempted.value && result.value.errors[name];
-  const key = props.errors?.[name];
-  return key ? translateDynamic(key) : code ? t(`ui.form.${code}`) : undefined;
+  return fieldErrors.value.get(name);
 }
 
 function dateDescription(row: FormRow, grouped: boolean) {
@@ -344,15 +367,43 @@ function dateDescription(row: FormRow, grouped: boolean) {
   );
 }
 
+function activeControl(root: Document | ShadowRoot | undefined): Element | null | undefined {
+  const active = root?.activeElement;
+  return active?.shadowRoot?.activeElement ? activeControl(active.shadowRoot) : active;
+}
+
+let attempt = 0;
+async function focusFirstError(names: ReadonlySet<string>, current: number) {
+  const root = form.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const origin = activeControl(root);
+  await nextTick();
+  for (const field of form.value?.querySelectorAll<HTMLElement>("[data-form-field]") ?? []) {
+    const name = field.dataset.formField!;
+    if (!names.has(name)) continue;
+    const host = field.querySelector<HTMLElement>("[data-error-control]");
+    const control = host && (await formControl(host));
+    if (current !== attempt || activeControl(root) !== origin || props.pending || !ready.value)
+      return;
+    if (!control?.isConnected || !Object.hasOwn(result.value.errors, name)) continue;
+    control.focus({ preventScroll: true });
+    field.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return;
+  }
+}
+
 function confirm() {
   if (props.pending || props.confirmDisabled || !validDefinition.value || !ready.value) return;
+  const current = ++attempt;
   attempted.value = true;
-  if (!Object.keys(result.value.errors).length) emit("confirm", result.value.values);
+  const errors = Object.keys(result.value.errors);
+  if (errors.length) void focusFirstError(new Set(errors), current);
+  else emit("confirm", result.value.values);
 }
 </script>
 
 <template>
   <form
+    ref="form"
     novalidate
     v-if="i18n.status !== 'initial'"
     :aria-busy="
@@ -374,7 +425,7 @@ function confirm() {
   >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
-      <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
+      <p v-if="errors?.base" role="alert">{{ translateDynamic(errors.base) }}</p>
       <div
         v-for="group in layout"
         :key="group.key"
@@ -395,6 +446,7 @@ function confirm() {
         <div
           v-for="row in group.fields"
           :key="`${row.field.name}:${row.revision}`"
+          v-bind="{ 'data-form-field': row.field.name }"
           :inert="pending ?? false"
           :class="['field', { 'number-field': row.control === 'number' }]"
         >
@@ -405,6 +457,7 @@ function confirm() {
           />
           <DecimalInput
             v-if="row.control === 'number'"
+            focus-target
             :field-id="`${id}-${row.field.name}`"
             :draft-focus-name="initialDraft ? row.field.name : undefined"
             :restore-focus="restoreFocus === row.field.name"
@@ -431,6 +484,7 @@ function confirm() {
               <input
                 :id="`${id}-${row.field.name}`"
                 :value="draft[row.field.name] ?? ''"
+                v-bind="{ 'data-error-control': '' }"
                 :type="row.type"
                 :step="row.type === 'datetime-local' ? 1 : undefined"
                 :disabled="pending"
@@ -443,6 +497,8 @@ function confirm() {
           </template>
           <ha-selector
             v-else-if="stateOf('selector') === 'ready'"
+            v-selector-error="errorMessage(row.field.name)"
+            v-bind="{ 'data-error-control': '', 'data-error': errorMessage(row.field.name) }"
             :hass.prop="hass"
             :name.prop="row.field.name"
             :selector.prop="row.config"

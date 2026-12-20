@@ -2381,14 +2381,29 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   for (const index of [0, 2, 4, 5]) choices[index].click();
 
   const send = purchases.querySelector("ha-button")!;
-  for (const value of ["", "0", "abc", "-1"]) {
+  expect(choices[0].checked).toBe(false);
+  for (const [value, message] of [
+    ["", "Обязательное поле"],
+    ["0", "Больше 0 г"],
+    ["abc", "Введите число"],
+    ["-1", "Больше 0 г"],
+  ]) {
     inputs[1].value = value;
     inputs[1].dispatchEvent(new Event("input"));
     await nextTick();
     expect(send.disabled).toBe(true);
+    expect(inputs[1].closest(".decimal")?.querySelector("[role=alert]")?.textContent).toBe(message);
     send.click();
   }
   expect(addItem).not.toHaveBeenCalled();
+  choices[0].click();
+  inputs[0].value = "0";
+  inputs[0].dispatchEvent(new Event("input"));
+  await nextTick();
+  expect(inputs[0].closest(".decimal")?.querySelector("[role=alert]")?.textContent).toBe(
+    "Больше 0 кг",
+  );
+  choices[0].click();
 
   inputs[1].value = "63.125";
   inputs[1].dispatchEvent(new Event("input"));
@@ -3057,6 +3072,18 @@ it("retains raw water input during tab visits and replaces it on explicit profil
   await expand(true);
   await tab("Custom");
   expect(input(0).value).toBe("80.005");
+  input(4).value = ",";
+  input(4).dispatchEvent(new Event("input"));
+  await nextTick();
+  expect(input(4).closest(".decimal")?.querySelector("[role=alert]")?.textContent).toBe(
+    "Enter a number",
+  );
+  input(4).value = "-1";
+  input(4).dispatchEvent(new Event("input"));
+  await nextTick();
+  expect(input(4).closest(".decimal")?.querySelector("[role=alert]")?.textContent).toBe(
+    "At least 0 mg/l",
+  );
   input(4).value = ",";
   input(4).dispatchEvent(new Event("input"));
   for (const name of ["Science", "History"]) {

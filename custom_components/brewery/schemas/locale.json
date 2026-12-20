@@ -1048,8 +1048,8 @@
         },
         "form": {
           "$ref": "#/$defs/message_map",
-          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
-          "maxProperties": 14
+          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition", "number_invalid", "number_range", "number_min", "number_max", "number_gt", "number_integer", "number_step"],
+          "maxProperties": 21
         },
         "shopping": {
           "$ref": "#/$defs/message_map",

@@ -135,15 +135,24 @@ const quantities = computed(() =>
 );
 const invalidQuantities = computed(
   () =>
-    new Set(
+    new Map(
       quantities.value
         .filter(({ quantity }) => quantity === undefined || quantity <= 0)
-        .map(({ row }) => row),
+        .map(({ row, quantity }) => [row, quantity] as const),
     ),
 );
 const canSend = computed(
   () => !props.stale && quantities.value.length > 0 && invalidQuantities.value.size === 0,
 );
+function quantityError(row: (typeof rows.value)[number]) {
+  if (!invalidQuantities.value.has(row)) return;
+  const { t } = i18n.value;
+  if (!row.quantity.trim()) return t("ui.form.required");
+  if (invalidQuantities.value.get(row) === undefined) return t("ui.form.number_invalid");
+  const unit = quantityUnitLabel(i18n.value, row.unit);
+  const zero = decimal.value.format(0);
+  return t("ui.form.number_gt", { min: unit ? `${zero} ${unit}` : zero });
+}
 function alphaAcidSuffix(row: (typeof rows.value)[number]) {
   return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
 }
@@ -287,7 +296,7 @@ async function send() {
         :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
         :unit="quantityUnitLabel(i18n, row.unit)"
         :disabled="disabled || sending || row.unconfirmed || !row.selected"
-        :error="invalidQuantities.has(row) ? i18n.t('ui.form.invalid') : undefined"
+        :error="quantityError(row)"
         @input="row.quantity = $event"
       />
     </div>

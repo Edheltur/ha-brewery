@@ -1365,10 +1365,17 @@
       "wheat_malt": "Wheat malt",
       "specific_gravity": "Specific gravity (SG)",
       "brix": "Brix (°Bx)",
-      "required": "Enter a value.",
+      "required": "Required field",
       "invalid": "Enter a valid value.",
       "range": "Enter a value within the allowed range.",
-      "step": "Enter a value that matches the required increment."
+      "step": "Enter a value that matches the required increment.",
+      "number_invalid": "Enter a number",
+      "number_range": "From {min} to {max}",
+      "number_min": "At least {min}",
+      "number_max": "At most {max}",
+      "number_gt": "Greater than {min}",
+      "number_integer": "Whole numbers only",
+      "number_step": "Step {step} from {start}"
     },
     "card": {
       "title": "Brewery",
