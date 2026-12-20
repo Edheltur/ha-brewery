@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import CoolingMeasurements from "./cooling-measurements.vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
 import { stageAppearance } from "../brew-stage-appearance";
@@ -56,13 +57,6 @@ const chiller = computed(() =>
       </dd>
       <dt>{{ text("brew.report.cooling_goal") }}</dt>
       <dd>{{ value(report.cooling_target_c, "C") }}</dd>
-      <template v-if="points.length === 1">
-        <dt>{{ text("brew.report.measurement_time") }}</dt>
-        <dd>
-          {{ display.duration(points[0].x) }} ·
-          {{ display.eventTime(report.cooling[0].occurred_at) }}
-        </dd>
-      </template>
     </dl>
     <ReportChart
       v-if="points.length > 1"
@@ -75,6 +69,7 @@ const chiller = computed(() =>
       :time-axis="timeAxis('stage')"
       :x-label="text('brew.report.chart_time')"
       :y-label="text('units.temperature.C')"
+      :y-tick-unit="text('units.temperature.C')"
       y-unit="C"
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
@@ -93,15 +88,10 @@ const chiller = computed(() =>
         )
       "
     />
-    <ha-expansion-panel v-if="points.length" :header="text('brew.report.chart_values') ?? ''">
-      <dl>
-        <template v-for="(reading, index) in report.cooling" :key="index">
-          <dt>
-            {{ display.duration(points[index].x) }} · {{ display.eventTime(reading.occurred_at) }}
-          </dt>
-          <dd>{{ value(reading.temperature_c, "C") }}</dd>
-        </template>
-      </dl>
-    </ha-expansion-panel>
+    <CoolingMeasurements
+      :readings="stage ? report.cooling : []"
+      :elapsed="points.map((point) => point.x)"
+      :zone="state.time_zone"
+    />
   </section>
 </template>

@@ -264,7 +264,7 @@ const duration = computed(() => {
   gap: 0.35rem 0.65rem;
   margin-block: 0.55rem;
 }
-.report :deep(dd:not(.sample dd)) {
+.report :deep(dd:not(.sample dd, .pair-values dd)) {
   margin: 0;
   text-align: end;
   font-variant-numeric: tabular-nums;

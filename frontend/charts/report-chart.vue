@@ -24,10 +24,10 @@ const props = withDefaults(
     numberFormat?: string;
     dark: boolean;
     title: string;
-    showCaption?: boolean;
     xLabel: string;
     yLabel: string;
     yUnit?: string;
+    yTickUnit?: string;
     automaticYTicks?: boolean;
     valuesLabel: string;
     unavailableLabel: string;
@@ -138,6 +138,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     props.xLabel,
     props.yLabel,
     props.yUnit,
+    props.yTickUnit,
     props.automaticYTicks,
     props.color,
     domain.value ?? [props.xMin, props.xMax, props.xTicks],
@@ -172,6 +173,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     : undefined;
   const yStep = yPrecision ? 10 ** -yPrecision.maximumFractionDigits : undefined;
   const yLabels = yNumber?.format ?? axisLabel;
+  const yTickUnit = props.yTickUnit;
   const annotationLabel = ({ label }: { label?: string }) =>
     label === undefined
       ? undefined
@@ -280,8 +282,12 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
     yaxis: {
       min: min < actualMin ? min : undefined,
       max: max > actualMax ? max : undefined,
-      title: { text: props.yLabel },
-      labels: { formatter: (tick) => yLabels(tick === 0 ? 0 : tick) },
+      labels: {
+        formatter: (tick) => {
+          const label = yLabels(tick === 0 ? 0 : tick);
+          return yTickUnit ? `${label} ${yTickUnit}` : label;
+        },
+      },
       ...(props.symmetricY
         ? { min: -symmetricLimit, max: symmetricLimit, forceNiceScale: false }
         : scatterRange.length
@@ -459,8 +465,7 @@ watch(
 </script>
 
 <template>
-  <figure class="report-chart" :aria-label="`${title} · ${yLabel}`">
-    <figcaption v-if="showCaption">{{ title }} · {{ yLabel }}</figcaption>
+  <figure class="report-chart" :aria-label="`${title} · ${yLabel} · ${timeTitle ?? xLabel}`">
     <div v-if="structure" class="chart-area">
       <div ref="host" class="plot" aria-hidden="true"></div>
       <p v-if="failed" class="chart-error" role="status">{{ unavailableLabel }}</p>

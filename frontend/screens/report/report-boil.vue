@@ -100,6 +100,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
           :time-axis="timeAxis('stage')"
           :x-label="text('brew.report.chart_time')"
           :y-label="text('units.power.W')"
+          :y-tick-unit="text('units.power.W')"
           :values-label="text('brew.report.chart_values')"
           :unavailable-label="text('ui.states.unavailable')"
           :x-min="0"

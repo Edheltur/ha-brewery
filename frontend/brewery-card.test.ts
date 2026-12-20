@@ -10144,6 +10144,10 @@ it("renders each paired reading and invalidates only the broken link in a new re
           value: { value: hydro, unit: "brix" },
           temperature: { value: 20, unit: "C" },
         },
+        density:
+          id === "1"
+            ? { sg: 1.05, warning_key: "ui.density.outside_recommended_temperature" }
+            : undefined,
         form: historicalDensityForm("hydro_a", "hydro_a", opticalInstrument, hydro, 20),
         can_delete: true,
       },
@@ -10273,6 +10277,10 @@ it("renders each paired reading and invalidates only the broken link in a new re
   expect(distinctContexts).toEqual(["Кипячение", "Кипячение · Конец"]);
   expect(rows(first!)[1]!.context).toHaveLength(1);
   expect(rows(first!)).toHaveLength(2);
+  const warning = first!.querySelector('[data-code="ui.density.outside_recommended_temperature"]');
+  expect(warning?.closest(".pair-instrument")?.querySelector("dt")?.textContent).toBe("Ареометр");
+  expect(warning?.textContent).toContain("°t вне рекомендуемого диапазона");
+  expect(first!.querySelectorAll(".pair-metric")).toHaveLength(4);
   expect(rows(other!)[0]?.values.at(-1)).toBe("< +0.1 °P");
   const details = first!.querySelector("ha-expansion-panel")!;
   const summary = details.shadowRoot!.querySelector("button")!;

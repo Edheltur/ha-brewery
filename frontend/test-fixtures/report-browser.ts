@@ -789,9 +789,9 @@ async function run() {
         "Cooling summary or width regressed",
       );
     };
-    const cooling = get(".report-chart[aria-label$='°C']").closest("section")!;
+    const cooling = get(".report-chart[aria-label*=' · °C · ']").closest("section")!;
     const figure = cooling.querySelector("figure")!;
-    const coolingTable = () => cooling.querySelector("ha-expansion-panel dt")?.textContent;
+    const coolingTable = () => cooling.querySelector("ha-expansion-panel time")?.textContent;
     const tooltip = () => {
       const chart = rendered.get(figure)?.chart as unknown as
         | {
@@ -973,6 +973,38 @@ async function run() {
       return { phTicks, boilTicks, coolingTicks };
     };
     const before = timing();
+    check(
+      figures.every((figure) => !figure.querySelector("figcaption, .apexcharts-yaxis-title text")),
+      "A redundant chart caption or vertical title remains",
+    );
+    check(
+      wcf!.querySelector(".apexcharts-xaxis-title text")?.textContent?.endsWith("(°P)") &&
+        [...wcf!.querySelectorAll(".apexcharts-yaxis-label")].every((label) =>
+          label.textContent?.trim().endsWith("°P"),
+        ),
+      "WCF lost the meaning of its numeric axes",
+    );
+    const pairPanel = wcf!.closest(".instrument-group")!.querySelector("ha-expansion-panel")!;
+    const pairHeader = pairPanel.shadowRoot?.querySelector<HTMLElement>("#summary");
+    if (pairHeader) {
+      pairHeader.click();
+      await until(() => pairPanel.hasAttribute("expanded"), "Paired measurements did not expand");
+      const pair = pairPanel.querySelector(".pair-values")!;
+      const readings = [...pair.querySelectorAll(".pair-instrument .pair-value")];
+      const metrics = [...pair.querySelectorAll(".pair-metric")];
+      const columns = getComputedStyle(pair).gridTemplateColumns.split(" ").length;
+      check(
+        readings.length === 2 &&
+          readings.every((reading) => getComputedStyle(reading).textAlign === "start") &&
+          metrics.length === 2 &&
+          metrics.every((metric) => metric.getBoundingClientRect().width === pair.clientWidth) &&
+          pair.scrollWidth <= pair.clientWidth &&
+          (columns === 1 ||
+            readings[0]!.getBoundingClientRect().top === readings[1]!.getBoundingClientRect().top),
+        "Paired readings or their summary rows are misaligned",
+      );
+      pairHeader.click();
+    }
     const initialDensity = rendered.get(density!)!;
     sg.focus();
     sg.click();
@@ -1206,14 +1238,70 @@ async function run() {
     }
     stageApp.unmount();
     stageRoot.remove();
+    const records = [
+      ...baseReport.cooling,
+      ...[24, 10, 0].map((temperature_c, index) => ({
+        occurred_at: new Date(
+          Date.parse(baseReport.cooling[1]!.occurred_at) + (index + 1) * 10000,
+        ).toISOString(),
+        temperature_c,
+      })),
+    ];
+    const temperatureTable = (host: ParentNode) =>
+      [...host.querySelectorAll("table")].find((table) =>
+        [...table.querySelectorAll("th")].some((cell) => cell.textContent === "°C"),
+      );
+    function expectTemperatureTable(host: ParentNode, readings: typeof records) {
+      const table = temperatureTable(host);
+      if (!readings.length) {
+        check(!table, "Cooling invented a reading for an empty series");
+        return;
+      }
+      check(table, "Cooling measurements table is missing");
+      const rows = [...table.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+      check(rows.length === readings.length, "Cooling table contains interpolated or missing rows");
+      for (const [index, row] of rows.entries()) {
+        const reading = readings[index]!;
+        const clock = row.querySelector("time");
+        check(
+          clock?.dateTime === reading.occurred_at &&
+            /^\d{2}:\d{2}$/.test(clock.textContent!) &&
+            row.cells[0]!.firstChild!.textContent!.trim().length > 0 &&
+            parseFloat(row.cells[1]!.textContent!.replace(",", ".")) === reading.temperature_c,
+          "Cooling table lost relative time, local time or measured temperature",
+        );
+      }
+    }
+    const reportCooling = cooling!.closest("section")!;
+    for (const [index, count] of [1, 0, 2, 5].entries()) {
+      const readings = count === 1 ? records.slice(-1) : records.slice(0, count);
+      const revision = index + 8;
+      const request = reports.length;
+      publish(revision, { ...baseState, cooling: readings });
+      await reportRequests(request + 1);
+      reports[request]!.resolve({ ...baseReport, revision, cooling: readings });
+      await until(
+        () =>
+          (temperatureTable(reportCooling)?.rows.length ?? 1) === count + 1 &&
+          Boolean(reportCooling.querySelector(".apexcharts-gridline")) === count > 1,
+        "Cooling report did not switch between single, missing and charted measurements",
+      );
+      expectTemperatureTable(reportCooling, readings);
+      if (count === 1)
+        check(reportCooling.querySelector("dd")?.textContent === "0 °C", "Zero disappeared");
+      if (count === 0)
+        check(reportCooling.querySelector("dd")?.textContent === "—", "Missing became zero");
+    }
     app.unmount();
+    const activeStateCooling = shallowRef(baseState);
     const coolingApp = createApp({
       setup() {
         provideRecipeScreenUi(() => hass.value);
-        return () => h(BrewCooling, { state: baseState });
+        return () => h(BrewCooling, { state: activeStateCooling.value });
       },
     });
-    coolingApp.mount(root.appendChild(document.createElement("div")));
+    const coolingHost = root.appendChild(document.createElement("div"));
+    coolingApp.mount(coolingHost);
     await until(() => get("figure .time-label"), "Active cooling has no time axis");
     const active = get("figure");
     const activeTicks = expectTimeGeometry(active, 60, false);
@@ -1222,6 +1310,20 @@ async function run() {
         (settings.has("large") ? "28px" : "14px"),
       "Tick size differs from the requested text size",
     );
+    for (const count of [2, 5, 1, 0]) {
+      const readings = count === 1 ? records.slice(-1) : records.slice(0, count);
+      activeStateCooling.value = { ...baseState, cooling: readings };
+      await until(
+        () =>
+          (temperatureTable(coolingHost)?.rows.length ?? 1) === count + 1 &&
+          Boolean(coolingHost.querySelector(".apexcharts-gridline")) === count > 1,
+        "Active cooling did not switch between single, missing and charted measurements",
+      );
+      expectTemperatureTable(coolingHost, readings);
+      if (count === 1) check(coolingHost.textContent?.includes("0 °C"), "Active zero disappeared");
+      if (count === 0)
+        check(!coolingHost.textContent?.trim(), "Missing active temperature became zero");
+    }
     coolingApp.unmount();
     metrics.push({
       language,
@@ -1387,7 +1489,7 @@ async function run() {
     "Background hass changed report",
   );
 
-  // Read the accessible values from the actual sections, including cooling's definition list.
+  // Read the accessible values from the actual sections, including the cooling table.
   function expectFacts(revised: boolean) {
     const numeric = (element: Element) =>
       Number(
@@ -1406,7 +1508,7 @@ async function run() {
       values(0, "td.reading"),
       values(1, "td.reading"),
       values(2, "tbody td:nth-child(2)"),
-      values(3, "dd"),
+      values(3, "tbody td:nth-child(2)"),
       values(4, ".pair-value"),
     ];
     const expected = revised
@@ -1623,11 +1725,11 @@ async function run() {
     curve.length > measured.length && Math.abs(curve[6]!.y! - 68.75) > 0.1,
     "Cooling curve stayed linear",
   );
-  get<HTMLDetailsElement>("figure details").open = true;
+
   check(
-    [...activeFigure.querySelectorAll("tbody td")]
-      .map((cell) => Number(cell.textContent?.replace(",", ".")))
-      .join() === "0,95,60,42.5,90,39",
+    [...root.querySelectorAll("ha-expansion-panel tbody td:nth-child(2)")]
+      .map((cell) => parseFloat(cell.textContent!.replace(",", ".")))
+      .join() === "95,42.5,39",
     "Active cooling table contains interpolated or missing values",
   );
   coolingApp.unmount();
