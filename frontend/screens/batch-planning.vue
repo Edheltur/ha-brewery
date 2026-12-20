@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../ha-tabs.css";
 import { vDescribe } from "../ha-button-description";
 import { warningDescription } from "./brew-display";
 import { useStore } from "@nanostores/vue";
@@ -578,21 +579,9 @@ const tab = computed({
 });
 const tablist = useTemplateRef<HTMLElement>("tablist");
 
-async function selectTabFromKey(event: KeyboardEvent, index: number) {
-  const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? tabs.length - 1
-        : offset
-          ? (index + offset + tabs.length) % tabs.length
-          : undefined;
-  if (next === undefined) return;
-  event.preventDefault();
-  tab.value = tabs[next]!;
-  await nextTick();
-  tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+function selectTab(name: string) {
+  const item = tabs.find((entry) => entry === name);
+  if (item && item !== tab.value) tab.value = item;
 }
 
 const displayDate = computed(() => {
@@ -1250,7 +1239,7 @@ watch(
         ? creationHeadingView.value
         : tab.value === "technology"
           ? grainHeading.value
-          : undefined) ?? tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]');
+          : undefined) ?? tablist.value?.querySelector<HTMLElement>(`[panel="${tab.value}"]`);
     target?.focus();
   },
   { flush: "sync" },
@@ -1690,22 +1679,25 @@ function start(instruments: string[]) {
         icon="mdi:snowflake"
         >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
       >
-      <div ref="tablist" class="batch-tabs" role="tablist" :aria-label="i18n.t('batch.title')">
-        <button
-          v-for="(item, index) in tabs"
+      <ha-tab-group
+        ref="tablist"
+        class="batch-tabs"
+        role="group"
+        :aria-label="i18n.t('batch.title')"
+        :active="tab"
+        @wa-tab-show="selectTab($event.detail.name)"
+      >
+        <ha-tab-group-tab
+          v-for="item in tabs"
           :key="item"
-          type="button"
-          role="tab"
           :id="`batch-tab-${item}`"
+          slot="nav"
+          :panel="item"
           :aria-controls="`batch-panel-${item}`"
-          :aria-selected="tab === item"
-          :tabindex="tab === item ? 0 : -1"
-          @click="tab = item"
-          @keydown="selectTabFromKey($event, index)"
         >
           {{ i18n.t(`ui.planning.tabs.${item}`) }}
-        </button>
-      </div>
+        </ha-tab-group-tab>
+      </ha-tab-group>
     </template>
     <div v-if="creationPlan" class="creation-heading">
       <RecipeGlass
@@ -2518,31 +2510,13 @@ function start(instruments: string[]) {
   clip-path: inset(50%);
 }
 
-.batch-tabs,
+.batch-tabs {
+  margin-block: 12px;
+}
 .batch-actions {
   display: grid;
   gap: 8px;
   margin-block: 12px;
-}
-.batch-tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--divider-color);
-}
-.batch-tabs button {
-  min-height: 44px;
-  padding: 0.4em 0.1em;
-  font: inherit;
-  color: inherit;
-  overflow-wrap: anywhere;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-}
-.batch-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--primary-color, currentColor);
-}
-.batch-actions {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
 }

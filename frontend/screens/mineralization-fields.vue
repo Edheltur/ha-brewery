@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../ha-tabs.css";
 import { computed, useId } from "vue";
 import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
@@ -12,7 +13,6 @@ const mode = computed(() => (props.hasTargets ? draft.value.mode : "direct"));
 const modes = ["inverse", "direct"] as const;
 
 const id = useId();
-const haTabs = customElements.get("ha-tab-group") && customElements.get("ha-tab-group-tab");
 const groups = [...Map.groupBy(saltForms, (salt) => salt.base_salt_name)];
 const titles = computed(() =>
   Object.fromEntries(
@@ -31,19 +31,6 @@ const preferred = computed(() =>
 function selectMode(option: string) {
   if (!props.disabled && (option === "inverse" || option === "direct") && mode.value !== option)
     draft.value = { ...draft.value, mode: option };
-}
-
-function moveTab(event: KeyboardEvent, option: MineralizationDraft["mode"]) {
-  const opposite = option === "inverse" ? "direct" : "inverse";
-  const next = { ArrowLeft: opposite, ArrowRight: opposite, Home: "inverse", End: "direct" }[
-    event.key
-  ];
-  if (!next || props.disabled || event.altKey || event.metaKey) return;
-  event.preventDefault();
-  selectMode(next);
-  (event.currentTarget as HTMLElement).parentElement
-    ?.querySelector<HTMLElement>(`[id="${id}-${next}"]`)
-    ?.focus();
 }
 
 function selectForm(name: string, selected: boolean) {
@@ -84,9 +71,11 @@ function doseError(name: string) {
 
 <template>
   <ha-tab-group
-    v-if="hasTargets && haTabs"
+    v-if="hasTargets"
     class="modes"
+    role="group"
     :active="mode"
+    :inert="disabled"
     :aria-label="i18n.t('ui.planning.mineralization')"
     @wa-tab-show="selectMode($event.detail.name)"
   >
@@ -97,33 +86,10 @@ function doseError(name: string) {
       slot="nav"
       :panel="option"
       :aria-controls="`${id}-panel-${option}`"
-      :disabled.prop="disabled"
     >
       {{ i18n.t(option === "inverse" ? "ui.planning.by_profile" : "ui.planning.by_doses") }}
     </ha-tab-group-tab>
   </ha-tab-group>
-  <div
-    v-else-if="hasTargets"
-    class="modes fallback-tabs"
-    role="tablist"
-    :aria-label="i18n.t('ui.planning.mineralization')"
-  >
-    <button
-      v-for="option in modes"
-      :id="`${id}-${option}`"
-      :key="option"
-      type="button"
-      role="tab"
-      :aria-selected="mode === option"
-      :aria-controls="`${id}-panel-${option}`"
-      :tabindex="mode === option ? 0 : -1"
-      :disabled="disabled"
-      @click="selectMode(option)"
-      @keydown="moveTab($event, option)"
-    >
-      {{ i18n.t(option === "inverse" ? "ui.planning.by_profile" : "ui.planning.by_doses") }}
-    </button>
-  </div>
   <div
     v-if="hasTargets"
     v-show="mode === 'inverse'"
@@ -192,38 +158,6 @@ function doseError(name: string) {
   display: block;
   margin-block: 8px;
   min-width: 0;
-}
-ha-tab-group-tab {
-  flex: 1 1 0;
-  min-width: 0;
-  --wa-space-l: 8px;
-}
-ha-tab-group-tab::part(base) {
-  display: flex;
-  justify-content: center;
-  padding-inline: 4px;
-}
-ha-tab-group-tab::part(base),
-.fallback-tabs button {
-  min-height: 44px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-.fallback-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 2px solid var(--divider-color);
-}
-.fallback-tabs button {
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: inherit;
-  font: inherit;
-}
-.fallback-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--primary-color);
 }
 .forms {
   margin: 0;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../ha-tabs.css";
 import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
@@ -87,18 +88,9 @@ function openTab(next: Tab) {
 }
 copyToDraft(props.water.targets);
 
-function changeTab(event: KeyboardEvent) {
-  const index = tabs.indexOf(tab.value);
-  const next = {
-    ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length],
-    ArrowRight: tabs[(index + 1) % tabs.length],
-    Home: tabs[0],
-    End: tabs[tabs.length - 1],
-  }[event.key];
-  if (!next || props.disabled) return;
-  event.preventDefault();
-  openTab(next);
-  (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[id="${id}-${next}"]`)?.focus();
+function selectTab(name: string) {
+  const next = tabs.find((entry) => entry === name);
+  if (!props.disabled && next && next !== tab.value) openTab(next);
 }
 
 function choose(entry: Entry) {
@@ -259,27 +251,24 @@ function photo(name: string) {
 
 <template>
   <form ref="form" class="picker" :lang="hass?.language" @submit.prevent>
-    <div
-      class="tabs"
-      role="tablist"
+    <ha-tab-group
+      role="group"
       :aria-label="i18n.t('water.profiles.select')"
-      @keydown="changeTab"
+      :active="tab"
+      :inert="disabled"
+      @wa-tab-show="selectTab($event.detail.name)"
     >
-      <button
+      <ha-tab-group-tab
         v-for="name in tabs"
         :id="`${id}-${name}`"
         :key="name"
-        type="button"
-        role="tab"
-        :disabled="disabled"
-        :tabindex="tab === name ? 0 : -1"
-        :aria-selected="tab === name"
+        slot="nav"
+        :panel="name"
         :aria-controls="`${id}-panel`"
-        @click="openTab(name)"
       >
         {{ i18n.t(`water.profiles.${name}`) }}
-      </button>
-    </div>
+      </ha-tab-group-tab>
+    </ha-tab-group>
 
     <div :id="`${id}-panel`" role="tabpanel" :aria-labelledby="`${id}-${tab}`">
       <span :id="`${id}-recommended`" class="visually-hidden">{{
@@ -546,21 +535,9 @@ function photo(name: string) {
 .custom {
   grid-template-columns: minmax(0, 1fr);
 }
-.tabs,
 .matrix {
   display: grid;
   gap: 4px;
-  align-items: stretch;
-}
-.tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-@container (width < 13.5rem) {
-  .tabs {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.matrix {
   grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
   align-items: center;
 }
@@ -587,7 +564,6 @@ function photo(name: string) {
 .concentrations > * {
   flex: 1 1 min(100%, max(8em, 42%, var(--decimal-reading-width)));
 }
-button,
 .tile {
   box-sizing: border-box;
   background: var(--secondary-background-color);
@@ -600,7 +576,6 @@ button,
   font: inherit;
   overflow-wrap: anywhere;
 }
-button[aria-selected="true"],
 .tile:has(input:checked) {
   border-color: var(--primary-color);
 }
@@ -618,8 +593,7 @@ button[aria-selected="true"],
   outline: 2px solid var(--primary-color);
   outline-offset: 1px;
 }
-.tile:has(input:disabled),
-button:disabled {
+.tile:has(input:disabled) {
   color: var(--disabled-text-color);
   cursor: default;
 }
