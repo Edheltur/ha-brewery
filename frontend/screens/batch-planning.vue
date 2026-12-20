@@ -36,6 +36,7 @@ import {
 import { useHaComponents } from "../ha-components";
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
+import ExpandableSection from "../expandable-section.vue";
 import ContextMessage from "../context-message.vue";
 import MineralizationFields from "./mineralization-fields.vue";
 import {
@@ -110,6 +111,16 @@ const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start"
   resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
 
+type AnimatedSection = "volumes" | "grain" | "cooling" | "mash_ph" | "mineralization" | "quote";
+const animationIntent = ref<AnimatedSection>();
+function animateSection(section: AnimatedSection) {
+  if (!id || tab.value !== "technology") return;
+  animationIntent.value = section;
+  void nextTick(() => {
+    if (animationIntent.value === section) animationIntent.value = undefined;
+  });
+}
+
 function openStart() {
   const instruments = batch.value?.start_form?.data.instruments;
   if (!id) return;
@@ -164,6 +175,7 @@ function clearDraft() {
   props.drafts?.save(props.recipeId, id);
 }
 function editVolumes() {
+  animateSection("volumes");
   entry.value = "volumes";
   saveDraft({});
 }
@@ -172,6 +184,11 @@ type GrainDraft = Pick<
   "milling_indices" | "grain_conditioning"
 >;
 const savedGrainInput = shallowRef<GrainInput>();
+function editGrain() {
+  animateSection("grain");
+  savedGrainInput.value = { recipeRevision: grainRecipeRevision.value };
+  entry.value = "grain";
+}
 const grainPreviewPaused = ref(false);
 watch(
   entry,
@@ -226,6 +243,7 @@ const prechillerSummary = computed(() => {
 });
 
 function editCooling() {
+  animateSection("cooling");
   coolingChoice.value = batch.value?.edit_form?.data.chiller_type;
   entry.value = "cooling";
 }
@@ -317,6 +335,7 @@ const invalidMashPh = computed(
 );
 
 function editMashPh() {
+  animateSection("mash_ph");
   mashPhDraft.value = undefined;
   entry.value = "mash_ph";
 }
@@ -364,6 +383,7 @@ function saveMashPh(values: FormValues) {
       ...revision(current),
       mash_ph_target: target,
     });
+    animateSection("mash_ph");
     entry.value = undefined;
     await read(client);
   });
@@ -384,6 +404,7 @@ const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger
 const closeIcon =
   "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 let mineralizationGeneration = 0;
+let presentedMineralization = false;
 const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
 function invalidateMineralization() {
@@ -402,13 +423,17 @@ function setMineralization(value?: MineralizationDraft) {
 
 async function toggleMineralization() {
   if (pending.value || uncertainCreate.value) return;
+  animateSection("mineralization");
   if (mineralization.value) setMineralization();
   else {
+    presentedMineralization = false;
     initialMineralization = mineralizationDraft(hasTargets.value);
     setMineralization(initialMineralization);
   }
   await nextTick();
-  (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus();
+  (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus({
+    preventScroll: true,
+  });
 }
 const targets = computed<Targets>(() => {
   const planned = batch.value?.water_targets;
@@ -866,6 +891,7 @@ watch(
     scaleRequest++;
     interruptedScale = undefined;
     invalidateMineralization();
+    presentedMineralization = false;
     scaling.value = undefined;
     activeScale.value = undefined;
     scaleError.value = undefined;
@@ -1060,6 +1086,9 @@ async function previewScale(restore = false) {
 }
 
 async function cancelForm() {
+  const group = entry.value;
+  if (group === "volumes" || group === "grain" || group === "cooling" || group === "mash_ph")
+    animateSection(group);
   const closeWater = planningVolumes.value;
   if (!id || closeWater) clearDraft();
   scaleRequest++;
@@ -1068,7 +1097,7 @@ async function cancelForm() {
   else emit("back");
   if (closeWater) {
     await nextTick();
-    waterEditTrigger.value?.focus();
+    waterEditTrigger.value?.focus({ preventScroll: true });
   }
 }
 
@@ -1437,6 +1466,8 @@ function previewMineralization() {
         generation === mineralizationGeneration &&
         key === JSON.stringify(mineralizationRequest.value)
       ) {
+        if (!presentedMineralization) animateSection("quote");
+        presentedMineralization = true;
         mineralizationStale.value = false;
         quote.value = {
           key,
@@ -1528,6 +1559,7 @@ function submit(values: FormValues) {
         savingVolumes = false;
       }
     }
+    if (planningVolumes.value) animateSection("volumes");
     entry.value = undefined;
     quote.value = undefined;
     await read(client);
@@ -1544,6 +1576,7 @@ function saveCooling(values: FormValues) {
       ...revision(current),
       ...coolingFields(values),
     });
+    animateSection("cooling");
     entry.value = undefined;
     await read(client);
   });
@@ -1570,6 +1603,7 @@ function saveGrain() {
       expected_recipe_revision,
       milling_indices: grainDraft.value.milling_indices ?? grainOptions.value,
     });
+    animateSection("grain");
     entry.value = undefined;
     await read(client);
   });
@@ -1926,284 +1960,309 @@ function start(instruments: string[]) {
         :tabindex="id ? 0 : undefined"
       >
         <section v-if="batch.edit_form || displayVolumes || hasTargets">
-          <div v-if="id" class="editor-heading">
-            <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
-            <ha-icon-button
-              v-if="form && hass?.user?.is_admin"
-              :path="restoreIcon"
-              :label="i18n.t('ui.planning.restore_original_volumes')"
-              :title="i18n.t('ui.planning.restore_original_volumes')"
-              :disabled.prop="pending || reloadRequired"
-              @click="restoreWaterVolumes"
-            />
-          </div>
-          <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
-            {{ i18n.t("ui.planning.water_total") }}
-            <strong>{{ liters(totalWater(savedWater)) }}</strong>
-          </p>
-          <ul v-if="batch && entry !== 'volumes'" class="water-volumes">
-            <li v-for="name in volumes" :key="name">
-              {{ i18n.t(`batch.fields.${name}`) }}:
-              {{
-                batch.edit_form
-                  ? typeof batch.edit_form.data[name] === "number"
-                    ? formatter.quantity(
-                        { value: batch.edit_form.data[name], unit: "l" },
-                        "waterPlan",
-                      )
-                    : i18n.t("ui.planning.unknown")
-                  : displayVolumes?.[name]
-                    ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
-                    : i18n.t("ui.planning.unknown")
-              }}
-            </li>
-          </ul>
-          <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
-            <div>
-              <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
-              <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
-            </div>
-            <div>
-              <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
-              <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
-            </div>
-          </dl>
-          <ContextMessage v-if="batch?.scaling_outdated" severity="warning">
-            {{ i18n.t("ui.planning.scaling_outdated") }}
-          </ContextMessage>
-          <ContextMessage
-            v-if="status && entry !== 'volumes'"
-            :severity="status === 'outdated' || status === 'volumes_required' ? 'warning' : 'info'"
+          <ExpandableSection
+            swap
+            :open="Boolean(form && hass?.user?.is_admin)"
+            :animate="animationIntent === 'volumes'"
           >
-            {{
-              status === "required" || status === "manual"
-                ? i18n.t("ui.planning.mineralization_not_calculated")
-                : i18n.t(`ui.planning.status.${status}`)
-            }}
-          </ContextMessage>
-          <BreweryForm
-            ref="formView"
-            v-if="form && hass?.user?.is_admin"
-            :key="entry ?? 'create'"
-            :definition="form"
-            :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
-            :restore-focus="restored?.focus"
-            @draft-change="saveDraft({ form: $event })"
-            @draft-focus="saveDraftFocus"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending || Boolean(uncertainCreate)"
-            :confirm-label="i18n.t('ui.planning.save_water_preparation')"
-            :cancel-label="i18n.t('ui.planning.cancel_water_changes')"
-            stacked-actions
-            :confirm-disabled="
-              reloadRequired ||
-              running ||
-              (scaleRequired && !scaling) ||
-              (mineralization && !currentQuote)
-            "
-            @change="changePlanningForm"
-            @number-text-change="changeVolumeText"
-            @confirm="submit"
-            @cancel="cancelForm"
-          >
-            <template #before-field="{ fieldName }">
-              <div
-                v-if="fieldName === volumes[0] && unavailableScale"
-                ref="scaleUnavailableView"
-                class="scale-unavailable"
-                role="group"
-                :aria-label="i18n.t('ui.planning.scale_recipe')"
-                :aria-describedby="scaleUnavailableReason ? scaleReasonId : undefined"
-              >
-                <ha-selector
-                  v-if="scaleControlState('selector') === 'ready'"
-                  :hass.prop="hass"
-                  name=""
-                  :selector.prop="{ boolean: {} }"
-                  :required.prop="false"
-                  :value.prop="false"
-                  :label.prop="i18n.t('ui.planning.scale_recipe')"
-                  :disabled.prop="true"
-                />
-                <span v-else>{{ i18n.t("ui.planning.scale_recipe") }}</span>
-                <small v-if="scaleUnavailableReason" :id="scaleReasonId">
-                  {{ i18n.t(scaleUnavailableReason) }}
-                </small>
-              </div>
-            </template>
-            <template #before-actions>
-              <div class="planning-group water-editor">
-                <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
-                <p v-else-if="scaleError" role="alert">
-                  {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
-                </p>
-                <ha-button
-                  v-if="failedScale === 'preview' && scaleError"
-                  type="button"
-                  appearance="plain"
-                  :disabled="pending || reloadRequired"
-                  @click="previewScale()"
-                >
-                  {{ i18n.t("ui.actions.retry") }}
-                </ha-button>
-
-                <dl class="water-metrics">
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_total") }}</dt>
-                    <dd>{{ liters(draftTotal) }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
-                    <dd>{{ ratio(draftRatio) }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.batch_volume") }}</dt>
-                    <dd v-if="originalPreview && effectivePreview">
-                      {{ formatter.quantity(originalPreview.beerjson.batch_size, "waterPlan") }} →
-                      {{ formatter.quantity(effectivePreview.beerjson.batch_size, "waterPlan") }}
-                    </dd>
-                    <dd v-else>—</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
-                    <dd>
-                      {{ scaleLabel(scaling?.recipe_scale ?? (!scaleRequired ? 1 : undefined)) }}
-                    </dd>
-                  </div>
-                </dl>
-                <ha-expansion-panel
-                  v-if="originalPreview && effectivePreview"
-                  :header="i18n.t('ui.planning.recipe_comparison')"
-                >
-                  <IngredientTable
-                    :recipe="originalPreview.beerjson"
-                    :comparison="effectivePreview.beerjson"
-                    :language="hass.language"
-                    :number-format="hass.locale?.number_format"
-                    :i18n="i18n"
-                  />
-                </ha-expansion-panel>
-                <section class="mineralization">
-                  <div class="editor-heading">
-                    <h4 ref="mineralizationHeading" tabindex="-1">
-                      {{ i18n.t("ui.planning.mineralization") }}
-                    </h4>
-                    <ha-icon-button
-                      v-if="mineralization"
-                      :path="closeIcon"
-                      :label="i18n.t('ui.planning.cancel_mineralization')"
-                      :title="i18n.t('ui.planning.cancel_mineralization')"
-                      :disabled.prop="pending || Boolean(uncertainCreate)"
-                      @click="toggleMineralization"
-                    />
-                  </div>
-                  <ContextMessage
-                    v-if="
-                      !mineralization ||
-                      (savedWaterStatus === 'outdated' && !(mineralizationStale && !currentQuote))
-                    "
-                    :severity="
-                      savedWaterStatus === 'outdated' || savedWaterStatus === 'required'
-                        ? 'warning'
-                        : 'info'
-                    "
-                  >
-                    {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
-                  </ContextMessage>
-                  <template v-if="mineralization">
-                    <WaterTargets v-if="hasTargets" :targets="targets" inline />
-                    <MineralizationFields
-                      :model-value="mineralization"
-                      :has-targets="hasTargets"
-                      :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
-                      @update:model-value="setMineralization"
-                    />
-                    <ContextMessage v-if="mineralizationStale && !currentQuote" severity="warning">
-                      {{ i18n.t("ui.planning.preview_outdated") }}
-                    </ContextMessage>
-                    <ContextMessage v-if="mineralizationFailure" severity="error">
-                      {{
-                        mineralizationFailure.message ?? i18n.t("ui.planning.mineralization_error")
-                      }}
-                    </ContextMessage>
-                    <ha-button
-                      type="button"
-                      appearance="outlined"
-                      class="mineralization-calculate"
-                      :disabled.prop="pending || !canPreviewMineralization"
-                      @click="previewMineralization"
-                    >
-                      {{
-                        i18n.t(
-                          mineralizationFailure
-                            ? "ui.actions.retry"
-                            : hasTargets && mineralization.mode === "inverse"
-                              ? "ui.planning.calculate_inverse"
-                              : "ui.planning.calculate_direct",
+            <div v-if="id" class="editor-heading">
+              <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
+              <ha-icon-button
+                v-if="form && hass?.user?.is_admin"
+                :path="restoreIcon"
+                :label="i18n.t('ui.planning.restore_original_volumes')"
+                :title="i18n.t('ui.planning.restore_original_volumes')"
+                :disabled.prop="pending || reloadRequired"
+                @click="restoreWaterVolumes"
+              />
+            </div>
+            <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
+              {{ i18n.t("ui.planning.water_total") }}
+              <strong>{{ liters(totalWater(savedWater)) }}</strong>
+            </p>
+            <ul v-if="batch && entry !== 'volumes'" class="water-volumes">
+              <li v-for="name in volumes" :key="name">
+                {{ i18n.t(`batch.fields.${name}`) }}:
+                {{
+                  batch.edit_form
+                    ? typeof batch.edit_form.data[name] === "number"
+                      ? formatter.quantity(
+                          { value: batch.edit_form.data[name], unit: "l" },
+                          "waterPlan",
                         )
-                      }}
-                    </ha-button>
-                    <p v-if="mineralizationPending" class="mineralization-progress" role="status">
-                      <ha-spinner aria-hidden="true" />
-                      {{ i18n.t("ui.states.loading") }}
-                    </p>
-                    <WaterPlanDetails
-                      v-if="currentQuote"
-                      :preview="currentQuote.preview"
-                      :targets="targets"
-                      :volumes="vesselVolumes(waterVolumes(scaledDraft))"
-                    />
-                  </template>
+                      : i18n.t("ui.planning.unknown")
+                    : displayVolumes?.[name]
+                      ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
+                      : i18n.t("ui.planning.unknown")
+                }}
+              </li>
+            </ul>
+            <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
+              <div>
+                <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
+                <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
+              </div>
+              <div>
+                <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
+                <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
+              </div>
+            </dl>
+            <ContextMessage v-if="batch?.scaling_outdated" severity="warning">
+              {{ i18n.t("ui.planning.scaling_outdated") }}
+            </ContextMessage>
+            <ContextMessage
+              v-if="status && entry !== 'volumes'"
+              :severity="
+                status === 'outdated' || status === 'volumes_required' ? 'warning' : 'info'
+              "
+            >
+              {{
+                status === "required" || status === "manual"
+                  ? i18n.t("ui.planning.mineralization_not_calculated")
+                  : i18n.t(`ui.planning.status.${status}`)
+              }}
+            </ContextMessage>
+            <BreweryForm
+              v-if="form && hass?.user?.is_admin"
+              ref="formView"
+              :key="entry ?? 'create'"
+              :definition="form"
+              :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
+              :restore-focus="restored?.focus"
+              @draft-change="saveDraft({ form: $event })"
+              @draft-focus="saveDraftFocus"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending || Boolean(uncertainCreate)"
+              :confirm-label="i18n.t('ui.planning.save_water_preparation')"
+              :cancel-label="i18n.t('ui.planning.cancel_water_changes')"
+              stacked-actions
+              :confirm-disabled="
+                reloadRequired ||
+                running ||
+                (scaleRequired && !scaling) ||
+                (mineralization && !currentQuote)
+              "
+              @change="changePlanningForm"
+              @number-text-change="changeVolumeText"
+              @confirm="submit"
+              @cancel="cancelForm"
+            >
+              <template #before-field="{ fieldName }">
+                <div
+                  v-if="fieldName === volumes[0] && unavailableScale"
+                  ref="scaleUnavailableView"
+                  class="scale-unavailable"
+                  role="group"
+                  :aria-label="i18n.t('ui.planning.scale_recipe')"
+                  :aria-describedby="scaleUnavailableReason ? scaleReasonId : undefined"
+                >
+                  <ha-selector
+                    v-if="scaleControlState('selector') === 'ready'"
+                    :hass.prop="hass"
+                    name=""
+                    :selector.prop="{ boolean: {} }"
+                    :required.prop="false"
+                    :value.prop="false"
+                    :label.prop="i18n.t('ui.planning.scale_recipe')"
+                    :disabled.prop="true"
+                  />
+                  <span v-else>{{ i18n.t("ui.planning.scale_recipe") }}</span>
+                  <small v-if="scaleUnavailableReason" :id="scaleReasonId">
+                    {{ i18n.t(scaleUnavailableReason) }}
+                  </small>
+                </div>
+              </template>
+              <template #before-actions>
+                <div class="planning-group water-editor">
+                  <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
+                  <p v-else-if="scaleError" role="alert">
+                    {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
+                  </p>
                   <ha-button
-                    v-else
-                    ref="mineralizationTrigger"
+                    v-if="failedScale === 'preview' && scaleError"
                     type="button"
                     appearance="plain"
-                    :disabled.prop="pending || reloadRequired || Boolean(uncertainCreate)"
-                    @click="toggleMineralization"
+                    :disabled="pending || reloadRequired"
+                    @click="previewScale()"
                   >
-                    {{ i18n.t("ui.planning.edit_mineralization") }}
+                    {{ i18n.t("ui.actions.retry") }}
                   </ha-button>
-                </section>
-              </div>
-            </template>
-            <template #action-note>
-              <small v-if="waterDirty" class="water-dirty">
-                {{ i18n.t("ui.planning.unsaved_water_changes") }}
-              </small>
-            </template>
-          </BreweryForm>
-          <WaterTargets
-            v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
-            :targets="targets"
-          />
-          <WaterPlanDetails
-            v-if="
-              !entry &&
-              displayVolumes?.salt_additions &&
-              (status === 'accepted' || !batch?.edit_form)
-            "
-            :plan="displayVolumes"
-            :targets="targets"
-            :volumes="vesselVolumes(savedWater)"
-          />
-          <ha-button
-            v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
-            ref="waterEditTrigger"
-            type="button"
-            appearance="plain"
-            :disabled.prop="pending || reloadRequired"
-            @click="editVolumes"
-          >
-            {{
-              i18n.t(
-                displayVolumes?.salt_additions
-                  ? "ui.planning.edit_volumes"
-                  : "ui.planning.add_water_preparation",
-              )
-            }}
-          </ha-button>
+
+                  <dl class="water-metrics">
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_total") }}</dt>
+                      <dd>{{ liters(draftTotal) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
+                      <dd>{{ ratio(draftRatio) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.batch_volume") }}</dt>
+                      <dd v-if="originalPreview && effectivePreview">
+                        {{ formatter.quantity(originalPreview.beerjson.batch_size, "waterPlan") }} →
+                        {{ formatter.quantity(effectivePreview.beerjson.batch_size, "waterPlan") }}
+                      </dd>
+                      <dd v-else>—</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
+                      <dd>
+                        {{ scaleLabel(scaling?.recipe_scale ?? (!scaleRequired ? 1 : undefined)) }}
+                      </dd>
+                    </div>
+                  </dl>
+                  <ha-expansion-panel
+                    v-if="originalPreview && effectivePreview"
+                    :header="i18n.t('ui.planning.recipe_comparison')"
+                  >
+                    <IngredientTable
+                      :recipe="originalPreview.beerjson"
+                      :comparison="effectivePreview.beerjson"
+                      :language="hass.language"
+                      :number-format="hass.locale?.number_format"
+                      :i18n="i18n"
+                    />
+                  </ha-expansion-panel>
+                  <section class="mineralization">
+                    <ExpandableSection
+                      swap
+                      :open="Boolean(mineralization)"
+                      :animate="animationIntent === 'mineralization'"
+                    >
+                      <div class="editor-heading">
+                        <h4 ref="mineralizationHeading" tabindex="-1">
+                          {{ i18n.t("ui.planning.mineralization") }}
+                        </h4>
+                        <ha-icon-button
+                          v-if="mineralization"
+                          :path="closeIcon"
+                          :label="i18n.t('ui.planning.cancel_mineralization')"
+                          :title="i18n.t('ui.planning.cancel_mineralization')"
+                          :disabled.prop="pending || Boolean(uncertainCreate)"
+                          @click="toggleMineralization"
+                        />
+                      </div>
+                      <ContextMessage
+                        v-if="
+                          !mineralization ||
+                          (savedWaterStatus === 'outdated' &&
+                            !(mineralizationStale && !currentQuote))
+                        "
+                        :severity="
+                          savedWaterStatus === 'outdated' || savedWaterStatus === 'required'
+                            ? 'warning'
+                            : 'info'
+                        "
+                      >
+                        {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
+                      </ContextMessage>
+                      <template v-if="mineralization">
+                        <WaterTargets v-if="hasTargets" :targets="targets" inline />
+                        <MineralizationFields
+                          :model-value="mineralization"
+                          :has-targets="hasTargets"
+                          :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
+                          @update:model-value="setMineralization"
+                        />
+                        <ContextMessage
+                          v-if="mineralizationStale && !currentQuote"
+                          severity="warning"
+                        >
+                          {{ i18n.t("ui.planning.preview_outdated") }}
+                        </ContextMessage>
+                        <ContextMessage v-if="mineralizationFailure" severity="error">
+                          {{
+                            mineralizationFailure.message ??
+                            i18n.t("ui.planning.mineralization_error")
+                          }}
+                        </ContextMessage>
+                        <ha-button
+                          type="button"
+                          appearance="outlined"
+                          class="mineralization-calculate"
+                          :disabled.prop="pending || !canPreviewMineralization"
+                          @click="previewMineralization"
+                        >
+                          {{
+                            i18n.t(
+                              mineralizationFailure
+                                ? "ui.actions.retry"
+                                : hasTargets && mineralization.mode === "inverse"
+                                  ? "ui.planning.calculate_inverse"
+                                  : "ui.planning.calculate_direct",
+                            )
+                          }}
+                        </ha-button>
+                        <p
+                          v-if="mineralizationPending"
+                          class="mineralization-progress"
+                          role="status"
+                        >
+                          <ha-spinner aria-hidden="true" />
+                          {{ i18n.t("ui.states.loading") }}
+                        </p>
+                        <WaterPlanDetails
+                          live-preview
+                          :animate-preview="animationIntent === 'quote'"
+                          :preview="currentQuote?.preview"
+                          :targets="targets"
+                          :volumes="vesselVolumes(waterVolumes(scaledDraft))"
+                        />
+                      </template>
+                      <ha-button
+                        v-if="!mineralization"
+                        ref="mineralizationTrigger"
+                        type="button"
+                        appearance="plain"
+                        :disabled.prop="pending || reloadRequired || Boolean(uncertainCreate)"
+                        @click="toggleMineralization"
+                      >
+                        {{ i18n.t("ui.planning.edit_mineralization") }}
+                      </ha-button>
+                    </ExpandableSection>
+                  </section>
+                </div>
+              </template>
+              <template #action-note>
+                <small v-if="waterDirty" class="water-dirty">
+                  {{ i18n.t("ui.planning.unsaved_water_changes") }}
+                </small>
+              </template>
+            </BreweryForm>
+            <WaterTargets
+              v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
+              :targets="targets"
+            />
+            <WaterPlanDetails
+              v-if="
+                entry !== 'volumes' &&
+                displayVolumes?.salt_additions &&
+                (status === 'accepted' || !batch?.edit_form)
+              "
+              :plan="displayVolumes"
+              :targets="targets"
+              :volumes="vesselVolumes(savedWater)"
+            />
+            <ha-button
+              v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
+              ref="waterEditTrigger"
+              type="button"
+              appearance="plain"
+              :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              :class="{ 'inactive-edit-trigger': entry }"
+              @click="editVolumes"
+            >
+              {{
+                i18n.t(
+                  displayVolumes?.salt_additions
+                    ? "ui.planning.edit_volumes"
+                    : "ui.planning.add_water_preparation",
+                )
+              }}
+            </ha-button>
+          </ExpandableSection>
         </section>
         <section
           v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
@@ -2213,143 +2272,172 @@ function start(instruments: string[]) {
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
-          <GrainPlan
-            v-if="'recipe_id' in batch.batch.brew"
-            :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${entry === 'grain' ? 'edit' : JSON.stringify(savedGrain)}`"
-            :recipe-id="batch.batch.brew.recipe_id"
-            :recipe-revision="grainRecipeRevision"
-            :scale="batch.batch.recipe_scale ?? 1"
-            :saved="savedGrain"
-            :initial-draft="entry === 'grain' ? savedGrainInput : undefined"
-            :initial-preview-paused="entry === 'grain' && grainPreviewPaused"
-            @preview-paused="grainPreviewPaused = $event"
-            :require-reconfirmation="entry === 'grain'"
-            @draft-change="entry === 'grain' && (savedGrainInput = $event)"
-            :editing="entry === 'grain'"
-            :disabled="pending || reloadRequired"
-            @change="changeGrain"
-            @reload="entry === 'grain' ? reloadGrainPreview() : run(read)"
-          />
-          <template v-if="entry === 'grain'">
+          <ExpandableSection swap :open="entry === 'grain'" :animate="animationIntent === 'grain'">
+            <GrainPlan
+              v-if="'recipe_id' in batch.batch.brew && entry !== 'grain'"
+              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${JSON.stringify(savedGrain)}`"
+              :recipe-id="batch.batch.brew.recipe_id"
+              :recipe-revision="grainRecipeRevision"
+              :scale="batch.batch.recipe_scale ?? 1"
+              :saved="savedGrain"
+              :disabled="pending || reloadRequired"
+              @change="changeGrain"
+              @reload="run(read)"
+            />
+            <GrainPlan
+              v-if="entry === 'grain' && 'recipe_id' in batch.batch.brew"
+              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:edit`"
+              :recipe-id="batch.batch.brew.recipe_id"
+              :recipe-revision="grainRecipeRevision"
+              :scale="batch.batch.recipe_scale ?? 1"
+              :saved="savedGrain"
+              :initial-draft="savedGrainInput"
+              :initial-preview-paused="grainPreviewPaused"
+              @preview-paused="grainPreviewPaused = $event"
+              require-reconfirmation
+              @draft-change="savedGrainInput = $event"
+              editing
+              :disabled="pending || reloadRequired"
+              @change="changeGrain"
+              @reload="reloadGrainPreview"
+            />
+            <template v-if="entry === 'grain'">
+              <ha-button
+                type="button"
+                appearance="filled"
+                :disabled.prop="pending || reloadRequired || !grainReady"
+                @click="saveGrain"
+              >
+                {{
+                  i18n.t(
+                    grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save",
+                  )
+                }}
+              </ha-button>
+              <ha-button
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending"
+                @click="cancelForm"
+              >
+                {{ i18n.t("ui.actions.cancel") }}
+              </ha-button>
+            </template>
             <ha-button
-              type="button"
-              appearance="filled"
-              :disabled.prop="pending || reloadRequired || !grainReady"
-              @click="saveGrain"
-            >
-              {{
-                i18n.t(
-                  grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save",
-                )
-              }}
-            </ha-button>
-            <ha-button
+              v-if="entry !== 'grain' && hass?.user?.is_admin"
               type="button"
               appearance="plain"
-              :disabled.prop="pending"
-              @click="cancelForm"
+              :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              :class="{ 'inactive-edit-trigger': entry }"
+              @click="editGrain"
             >
-              {{ i18n.t("ui.actions.cancel") }}
+              {{ i18n.t("batch.actions.select_milling_grain") }}
             </ha-button>
-          </template>
-          <ha-button
-            v-else-if="!entry && hass?.user?.is_admin"
-            type="button"
-            appearance="plain"
-            :disabled.prop="pending || reloadRequired"
-            @click="
-              savedGrainInput = { recipeRevision: grainRecipeRevision };
-              entry = 'grain';
-            "
-          >
-            {{ i18n.t("batch.actions.select_milling_grain") }}
-          </ha-button>
+          </ExpandableSection>
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
-          <div class="editor-heading">
-            <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-            <ha-icon-button
-              v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
-              :path="restoreIcon"
-              :label="restoreMashPhLabel"
-              :title="restoreMashPhLabel"
-              :disabled.prop="!canRestoreMashPh"
-              @click="restoreMashPh"
-            />
-          </div>
-          <BreweryForm
-            v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
-            ref="mashPhFormView"
-            :definition="mashPhForm"
-            :format-number="phInputNumber"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="reloadRequired || invalidMashPh"
-            :confirm-label="i18n.t('ui.actions.save')"
-            @change="(_, values) => (mashPhDraft = values)"
-            @confirm="saveMashPh"
-            @cancel="cancelForm"
+          <ExpandableSection
+            swap
+            :open="Boolean(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)"
+            :animate="animationIntent === 'mash_ph'"
           >
-            <template #before-actions>
-              <MashPhReference :points="authorMashPh" :number="phNumber" :invalid="invalidMashPh" />
-            </template>
-          </BreweryForm>
-          <template v-else>
-            <p>
-              {{
-                savedMashPh
-                  ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
-                  : i18n.t("ui.planning.unknown")
-              }}
-            </p>
-            <ha-button
-              v-if="mashPhForm && !entry && hass?.user?.is_admin"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired"
-              @click="editMashPh"
+            <div class="editor-heading">
+              <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+              <ha-icon-button
+                v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+                :path="restoreIcon"
+                :label="restoreMashPhLabel"
+                :title="restoreMashPhLabel"
+                :disabled.prop="!canRestoreMashPh"
+                @click="restoreMashPh"
+              />
+            </div>
+            <BreweryForm
+              v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+              ref="mashPhFormView"
+              :definition="mashPhForm"
+              :format-number="phInputNumber"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending"
+              :confirm-disabled="reloadRequired || invalidMashPh"
+              :confirm-label="i18n.t('ui.actions.save')"
+              @change="(_, values) => (mashPhDraft = values)"
+              @confirm="saveMashPh"
+              @cancel="cancelForm"
             >
-              {{ i18n.t("ui.planning.edit_mash_ph") }}
-            </ha-button>
-          </template>
+              <template #before-actions>
+                <MashPhReference
+                  :points="authorMashPh"
+                  :number="phNumber"
+                  :invalid="invalidMashPh"
+                />
+              </template>
+            </BreweryForm>
+            <template v-if="!(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)">
+              <p>
+                {{
+                  savedMashPh
+                    ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
+                    : i18n.t("ui.planning.unknown")
+                }}
+              </p>
+              <ha-button
+                v-if="mashPhForm && hass?.user?.is_admin"
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                :class="{ 'inactive-edit-trigger': entry }"
+                @click="editMashPh"
+              >
+                {{ i18n.t("ui.planning.edit_mash_ph") }}
+              </ha-button>
+            </template>
+          </ExpandableSection>
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
-          <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
-          <BreweryForm
-            v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
-            :definition="coolingForm"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="reloadRequired"
-            :confirm-label="i18n.t('ui.actions.save')"
-            @change="changeCooling"
-            @confirm="saveCooling"
-            @cancel="cancelForm"
-          />
-          <template v-else>
-            <ul class="cooling-values">
-              <li>
-                {{ i18n.t("batch.fields.chiller_type") }}:
-                {{
-                  savedCooling?.chiller_type
-                    ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
-                    : i18n.t("ui.planning.chiller_unspecified")
-                }}
-              </li>
-              <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
-            </ul>
-            <ha-button
-              v-if="batch.edit_form && !entry && hass?.user?.is_admin"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired"
-              @click="editCooling"
-            >
-              {{ i18n.t("ui.planning.edit_cooling") }}
-            </ha-button>
-          </template>
+          <ExpandableSection
+            swap
+            :open="Boolean(entry === 'cooling' && coolingForm && hass?.user?.is_admin)"
+            :animate="animationIntent === 'cooling'"
+          >
+            <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+            <BreweryForm
+              v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
+              :definition="coolingForm"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending"
+              :confirm-disabled="reloadRequired"
+              :confirm-label="i18n.t('ui.actions.save')"
+              @change="changeCooling"
+              @confirm="saveCooling"
+              @cancel="cancelForm"
+            />
+            <template v-if="!(entry === 'cooling' && coolingForm && hass?.user?.is_admin)">
+              <ul class="cooling-values">
+                <li>
+                  {{ i18n.t("batch.fields.chiller_type") }}:
+                  {{
+                    savedCooling?.chiller_type
+                      ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
+                      : i18n.t("ui.planning.chiller_unspecified")
+                  }}
+                </li>
+                <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
+              </ul>
+              <ha-button
+                v-if="batch.edit_form && hass?.user?.is_admin"
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                :class="{ 'inactive-edit-trigger': entry }"
+                @click="editCooling"
+              >
+                {{ i18n.t("ui.planning.edit_cooling") }}
+              </ha-button>
+            </template>
+          </ExpandableSection>
         </section>
       </div>
       <div
@@ -2495,6 +2583,10 @@ function start(instruments: string[]) {
 }
 .editor-heading ha-icon-button {
   flex-shrink: 0;
+}
+/* Keep neighboring groups in place while another editor owns the actions. */
+.inactive-edit-trigger {
+  visibility: hidden;
 }
 .water-editor {
   flex: 0 0 100%;
