@@ -1,0 +1,174 @@
+# Internal self-assessment using the Home Assistant Integration Quality Scale.
+# https://contributors.home-assistant.io/core/quality-scale/rules/
+# Custom integration: done is a static assessment, not HA Core certification.
+# todo includes partial or unverified compliance; exempt requires a reason.
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: "No Home Assistant actions; the custom card uses WebSocket commands."
+  appropriate-polling:
+    status: exempt
+    comment: "No external data source or periodic polling; local changes use WebSocket events."
+  brands:
+    status: done
+    comment: "Local brand/icon.png and brand/icon@2x.png are included by scripts/build.py."
+  common-modules:
+    status: done
+    comment: "No data update coordinator or shared entity base class; there is nothing to move to common modules."
+  config-flow:
+    status: done
+    comment: "config_flow.py provides the confirmation flow; manifest.json enables it; translations are provided."
+  config-flow-test-coverage:
+    status: todo
+    comment: "tests/test_config_flow.py covers both own flow branches; coverage and duplicate setup via the HA flow manager are not verified."
+  dependency-transparency:
+    status: todo
+    comment: "Review runtime dependency sources, build provenance and version constraints; NumPy uses a lower bound."
+  docs-actions:
+    status: exempt
+    comment: "No Home Assistant actions."
+  docs-conditions:
+    status: exempt
+    comment: "No Home Assistant conditions."
+  docs-high-level-description:
+    status: done
+    comment: "README.md describes the integration purpose and card."
+  docs-installation-instructions:
+    status: todo
+    comment: "README.md describes adding the integration and cards, but not the complete HACS installation procedure."
+  docs-removal-instructions:
+    status: todo
+    comment: "Document removal and retention of the SQLite database."
+  docs-triggers:
+    status: exempt
+    comment: "No Home Assistant triggers."
+  entity-event-setup:
+    status: exempt
+    comment: "No entity platforms."
+  entity-unique-id:
+    status: exempt
+    comment: "No entities."
+  has-entity-name:
+    status: exempt
+    comment: "No entities."
+  runtime-data:
+    status: todo
+    comment: "Typed ConfigEntry.runtime_data exists, but WebSocket handlers use a second reference in hass.data."
+  test-before-configure:
+    status: exempt
+    comment: "The confirmation flow has no connection parameters or external endpoint."
+  test-before-setup:
+    status: todo
+    comment: "Storage initialization checks database format, but setup failures are not mapped to HA config entry exceptions."
+  unique-config-entry:
+    status: done
+    comment: "manifest.json declares single_config_entry: true."
+
+  # Silver
+  action-exceptions:
+    status: exempt
+    comment: "No Home Assistant actions; errors from the separate WebSocket API are covered by exception-translations."
+  config-entry-unloading:
+    status: todo
+    comment: "async_unload_entry closes and drains storage; cleanup of active WebSocket subscriptions and reload behavior need verification."
+  docs-configuration-parameters:
+    status: exempt
+    comment: "There is no config entry options flow or integration-level configuration parameter."
+  docs-installation-parameters:
+    status: exempt
+    comment: "The setup flow only asks for confirmation, without parameters."
+  entity-unavailable:
+    status: exempt
+    comment: "No entities."
+  integration-owner:
+    status: done
+    comment: "manifest.json lists @Edheltur as codeowner."
+  log-when-unavailable:
+    status: exempt
+    comment: "No entities; the rule does not apply to this integration."
+  parallel-updates:
+    status: exempt
+    comment: "No entity updates or polling."
+  reauthentication-flow:
+    status: exempt
+    comment: "No external credentials; access uses Home Assistant authentication."
+  test-coverage:
+    status: todo
+    comment: "Tests exist, but the upstream coverage threshold has not been measured or established."
+
+  # Gold
+  devices:
+    status: exempt
+    comment: "Local application with no owned devices or entities; fermentation devices belong to a separate integration."
+  diagnostics:
+    status: todo
+    comment: "No HA diagnostics export."
+  discovery:
+    status: exempt
+    comment: "No external devices or services to discover."
+  discovery-update-info:
+    status: exempt
+    comment: "No discovery flow or discovered endpoint."
+  docs-data-update:
+    status: todo
+    comment: "README.md explains event-driven list updates; document the remaining user-visible data update behavior."
+  docs-examples:
+    status: exempt
+    comment: "No entities, actions, triggers or conditions exposed for HA automations."
+  docs-known-limitations:
+    status: todo
+    comment: "Some limitations appear in existing documents; user-facing completeness has not been verified."
+  docs-supported-devices:
+    status: exempt
+    comment: "Not an integration for a device or external service."
+  docs-supported-functions:
+    status: todo
+    comment: "README.md and domain specification describe functionality; user-facing completeness has not been verified."
+  docs-troubleshooting:
+    status: todo
+    comment: "No dedicated user-facing troubleshooting guide."
+  docs-use-cases:
+    status: todo
+    comment: "User-facing examples of practical brewing workflows have not been verified against the rule."
+  dynamic-devices:
+    status: exempt
+    comment: "No owned devices."
+  entity-category:
+    status: exempt
+    comment: "No entities."
+  entity-device-class:
+    status: exempt
+    comment: "No entities."
+  entity-disabled-by-default:
+    status: exempt
+    comment: "No entities."
+  entity-translations:
+    status: exempt
+    comment: "No entities."
+  exception-translations:
+    status: todo
+    comment: "WebSocket error translations exist in EN/RU; not all error paths have been verified."
+  icon-translations:
+    status: exempt
+    comment: "No entities or entity state icons."
+  reconfiguration-flow:
+    status: exempt
+    comment: "No config entry parameters to reconfigure."
+  repair-issues:
+    status: todo
+    comment: "Assess persistent database failures and other actionable problems for HA Repairs."
+  stale-devices:
+    status: exempt
+    comment: "No owned devices."
+
+  # Platinum
+  async-dependency:
+    status: exempt
+    comment: "No dependency communicates with an external device or service; synchronous SQLite and computation are local. Event-loop safety remains a separate concern."
+  inject-websession:
+    status: exempt
+    comment: "No external HTTP client."
+  strict-typing:
+    status: todo
+    comment: "The integration is checked by mypy strict, but dependency typing is incomplete: jsonschema and DAQP imports suppress missing typing information."
