@@ -705,6 +705,23 @@
       "destination": "Назначение замера",
       "intermediate": "Промежуточный замер"
     },
+    "blocking": {
+      "preparation_prepare_grain": "Не подготовлена засыпь",
+      "preparation_mineralize_water": "Не завершена минерализация воды",
+      "preparation_prepare_brewery": "Не подготовлена пивоварня",
+      "preparation_prepare_instruments": "Не подготовлены приборы",
+      "cooling_prepare_fermenter": "Не подготовлен ферментер",
+      "transfer_record_transfer": "Не зарегистрирован перелив",
+      "transfer_record_transfer_yeast": "Не подтверждено внесение дрожжей"
+    },
+    "fact_labels": {
+      "sample": "Проба сусла",
+      "lautering_start_sample": "Предкипельная проба",
+      "boil_end_sample": "Проба конца кипа",
+      "transfer_end_sample": "Проба OG",
+      "volume": "Объём сусла",
+      "temperature": "Температура сусла"
+    },
     "checkpoints": {
       "intermediate": {
         "title": "Промежуточный"
@@ -878,7 +895,8 @@
       "mutation_uncertain": "Home Assistant не подтвердил результат. Перед повтором проверьте обновлённые данные варки и журнал.",
       "cancel_question": "Отменить эту варку? Продолжить её после отмены нельзя.",
       "more_actions": "Дополнительные действия",
-      "transition_blocked": "Перед переходом выполните операции: {operations}."
+      "warning_label": "Предупреждение",
+      "normalized_density_unavailable": "Нормализованная плотность недоступна"
     }
   },
   "recipe": {
@@ -1193,7 +1211,12 @@
       "temperature_outside_correction": "Температура пробы вне диапазона коррекции.",
       "reading_outside_table": "Показание вне области таблицы поправок.",
       "invalid_corrected_density": "Скорректированная плотность вне физического диапазона.",
-      "outside_recommended_temperature": "Температура пробы вне рекомендуемого диапазона."
+      "outside_recommended_temperature": "Температура пробы вне рекомендуемого диапазона.",
+      "outside_recommended_temperature_short": "°t вне рекомендуемого диапазона",
+      "temperature_outside_correction_short": "°t вне диапазона коррекции",
+      "reading_outside_table_short": "Показание вне таблицы поправок",
+      "invalid_corrected_density_short": "Некорректная плотность после поправки",
+      "no_density_instruments_short": "Нет приборов для измерения плотности"
     },
     "deletion": {
       "recipe": "Удалить рецепт",

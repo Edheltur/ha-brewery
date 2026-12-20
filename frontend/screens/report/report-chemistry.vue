@@ -99,6 +99,9 @@ function fact(
           .filter(Boolean)
           .join(" · ")
       : "",
+    diagnostics: row && metric === "density" ? format.densityMessages(row) : [],
+    normalizationUnavailable:
+      metric === "density" && row?.density && "reason_key" in row.density && !("sg" in row.density),
     order: row ? (journalOrder.value.get(row.entry.id) ?? Infinity) : Infinity,
   };
 }
@@ -132,7 +135,15 @@ function tooltip(fact: (typeof phFacts.value)[number]) {
     fact.source && fact.reading !== undefined
       ? `${text("brew.report.original_reading")} · ${fact.source}`
       : fact.source;
-  return [fact.elapsed, fact.localTime, fact.stage, fact.label, fact.reading, source]
+  return [
+    fact.elapsed,
+    fact.localTime,
+    fact.stage,
+    fact.label,
+    fact.reading,
+    source,
+    ...fact.diagnostics.map(({ description }) => description),
+  ]
     .filter(Boolean)
     .join("\n");
 }

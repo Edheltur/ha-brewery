@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContextMessage from "../context-message.vue";
+import { vDescribe } from "../ha-button-description";
 import FermentationAction from "./fermentation-action.vue";
 import { useFermentations } from "./fermentation-data";
 import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
@@ -28,6 +30,8 @@ import { breweryWsError, wsErrorCode } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
 import {
   brewDisplay,
+  densityDiagnostic,
+  warningDescription,
   isTemperedVolume,
   type BrewAction,
   type BrewActionDetail,
@@ -65,6 +69,15 @@ const primaryTransitions = computed(() =>
     (command): command is Transition => command.kind === "transition" && command.to !== "cancelled",
   ),
 );
+function transitionReasons(command: Transition) {
+  return [...new Set(command.blocking_actions)].map((code) => ({
+    code,
+    text:
+      i18n.value.translateOptional(`brew.blocking.${props.state.stage}_${code}`) ??
+      display.value.command(props.state.stage, code) ??
+      code,
+  }));
+}
 const secondaryCommands = computed(() =>
   props.state.commands.filter(
     (command): command is BrewAction =>
@@ -277,24 +290,45 @@ function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
     return { text: t("brew.messages.dilution_not_needed") };
   if (typeof unavailable === "string") {
     const text = translateOptional(`ui.density.${unavailable}`);
-    if (text) return { text, warning: true };
+    if (text) return densityDetail(unavailable);
   }
   if (typeof volumeL !== "number" || typeof densitySg !== "number" || estimated || densityStale)
     return { text: t("brew.messages.missing_dilution_inputs") };
 }
 
+function densityDetail(code: string, context?: string): BrewActionDetail {
+  const diagnostic = densityDiagnostic(i18n.value, `ui.density.${code}`, context);
+  return {
+    text: diagnostic.text,
+    diagnostic: {
+      ...diagnostic,
+      code,
+      description: warningDescription(i18n.value, diagnostic.description),
+    },
+  };
+}
+
 function rowDetails(row: (typeof commandRows.value)[number]) {
   const details: BrewActionDetail[] = [];
   const seenReasons = new Set<string>();
-  const { t, translateOptional } = i18n.value;
+  const { t } = i18n.value;
   for (const command of row.actions) {
     const { unavailable_reason, density_unavailable } = command.parameters;
     if (typeof unavailable_reason === "string" && !seenReasons.has(unavailable_reason)) {
       seenReasons.add(unavailable_reason);
       if (unavailable_reason === "no_density_instruments")
-        details.push({ text: t("ui.density.no_density_instruments"), warning: true });
-      if (unavailable_reason === "no_sample_instruments")
-        details.push({ text: t("brew.sample.no_instruments"), warning: true });
+        details.push(densityDetail(unavailable_reason));
+      if (unavailable_reason === "no_sample_instruments") {
+        const text = t("brew.sample.no_instruments") ?? "";
+        details.push({
+          text,
+          diagnostic: {
+            code: unavailable_reason,
+            text,
+            description: warningDescription(i18n.value, text),
+          },
+        });
+      }
     }
 
     const instructions: BrewActionDetail[] = [];
@@ -309,10 +343,12 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
       const detail = topUpDetail(command);
       if (detail) instructions.push(detail);
     } else if (typeof density_unavailable === "string")
-      details.push({
-        text: translateOptional(`ui.density.${density_unavailable}`),
-        status: true,
-      });
+      details.push(
+        densityDetail(
+          density_unavailable,
+          row.actions.length > 1 ? destinationTitle(command, props.state.stage) : undefined,
+        ),
+      );
     for (const timing of command.timing) {
       const due = timing.due_at;
       const clock = due ? display.value.plannedTime(due) : undefined;
@@ -1191,18 +1227,24 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     <div v-if="!draft" class="transition-actions">
       <div v-if="admin" class="transitions">
         <div v-for="command in primaryTransitions" :key="command.name" class="transition">
-          <p v-if="command.blocking_actions?.length" role="status">
-            {{
-              i18n.t("brew.messages.transition_blocked", {
-                operations: command.blocking_actions
-                  .map((name) => display.command(state.stage, name))
-                  .join(", "),
-              })
-            }}
-          </p>
+          <ContextMessage
+            v-for="reason in transitionReasons(command)"
+            :key="reason.code"
+            :code="reason.code"
+            severity="warning"
+            inline
+            quiet
+            :description="warningDescription(i18n, reason.text)"
+            >{{ reason.text }}</ContextMessage
+          >
           <ha-button
             appearance="filled"
             variant="brand"
+            v-describe="
+              transitionReasons(command)
+                .map(({ text }) => text)
+                .join('. ')
+            "
             :disabled="disabled || Boolean(command.blocking_actions?.length)"
             :aria-busy="inFlight === command.name"
             @click="choose(command, $event.currentTarget)"

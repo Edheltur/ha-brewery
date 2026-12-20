@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { vDescribe } from "../ha-button-description";
+import { warningDescription } from "./brew-display";
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation, RecipeCreation } from "../card-navigation";
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -652,6 +654,9 @@ const startReasons = computed(() => {
     ] as const
   ).filter((reason) => reason !== false && reason !== undefined);
 });
+const startDescription = computed(() =>
+  startReasons.value.map((reason) => i18n.value.t(reason)).join(". "),
+);
 const volumes = [
   "mash_water_volume",
   "sparge_water_volume",
@@ -1686,10 +1691,19 @@ function start(instruments: string[]) {
             :i18n="i18n"
             :pending="pending"
             :confirm-disabled="reloadRequired || !canStart"
+            :confirm-description="startDescription"
             @confirm="start"
             @cancel="cancelForm"
           >
-            <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
+            <ContextMessage
+              v-for="reason in startReasons"
+              :key="reason"
+              :code="reason"
+              severity="warning"
+              inline
+              quiet
+              :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+            >
               {{ i18n.t(reason) }}
             </ContextMessage>
           </StartBrewForm>
@@ -1721,7 +1735,15 @@ function start(instruments: string[]) {
                 "
                 class="start-reasons"
               >
-                <ContextMessage v-for="reason in startReasons" :key="reason" severity="warning">
+                <ContextMessage
+                  v-for="reason in startReasons"
+                  :key="reason"
+                  :code="reason"
+                  severity="warning"
+                  inline
+                  quiet
+                  :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+                >
                   {{ i18n.t(reason) }}
                 </ContextMessage>
               </div>
@@ -1749,6 +1771,7 @@ function start(instruments: string[]) {
                 appearance="filled"
                 variant="brand"
                 :disabled.prop="pending || reloadRequired || !canStart"
+                v-describe="startDescription"
                 @click="openStart"
               >
                 {{ i18n.t("ui.planning.start") }}

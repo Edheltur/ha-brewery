@@ -124,8 +124,9 @@ async function explainedAction(
   const native = button.getByRole("button", { name: label, exact: true });
   const detail = button.locator(".command-detail").first();
   await detail.waitFor();
-  await button.getByText(expected, { exact: false }).first().waitFor();
-  assert.ok((await native.getAttribute("aria-description")).includes(expected));
+  const visible = warning ? button.locator(".message.warning > span[aria-hidden=true]") : detail;
+  await visible.filter({ hasText: expected }).waitFor();
+  assert.equal(await native.evaluate((element) => element.matches('button[part~="base"]')), true);
   assert.equal(await native.isDisabled(), disabled);
   const style = await native.evaluate((control) => {
     const host = control.getRootNode().host;
@@ -134,9 +135,15 @@ async function explainedAction(
     const box = control.getBoundingClientRect();
     const icon = host.querySelector('ha-icon[slot="start"]').getBoundingClientRect();
     const details = explanation.getBoundingClientRect();
-    const range = new Range();
-    range.selectNodeContents(explanation);
-    const lines = [...range.getClientRects()];
+    const walker = document.createTreeWalker(explanation, NodeFilter.SHOW_TEXT);
+    const lines = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.textContent.trim() || node.parentElement.closest(".accessible")) continue;
+      const range = new Range();
+      range.selectNodeContents(node);
+      lines.push(...range.getClientRects());
+    }
     return {
       height: box.height,
       alignment: label.left - details.left,
@@ -158,6 +165,9 @@ async function explainedAction(
   assert.equal(await alert.count(), Number(warning));
   assert.equal(await button.locator('[role="alert"]').count(), 0);
   if (warning) {
+    assert.equal(await alert.getAttribute("role"), null);
+    assert.equal(await alert.locator(":scope > span[aria-hidden=true]").count(), 1);
+    assert.equal(await alert.locator(":scope > .accessible").count(), 1);
     const icon = alert.locator("ha-icon");
     assert.equal(await icon.evaluate((element) => element.icon), "mdi:alert-outline");
     assert.deepEqual(
@@ -197,6 +207,7 @@ async function checkActionDetails(page, card, lang, dark) {
   const baseline = await writes();
   const preBoilGravity = await label("lautering", "measure_pre_boil_sample");
   const unavailable = await message("brew.sample.no_instruments");
+  const warningLabel = await brewMessage("warning_label");
   const gravityHint = await brewMessage("pre_boil_gravity_hint");
   await page.evaluate(() => window.fixture.setActionDetails("lautering", "sampleAvailable"));
   const available = await explainedAction(card, preBoilGravity, gravityHint, dark);
@@ -214,7 +225,7 @@ async function checkActionDetails(page, card, lang, dark) {
   });
   assert.equal(
     await gravity.native.getAttribute("aria-description"),
-    `${unavailable} · ${gravityHint}`,
+    `${warningLabel} · ${unavailable} · ${gravityHint}`,
   );
   await gravity.native.evaluate((element) => element.click());
   const volume = await explainedAction(
@@ -225,6 +236,9 @@ async function checkActionDetails(page, card, lang, dark) {
   );
   assert.equal(await gravity.button.locator(".command-detail").count(), 2);
   assert.equal(await volume.button.locator(".command-detail").count(), 1);
+  const method = gravity.button.locator(".command-detail").nth(1);
+  assert.equal((await method.textContent()).trim(), gravityHint);
+  assert.equal(await method.locator(".message, [role]").count(), 0);
   assert.equal(await card.locator(".commands hr").count(), 0);
   assert.equal(await card.locator("form").count(), 0);
 
@@ -236,7 +250,7 @@ async function checkActionDetails(page, card, lang, dark) {
     ["missing", missing],
     ["estimated", missing],
     ["stale", missing],
-    ["invalidDensity", await message("ui.density.temperature_outside_correction")],
+    ["invalidDensity", await message("ui.density.temperature_outside_correction_short")],
     ["noTarget", await brewMessage("missing_dilution_target")],
     ["atTarget", notNeeded],
     ["belowTarget", notNeeded],
@@ -248,6 +262,11 @@ async function checkActionDetails(page, card, lang, dark) {
     assert.equal(await topUp.button.locator(".command-detail").count(), 1);
     const description = await topUp.native.getAttribute("aria-description");
     if (scenario === "fresh") assert.match(description, /1[.,]25.*20\s*°C/);
+    else if (scenario === "invalidDensity")
+      assert.equal(
+        description,
+        `${warningLabel} · ${await message("ui.density.temperature_outside_correction")}`,
+      );
     else assert.equal(description, expected);
     if (scenario === "missing") {
       await topUp.native.press("Enter");
@@ -274,7 +293,10 @@ async function checkActionDetails(page, card, lang, dark) {
     },
   );
   assert.equal(await sample.button.locator(".command-detail").count(), 1);
-  assert.equal(await sample.native.getAttribute("aria-description"), unavailable);
+  assert.equal(
+    await sample.native.getAttribute("aria-description"),
+    `${warningLabel} · ${unavailable}`,
+  );
   await sample.native.evaluate((element) => element.click());
   const plain = actionRow(card, await label("boil", "record_boil_conditions"));
   assert.equal(await plain.locator(".command-details").count(), 0);
@@ -314,14 +336,17 @@ async function checkActionDetails(page, card, lang, dark) {
   const density = await explainedAction(
     card,
     await label("boil", "measure_density"),
-    reason,
+    await message("ui.density.no_density_instruments_short"),
     dark,
     {
       disabled: true,
       warning: true,
     },
   );
-  assert.equal(await density.native.getAttribute("aria-description"), reason);
+  assert.equal(
+    await density.native.getAttribute("aria-description"),
+    `${warningLabel} · ${reason}`,
+  );
   assert.equal(await density.button.locator(".command-detail").count(), 1);
   await density.native.evaluate((element) => element.click());
   assert.equal(await card.locator("form").count(), 0);
@@ -894,6 +919,212 @@ async function readOnlyAdditions(page) {
   console.log("PASS additions viewer");
 }
 
+async function checkBlocker(button, messages, disabled, rows) {
+  const native = button.locator('button[part~="base"]');
+  const expected = messages.length ? messages.join(". ") : null;
+  await native.evaluate(async (control, expected) => {
+    const limit = performance.now() + 4000;
+    while (control.getAttribute("aria-description") !== expected && performance.now() < limit)
+      await new Promise(requestAnimationFrame);
+  }, expected);
+  assert.equal(await native.getAttribute("aria-description"), expected);
+  assert.equal(await native.evaluate((control) => control.disabled), disabled);
+  assert.deepEqual(
+    (await rows.locator("span[aria-hidden=true]").allTextContents()).map((value) => value.trim()),
+    messages,
+  );
+  return native;
+}
+
+async function blockerGeometry(rows) {
+  assert.ok((await rows.count()) > 0);
+  assert.ok(
+    await rows.first().evaluate((element) => getComputedStyle(element).fontSize === "28px"),
+  );
+  const results = await rows.evaluateAll((elements) =>
+    elements.map((row) => {
+      const visible = row.querySelector("span[aria-hidden=true]");
+      const range = new Range();
+      range.selectNodeContents(visible);
+      const boxes = [...range.getClientRects()];
+      const style = getComputedStyle(row);
+      const rgb = (color) => color.match(/\d+/g).slice(0, 3).map(Number);
+      const luminance = (color) =>
+        rgb(color)
+          .map((channel) => channel / 255)
+          .map((channel) =>
+            channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+          )
+          .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = style.getPropertyValue("--card-background-color").trim();
+      const background = canvas.fillStyle
+        .slice(1)
+        .match(/../g)
+        .map((channel) => parseInt(channel, 16));
+      const levels = [luminance(style.color), luminance(background.join(","))].sort(
+        (a, b) => a - b,
+      );
+      return {
+        lines: boxes.length,
+        fits: boxes.every((box) => box.left >= 0 && box.right <= innerWidth + 1),
+        contrast: (levels[1] + 0.05) / (levels[0] + 0.05),
+        extraFocus: row.querySelector("button, a, input, [tabindex]") !== null,
+        role: row.getAttribute("role"),
+      };
+    }),
+  );
+  assert.ok(
+    results.some(({ lines }) => lines > 1),
+    JSON.stringify(results),
+  );
+  assert.ok(
+    results.every(
+      ({ fits, contrast, extraFocus, role }) =>
+        fits && contrast >= 4.5 && !extraFocus && role === null,
+    ),
+    JSON.stringify(results),
+  );
+}
+
+async function checkBlockerTransitions(page, dark) {
+  const options = { blockers: "", large: "", ...(dark && { dark: "" }) };
+  const requests = () => page.evaluate(() => calls.slice());
+  const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
+  const admin = (allowed) => page.evaluate((allowed) => fixture.setAdmin(allowed), allowed);
+  const { card: catalog } = await openSurface(page, "planned", options);
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).click();
+  const confirm = catalog.locator("form ha-button.confirm");
+  const startRows = catalog.locator("form .message.warning");
+  const checkStart = (messages, disabled) => checkBlocker(confirm, messages, disabled, startRows);
+  await checkStart([], false);
+  const initialReads = (await requests()).length;
+  async function startSnapshot(projection, fail = false) {
+    await page.evaluate(
+      ({ projection, fail }) => {
+        fixture.setStartProjection(projection);
+        fixture.reconnect({ fail });
+      },
+      { projection, fail },
+    );
+  }
+  const scaling = await message("ui.planning.scaling_outdated");
+  const water = await message("ui.planning.mineralization_missing");
+  const multiple = { scaling_outdated: true, water_plan_status: "required" };
+  const waterOnly = { water_plan_status: "required" };
+  await startSnapshot(multiple);
+  const blockedStart = await checkStart([scaling, water], true);
+  await blockerGeometry(startRows);
+  await blockedStart.evaluate((control) => control.click());
+  await startSnapshot(waterOnly);
+  await checkStart([water], true);
+  await startSnapshot({});
+  await checkStart([], false);
+  await startSnapshot(multiple);
+  await checkStart([scaling, water], true);
+  await startSnapshot({}, true);
+  const retry = catalog.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  await checkStart([scaling, water], true);
+  await retry.click();
+  const start = await checkStart([], false);
+  const read = { type: "brewery/batches/get", batch_id: "batch-1" };
+  const grain = {
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+  };
+  assert.deepEqual((await requests()).slice(initialReads), [
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    read,
+    grain,
+  ]);
+  await start.click();
+  await page.waitForFunction(() => calls.some(({ type }) => type === "brewery/batches/start"));
+  await admin(false);
+  await confirm.waitFor({ state: "detached" });
+  await admin(true);
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).waitFor();
+  assert.deepEqual(
+    (await requests()).filter(({ type }) => type === "brewery/batches/start"),
+    [
+      {
+        type: "brewery/batches/start",
+        batch_id: "batch-1",
+        expected_revision: 5,
+        expected_recipe_revision: 1,
+        instruments: [],
+      },
+    ],
+  );
+
+  const { card } = await openSurface(page, "brew", options);
+  const transition = card.locator(primarySelector).first();
+  const transitionRows = card.locator(".transition .message.warning");
+  const checkTransition = (messages, disabled) =>
+    checkBlocker(transition, messages, disabled, transitionRows);
+  const begin = (codes, deliver) =>
+    page.evaluate(({ codes, deliver }) => fixture.setBlockers(codes, deliver), { codes, deliver });
+  const codes = ["record_transfer", "record_transfer_yeast"];
+  const descriptions = await Promise.all(
+    codes.map((code) => message(`brew.blocking.transfer_${code}`)),
+  );
+  const before = (await requests()).length;
+  await begin(codes);
+  const blockedTransition = await checkTransition(descriptions, true);
+  await blockerGeometry(transitionRows);
+  await blockedTransition.evaluate((control) => control.click());
+  await begin(codes.slice(-1));
+  await checkTransition(descriptions.slice(-1), true);
+  await begin([]);
+  await checkTransition([], false);
+  await begin(codes);
+  await checkTransition(descriptions, true);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  await checkTransition(descriptions, true);
+  const revision = await begin([], false);
+  await page.evaluate(() => fixture.reconnect({ fail: true }));
+  const reload = card.getByRole("button", { name: "Reload", exact: true });
+  await reload.waitFor();
+  await checkTransition(descriptions, true);
+  await reload.click();
+  await checkTransition([], false);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  const next = await checkTransition([], false);
+  const subscription = { type: "brewery/brews/subscribe", batch_id: "batch-1" };
+  assert.deepEqual((await requests()).slice(before), [subscription, subscription]);
+  await next.click();
+  const dialog = page.locator("brewery-transition-dialog");
+  const skipped = await page.evaluate(() => fixture.label("transfer", "measure_residual"));
+  await dialog.getByText(skipped, { exact: true }).waitFor();
+  await dialog.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await requests()).slice(before), [
+    subscription,
+    subscription,
+    {
+      type: "brewery/brews/execute",
+      action: "finish_brew",
+      batch_id: "batch-1",
+      expected_revision: revision,
+    },
+  ]);
+  console.log("PASS start and transition blockers, simulated WS", dark ? "dark" : "light");
+}
+
 async function main() {
   let browser;
   let context;
@@ -916,6 +1147,35 @@ async function main() {
     return page;
   }
   try {
+    if (process.argv.includes("--blockers")) {
+      await resetBrowser();
+      for (const dark of [false, true]) {
+        const page = await newPage();
+        await page.setViewportSize({ width: 320, height: 900 });
+        await checkBlockerTransitions(page, dark);
+        await page.close();
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--diagnostics")) {
+      for (const lang of ["en", "ru"]) {
+        await resetBrowser();
+        for (const dark of [false, true]) {
+          const page = await newPage();
+          await page.setViewportSize({ width: 320, height: 900 });
+          const { card } = await openSurface(page, "brew", {
+            lang,
+            large: "",
+            ...(dark && { dark: "" }),
+          });
+          await checkActionDetails(page, card, lang, dark);
+          await page.close();
+        }
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--additions")) {
       for (const width of [320, 360, 1024])
         for (const lang of ["en", "ru"]) {

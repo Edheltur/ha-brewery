@@ -547,6 +547,8 @@
           "required": ["sample", "wort", "add_transfer", "destination", "intermediate"],
           "additionalProperties": false
         },
+        "blocking": { "$ref": "#/$defs/message_map" },
+        "fact_labels": { "$ref": "#/$defs/message_map" },
         "checkpoints": {
           "description": "Граничные точки замера; отсутствие поля означает промежуточный замер.",
           "$ref": "#/$defs/title_map",
@@ -711,9 +713,10 @@
             "mutation_uncertain",
             "cancel_question",
             "more_actions",
-            "transition_blocked"
+            "warning_label",
+            "normalized_density_unavailable"
           ],
-          "maxProperties": 26,
+          "maxProperties": 27,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
@@ -1040,8 +1043,8 @@
       "properties": {
         "density": {
           "$ref": "#/$defs/message_map",
-          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument", "no_density_instruments"],
-          "maxProperties": 6
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument", "no_density_instruments", "outside_recommended_temperature_short", "temperature_outside_correction_short", "reading_outside_table_short", "invalid_corrected_density_short", "no_density_instruments_short"],
+          "maxProperties": 11
         },
         "form": {
           "$ref": "#/$defs/message_map",

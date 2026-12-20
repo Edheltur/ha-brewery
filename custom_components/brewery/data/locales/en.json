@@ -705,6 +705,23 @@
       "destination": "Measurement purpose",
       "intermediate": "Intermediate reading"
     },
+    "blocking": {
+      "preparation_prepare_grain": "Grain bill not prepared",
+      "preparation_mineralize_water": "Water mineralization incomplete",
+      "preparation_prepare_brewery": "Brewery not prepared",
+      "preparation_prepare_instruments": "Instruments not prepared",
+      "cooling_prepare_fermenter": "Fermenter not prepared",
+      "transfer_record_transfer": "Transfer not recorded",
+      "transfer_record_transfer_yeast": "Yeast addition not confirmed"
+    },
+    "fact_labels": {
+      "sample": "Wort sample",
+      "lautering_start_sample": "Pre-boil sample",
+      "boil_end_sample": "End-of-boil sample",
+      "transfer_end_sample": "OG sample",
+      "volume": "Wort volume",
+      "temperature": "Wort temperature"
+    },
     "checkpoints": {
       "intermediate": {
         "title": "Intermediate"
@@ -878,7 +895,8 @@
       "mutation_uncertain": "Home Assistant did not confirm the result. Check the refreshed brew and log before trying again.",
       "cancel_question": "Cancel this brew? You will no longer be able to continue it.",
       "more_actions": "More actions",
-      "transition_blocked": "Complete these operations before continuing: {operations}."
+      "warning_label": "Warning",
+      "normalized_density_unavailable": "Normalized gravity unavailable"
     }
   },
   "recipe": {
@@ -1193,7 +1211,12 @@
       "temperature_outside_correction": "The sample temperature is outside the correction range.",
       "reading_outside_table": "The reading is outside the correction table.",
       "invalid_corrected_density": "The corrected density is outside the physical range.",
-      "outside_recommended_temperature": "Sample temperature is outside the recommended range."
+      "outside_recommended_temperature": "Sample temperature is outside the recommended range.",
+      "outside_recommended_temperature_short": "Temp. outside recommended range",
+      "temperature_outside_correction_short": "Temp. outside correction range",
+      "reading_outside_table_short": "Reading outside correction table",
+      "invalid_corrected_density_short": "Invalid corrected gravity",
+      "no_density_instruments_short": "No gravity instruments"
     },
     "deletion": {
       "recipe": "Delete recipe",

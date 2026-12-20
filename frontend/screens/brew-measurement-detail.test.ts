@@ -51,7 +51,8 @@ it.each([
     expect(text(".sample-results dd > span")).toEqual([`1${radix}007 SG`]);
     expect(readings()).toEqual([`2${radix}1234 % · 22 °C`, `5${radix}004 pH`]);
 
-    expect(text("small")).toEqual([localization.state.get().t(warning)]);
+    expect(root.querySelectorAll(`[data-code="${warning}"]`)).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(localization.state.get().t(warning));
 
     row.value = {
       ...fact({ ...base, hydrometer: { ...hydrometer, value: { value: 0, unit: "brix" } } }),
@@ -73,7 +74,9 @@ it.each([
     await nextTick();
     expect(summaryLabels()).toEqual([]);
     expect(readings()).toEqual([`2${radix}1234 % · 22 °C`]);
-    expect(text("small")).toEqual([localization.state.get().t(reason)]);
+    expect(root.querySelectorAll(`[data-code="${reason}"]`)).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(localization.state.get().t(reason));
+    expect(text(".warning")).toHaveLength(2);
 
     row.value = fact({
       ...base,
@@ -93,5 +96,25 @@ it.each([
       `0${radix}${"0".repeat(39)}1 °Bx`,
     ]);
     expect(text(".sample-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
+
+    const joint = row.value;
+    row.value = { ...joint, density: { sg: 1.0142, warning_key: warning } };
+    await nextTick();
+    expect(text(".sample-results dd > span")).toEqual([`1${radix}014 SG`]);
+    expect(text(".warning")).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(
+      localization.state.get().translateDynamic("instruments.stevenson_reeves_s1500.title"),
+    );
+
+    for (const code of [
+      "ui.density.reading_outside_table",
+      "ui.density.invalid_corrected_density",
+    ]) {
+      row.value = { ...joint, density: { reason_key: code, warning_key: warning } };
+      await nextTick();
+      expect(root.querySelectorAll("[data-code]")).toHaveLength(2);
+      expect(root.querySelectorAll(`[data-code="${code}"]`)).toHaveLength(1);
+      expect(text(".sample-results strong")).toEqual([]);
+    }
   },
 );

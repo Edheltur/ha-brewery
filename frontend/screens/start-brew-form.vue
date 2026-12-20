@@ -19,6 +19,7 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending: boolean;
   confirmDisabled: boolean;
+  confirmDescription?: string;
 }>();
 const emit = defineEmits<{
   confirm: [instruments: string[]];
@@ -101,6 +102,7 @@ function confirm() {
     :hass="hass"
     :i18n="i18n"
     :pending="pending"
+    :confirm-description="confirmDescription"
     :confirm-disabled="confirmDisabled || components !== 'ready'"
     :confirm-label="i18n.t('ui.planning.start')"
     @confirm="confirm"

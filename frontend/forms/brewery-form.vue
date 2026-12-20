@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vDescribe } from "../ha-button-description";
 import { computed, shallowRef, useId } from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import {
@@ -26,6 +27,7 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   confirmDisabled?: boolean;
+  confirmDescription?: string;
   confirmLabel?: string;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
@@ -482,6 +484,7 @@ function confirm() {
         v-if="nativeActions && validDefinition"
         type="submit"
         class="confirm"
+        v-describe="confirmDescription ?? ''"
         :disabled="!ready || pending || confirmDisabled"
       >
         {{ confirmLabel ?? t("ui.actions.confirm") }}
@@ -499,6 +502,7 @@ function confirm() {
           v-if="validDefinition"
           type="button"
           class="confirm"
+          v-describe="confirmDescription ?? ''"
           :disabled.prop="!ready || pending || confirmDisabled"
           @click="confirm"
         >
