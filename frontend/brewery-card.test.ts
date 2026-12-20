@@ -9926,7 +9926,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
   expect(measurements?.textContent).toContain("12.345 %");
   expect(measurements?.textContent).toContain("13.987 °Bx");
   await fixture.click("Open log");
-  const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry-content .facts")).find(
+  const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry > .sample-detail")).find(
     (facts) => facts.textContent?.includes("13.987 °Bx"),
   );
   expect(sampleFacts?.textContent).toContain("12.345 %");

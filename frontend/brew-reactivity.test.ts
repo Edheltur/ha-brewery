@@ -691,6 +691,14 @@ it("keeps complete and partial samples in order and matches the journal densitie
   await view.click("Open log");
   const journal = [...view.root.querySelectorAll(".entry .density strong")];
   expect(journal.map(clean)).toEqual(densities.filter(Boolean));
+  const details = [...view.root.querySelectorAll(".entry > .sample-detail")];
+  expect(details).toHaveLength(5);
+  expect(details[0].querySelectorAll(".readings dt")).toHaveLength(3);
+  expect(details[1].querySelector("[data-code]")).toBeTruthy();
+  expect(details[2].querySelector(".density")).toBeNull();
+  expect(details.map((detail) => clean(detail.parentElement?.querySelector("time")))).toEqual(
+    Array(5).fill("08:30"),
+  );
 });
 
 it("keeps the saved pH status outside the sample form while the draft changes", async () => {
