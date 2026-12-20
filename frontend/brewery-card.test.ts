@@ -331,41 +331,40 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     .mockReturnValueOnce(accepted.promise)
     .mockImplementation(snapshot);
   let timeZone = "Asia/Yekaterinburg";
+  const currentBrew = () =>
+    brewSnapshot({
+      batch_id: "cancelled",
+      revision,
+      stage: "cancelled",
+      stage_started_at: endedAt,
+      started_at: endedAt,
+      observed_at: "2026-12-19T21:00:00Z",
+      time_zone: timeZone,
+      journal: [
+        {
+          stage: "cancelled",
+          entered_at: endedAt,
+          duration_seconds: 0,
+          entries: [
+            {
+              entry: {
+                id: "note",
+                type: "note",
+                stage: "cancelled",
+                occurred_at: endedAt,
+                text: "After cancel",
+              },
+              form: { schema: [], data: {} },
+              can_delete: false,
+            },
+          ],
+        },
+      ],
+    });
   const connection = Object.assign(new EventTarget(), {
     connected: true,
     async subscribeMessage(receive: (state: BrewState) => void, { type }: { type: string }) {
-      if (type === "brewery/brews/subscribe")
-        receive(
-          brewSnapshot({
-            batch_id: "cancelled",
-            revision,
-            stage: "cancelled",
-            stage_started_at: endedAt,
-            started_at: endedAt,
-            observed_at: "2026-12-19T21:00:00Z",
-            time_zone: timeZone,
-            journal: [
-              {
-                stage: "cancelled",
-                entered_at: endedAt,
-                duration_seconds: 0,
-                entries: [
-                  {
-                    entry: {
-                      id: "note",
-                      type: "note",
-                      stage: "cancelled",
-                      occurred_at: endedAt,
-                      text: "After cancel",
-                    },
-                    form: { schema: [], data: {} },
-                    can_delete: false,
-                  },
-                ],
-              },
-            ],
-          }),
-        );
+      if (type === "brewery/brews/subscribe") receive(currentBrew());
       return async () => {};
     },
   });
@@ -387,6 +386,8 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
         ];
       case "brewery/batches/get":
         return read();
+      case "brewery/brews/get":
+        return currentBrew();
       case "brewery/brews/report":
         return brewReport(revision, { batch_id: "cancelled", stage: "cancelled" });
       default:
@@ -3264,6 +3265,8 @@ it.each(["active", "completed", "cancelled"] as const)(
                 revision: 1,
                 edit_form: { schema: planningSchema, data: { planned_at: "2026-12-10T12:15:00" } },
               };
+        case "brewery/brews/get":
+          return brewSnapshot({ batch_id: planned.batch_id, revision: 2, stage: status });
         case "brewery/brews/report":
           return brewReport(2, { batch_id: planned.batch_id });
         default:
@@ -6187,6 +6190,7 @@ function brewFixture(
   timeFormat: NonNullable<HomeAssistant["locale"]>["time_format"] = "24",
 ) {
   let snapshot = initial;
+  const readBrew = vi.fn(async () => snapshot);
   let holdSnapshot = false;
   const connection = new EventTarget();
   const subscribers: ((value: BrewState) => void)[] = [];
@@ -6218,6 +6222,8 @@ function brewFixture(
             revision: 2,
           },
         ];
+      case "brewery/brews/get":
+        return readBrew();
       case "brewery/batches/get":
         return {
           batch: { id: "batch-1", brew: { started_at: brewStart, recipe: stout.recipe } },
@@ -6225,7 +6231,13 @@ function brewFixture(
           completed_brew: snapshot.stage === "completed",
         };
       default:
-        return respond(request);
+        const result = await respond(request);
+        if (result && typeof result === "object" && "state" in result) {
+          const updated = result.state as BrewState;
+          if (updated.batch_id === snapshot.batch_id && updated.revision >= snapshot.revision)
+            snapshot = updated;
+        }
+        return result;
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
@@ -6248,7 +6260,8 @@ function brewFixture(
     const action = button(label)!;
     if (action.localName === "ha-dropdown-item") selectMenuItem(action);
     else action.click();
-    await nextTick();
+    // Allow immediate scripted reads and the subsequent Vue update to settle.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   async function openBatch() {
     await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
@@ -6258,6 +6271,7 @@ function brewFixture(
   async function open() {
     await openBatch();
     await click(language === "ru" ? "Открыть варку" : "Open brew");
+    await vi.waitFor(() => expect(root.querySelector(".stage")).toBeTruthy());
   }
   function push(state: BrewState, publish = true) {
     snapshot = state;
@@ -6287,6 +6301,7 @@ function brewFixture(
     button,
     click,
     open,
+    readBrew,
     openBatch,
     push,
     disconnect,
@@ -7462,12 +7477,6 @@ it.each(["completed", "cancelled"] as const)(
     let noteAttempts = 0;
     let deleted = false;
     const fixture = brewFixture(state, (request) => {
-      if (request.type === "brewery/brews/get") {
-        reads++;
-        if (ending === "cancelled" && reads === 1)
-          state = { ...state, revision: state.revision + 1 };
-        return { ...state, observed_at: fresh };
-      }
       if (request.type === "brewery/brews/report") {
         const report = brewReport(state.revision);
         if (deleted) report.volumes.transferred_l = 18;
@@ -7510,6 +7519,11 @@ it.each(["completed", "cancelled"] as const)(
     if (ending === "completed") await fixture.openBatch();
     else await fixture.open();
     await fixture.click(ending === "completed" ? "Brew log" : "Open log");
+    fixture.readBrew.mockImplementation(async () => {
+      reads++;
+      if (ending === "cancelled" && reads === 1) state = { ...state, revision: state.revision + 1 };
+      return { ...state, observed_at: fresh };
+    });
     await vi.waitFor(() =>
       expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
     );
@@ -9345,6 +9359,94 @@ it.each([
   expect(callWS).not.toHaveBeenCalledWith(expect.objectContaining({ type: "brewery/recipes/get" }));
 });
 
+it("keeps the batch visible through a failed brew read and opens it after Retry", async () => {
+  const snapshot = brewSnapshot();
+  const fixture = brewFixture(snapshot, () => undefined);
+  const incomplete = Promise.withResolvers<BrewState>();
+  fixture.readBrew.mockReturnValueOnce(incomplete.promise);
+  await fixture.openBatch();
+  await fixture.click("Open brew");
+  expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
+  expect(fixture.root.querySelector("ha-spinner")).toBeNull();
+  await vi.waitFor(() => expect(fixture.root.querySelector("ha-spinner")).toBeTruthy());
+  incomplete.reject(new Error("Temporary brew read failure"));
+  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+  expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
+  await fixture.click("Retry");
+  await vi.waitFor(() => expect(fixture.button("Open log")).toBeTruthy());
+  expect(fixture.readBrew).toHaveBeenCalledTimes(2);
+});
+
+it("discards a late journal read after choosing the report", async () => {
+  const snapshot = brewSnapshot();
+  const fixture = brewFixture(snapshot, ({ type }) =>
+    type === "brewery/brews/report" ? brewReport(snapshot.revision) : undefined,
+  );
+  await fixture.open();
+  const failure = Promise.withResolvers<BrewState>();
+  const journal = Promise.withResolvers<BrewState>();
+  fixture.readBrew.mockReturnValueOnce(failure.promise).mockReturnValueOnce(journal.promise);
+  await fixture.click("Open log");
+  expect(fixture.button("Open log")).toBeTruthy();
+  failure.reject(new Error("Temporary journal read failure"));
+  await fixture.click("Retry");
+  expect(fixture.button("Open log")).toBeTruthy();
+  await fixture.click("Open report");
+  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+  journal.resolve(snapshot);
+  await nextTick();
+  expect(fixture.root.querySelector(".report")).toBeTruthy();
+});
+
+it("downloads once from the batch while a report read fails, then retries the report", async ({
+  onTestFinished,
+}) => {
+  const snapshot = completedBrewWithNote("batch-1", "Boil sample");
+  const report = Promise.withResolvers<BrewReport>();
+  const exported = Promise.withResolvers<{ name: string; document: string }>();
+  const readReport = vi
+    .fn()
+    .mockResolvedValueOnce(brewReport(snapshot.revision))
+    .mockReturnValueOnce(report.promise)
+    .mockResolvedValueOnce(brewReport(snapshot.revision));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report-export");
+  onTestFinished(() => {
+    download.mockRestore();
+    createUrl.mockRestore();
+  });
+  const fixture = brewFixture(snapshot, ({ type }) => {
+    if (type === "brewery/brews/report") return readReport();
+    if (type === "brewery/batches/export") return exported.promise;
+    throw new Error(String(type));
+  });
+  await fixture.openBatch();
+  await fixture.click("Batch details");
+  const item = () => fixture.root.querySelector<HTMLElement>('ha-dropdown-item[value="export"]')!;
+  await vi.waitFor(() => expect(item()).toHaveProperty("disabled", false));
+  selectMenuItem(item());
+  expect(
+    fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),
+  ).toHaveLength(1);
+  selectMenuItem(item());
+  await fixture.click("Brew report");
+  await vi.waitFor(() => expect(readReport).toHaveBeenCalledTimes(2));
+  expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(2));
+  report.reject(new Error("Temporary report failure"));
+  await fixture.click("Retry");
+  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+  expect(readReport).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(1));
+  exported.resolve({ name: "Dry/stout", document: "{}" });
+  await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+  expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout.json" });
+  expect(
+    fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),
+  ).toHaveLength(1);
+  expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(0);
+});
+
 it("opens a completed catalog batch as an analytical report and returns to the catalog", async () => {
   const snapshot = completedBrewWithNote("batch-1", "Boil sample");
   const fixture = brewFixture(snapshot, ({ type }) => {
@@ -9934,11 +10036,11 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
   await fixture.open();
   await fixture.click("Открыть отчёт");
   await vi.waitFor(() => expect(reports).toHaveLength(1));
+  expect(fixture.root.querySelector(".report")).toBeNull();
+  reports[0]!.resolve(brewReport(1, { stage: "lautering" }));
+  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
   fixture.push(brewSnapshot({ revision: 2 }));
   await vi.waitFor(() => expect(reports).toHaveLength(2));
-  reports[0]!.resolve(brewReport(1));
-  await nextTick();
-  expect(fixture.root.querySelector(".report")).toBeNull();
   reports[1]!.reject(new Error("report unavailable"));
   await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
   await fixture.click("Повторить");
@@ -10371,6 +10473,11 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
   }
   const callWS = vi.fn(
     async ({ type, batch_id }: { type: string; batch_id: string }): Promise<unknown> => {
+      if (type === "brewery/brews/get") {
+        const snapshot = snapshots.get(batch_id);
+        if (!snapshot) throw { code: "batch_not_found" };
+        return snapshot;
+      }
       if (type === "brewery/brews/execute") {
         const completed = brewSnapshot({ batch_id, stage: "completed", revision: 2 });
         push(completed);
@@ -10433,7 +10540,7 @@ it("opens a newly started sole brew from the live empty state", async () => {
   await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
   expect(currentButton(card, "Refresh")).toBeUndefined();
   expect(fixture.lists.size).toBe(1);
-  expect(fixture.callWS).not.toHaveBeenCalled();
+  expect(fixture.callWS.mock.calls).toEqual([[{ type: "brewery/brews/get", batch_id: "batch-1" }]]);
 });
 
 it("retains the completed report and returns to an empty selection", async () => {
@@ -11718,9 +11825,15 @@ it.each(["catalog", "current"] as const)(
         return catalog;
       }
       const current = currentFixture([initial], [currentBatch(initial.batch_id)]);
-      current.callWS
-        .mockImplementationOnce(() => first.promise)
-        .mockImplementationOnce(() => late.promise);
+      const read = current.callWS.getMockImplementation()!;
+      let writes = 0;
+      current.callWS.mockImplementation((request) =>
+        request.type === "brewery/brews/execute"
+          ? ++writes === 1
+            ? first.promise
+            : late.promise
+          : read(request),
+      );
       return { ...current, root: current.mount(true).shadowRoot! };
     })();
     const { root, push } = fixture;

@@ -77,7 +77,7 @@ async function download(isCurrent: () => boolean = () => true) {
     const result = await (props.source === "recipe"
       ? callBreweryWS(client, { type: "brewery/recipes/export", recipe_id: props.id })
       : callBreweryWS(client, { type: "brewery/batches/export", batch_id: props.id }));
-    if (disposed || !isCurrent()) return;
+    if ((disposed && props.source !== "batch") || !isCurrent()) return;
     const url = URL.createObjectURL(new Blob([result.document], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;

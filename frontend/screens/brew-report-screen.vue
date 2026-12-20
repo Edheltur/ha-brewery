@@ -22,12 +22,13 @@ import ReportSummary from "./report/report-summary.vue";
 import ReportTiming from "./report/report-timing.vue";
 import ReportVolumes from "./report/report-volumes.vue";
 import { useDelayedPending } from "./use-delayed-pending";
-import { useBrewReport } from "./use-brew-report";
+import { useBrewReport, type ReportSnapshot } from "./use-brew-report";
 
 const props = defineProps<{
   batchId: string;
   recipeName?: string;
   canBack: boolean;
+  initialSnapshot?: ReportSnapshot;
   canOpenBatch: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
@@ -36,6 +37,7 @@ const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
   hass,
   props.batchId,
   onlineContext,
+  props.initialSnapshot,
 );
 const updating = useDelayedPending(() => Boolean(snapshot.value && loading.value));
 const readError = computed(

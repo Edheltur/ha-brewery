@@ -79,6 +79,7 @@ const props = defineProps<{
   batchId?: string;
   tab?: BatchTab;
   reportOnOpen?: boolean;
+  exportLease?: (batchId: string) => { current: () => boolean; release: () => void };
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
@@ -475,7 +476,10 @@ const exporter = useTemplateRef<InstanceType<typeof RecipeExportActions>>("expor
 const exportPending = computed(() => Boolean(exporter.value?.downloading));
 const menuDisabled = computed(
   () =>
-    pending.value || confirming.value || reloadRequired.value || Boolean(exporter.value?.pending),
+    pending.value ||
+    confirming.value ||
+    reloadRequired.value ||
+    Boolean(exporter.value?.pending && !exportPending.value),
 );
 const busy = computed(
   () =>
@@ -624,7 +628,7 @@ function selectMoreAction(
   if (!id || menuDisabled.value || tab.value !== "overview") return;
   switch (action) {
     case "export":
-      void exportBatch(trigger, download);
+      if (!running.value && !exportPending.value) void exportBatch(trigger, download);
       break;
     case "create":
       openCreation();
@@ -654,7 +658,12 @@ async function exportBatch(
 ) {
   const epoch = connectionEpoch;
   const isCurrent = () => !disposed && epoch === connectionEpoch && trigger.isConnected;
-  await download(isCurrent);
+  const lease = id ? props.exportLease?.(id) : undefined;
+  try {
+    await download(lease?.current ?? isCurrent);
+  } finally {
+    lease?.release();
+  }
   await nextTick();
   await restoreDeletionFocus(
     trigger,
@@ -1934,7 +1943,10 @@ function start(instruments: string[]) {
                     selectMoreAction(action, trigger, download, openCreation, openRecipe)
                 "
               >
-                <ha-dropdown-item value="export" :disabled="menuDisabled">
+                <ha-dropdown-item
+                  value="export"
+                  :disabled="menuDisabled || running || exportPending"
+                >
                   {{
                     i18n.t(
                       batch.completed_brew ? "ui.export.completed_batch" : "ui.export.batch_plan",
