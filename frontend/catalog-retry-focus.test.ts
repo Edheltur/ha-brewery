@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "vue";
+import type { CatalogEvent } from "./websocket/models.jsonschema";
 import type { HomeAssistant } from "./websocket/home-assistant";
 
 const listTags = ["ha-list-base", "ha-list-item-base", "ha-list-item-button"];
 customElements.define("ha-button", class extends HTMLElement {});
 
-it.each(["restore", "moved", "left"] as const)(
+it.each(["restore", "moved", "left", "emptied"] as const)(
   "handles shared Retry focus during delayed list registration: %s",
   async (scenario) => {
     // Each card starts with its own cold HA component loader.
@@ -16,18 +17,29 @@ it.each(["restore", "moved", "left"] as const)(
     const ready = Promise.withResolvers<CustomElementConstructor>();
     const get = customElements.get.bind(customElements);
     const whenDefined = customElements.whenDefined.bind(customElements);
-    const lookup = vi
-      .spyOn(customElements, "get")
-      .mockImplementation((tag) => (listTags.includes(tag) ? undefined : get(tag)));
+    let listsRegistered = false;
+    const lookup = vi.spyOn(customElements, "get").mockImplementation((tag) => {
+      if (!listTags.includes(tag)) return get(tag);
+      return listsRegistered ? HTMLElement : undefined;
+    });
     const register = vi
       .spyOn(customElements, "whenDefined")
       .mockImplementation((tag) => (listTags.includes(tag) ? ready.promise : whenDefined(tag)));
     const navigation = createCardNavigation();
-    const subscribeMessage = vi
+    let publish!: (event: CatalogEvent) => void;
+    const catalogSubscription = vi
       .fn()
       .mockRejectedValueOnce(new Error("subscription refused"))
-      .mockResolvedValue(async () => {});
-    const recipes = [{ id: "recipe-1", name: "Dry stout" }];
+      .mockImplementation(async (receive: (event: CatalogEvent) => void) => {
+        publish = receive;
+        return async () => {};
+      });
+    const subscribeMessage = (receive: (event: CatalogEvent) => void, request: { type: string }) =>
+      request.type === "brewery/catalog/subscribe"
+        ? catalogSubscription(receive)
+        : Promise.resolve(async () => {});
+    const recipe = { id: "recipe-1", name: "Dry stout" };
+    let recipes = [recipe];
     const callWS = vi.fn(async ({ type }: { type: string }) =>
       type === "brewery/recipes/list" ? recipes : [],
     );
@@ -69,7 +81,7 @@ it.each(["restore", "moved", "left"] as const)(
       expect(root.querySelector(".catalog-heading")).toBeNull();
       expect(root.querySelector("ha-card.initial")).toBeTruthy();
     });
-    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    expect(catalogSubscription).toHaveBeenCalledTimes(2);
     expect(root.activeElement).toBeNull();
 
     if (scenario === "moved") {
@@ -85,8 +97,32 @@ it.each(["restore", "moved", "left"] as const)(
       await vi.waitFor(() => expect(root.querySelector("ha-card.initial")).toBeTruthy());
     }
 
-    lookup.mockRestore();
+    if (scenario === "emptied") {
+      const emptyFocus = vi.fn();
+      root.addEventListener("focusin", (event) => {
+        if (event.target === root.querySelector(".empty-heading")) emptyFocus();
+      });
+      recipes = [];
+      publish({ catalogs: ["recipes"] });
+      const heading = await vi.waitFor(() => {
+        const element = root.querySelector<HTMLElement>(".empty-heading");
+        expect(element?.textContent).toBe("No recipes");
+        return element!;
+      });
+      expect(root.activeElement).toBe(heading);
+      expect(emptyFocus).toHaveBeenCalledOnce();
+      // Leave focus unclaimed so a stale Retry request could still steal it.
+      heading.blur();
+      expect(root.activeElement).toBeNull();
+    }
+
+    listsRegistered = true;
     ready.resolve(HTMLElement);
+    if (scenario === "emptied") {
+      await ready.promise;
+      recipes = [recipe];
+      publish({ catalogs: ["recipes"] });
+    }
     const heading = await vi.waitFor(() => {
       const element = root.querySelector(".catalog-heading h2");
       expect(element?.textContent).toBe("Recipes");

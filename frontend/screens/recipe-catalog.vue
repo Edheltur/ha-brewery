@@ -63,6 +63,7 @@ const {
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
 const recipesHeading = useTemplateRef<HTMLElement>("recipesHeading");
+const emptyCatalog = useTemplateRef<InstanceType<typeof BreweryEmptyState>>("emptyCatalog");
 const recipesEmpty = computed(
   () =>
     connected.value &&
@@ -208,12 +209,16 @@ onDeactivated(cancelDeferredRetryFocus);
 onBeforeUnmount(cancelDeferredRetryFocus);
 
 watch(
-  recipesHeading,
-  (heading) => {
+  [recipesHeading, emptyCatalog],
+  ([heading, emptyState]) => {
     const root = deferredRetryRoot;
-    if (!heading || !root) return;
+    if (!root) return;
+    const target =
+      heading ??
+      (emptyState ? catalog.value?.querySelector<HTMLElement>(".empty-heading") : undefined);
+    if (!target?.isConnected) return;
     cancelDeferredRetryFocus();
-    if (heading.isConnected && canRestoreFocus(root)) heading.focus({ preventScroll: true });
+    if (canRestoreFocus(root)) target.focus({ preventScroll: true });
   },
   { flush: "post" },
 );
@@ -348,6 +353,7 @@ function fermentationLine(batch: Batch) {
       </div>
       <BreweryEmptyState
         v-if="empty"
+        ref="emptyCatalog"
         icon="mdi:book-open-variant"
         class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
