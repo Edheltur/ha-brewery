@@ -3998,7 +3998,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
       expect(root.querySelector(".water-warning")).toBeNull();
-      expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+      expect((button("Save water preparation") as HTMLButtonElement).disabled).toBe(true);
       await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("3.5"));
     }
@@ -4007,7 +4007,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const readsBeforeSave = requests("brewery/batches/get").length;
     const writesBeforeSave = requests("brewery/batches/set_water_volumes").length;
     const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
-    await click("Save");
+    await click("Save water preparation");
     if (rejected) {
       await vi.waitFor(() => {
         expect(root.textContent).toContain("The water plan is out of date.");
@@ -4027,7 +4027,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(input("sparge_water_volume").value).toBe("0");
       expect(input("sparge_water_reserve_volume").value).toBe("3,5");
       expect(input(salt).value).toBe("0,07");
-      expect(button("Save")).toHaveProperty("disabled", true);
+      expect(button("Save water preparation")).toHaveProperty("disabled", true);
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
       await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("refreshed"));
@@ -4038,7 +4038,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(
         previewsBeforeSave + 1,
       );
-      await click("Save");
+      await click("Save water preparation");
       const writes = requests("brewery/batches/set_water_volumes");
       expect(
         writes.slice(writesBeforeSave).map(([request]) => request.mineralization?.confirmation),
@@ -4111,7 +4111,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(input("sparge_water_reserve_volume").value).toBe("");
   await confirm();
   expect(input("sparge_water_reserve_volume").getAttribute("aria-invalid")).toBe("true");
-  await click("Cancel");
+  await click("Discard changes");
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
 
   await click("Add water preparation");
@@ -11735,8 +11735,15 @@ function planningReviewFixture(
       ...mashPhDefaults,
     },
   });
-  const state = { revision: 1, batchRevision: 10 };
+  const state = {
+    revision: 1,
+    batchRevision: 10,
+    basis: { mash: 23, sparge: originalSparge } as { mash: number | null; sparge: number | null },
+    scaleAvailable: true,
+    readFails: false,
+  };
   const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const waterPreviews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
   const callWS = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.type) {
       case "brewery/recipes/list":
@@ -11758,12 +11765,23 @@ function planningReviewFixture(
       case "brewery/batches/create_form":
         return { form, recipe_name: "Dry stout", recipe_revision: state.revision };
       case "brewery/batches/get":
+        if (state.readFails) throw new Error("Read failed");
         return {
           batch: { id: batchId, brew: { planned_at: planned_at + "Z" } },
           recipe_revision: state.revision,
           revision: state.batchRevision,
-          edit_form: form,
-          original_water_volumes: { mash: 23, sparge: originalSparge },
+          edit_form: state.scaleAvailable
+            ? form
+            : {
+                ...form,
+                schema: form.schema.filter(
+                  (field) => (field as { name: string }).name !== "scale_recipe",
+                ),
+                data: Object.fromEntries(
+                  Object.entries(form.data).filter(([name]) => name !== "scale_recipe"),
+                ),
+              },
+          original_water_volumes: state.basis,
         };
       case "brewery/batches/preview_grain": {
         if (previewGrain) return previewGrain(request);
@@ -11773,6 +11791,11 @@ function planningReviewFixture(
           options: labels.map((name, index) => ({ index, name, mass })),
           grain: { has_grain: true, total_mass: mass, milling_mass: mass },
         };
+      }
+      case "brewery/batches/preview_draft_water_plan": {
+        const preview = Promise.withResolvers<unknown>();
+        waterPreviews.push(preview);
+        return preview.promise;
       }
       case "brewery/batches/preview_scaling": {
         const preview = Promise.withResolvers<unknown>();
@@ -11819,6 +11842,7 @@ function planningReviewFixture(
   return {
     state,
     previews,
+    waterPreviews,
     button,
     input,
     requests,
@@ -11863,6 +11887,133 @@ function planningReviewFixture(
     },
   };
 }
+
+it("explains an unavailable scale from the latest batch read and omits it from the write", async () => {
+  const plan = planningReviewFixture("water-basis", "water-basis", 0, undefined, () => ({}));
+  plan.state.scaleAvailable = false;
+  plan.state.basis = { mash: null, sparge: 15 };
+  await plan.open();
+
+  const unavailable = () => plan.root().querySelector(".scale-unavailable");
+  const why = () => unavailable()?.querySelector("small")?.textContent?.trim();
+  const notice = () => plan.root().querySelector(".water-dirty");
+  await vi.waitFor(() => {
+    expect(why()).toBe("Could not determine the original mash water volume.");
+    expect(unavailable()?.querySelector("ha-selector")).toMatchObject({
+      value: false,
+      disabled: true,
+    });
+  });
+  expect(notice()).toBeNull();
+  unavailable()
+    ?.querySelector("ha-selector")
+    ?.dispatchEvent(new CustomEvent("value-changed", { detail: { value: true } }));
+  expect(plan.previews).toHaveLength(0);
+
+  const updateBasis = async (mash: number | null, sparge: number | null, message: string) => {
+    plan.state.basis = { mash, sparge };
+    plan.state.revision++;
+    plan.reconnect();
+    await vi.waitFor(() => expect(why()).toBe(message));
+    expect(notice()).toBeNull();
+  };
+  await updateBasis(23, null, "Could not determine the original sparge water volume.");
+  await updateBasis(null, null, "Could not determine the original water volumes for scaling.");
+  plan.state.readFails = true;
+  plan.reconnect();
+  await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
+  expect(why()).toBeUndefined();
+  expect(plan.confirm().disabled).toBe(true);
+  plan.state.readFails = false;
+  plan.state.revision++;
+  plan.state.basis = { mash: 0, sparge: 0 };
+  plan.button("Retry")!.click();
+  await vi.waitFor(() =>
+    expect(why()).toBe("The original mash and sparge water volumes are both zero."),
+  );
+
+  // The backend can permit one zero when the other vessel supplies the scale basis.
+  plan.state.scaleAvailable = true;
+  plan.state.basis = { mash: 23, sparge: 0 };
+  plan.state.revision++;
+  plan.reconnect();
+  await vi.waitFor(() => expect(unavailable()).toBeNull());
+  expect(plan.root().querySelector("ha-selector")).toHaveProperty("name", "scale_recipe");
+  plan.state.scaleAvailable = false;
+  await updateBasis(null, null, "Could not determine the original water volumes for scaling.");
+  plan.enter('input[id$="-mash_water_volume"]', "23.25");
+  await vi.waitFor(() => expect(notice()).not.toBeNull());
+  expect(plan.previews).toHaveLength(0);
+  expect(plan.writes()).toHaveLength(0);
+  plan.confirm().click();
+  await vi.waitFor(() =>
+    expect(plan.writes()).toEqual([
+      {
+        type: "brewery/batches/set_water_volumes",
+        batch_id: "water-basis",
+        expected_revision: 10,
+        expected_recipe_revision: plan.state.revision,
+        mash_water_volume: 23.25,
+        sparge_water_volume: 0,
+        sparge_water_reserve_volume: 2,
+      },
+    ]),
+  );
+});
+
+it("discards only the mineralization draft and rejects a preview from before reconnect", async () => {
+  const plan = planningReviewFixture("water-cancel", "water-cancel");
+  await plan.open();
+  const reserve = 'input[id$="-sparge_water_reserve_volume"]';
+  await vi.waitFor(() => expect(plan.input(reserve)).toBeTruthy());
+  plan.scaling(true);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  plan.previews[0]!.resolve({
+    recipe_revision: 1,
+    recipe_scale: 1,
+    volumes: { mash: 23, sparge: 15 },
+  });
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.enter(reserve, "4.125");
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+  plan.previews[1]!.resolve({
+    recipe_revision: 1,
+    recipe_scale: 1,
+    volumes: { mash: 23, sparge: 15 },
+  });
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.button("Set up mineralization")!.click();
+  await vi.waitFor(() => expect(plan.button("Calculate composition")).toBeTruthy());
+  plan.button("Calculate composition")!.click();
+  const close = () => plan.button("Cancel mineralization editing");
+  await vi.waitFor(() => {
+    expect(close()?.localName).toBe("ha-icon-button");
+    expect(close()).toHaveProperty("disabled", true);
+    expect(plan.waterPreviews).toHaveLength(1);
+  });
+  plan.reconnect();
+  plan.waterPreviews[0]!.resolve({ confirmation: "obsolete", doses_g_l: {} });
+  await vi.waitFor(() => expect(close()).toHaveProperty("disabled", false));
+  expect(plan.confirm().disabled).toBe(true);
+  close()!.click();
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  expect(plan.input(reserve).value).toBe("4.125");
+  expect(
+    Array.from(plan.root().querySelectorAll<HTMLElement & { name: string }>("ha-selector")).find(
+      (field) => field.name === "scale_recipe",
+    ),
+  ).toHaveProperty("value", true);
+  expect(plan.writes()).toHaveLength(0);
+  plan.button("Set up mineralization")!.click();
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(true));
+  expect(plan.waterPreviews).toHaveLength(1);
+  plan.button("Discard changes")!.click();
+  await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+  expect(plan.writes()).toHaveLength(0);
+  plan.button("Add water preparation")!.click();
+  await vi.waitFor(() => expect(plan.input(reserve).value).toBe("2"));
+  expect(plan.root().querySelector(".water-dirty")).toBeNull();
+});
 
 it.each(["correction", "restore"] as const)(
   "keeps an incompatible sparge input through card replacement until explicit %s",

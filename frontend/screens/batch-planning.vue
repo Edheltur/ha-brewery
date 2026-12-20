@@ -3,7 +3,16 @@ import { vDescribe } from "../ha-button-description";
 import { warningDescription } from "./brew-display";
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation, RecipeCreation } from "../card-navigation";
-import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+} from "vue";
 import BatchCalendar from "./batch-calendar.vue";
 import { batchDate, isTerminalStage } from "./batch-calendar";
 import { bjcpStyleWithOriginal } from "../localization";
@@ -24,6 +33,7 @@ import {
   wsErrorCode,
   type HomeAssistant,
 } from "../websocket/home-assistant";
+import { useHaComponents } from "../ha-components";
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
 import ContextMessage from "../context-message.vue";
@@ -370,9 +380,13 @@ const mineralizationFailure = shallowRef<CatalogFailure>();
 const mineralizationStale = ref(false);
 const mineralizationPending = ref(false);
 const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger");
+const closeIcon =
+  "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
+let mineralizationGeneration = 0;
 const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
 function invalidateMineralization() {
+  mineralizationGeneration++;
   if (quote.value) mineralizationStale.value = true;
   quote.value = undefined;
 }
@@ -386,6 +400,7 @@ function setMineralization(value?: MineralizationDraft) {
 }
 
 async function toggleMineralization() {
+  if (pending.value || uncertainCreate.value) return;
   setMineralization(mineralization.value ? undefined : mineralizationDraft(hasTargets.value));
   await nextTick();
   (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus();
@@ -689,6 +704,28 @@ const form = computed<FormDefinition | undefined>(() => {
   };
 });
 
+const hasScaleField = computed(
+  () => form.value?.schema.some(({ name }) => name === "scale_recipe") === true,
+);
+const unavailableScale = computed(() => !!form.value && !hasScaleField.value);
+const scaleReasonId = useId();
+const scaleUnavailableReason = computed(() => {
+  if (!unavailableScale.value || reloadRequired.value || refreshing.value) return undefined;
+  const basis = batch.value?.original_water_volumes;
+  if (basis?.mash === null && basis.sparge === null) return "ui.planning.scale_basis_unknown";
+  if (basis?.mash === null) return "ui.planning.scale_mash_unknown";
+  if (basis?.sparge === null) return "ui.planning.scale_sparge_unknown";
+  if (basis?.mash === 0 && basis.sparge === 0) return "ui.planning.scale_basis_zero";
+  return "ui.planning.scale_unavailable";
+});
+const scaleUnavailableView = useTemplateRef<HTMLElement>("scaleUnavailableView");
+const { stateOf: scaleControlState } = useHaComponents(
+  () => (unavailableScale.value ? ["selector", "boolean"] : []),
+  () => hass.value,
+  () => scaleUnavailableView.value,
+);
+const waterEditTrigger = useTemplateRef<HTMLElement>("waterEditTrigger");
+
 const creationFields = computed(() => {
   const base = creationPlan.value?.form;
   if (!base) return undefined;
@@ -735,6 +772,23 @@ const scaleRequired = ref(
 );
 const planningVolumes = computed(() => entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
+const waterTouched = ref(false);
+let initialWaterValues: FormValues = {};
+const waterDirty = computed(() => {
+  if (!form.value || !formView.value) return false;
+  const changedVolume = volumes.some(
+    (name) => scaledDraft.value[name] !== initialWaterValues[name],
+  );
+  const changedScale =
+    hasScaleField.value &&
+    (scaledDraft.value.scale_recipe === true) !== (initialWaterValues.scale_recipe === true);
+  const editor = mineralization.value;
+  return (
+    (waterTouched.value && (changedVolume || changedScale)) ||
+    !!quote.value ||
+    (!!editor && JSON.stringify(editor) !== JSON.stringify(mineralizationDraft(hasTargets.value)))
+  );
+});
 const calculation = computed(() => {
   const editor = mineralization.value;
   return editor && mineralizationInput(hasTargets.value ? editor.mode : "direct", editor);
@@ -800,15 +854,17 @@ watch(
   () => {
     scaleRequest++;
     interruptedScale = undefined;
-    quote.value = undefined;
+    invalidateMineralization();
     scaling.value = undefined;
     activeScale.value = undefined;
     scaleError.value = undefined;
     failedScale.value = undefined;
+    initialWaterValues = form.value ? collectValues(form.value.schema, form.value.data).values : {};
     scaledDraft.value = formView.value?.values() ?? {};
     mineralizationFailure.value = undefined;
     mineralizationStale.value = false;
     const previous = restored.value?.form;
+    waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
     const previousMode = previous?.edits?.mineralization_mode;
     mineralization.value = formView.value
       ? (restored.value?.mineralization ??
@@ -845,6 +901,7 @@ watch(
 
 function changePlanningForm(name: string, values: FormValues) {
   if (!planningVolumes.value) return;
+  waterTouched.value = true;
   scaledDraft.value = values;
   if (name !== "planned_at") {
     invalidateMineralization();
@@ -888,6 +945,11 @@ function changeVolumeText(name: string, values: FormValues) {
     changePlanningForm(name, values);
 }
 
+function restoreWaterVolumes() {
+  waterTouched.value = true;
+  void previewScale(true);
+}
+
 async function previewScale(restore = false) {
   const invalidVolumes = failedScale.value === "invalid" && incompatibleVolumes.value;
   interruptedScale = undefined;
@@ -907,7 +969,7 @@ async function previewScale(restore = false) {
   const view = formView.value;
   const values = scaledDraft.value;
   const recipeId = props.recipeId;
-  const enabled = values.scale_recipe === true;
+  const enabled = hasScaleField.value && values.scale_recipe === true;
   const volume = values[anchor];
   const reserve = values.sparge_water_reserve_volume;
   if (!client || !view) return;
@@ -987,12 +1049,17 @@ async function previewScale(restore = false) {
   }
 }
 
-function cancelForm() {
-  if (!id || planningVolumes.value) clearDraft();
+async function cancelForm() {
+  const closeWater = planningVolumes.value;
+  if (!id || closeWater) clearDraft();
   scaleRequest++;
-  quote.value = undefined;
+  invalidateMineralization();
   if (entry.value) entry.value = undefined;
   else emit("back");
+  if (closeWater) {
+    await nextTick();
+    waterEditTrigger.value?.focus();
+  }
 }
 
 const savedRecipe = computed(() => {
@@ -1338,9 +1405,11 @@ function previewMineralization() {
   const request = mineralizationRequest.value;
   if (!request || !canPreviewMineralization.value) return;
   const key = JSON.stringify(request);
+  let generation: number;
   void run(
     async (client) => {
       invalidateMineralization();
+      generation = mineralizationGeneration;
       mineralizationFailure.value = undefined;
       const epoch = connectionEpoch;
       mineralizationPending.value = true;
@@ -1350,6 +1419,7 @@ function previewMineralization() {
       if (
         !disposed &&
         epoch === connectionEpoch &&
+        generation === mineralizationGeneration &&
         key === JSON.stringify(mineralizationRequest.value)
       ) {
         mineralizationStale.value = false;
@@ -1363,7 +1433,10 @@ function previewMineralization() {
     },
     false,
     (failure) => {
-      if (key === JSON.stringify(mineralizationRequest.value))
+      if (
+        generation === mineralizationGeneration &&
+        key === JSON.stringify(mineralizationRequest.value)
+      )
         mineralizationFailure.value = failure;
     },
   );
@@ -1396,7 +1469,9 @@ function submit(values: FormValues) {
       scaling.value && planningVolumes.value
         ? {
             expected_recipe_revision: scaling.value.recipe_revision,
-            ...(values.scale_recipe === true ? { recipe_scale: scaling.value.recipe_scale } : {}),
+            ...(hasScaleField.value && values.scale_recipe === true
+              ? { recipe_scale: scaling.value.recipe_scale }
+              : {}),
           }
         : {};
     if (planningVolumes.value && scaleRequired.value && !scaling.value) return;
@@ -1844,7 +1919,7 @@ function start(instruments: string[]) {
               :label="i18n.t('ui.planning.restore_original_volumes')"
               :title="i18n.t('ui.planning.restore_original_volumes')"
               :disabled.prop="pending || reloadRequired"
-              @click="previewScale(true)"
+              @click="restoreWaterVolumes"
             />
           </div>
           <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
@@ -1903,7 +1978,9 @@ function start(instruments: string[]) {
             :hass="hass"
             :i18n="i18n"
             :pending="pending || Boolean(uncertainCreate)"
-            :confirm-label="i18n.t('ui.actions.save')"
+            :confirm-label="i18n.t('ui.planning.save_water_preparation')"
+            :cancel-label="i18n.t('ui.planning.cancel_water_changes')"
+            stacked-actions
             :confirm-disabled="
               reloadRequired ||
               running ||
@@ -1915,8 +1992,33 @@ function start(instruments: string[]) {
             @confirm="submit"
             @cancel="cancelForm"
           >
-            <template #after-group="{ fieldName }">
-              <div v-if="fieldName === volumes[0]" class="planning-group water-editor">
+            <template #before-field="{ fieldName }">
+              <div
+                v-if="fieldName === volumes[0] && unavailableScale"
+                ref="scaleUnavailableView"
+                class="scale-unavailable"
+                role="group"
+                :aria-label="i18n.t('ui.planning.scale_recipe')"
+                :aria-describedby="scaleUnavailableReason ? scaleReasonId : undefined"
+              >
+                <ha-selector
+                  v-if="scaleControlState('selector') === 'ready'"
+                  :hass.prop="hass"
+                  name=""
+                  :selector.prop="{ boolean: {} }"
+                  :required.prop="false"
+                  :value.prop="false"
+                  :label.prop="i18n.t('ui.planning.scale_recipe')"
+                  :disabled.prop="true"
+                />
+                <span v-else>{{ i18n.t("ui.planning.scale_recipe") }}</span>
+                <small v-if="scaleUnavailableReason" :id="scaleReasonId">
+                  {{ i18n.t(scaleUnavailableReason) }}
+                </small>
+              </div>
+            </template>
+            <template #before-actions>
+              <div class="planning-group water-editor">
                 <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
                 <p v-else-if="scaleError" role="alert">
                   {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
@@ -1968,9 +2070,19 @@ function start(instruments: string[]) {
                   />
                 </ha-expansion-panel>
                 <section class="mineralization">
-                  <h4 ref="mineralizationHeading" tabindex="-1">
-                    {{ i18n.t("ui.planning.mineralization") }}
-                  </h4>
+                  <div class="editor-heading">
+                    <h4 ref="mineralizationHeading" tabindex="-1">
+                      {{ i18n.t("ui.planning.mineralization") }}
+                    </h4>
+                    <ha-icon-button
+                      v-if="mineralization"
+                      :path="closeIcon"
+                      :label="i18n.t('ui.planning.cancel_mineralization')"
+                      :title="i18n.t('ui.planning.cancel_mineralization')"
+                      :disabled.prop="pending || Boolean(uncertainCreate)"
+                      @click="toggleMineralization"
+                    />
+                  </div>
                   <ContextMessage
                     v-if="
                       !mineralization ||
@@ -2021,15 +2133,6 @@ function start(instruments: string[]) {
                       <ha-spinner aria-hidden="true" />
                       {{ i18n.t("ui.states.loading") }}
                     </p>
-                    <ha-button
-                      class="mineralization-cancel"
-                      type="button"
-                      appearance="plain"
-                      :disabled.prop="pending || Boolean(uncertainCreate)"
-                      @click="toggleMineralization"
-                    >
-                      {{ i18n.t("ui.planning.cancel_mineralization") }}
-                    </ha-button>
                     <WaterPlanDetails
                       v-if="currentQuote"
                       :preview="currentQuote.preview"
@@ -2050,6 +2153,11 @@ function start(instruments: string[]) {
                 </section>
               </div>
             </template>
+            <template #action-note>
+              <small v-if="waterDirty" class="water-dirty">
+                {{ i18n.t("ui.planning.unsaved_water_changes") }}
+              </small>
+            </template>
           </BreweryForm>
           <WaterTargets
             v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
@@ -2067,6 +2175,7 @@ function start(instruments: string[]) {
           />
           <ha-button
             v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
+            ref="waterEditTrigger"
             type="button"
             appearance="plain"
             :disabled.prop="pending || reloadRequired"
@@ -2397,22 +2506,26 @@ function start(instruments: string[]) {
   grid-column: 1 / -1;
   min-width: 0;
 }
+.scale-unavailable {
+  display: grid;
+  gap: 4px;
+  margin-block-end: 10px;
+}
+.scale-unavailable small,
+.water-dirty {
+  color: var(--secondary-text-color, inherit);
+}
 .mineralization {
-  margin-block-start: 16px;
+  margin-block-start: 12px;
   border-block-start: 1px solid var(--divider-color);
 }
-.mineralization-calculate,
-.mineralization-cancel {
-  display: block;
-  margin-block-start: 8px;
+.mineralization h4 {
+  margin-block: 8px;
 }
 .mineralization-calculate {
+  display: block;
   width: 100%;
-}
-.mineralization-cancel {
-  margin-inline-start: auto;
-  width: fit-content;
-  max-width: 100%;
+  margin-block-start: 8px;
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;
