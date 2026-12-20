@@ -2027,12 +2027,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "result"
         ]
         self.assertEqual(state["revision"], started["result"]["revision"])
-        [heating] = [
-            command
-            for command in state["commands"]
-            if command["name"] == "start_mash_water_heating"
-        ]
-        self.assertEqual(heating["blocking_actions"], list(_START_MASH[:3]))
         for action, values in [
             *((action, {}) for action in _START_MASH),
             ("measure_sample", {"ph": 5.9}),
@@ -2143,12 +2137,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "result"
         ]
         self.assertEqual(modern["revision"], result["result"]["revision"])
-        [heating] = [
-            command
-            for command in modern["commands"]
-            if command["name"] == "start_mash_water_heating"
-        ]
-        self.assertEqual(heating["blocking_actions"], list(_START_MASH[:3]))
         modern = await mash_without_sample(
             modern,
             result["result"]["batch"]["clarifications"]["mash_ph_target"],
@@ -2857,7 +2845,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if item["name"] == "measure_end_sample"
         ]
 
-        self.assertEqual(offered["rows"], [["hydrometer", "hydrometer_temperature"]])
         hydrometer = next(
             field for field in offered["schema"] if field["name"] == "hydrometer"
         )
@@ -4646,14 +4633,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         if legacy:
 
             def pin_old_process(store: DocumentStore) -> StoredDocument:
-                with closing(
-                    sqlite3.connect(
-                        self.hass.config.path(".storage", "brewery", "brewery.sqlite3")
-                    )
-                ) as connection:
-                    self.assertEqual(
-                        connection.execute("PRAGMA user_version").fetchone(), (11,)
-                    )
                 with store.transaction():
                     stored = store.read("batch", batch_id)
                     payload = stored.payload

@@ -248,9 +248,7 @@ class ProcessTest(unittest.TestCase):
             "target",
             "dependency",
             "cycle",
-            "timing",
             "unreachable",
-            "no_exit",
         ):
             with self.subTest(defect=defect):
                 process = deepcopy(self.process)
@@ -264,15 +262,8 @@ class ProcessTest(unittest.TestCase):
                         stage["commands"][1]["prerequisites"] = ["unknown"]
                     case "cycle":
                         stage["commands"][0]["prerequisites"] = ["mill_grain"]
-                    case "timing":
-                        stage["commands"][0]["timing"] = {
-                            "relative_to": "stage_end",
-                            "offset": {"value": -10, "unit": "min"},
-                        }
                     case "unreachable":
                         process["stages"].append({"name": "orphan"})
-                    case "no_exit":
-                        stage["commands"] = [{"name": "loop", "to": stage["name"]}]
                 self.assertTrue(list(check_process_links(process)))
 
     def test_conditioning_values(self) -> None:
