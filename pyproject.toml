@@ -43,7 +43,7 @@ select = [
     "SIM", "C4", "C90", "TID", "T20",
     "PTH",
     "D100", "D101", "D102", "D103",
-    "PGH003",
+    "PGH003", "ICN001", "ICN003",
 ]
 ignore = [
     "E501",    # The formatter handles line wrapping.
@@ -68,6 +68,28 @@ convention = "google"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "pytz".msg = "Use zoneinfo instead"
 "async_timeout".msg = "Use asyncio.timeout instead"
+
+# Deprecated Home Assistant APIs (pylint-homeassistant W7401).
+"homeassistant.helpers.json.json_loads".msg = "Use homeassistant.util.json"
+"homeassistant.helpers.json.JSON_DECODE_EXCEPTIONS".msg = "Use homeassistant.util.json"
+"homeassistant.helpers.json.JSON_ENCODE_EXCEPTIONS".msg = "Use homeassistant.util.json"
+"homeassistant.helpers.config_validation.PLATFORM_SCHEMA".msg = "Import from the relevant platform"
+"homeassistant.helpers.config_validation.PLATFORM_SCHEMA_BASE".msg = "Import from the relevant platform"
+"homeassistant.util.unit_system.IMPERIAL_SYSTEM".msg = "Use US_CUSTOMARY_SYSTEM"
+
+[tool.ruff.lint.flake8-import-conventions]
+banned-from = [
+    "homeassistant.helpers.entity_registry",
+    "homeassistant.helpers.device_registry",
+    "homeassistant.helpers.issue_registry",
+]
+
+[tool.ruff.lint.flake8-import-conventions.extend-aliases]
+"homeassistant.helpers.config_validation" = "cv"
+"homeassistant.helpers.entity_registry" = "er"
+"homeassistant.helpers.device_registry" = "dr"
+"homeassistant.helpers.issue_registry" = "ir"
+"homeassistant.util.dt" = "dt_util"
 
 [tool.ruff.format]
 quote-style = "double"
