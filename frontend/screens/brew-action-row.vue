@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, type ObjectDirective } from "vue";
+import { computed } from "vue";
+import { vDescribe } from "../ha-button-description";
 import ContextMessage from "../context-message.vue";
 import type { BrewActionDetail } from "./brew-display";
 
@@ -19,27 +20,12 @@ const props = defineProps<{
 defineEmits<{ activate: [Event] }>();
 
 const description = computed(() =>
-  props.details.map(({ text, due }) => [text, due?.label].filter(Boolean).join(" · ")).join(" · "),
+  props.details
+    .map(({ text, due, diagnostic }) =>
+      [diagnostic?.description ?? text, due?.label].filter(Boolean).join(" · "),
+    )
+    .join(" · "),
 );
-
-async function describe(
-  button: HTMLElement & { updateComplete?: Promise<unknown> },
-  value: string,
-) {
-  // HA forwards accessible-label to its native button but has no corresponding description prop.
-  await customElements.whenDefined("ha-button");
-  await button.updateComplete;
-  const control = button.shadowRoot?.querySelector('button[part~="base"]');
-  if (value) control?.setAttribute("aria-description", value);
-  else control?.removeAttribute("aria-description");
-}
-
-const vDescribe: ObjectDirective<HTMLElement, string> = {
-  mounted: (button, { value }) => void describe(button, value),
-  updated: (button, { value, oldValue }) => {
-    if (value !== oldValue) void describe(button, value);
-  },
-};
 </script>
 
 <template>
@@ -60,12 +46,19 @@ const vDescribe: ObjectDirective<HTMLElement, string> = {
         <span class="command-label">{{ label }}</span>
         <span v-if="details.length" class="command-details">
           <span
-            v-for="({ text, due, status, warning }, index) in details"
+            v-for="({ text, due, diagnostic }, index) in details"
             :key="index"
             class="command-detail"
-            :role="status ? 'status' : undefined"
           >
-            <ContextMessage v-if="warning" inline severity="warning">{{ text }}</ContextMessage>
+            <ContextMessage
+              v-if="diagnostic"
+              inline
+              quiet
+              severity="warning"
+              :code="diagnostic.code"
+              :description="diagnostic.description"
+              >{{ text }}</ContextMessage
+            >
             <template v-else>{{ text }}</template><template v-if="text && due"> · </template
             ><time v-if="due" :datetime="due.datetime">{{ due.label }}</time>
           </span>
@@ -78,12 +71,19 @@ const vDescribe: ObjectDirective<HTMLElement, string> = {
     </div>
     <div v-if="!admin && details.length" class="command-details">
       <span
-        v-for="({ text, due, status, warning }, index) in details"
+        v-for="({ text, due, diagnostic }, index) in details"
         :key="index"
         class="command-detail"
-        :role="status ? 'status' : undefined"
       >
-        <ContextMessage v-if="warning" inline severity="warning">{{ text }}</ContextMessage>
+        <ContextMessage
+          v-if="diagnostic"
+          inline
+          quiet
+          severity="warning"
+          :code="diagnostic.code"
+          :description="diagnostic.description"
+          >{{ text }}</ContextMessage
+        >
         <template v-else>{{ text }}</template><template v-if="text && due"> · </template
         ><time v-if="due" :datetime="due.datetime">{{ due.label }}</time>
       </span>

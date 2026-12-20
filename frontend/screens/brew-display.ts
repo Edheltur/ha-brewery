@@ -17,9 +17,19 @@ export type BrewAction = Extract<BrewCommand, { kind: "action" }>;
 export type BrewActionDetail = {
   text?: string;
   due?: { datetime: string; label: string };
-  status?: boolean;
-  warning?: boolean;
+  diagnostic?: ReturnType<typeof densityDiagnostic>;
 };
+
+export function warningDescription(i18n: BreweryLocalization, message: string) {
+  return `${i18n.translateDynamic("brew.messages.warning_label")} · ${message}`;
+}
+
+export function densityDiagnostic(i18n: BreweryLocalization, code: string, instrument?: string) {
+  const full = i18n.translateDynamic(code) ?? code;
+  const short = i18n.translateOptional(`${code}_short`) ?? full;
+  const qualify = (message: string) => (instrument ? `${instrument} · ${message}` : message);
+  return { code, text: qualify(short), description: qualify(full) };
+}
 
 type Quantity = { value: number; unit: string };
 const secondsPerUnit = { sec: 1, min: 60, hr: 3600, day: 86400, week: 604800 };
@@ -353,20 +363,28 @@ export function journalDisplay(
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
     if (entry.type === "measurement")
       return [
-        t(`brew.measurements.${entry.metric}.title`),
+        i18n.translateOptional(`brew.fact_labels.${entry.metric}`) ??
+          t(`brew.measurements.${entry.metric}.title`),
         "checkpoint" in entry && entry.checkpoint
           ? t(`brew.checkpoints.${entry.checkpoint}.title`)
           : undefined,
       ]
         .filter(Boolean)
         .join(" · ");
-    if (entry.type === "sample")
-      return [
-        t("brew.journal.types.sample.title"),
-        entry.checkpoint ? t(`brew.checkpoints.${entry.checkpoint}.title`) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+    if (entry.type === "sample") {
+      const checkpoint =
+        entry.checkpoint &&
+        i18n.translateOptional(`brew.fact_labels.${entry.stage}_${entry.checkpoint}_sample`);
+      return (
+        checkpoint ??
+        [
+          t("brew.fact_labels.sample"),
+          entry.checkpoint ? t(`brew.checkpoints.${entry.checkpoint}.title`) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      );
+    }
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
@@ -392,11 +410,30 @@ export function journalDisplay(
     return display.quantity(value, "source", labelKey);
   }
 
-  function densityMessages({ density }: JournalEntry) {
+  function densityMessages({ entry, density }: JournalEntry) {
+    const warning = density?.warning_key;
+    const reason = density && "reason_key" in density ? density.reason_key : undefined;
+    // The sample recommendation is for its hydrometer. If neither instrument
+    // normalizes, the server returns the first attempted instrument's reason.
+    const primary =
+      entry.type === "sample"
+        ? (entry.hydrometer ?? entry.refractometer)?.instrument
+        : "instrument" in entry
+          ? entry.instrument
+          : undefined;
+    const recommendation = entry.type === "sample" ? entry.hydrometer?.instrument : primary;
+    const message = (code: string, instrument?: string) =>
+      densityDiagnostic(
+        i18n,
+        code,
+        instrument && i18n.translateDynamic(`instruments.${instrument}.title`),
+      );
     return [
-      density?.warning_key,
-      density && "reason_key" in density ? density.reason_key : undefined,
-    ].flatMap((key) => (key ? [i18n.translateDynamic(key)] : []));
+      ...(warning && recommendation && warning !== reason
+        ? [message(warning, recommendation)]
+        : []),
+      ...(reason ? [message(reason, primary)] : []),
+    ];
   }
 
   function measurementDetail(row: JournalEntry) {
@@ -471,7 +508,6 @@ export function journalDisplay(
       includeNormalized && row.density && "sg" in row.density
         ? display.measurement({ value: row.density.sg, unit: "sg" })
         : undefined,
-      ...densityMessages(row),
     ];
     const volume = (v: { volume: unknown; temperature: unknown }) => [
       quantity(v.volume),
@@ -554,6 +590,10 @@ export function journalDisplay(
     facts,
     sourceReading,
     measurementDetail,
+    densityMessages,
+    normalizedUnavailable:
+      i18n.translateDynamic("brew.messages.normalized_density_unavailable") ?? "",
+    warningDescription: (message: string) => warningDescription(i18n, message),
     sampleLabels: {
       density: i18n.t("brew.measurements.density.title"),
       acidity: i18n.t("brew.sample.result_acidity"),

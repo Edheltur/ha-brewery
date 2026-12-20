@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMessage from "../context-message.vue";
 import { computed } from "vue";
 import type { JournalEntry, journalDisplay } from "./brew-display";
 
@@ -55,7 +56,24 @@ function readingParts(amount: string | undefined) {
         </dd>
       </div>
     </dl>
-    <small v-for="(message, index) in detail.messages" :key="index">{{ message }}</small>
+    <ContextMessage
+      v-for="message in detail.messages"
+      :key="message.code"
+      :code="message.code"
+      severity="warning"
+      inline
+      quiet
+      :description="display.warningDescription(message.description)"
+      >{{ message.text }}</ContextMessage
+    >
+    <ContextMessage
+      v-if="detail.messages.length && !detail.sg && row.density && 'reason_key' in row.density"
+      severity="warning"
+      inline
+      quiet
+      :description="display.warningDescription(display.normalizedUnavailable)"
+      >{{ display.normalizedUnavailable }}</ContextMessage
+    >
   </div>
 </template>
 
@@ -171,8 +189,7 @@ function readingParts(amount: string | undefined) {
 .sample-amount > :last-child {
   white-space: nowrap;
 }
-dt,
-small {
+dt {
   overflow-wrap: anywhere;
 }
 </style>

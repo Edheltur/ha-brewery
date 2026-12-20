@@ -1,5 +1,12 @@
 <script setup lang="ts">
-defineProps<{ severity: "info" | "warning" | "error"; inline?: boolean; icon?: string }>();
+defineProps<{
+  severity: "info" | "warning" | "error";
+  inline?: boolean;
+  icon?: string;
+  quiet?: boolean;
+  code?: string;
+  description?: string;
+}>();
 
 const icons = {
   info: "mdi:information-outline",
@@ -12,11 +19,13 @@ const icons = {
   <component
     :is="inline ? 'span' : 'p'"
     class="message"
+    v-bind="{ 'data-code': code }"
     :class="[severity, { inline }]"
-    :role="severity === 'error' ? 'alert' : 'status'"
+    :role="quiet ? undefined : severity === 'error' ? 'alert' : 'status'"
   >
     <ha-icon :icon="icon ?? icons[severity]" aria-hidden="true" />
-    <span><slot /></span>
+    <span :aria-hidden="description ? true : undefined"><slot /></span>
+    <span v-if="description" class="accessible">{{ description }}</span>
   </component>
 </template>
 
@@ -32,6 +41,14 @@ const icons = {
 .message.inline {
   gap: 0.3em;
   margin: 0;
+}
+.accessible {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 ha-icon {
   flex: none;

@@ -4447,15 +4447,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
   const confirmStart = root.querySelector("form .confirm");
   expect(confirmStart).toHaveProperty("disabled", true);
-  expect(root.querySelector('form [role="status"]')?.textContent).toContain(
-    "The water plan is out of date.",
-  );
+  expect(
+    root.querySelector('form [data-code="ui.planning.status.outdated"]')?.textContent,
+  ).toContain("The water plan is out of date.");
   await click("Cancel");
   const expectStaleStart = () => {
     const reasons = root.querySelector(".start-reasons");
-    expect(reasons?.querySelector('[role="status"]')?.textContent).toContain(
-      "The water plan is out of date.",
-    );
+    expect(
+      reasons?.querySelector('[data-code="ui.planning.status.outdated"]')?.textContent,
+    ).toContain("The water plan is out of date.");
     expect(reasons?.nextElementSibling).toBe(button("Start brew"));
     expect(button("Start brew")).toHaveProperty("disabled", true);
     expect(button("Edit water preparation")).toBeDefined();
@@ -4707,7 +4707,7 @@ it.each([
     const { action } = waterEditor(root);
     await vi.waitFor(() => expect(action("Start brew")?.disabled).toBe(reasons.length > 0));
     expect(
-      [...root.querySelectorAll(".start-reasons [role=status]")].map((row) =>
+      [...root.querySelectorAll(".start-reasons [data-code] > span[aria-hidden]")].map((row) =>
         row.textContent?.trim(),
       ),
     ).toEqual(reasons);
@@ -7938,9 +7938,9 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   await vi.waitFor(() => expect(operationButton()?.getAttribute("aria-pressed")).toBe("false"));
   const button = operationButton();
   expect(fixture.button("begin")).toHaveProperty("disabled", true);
-  expect(fixture.root.textContent).toContain(
-    "Complete these operations before continuing: ready_vessel.",
-  );
+  expect(
+    fixture.root.querySelector('.transition [data-code="ready_vessel"]')?.textContent,
+  ).toContain("ready_vessel");
   button.click();
   button.click();
   const concurrent = { ...marked, revision: 3 };
@@ -11172,9 +11172,9 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
     await vi.waitFor(() => expect(yeastButton("Not pitched")).toBeTruthy());
     expect(fixture.button("Finish brew day")).toHaveProperty("disabled", true);
-    expect(fixture.root.querySelector(".transition [role=status]")?.textContent).toContain(
-      "Record yeast",
-    );
+    expect(
+      fixture.root.querySelector('.transition [data-code="record_transfer_yeast"]')?.textContent,
+    ).toContain("Yeast addition not confirmed");
     fixture.button("Finish brew day")!.click();
     expect(writes()).toHaveLength(1);
     expect(writes()[0]).toMatchObject({
@@ -12720,3 +12720,52 @@ it.each(["success", "error", "localized error", "reconnect"] as const)(
     await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
   },
 );
+
+it("shows only the current server transition blockers and never sends a blocked command", async () => {
+  const snapshot = preparationSnapshot();
+  const transition = {
+    kind: "transition",
+    name: "finish_brew",
+    to: "completed",
+    blocking_actions: ["record_transfer", "record_transfer_yeast", "record_transfer"],
+    skipped_actions: [],
+  } satisfies BrewState["commands"][number];
+  const initial = brewSnapshot({
+    ...snapshot,
+    stage: "transfer",
+    commands: [transition],
+  });
+  const fixture = brewFixture(initial, (request) => {
+    throw new Error(`Unexpected request: ${request.type}`);
+  });
+  await fixture.open();
+  const reasons = () =>
+    Array.from(fixture.root.querySelectorAll(".transition [data-code]"), (node) =>
+      node.getAttribute("data-code"),
+    );
+  expect(reasons()).toEqual(["record_transfer", "record_transfer_yeast"]);
+  const action = fixture.root.querySelector<HaButton>(".transition ha-button")!;
+  expect(action.disabled).toBe(true);
+  const baseline = fixture.callWS.mock.calls.length;
+  action.click();
+
+  fixture.push({
+    ...initial,
+    revision: initial.revision + 1,
+    commands: [{ ...transition, blocking_actions: ["record_transfer_yeast"] }],
+  });
+  await nextTick();
+  expect(reasons()).toEqual(["record_transfer_yeast"]);
+  expect(action.disabled).toBe(true);
+  action.click();
+
+  fixture.push({
+    ...initial,
+    revision: initial.revision + 2,
+    commands: [{ ...transition, blocking_actions: [] }],
+  });
+  await nextTick();
+  expect(reasons()).toEqual([]);
+  expect(action.disabled).toBe(false);
+  expect(fixture.callWS.mock.calls).toHaveLength(baseline);
+});

@@ -99,6 +99,9 @@ function fact(
           .filter(Boolean)
           .join(" · ")
       : "",
+    diagnostics: row && metric === "density" ? format.densityMessages(row) : [],
+    normalizationUnavailable:
+      metric === "density" && row?.density && "reason_key" in row.density && !("sg" in row.density),
     order: row ? (journalOrder.value.get(row.entry.id) ?? Infinity) : Infinity,
   };
 }

@@ -689,7 +689,10 @@ it("shows complete and partial samples as separate facts with their primary read
   expect(unavailable!.querySelector("time")!.getAttribute("datetime")).toBe(second.occurred_at);
   expect(unavailable!.querySelector(".results")).toBeNull();
   expect(clean(unavailable!.querySelector(".readings"))).toContain("1.052481 SG");
-  expect(unavailable!.querySelector("small")?.textContent).toBeTruthy();
+  expect(
+    unavailable!.querySelector('[data-code="ui.density.temperature_outside_correction"]')
+      ?.textContent,
+  ).toBeTruthy();
   expect(clean(ph!.querySelector(".results strong"))).toBe("0.00 pH");
   expect(ph!.querySelectorAll(".readings dt")).toHaveLength(1);
   expect(clean(water!.querySelector(".density strong"))).toBe("0 °P");
