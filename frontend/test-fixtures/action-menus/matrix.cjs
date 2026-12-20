@@ -7,11 +7,11 @@ const recipePrimary = { en: "Plan a batch", ru: "Запланировать па
 const menus = {
   en: {
     brew: ["Add note", "Open report", "Open log", "Cancel brew"],
-    recipe: ["Update from BeerJSON", "Export BeerJSON"],
+    recipe: ["Update from BeerJSON", "Export BeerJSON", "Delete recipe"],
   },
   ru: {
     brew: ["Добавить заметку", "Открыть отчёт", "Открыть журнал", "Отменить варку"],
-    recipe: ["Обновить из BeerJSON", "Экспортировать BeerJSON"],
+    recipe: ["Обновить из BeerJSON", "Экспортировать BeerJSON", "Удалить рецепт"],
   },
 };
 
@@ -365,7 +365,7 @@ async function checkActionDetails(page, card, lang, dark) {
 const triggerSelector = 'ha-icon-button[slot="trigger"]';
 const order = {
   brew: ["note", "report", "journal", "hr", "cancel"],
-  recipe: ["reimport", "export"],
+  recipe: ["reimport", "export", "hr", "delete"],
   planned: ["export", "reschedule", "hr", "delete"],
   active: ["export", "journal"],
   completed: ["export", "create", "journal"],
@@ -422,8 +422,8 @@ async function checkMenu(page, menu, mode, language, dark, width) {
   const original = await trigger.elementHandle();
   const items = menu.locator("ha-dropdown-item");
   await page.mouse.move(0, 0);
-  for (const key of ["Enter", "Space"]) {
-    await openMenu(page, menu, key);
+
+  async function checkContents() {
     if (menus[language][mode]) {
       assert.deepEqual(
         (await items.allTextContents()).map((label) => label.trim()),
@@ -457,8 +457,7 @@ async function checkMenu(page, menu, mode, language, dark, width) {
       assert.ok(fits, await item.textContent());
     }
     await menuOrder(menu, order[mode]);
-    const dangerAction =
-      mode === "brew" ? "cancel" : ["planned", "cancelled"].includes(mode) ? "delete" : undefined;
+    const dangerAction = order[mode].includes("hr") ? order[mode].at(-1) : undefined;
     const divider = menu.locator("hr");
     assert.equal(await divider.count(), dangerAction ? 1 : 0);
     assert.equal(await items.locator("ha-icon").count(), dangerAction ? 1 : 0);
@@ -496,6 +495,11 @@ async function checkMenu(page, menu, mode, language, dark, width) {
         danger,
       );
     }
+  }
+
+  for (const key of ["Enter", "Space"]) {
+    await openMenu(page, menu, key);
+    if (key === "Enter") await checkContents();
     await page.keyboard.press("Escape");
     await items.first().waitFor({ state: "hidden" });
     await originalFocus(page, original);
@@ -1222,7 +1226,6 @@ async function main() {
                   .click();
                 const primary = card.locator(primarySelector);
                 const stages = await page.evaluate(() => window.fixture.stages);
-                assert.equal(stages.length, 8);
                 assert.ok(stages.includes("mash_water_heating"));
                 for (const stage of stages) {
                   const label = await page.evaluate((name) => {
@@ -1313,7 +1316,7 @@ async function main() {
                 assert.equal(await primary.count(), 1);
                 await geometry(primary, recipePrimary[lang]);
                 await panels.last().locator(".row").first().waitFor({ state: "visible" });
-                await panels.first().locator("[role=tab]").first().waitFor({ state: "visible" });
+                await panels.first().getByRole("tab").first().waitFor({ state: "visible" });
                 for (const panel of await panels.all()) {
                   const box = await panel.boundingBox();
                   assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);

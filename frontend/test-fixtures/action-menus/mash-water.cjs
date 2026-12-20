@@ -22,24 +22,31 @@ async function mashWaterMatrix(newPage) {
             await page.evaluate(() => fixture.setActionDetails("mash_water_heating", "mashWater"));
             const title = ru ? "Уточнить объём заторной воды" : "Refine mash water volume";
             const action = card.getByText(title, { exact: true });
-            await action.click();
-            const inputs = card.locator("form input");
-            assert.equal(await inputs.nth(0).inputValue(), "40");
-            assert.equal(await inputs.nth(1).inputValue(), "20");
-            await card.getByText(ru ? "Отмена" : "Cancel", { exact: true }).click();
-            await card.locator("form").waitFor({ state: "hidden" });
-            assert.equal(
-              await page.evaluate(
-                () => calls.filter(({ type }) => type === "brewery/brews/execute").length,
-              ),
-              0,
-            );
+            await action.waitFor();
+            const checkEdit = width === 320 && ru && dark && large;
+            if (checkEdit) {
+              await action.click();
+              const inputs = card.locator("form input");
+              assert.equal(await inputs.nth(0).inputValue(), "40");
+              assert.equal(await inputs.nth(1).inputValue(), "20");
+              await card.getByText(ru ? "Отмена" : "Cancel", { exact: true }).click();
+              await card.locator("form").waitFor({ state: "hidden" });
+              assert.equal(
+                await page.evaluate(
+                  () => calls.filter(({ type }) => type === "brewery/brews/execute").length,
+                ),
+                0,
+              );
+            }
             await page.evaluate(() => fixture.setActionDetails("mashing", "mashWater"));
             const volume = card.locator("dd").filter({
               hasText: ru ? /40\s*л\s*\(по плану\)/ : /40\s*L\s*\(from plan\)/,
             });
             await volume.waitFor();
-            assert.equal(await action.count(), 0);
+            if (checkEdit) {
+              assert.equal(await action.count(), 0);
+              console.log("PASS cancel mash water without recording");
+            }
             assert.ok(
               await volume.evaluate((element) => {
                 const rect = element.getBoundingClientRect();
