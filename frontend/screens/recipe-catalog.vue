@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFermentationDuration } from "./fermentation-duration";
 import { fermentationStatus, useFermentations } from "./fermentation-data";
 import {
   computed,
@@ -259,9 +260,8 @@ function fermentationLine(batch: Batch) {
     const [value] = statuses;
     if (value) {
       const status = t(`brew.fermentation.${value.status}`);
-      return value.duration == null
-        ? status
-        : `${status} · ${quantity.value.number(value.duration / 86400, "day", "fermentationDuration")} ${t("brew.fermentation.days")}`;
+      const duration = formatFermentationDuration(value, t);
+      return duration === undefined ? status : `${status} · ${duration}`;
     }
   }
   const counts = new Map<(typeof statuses)[number]["status"], number>();
@@ -273,9 +273,8 @@ function fermentationLine(batch: Batch) {
 </script>
 
 <template>
-  <div ref="catalog" class="catalog-region">
+  <div ref="catalog" class="catalog-region" role="region" :aria-label="i18n.t('ui.catalog.title')">
     <RecipeScreen
-      :title="i18n.t('ui.catalog.title')"
       :fill-panel="panel && empty && !deleteUncertain"
       :requires="recipes.length || batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"

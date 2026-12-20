@@ -245,10 +245,10 @@ async function descriptions(page, mode) {
   await page.evaluate(() =>
     window.matrix.error("hydrometer_temperature", "brew.sample.temperature_required"),
   );
-  await form.getByText("Enter the hydrometer sample temperature.", { exact: true }).waitFor();
+  await form.getByText("Enter the hydrometer sample temperature", { exact: true }).waitFor();
   await check(
     ["AS-3 0–25%", "Hydrometer sample temperature"],
-    "Enter the hydrometer sample temperature.",
+    "Enter the hydrometer sample temperature",
   );
   const temp = row.getByRole("textbox").nth(1);
   await temp.fill("20,125");
@@ -348,7 +348,7 @@ async function descriptions(page, mode) {
     await unit.locator("ha-selector-select").waitFor();
     assert.equal(
       await unit.evaluate((selector) => selector.helper),
-      "Enter the hydrometer sample temperature.",
+      "Enter the hydrometer sample temperature",
     );
     assert.equal(await page.locator("form .row-help").count(), 0);
     console.log("Grouped HA selector retains its own helper");

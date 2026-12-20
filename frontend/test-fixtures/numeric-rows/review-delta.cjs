@@ -145,7 +145,7 @@ async function labelsAndFallback(page) {
     await fallback.waitFor();
     const reading = fallback;
     const group = row(page, "hydrometer");
-    await group.getByText("Enter the hydrometer sample temperature.", { exact: true }).waitFor();
+    await group.getByText("Enter the hydrometer sample temperature", { exact: true }).waitFor();
     assert.equal(await reading.getAttribute("aria-invalid"), "true");
     assert.ok(await reading.evaluate((element) => element.matches(":focus")));
     const width = await fits(reading, 28);

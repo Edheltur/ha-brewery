@@ -45,7 +45,6 @@ const fractionDigits = {
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
   measurement: { ...summaryDigits, ml: 0 },
   brewReport: { ...summaryDigits, "l/kg": 2, "l/l": 2, "kg/kg": 3 },
-  fermentationDuration: { day: 2 },
   sourceReading: {},
   source: {},
 } satisfies Record<string, Readonly<Record<string, number>>>;

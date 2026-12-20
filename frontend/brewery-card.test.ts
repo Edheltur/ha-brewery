@@ -580,7 +580,7 @@ it("retries a batch catalog error without replacing the recipe catalog", async (
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
 
-  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog."));
+  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog"));
   expect(root.querySelector(".recipes")).toBeTruthy();
   expect(root.textContent).not.toContain("No batches");
   root.querySelector("ha-button")!.click();
@@ -687,6 +687,74 @@ it("recovers a refused subscription once and hands off to the failing list after
   );
   expect(programs).toHaveBeenCalledTimes(3);
 });
+
+it.each([
+  ["full", false],
+  ["empty", false],
+  ["full", true],
+  ["empty", true],
+] as const)(
+  "restores focus after shared Retry in a %s catalog (focus moved: %s)",
+  async (catalog, moved) => {
+    const recipes = Promise.withResolvers<unknown[]>();
+    const subscribeMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("subscription refused"))
+      .mockResolvedValue(async () => {});
+    const connection = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+    const callWS = vi.fn(({ type }: { type: string }) => {
+      if (type === "brewery/recipes/list") return recipes.promise;
+      if (type === "brewery/recipes/get") return Promise.resolve(stout);
+      return Promise.resolve([]);
+    });
+    const card = document.createElement("brewery-card") as CardElement;
+    card.preview = false;
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      connection: connection as HomeAssistant["connection"],
+    };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const retry = await vi.waitFor(() => {
+      const action = root.querySelector("ha-button")!;
+      expect(action?.textContent).toContain("Retry");
+      return action;
+    });
+    retry.tabIndex = 0;
+    retry.focus();
+    expect(root.activeElement).toBe(retry);
+    retry.click();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    try {
+      if (moved) outside.focus();
+      recipes.resolve(catalog === "full" ? [recipeEntry(stout)] : []);
+      const heading = await vi.waitFor(() => {
+        expect(retry.isConnected).toBe(false);
+        const region = root.querySelector('[role="region"][aria-label="Catalog"]')!;
+        expect(region.querySelector(".heading")).toBeNull();
+        const target = region.querySelector("h2")!;
+        expect(target.textContent?.trim()).toBe(catalog === "full" ? "Recipes" : "No recipes");
+        return target;
+      });
+      if (moved) expect(document.activeElement).toBe(outside);
+      else expect(root.activeElement).toBe(heading);
+      if (catalog === "full") {
+        root.querySelector<HTMLElement>(".recipe-row")!.click();
+        const back = await vi.waitFor(() => {
+          const button = root.querySelector("ha-button")!;
+          expect(button.textContent).toContain("Catalog");
+          return button;
+        });
+        back.click();
+        await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+      }
+    } finally {
+      outside.remove();
+    }
+  },
+);
 
 it.each(["recipes", "batches"] as const)(
   "hands off a focused %s retry when reconnect loses the subscription",
@@ -1007,7 +1075,7 @@ it("catches up catalog events, retries with the focused row intact and ignores t
   await nextTick();
   expect(root.activeElement).toBe(focused);
   failed.reject(new Error("offline"));
-  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog."));
+  await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog"));
   expect(row()).toBe(focused);
   expect(root.activeElement).toBe(focused);
 
@@ -1015,7 +1083,7 @@ it("catches up catalog events, retries with the focused row intact and ignores t
   await vi.waitFor(() => expect(row()?.textContent).toContain("Renamed"));
   expect(row()).toBe(focused);
   expect(root.activeElement).toBe(focused);
-  expect(root.textContent).not.toContain("Could not load the batch catalog.");
+  expect(root.textContent).not.toContain("Could not load the batch catalog");
 
   card.hass = { ...hass, states: { "sensor.unrelated": { state: "1" } } };
   await nextTick();
@@ -1099,7 +1167,8 @@ it.each(["panel", "masonry"])(
     expect(root.textContent).not.toContain("No batches");
     firstBatches.resolve([]);
     await vi.waitFor(() => expect(root.querySelector('section[aria-label="Batches"]')).toBeNull());
-    expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog");
+    expect(root.querySelector('[role="region"][aria-label="Catalog"] .heading h2')).toBeNull();
+    expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy();
     expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
     expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
     action().tabIndex = 0;
@@ -1154,7 +1223,8 @@ it.each(["panel", "masonry"])(
       expect(root.querySelector(".batches")).toBeNull();
       expect(root.activeElement).toBe(root.querySelector(".catalog-empty .empty-heading"));
     });
-    expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog");
+    expect(root.querySelector('[role="region"][aria-label="Catalog"] .heading h2')).toBeNull();
+    expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy();
     expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
   },
 );
@@ -1623,7 +1693,7 @@ it("discards a superseded recipe read while keeping the catalog visible", async 
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(1);
-  expect(root.querySelector("h2")?.textContent).toBe("Catalog");
+  expect(root.querySelector("h2")?.textContent).toBe("Recipes");
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(2);
@@ -4206,7 +4276,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         writes.slice(writesBeforeSave).map(([request]) => request.mineralization?.confirmation),
       ).toEqual([quotes[3.5].confirmation, freshQuote.confirmation]);
     }
-    await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted."));
+    await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted"));
     checkMineralization("refreshed");
     expect(
       root.querySelector("#batch-panel-technology table")?.closest("ha-expansion-panel"),
@@ -4374,7 +4444,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   ]);
   expect(coolingWrites()).toEqual([noChiller]);
   expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
-  expect(root.textContent).toContain("Water plan accepted.");
+  expect(root.textContent).toContain("Water plan accepted");
 
   await click("Edit cooling");
   expect(chiller()?.value).toBe("none");
@@ -4432,7 +4502,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect(root.querySelector(".cooling-values")?.textContent).toContain("Counterflow"),
   );
   expect(root.textContent).toContain("Freeze ice for the pre-chiller");
-  expect(root.textContent).toContain("Water plan accepted.");
+  expect(root.textContent).toContain("Water plan accepted");
   checkMineralization("refreshed");
 
   await click("Start brew");
@@ -4794,25 +4864,20 @@ function waterEditor(root: ShadowRoot) {
 }
 
 it.each([
-  ["volumes_required", false, false, ["Enter all three water volumes."]],
-  [
-    "manual",
-    true,
-    false,
-    ["Confirm the water volumes against the current recipe before starting."],
-  ],
+  ["volumes_required", false, false, ["Enter all three water volumes"]],
+  ["manual", true, false, ["Confirm the water volumes against the current recipe before starting"]],
   ["manual", false, true, ["The grain selection is out of date."]],
   ["manual", false, false, []],
   ["accepted", false, false, []],
   ["outdated", false, false, []],
-  ["required", false, false, ["Water mineralization has not been saved."]],
+  ["required", false, false, ["Water mineralization has not been saved"]],
   [
     "volumes_required",
     true,
     true,
     [
-      "Confirm the water volumes against the current recipe before starting.",
-      "Enter all three water volumes.",
+      "Confirm the water volumes against the current recipe before starting",
+      "Enter all three water volumes",
       "The grain selection is out of date.",
     ],
   ],
@@ -5950,7 +6015,8 @@ it.each(["absent", "present"] as const)(
     if (result === "absent") {
       verification.reject({ code: "recipe_not_found" });
       await vi.waitFor(() => {
-        expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog");
+        expect(root.querySelector('[role="region"][aria-label="Catalog"] .heading h2')).toBeNull();
+        expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy();
         expect(root.textContent).toContain(
           "Home Assistant did not confirm the deletion. The item is now absent.",
         );
@@ -5974,7 +6040,9 @@ it.each(["absent", "present"] as const)(
     expect(dialog()?.shadowRoot?.textContent).toContain("Refreshed stout");
     expect(writes()).toEqual([deletion(1)]);
     retry.click();
-    await vi.waitFor(() => expect(root.querySelector(".heading h2")?.textContent).toBe("Catalog"));
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy(),
+    );
     expect(writes()).toEqual([deletion(1), deletion(2)]);
   },
 );
@@ -7183,7 +7251,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
   expect(fixture.input("ph").value).toBe("5.432");
   fixture.enter("hydrometer", "12.345");
   await fixture.click("Save entry");
-  const hint = "Enter the hydrometer sample temperature.";
+  const hint = "Enter the hydrometer sample temperature";
   await vi.waitFor(() => expect(fixture.root.textContent).toContain(hint));
   expect(fixture.root.textContent).not.toContain("Could not complete the request");
   expect(fixture.input("hydrometer").value).toBe("12.345");
@@ -7231,7 +7299,7 @@ it("explains an unavailable gravity reading without opening a form", async () =>
   await fixture.open();
   const button = () => fixture.button("Record end-of-boil gravity");
   await vi.waitFor(() => expect(button()).toHaveProperty("disabled", true));
-  expect(fixture.root.textContent).toContain("No density instruments were selected at brew start.");
+  expect(fixture.root.textContent).toContain("No density instruments were selected at brew start");
   button()!.click();
   await nextTick();
   expect(fixture.root.querySelector("form")).toBeNull();
@@ -8519,6 +8587,8 @@ it("shows and records the server top-up proposal, with manual entry below one st
   }));
   await fixture.open();
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.3 L at 20 °C"));
+  expect(fixture.root.querySelector(".kettle")?.textContent).toContain("20 L");
+  expect(fixture.root.querySelector(".kettle")?.textContent?.match(/20 °C/g)).toHaveLength(1);
   const changed = structuredClone(snapshot);
   changed.revision++;
   const action = changed.commands[0]!;
@@ -8543,9 +8613,20 @@ it("shows and records the server top-up proposal, with manual entry below one st
     expect(fixture.root.textContent).toContain("≈ 22");
     expect(fixture.root.textContent).not.toContain("Recommended top-up:");
   });
+  action.parameters.kettle = {
+    volume_l: 22,
+    volume_estimated: false,
+    density_sg: 1.05,
+    density_stale: false,
+    target_sg: 1.05,
+  };
+  fixture.push({ ...changed, revision: 4 });
+  await vi.waitFor(() =>
+    expect(fixture.root.textContent).toContain("No dilution needed to adjust gravity"),
+  );
   action.parameters.top_up_below_step = { volume: { value: 0.04, unit: "l" }, temperature };
   action.form!.data = { temperature: 20 };
-  fixture.push({ ...changed, revision: 4 });
+  fixture.push({ ...changed, revision: 5 });
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("< 0.1 L"));
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("");
@@ -8554,14 +8635,14 @@ it("shows and records the server top-up proposal, with manual entry below one st
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
   ).toBe(false);
   await fixture.click("Cancel");
-  fixture.push({ ...snapshot, revision: 5 });
+  fixture.push({ ...snapshot, revision: 6 });
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("2.3");
   await fixture.click("Confirm");
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
-    expected_revision: 5,
+    expected_revision: 6,
     action: "add_top_up_water",
     values: { volume: 2.3, temperature: 20 },
   });
@@ -9240,8 +9321,8 @@ it("cancels the heating-stage mash water form without recording the plan", async
 });
 
 it.each([
-  ["en", "decimal_comma", "Open report", "5,3", "1,23", "0,1"],
-  ["ru", "comma_decimal", "Открыть отчёт", "5.3", "1.23", "0.1"],
+  ["en", "decimal_comma", "Open report", "5,3", "1 d 5 h", "0,1"],
+  ["ru", "comma_decimal", "Открыть отчёт", "5.3", "1 д 5 ч", "0.1"],
 ] as const)(
   "formats fermentation in %s with HA number format %s",
   async (language, numberFormat, openReport, abv, days, step) => {
@@ -9261,6 +9342,8 @@ it.each([
       extract: "sensor.extract",
       delta_extract: "sensor.delta",
       duration: "sensor.duration",
+      start: "sensor.start",
+      end: "sensor.end",
     };
     const fixture = brewFixture(
       brewSnapshot({
@@ -9304,7 +9387,10 @@ it.each([
       callWS: async <T>(request: { type: string }) => {
         const result = await fixture.client.callWS<T>(request);
         if (request.type !== "brewery/batches/list" || !Array.isArray(result)) return result;
-        return result.map((row) => ({ ...row, transfers: [link] })) as T;
+        return result.flatMap((row) => [
+          { ...row, transfers: [link] },
+          { ...row, batch_id: "batch-split", transfers: [link, second] },
+        ]) as T;
       },
       states: {
         "sensor.abv": { state: "5.26" },
@@ -9317,6 +9403,45 @@ it.each([
     await vi.waitFor(() =>
       expect(fixture.root.querySelector(".fermentation-line")?.textContent).toContain(days),
     );
+    expect(fixture.root.querySelectorAll(".fermentation-line")[1]?.textContent?.trim()).toBe(
+      language === "ru" ? "Наблюдение: 2" : "Observing: 2",
+    );
+    const withDuration = (state: string, start: string, end: string): HomeAssistant => ({
+      ...client,
+      states: {
+        ...client.states,
+        "sensor.duration": { state, attributes: { unit_of_measurement: "d" } },
+        "sensor.start": { state: start },
+        "sensor.end": { state: end },
+      },
+    });
+    const past = "2020-01-01T00:00:00Z";
+    const future = "9999-01-01T00:00:00Z";
+    const statuses =
+      language === "ru"
+        ? ["Наблюдение", "Завершено", "Ожидание старта брожения"]
+        : ["Observing", "Ended", "Waiting for fermentation to start"];
+    const cases = [
+      {
+        client: withDuration("0", past, future),
+        label: `${statuses[0]} · ${language === "ru" ? "0 мин" : "0 min"}`,
+      },
+      {
+        client: withDuration("0.07", past, past),
+        label: `${statuses[1]} · ${language === "ru" ? "1 ч 41 мин" : "1 h 41 min"}`,
+      },
+      { client: withDuration("unknown", past, past), label: statuses[1] },
+      { client: withDuration("0.07", future, future), label: statuses[2] },
+    ];
+    for (const scenario of cases) {
+      fixture.card.hass = scenario.client;
+      await vi.waitFor(() =>
+        expect(fixture.root.querySelector(".fermentation-line")?.textContent?.trim()).toBe(
+          scenario.label,
+        ),
+      );
+    }
+    fixture.card.hass = client;
     await fixture.open();
     await fixture.click(openReport);
     const values = () =>
@@ -9346,6 +9471,16 @@ it.each([
       },
     };
     await vi.waitFor(() => expect(values()).toEqual([abv, "—", `> -${step}`]));
+    for (const scenario of cases) {
+      fixture.card.hass = scenario.client;
+      await vi.waitFor(() =>
+        expect(
+          fixture.root
+            .querySelector(".report .fermentation-status")
+            ?.parentElement?.textContent?.trim(),
+        ).toBe(scenario.label),
+      );
+    }
   },
 );
 
@@ -10368,7 +10503,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
 
   report = brewReport(4);
   fixture.push(state(4, observations.map(unlink)));
-  await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений."));
+  await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений"));
   expect(section()?.querySelector("figure")).toBeNull();
   expect(section()?.querySelector(".pairs")).toBeNull();
 });
@@ -12967,7 +13102,7 @@ it("explains an unavailable scale from the latest batch read and omits it from t
   const why = () => unavailable()?.querySelector("small")?.textContent?.trim();
   const notice = () => plan.root().querySelector(".water-dirty");
   await vi.waitFor(() => {
-    expect(why()).toBe("Could not determine the original mash water volume.");
+    expect(why()).toBe("Could not determine the original mash water volume");
     expect(unavailable()?.querySelector("ha-selector")).toMatchObject({
       value: false,
       disabled: true,
@@ -12986,8 +13121,8 @@ it("explains an unavailable scale from the latest batch read and omits it from t
     await vi.waitFor(() => expect(why()).toBe(message));
     expect(notice()).toBeNull();
   };
-  await updateBasis(23, null, "Could not determine the original sparge water volume.");
-  await updateBasis(null, null, "Could not determine the original water volumes for scaling.");
+  await updateBasis(23, null, "Could not determine the original sparge water volume");
+  await updateBasis(null, null, "Could not determine the original water volumes for scaling");
   plan.state.readFails = true;
   plan.reconnect();
   await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
@@ -12998,7 +13133,7 @@ it("explains an unavailable scale from the latest batch read and omits it from t
   plan.state.basis = { mash: 0, sparge: 0 };
   plan.button("Retry")!.click();
   await vi.waitFor(() =>
-    expect(why()).toBe("The original mash and sparge water volumes are both zero."),
+    expect(why()).toBe("The original mash and sparge water volumes are both zero"),
   );
 
   // The backend can permit one zero when the other vessel supplies the scale basis.
@@ -13009,7 +13144,7 @@ it("explains an unavailable scale from the latest batch read and omits it from t
   await vi.waitFor(() => expect(unavailable()).toBeNull());
   expect(plan.root().querySelector("ha-selector")).toHaveProperty("name", "scale_recipe");
   plan.state.scaleAvailable = false;
-  await updateBasis(null, null, "Could not determine the original water volumes for scaling.");
+  await updateBasis(null, null, "Could not determine the original water volumes for scaling");
   plan.enter('input[id$="-mash_water_volume"]', "23.25");
   await vi.waitFor(() => expect(notice()).not.toBeNull());
   expect(plan.previews).toHaveLength(0);
@@ -13043,7 +13178,7 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     const why = () => plan.root().querySelector(".scale-unavailable small")?.textContent?.trim();
     const reserve = 'input[id$="-sparge_water_reserve_volume"]';
     await vi.waitFor(() =>
-      expect(why()).toBe("Could not determine the original water volumes for scaling."),
+      expect(why()).toBe("Could not determine the original water volumes for scaling"),
     );
     const reads = () => plan.requests("brewery/batches/get");
     const count = reads().length;
@@ -13064,7 +13199,7 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     plan.state.basis = { mash: 0, sparge: 0 };
     plan.button("Retry")!.click();
     await vi.waitFor(() =>
-      expect(why()).toBe("The original mash and sparge water volumes are both zero."),
+      expect(why()).toBe("The original mash and sparge water volumes are both zero"),
     );
     expect(plan.input(reserve).value).toBe("4.125");
     expect(reads()).toHaveLength(count + 2);
@@ -13249,7 +13384,7 @@ it.each(["correction", "restore"] as const)(
       effective: stout.recipe,
     });
     const blocked = () => {
-      expect(plan.root().textContent).toContain("This recipe or water input cannot be scaled.");
+      expect(plan.root().textContent).toContain("This recipe or water input cannot be scaled");
       expect(plan.input(mash)?.value).toBe("11,500");
       expect(plan.input(sparge)?.value).toBe("1,25");
       expect(plan.button("Retry")).toBeUndefined();
@@ -13329,7 +13464,7 @@ it.each(
       effective: stout.recipe,
     });
     const restoreLabel = "Restore original water volumes";
-    const error = "This recipe or water input cannot be scaled.";
+    const error = "This recipe or water input cannot be scaled";
     await plan.open();
     await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
     const reserve = 'input[id$="-sparge_water_reserve_volume"]';
