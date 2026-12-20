@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { createQuantityFormatter } from "../quantity-format";
+import { formatFermentationDuration } from "./fermentation-duration";
 import { fermentationStatus, type FermentationData, type TransferLink } from "./fermentation-data";
 import HaDestination from "./ha-destination.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
@@ -13,6 +14,7 @@ const props = defineProps<{
 }>();
 const { i18n, admin, formatting } = useRecipeScreenUi();
 const value = computed(() => fermentationStatus(props.data, props.link, Date.now() / 1000));
+const duration = computed(() => formatFermentationDuration(value.value, i18n.value.t));
 const quantity = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
 );
@@ -37,12 +39,7 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
       </div>
       <div>
         <span class="fermentation-status">{{ i18n.t(`brew.fermentation.${value.status}`) }}</span>
-        <template
-          v-if="(value.status === 'active' || value.status === 'ended') && value.duration != null"
-        >
-          · {{ quantity.number(value.duration / 86400, "day", "fermentationDuration") }}
-          {{ i18n.t("brew.fermentation.days") }}
-        </template>
+        <template v-if="duration !== undefined"> · {{ duration }}</template>
       </div>
     </div>
     <dl v-if="value.status === 'active' || value.status === 'ended'" class="fermentation-metrics">

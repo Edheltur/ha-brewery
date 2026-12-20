@@ -158,7 +158,10 @@ const kettle = computed(() => {
     density: sg(densitySg),
     densityStale: "density_stale" in values && values.density_stale === true,
     target: sg(targetSg),
-    volume: typeof volumeL === "number" ? display.value.volumeAtReference(volumeL) : "—",
+    volume:
+      typeof volumeL === "number"
+        ? display.value.quantity({ value: volumeL, unit: "l" }, "measuredVolume")
+        : "—",
     estimated: "volume_estimated" in values && values.volume_estimated === true,
   };
 });

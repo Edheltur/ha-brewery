@@ -885,8 +885,8 @@ async function run() {
     const label = get(".report-status > span:not([aria-hidden])");
     return label?.checkVisibility({ visibilityProperty: true }) ? label.textContent : undefined;
   };
-  const stale = language === "ru" ? "Отчёт устарел." : "Report is out of date.";
-  const updating = language === "ru" ? "Отчёт обновляется." : "Updating report.";
+  const stale = language === "ru" ? "Отчёт устарел" : "Report is out of date";
+  const updating = language === "ru" ? "Отчёт обновляется" : "Updating report";
   const reportRequests = (count: number) =>
     until(() => reports.length === count, "Expected " + count + " report requests");
 

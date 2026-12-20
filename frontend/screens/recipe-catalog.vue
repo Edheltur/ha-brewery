@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { formatFermentationDuration } from "./fermentation-duration";
 import { fermentationStatus, useFermentations } from "./fermentation-data";
 import {
   computed,
   onActivated,
+  onBeforeUnmount,
   onDeactivated,
   ref,
   useTemplateRef,
@@ -60,6 +62,8 @@ const {
 
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
+const recipesHeading = useTemplateRef<HTMLElement>("recipesHeading");
+const emptyCatalog = useTemplateRef<InstanceType<typeof BreweryEmptyState>>("emptyCatalog");
 const recipesEmpty = computed(
   () =>
     connected.value &&
@@ -155,6 +159,7 @@ let focus:
       host: HTMLElement;
       element: HTMLElement;
       region: HTMLElement;
+      sharedRetry: boolean;
       neighbors?: HTMLElement[];
     }
   | undefined;
@@ -174,7 +179,14 @@ watch(sources, () => {
   let inner = element;
   while (inner.shadowRoot?.activeElement instanceof HTMLElement)
     inner = inner.shadowRoot.activeElement;
-  focus = { root, host: element, element: inner, region, neighbors };
+  focus = {
+    root,
+    host: element,
+    element: inner,
+    region,
+    neighbors,
+    sharedRetry: subscriptionError.value?.contains(element) ?? false,
+  };
 });
 
 function canRestoreFocus(root: Document | ShadowRoot) {
@@ -185,6 +197,31 @@ function canRestoreFocus(root: Document | ShadowRoot) {
     root.host.matches(":focus-within")
   );
 }
+
+let deferredRetryRoot: Document | ShadowRoot | undefined;
+function cancelDeferredRetryFocus() {
+  const root = deferredRetryRoot;
+  const owner = root instanceof Document ? root : root?.ownerDocument;
+  owner?.removeEventListener("focusin", cancelDeferredRetryFocus, true);
+  deferredRetryRoot = undefined;
+}
+onDeactivated(cancelDeferredRetryFocus);
+onBeforeUnmount(cancelDeferredRetryFocus);
+
+watch(
+  [recipesHeading, emptyCatalog],
+  ([heading, emptyState]) => {
+    const root = deferredRetryRoot;
+    if (!root) return;
+    const target =
+      heading ??
+      (emptyState ? catalog.value?.querySelector<HTMLElement>(".empty-heading") : undefined);
+    if (!target?.isConnected) return;
+    cancelDeferredRetryFocus();
+    if (canRestoreFocus(root)) target.focus({ preventScroll: true });
+  },
+  { flush: "post" },
+);
 
 watch(
   sources,
@@ -222,7 +259,13 @@ watch(
         ? saved.region.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]")
         : undefined) ??
       catalog.value?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
-    target?.focus({ preventScroll: true });
+    if (target) {
+      target.focus({ preventScroll: true });
+    } else if (saved.sharedRetry) {
+      // RecipeScreen removes its slot while the first nonempty catalog loads HA lists.
+      deferredRetryRoot = saved.root;
+      catalog.value?.ownerDocument.addEventListener("focusin", cancelDeferredRetryFocus, true);
+    }
   },
   { flush: "post" },
 );
@@ -259,9 +302,8 @@ function fermentationLine(batch: Batch) {
     const [value] = statuses;
     if (value) {
       const status = t(`brew.fermentation.${value.status}`);
-      return value.duration == null
-        ? status
-        : `${status} · ${quantity.value.number(value.duration / 86400, "day", "fermentationDuration")} ${t("brew.fermentation.days")}`;
+      const duration = formatFermentationDuration(value, t);
+      return duration === undefined ? status : `${status} · ${duration}`;
     }
   }
   const counts = new Map<(typeof statuses)[number]["status"], number>();
@@ -273,9 +315,8 @@ function fermentationLine(batch: Batch) {
 </script>
 
 <template>
-  <div ref="catalog" class="catalog-region">
+  <div ref="catalog" class="catalog-region" role="region" :aria-label="i18n.t('ui.catalog.title')">
     <RecipeScreen
-      :title="i18n.t('ui.catalog.title')"
       :fill-panel="panel && empty && !deleteUncertain"
       :requires="recipes.length || batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"
@@ -312,6 +353,7 @@ function fermentationLine(batch: Batch) {
       </div>
       <BreweryEmptyState
         v-if="empty"
+        ref="emptyCatalog"
         icon="mdi:book-open-variant"
         class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
@@ -326,7 +368,7 @@ function fermentationLine(batch: Batch) {
         class="catalog-region"
       >
         <header class="catalog-heading">
-          <h2 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
+          <h2 ref="recipesHeading" tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
           <RecipeImportButton v-if="admin && !recipesEmpty" @click="emit('import')" />
         </header>
         <CatalogReadError
