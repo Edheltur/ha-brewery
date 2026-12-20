@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
+import { useStore } from "@nanostores/vue";
 import { expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { createBreweryLocalization } from "../localization";
-import type { FormDefinition } from "./models.jsonschema";
+import type { FormDefinition, FormValues } from "./models.jsonschema";
 import BreweryForm from "./brewery-form.vue";
-import { preparation, waterVolumes } from "./examples";
-import Poc from "./poc/poc.vue";
+import { gravitySample, preparation, waterVolumes } from "./examples";
 
 it("lets the caller dismiss an invalid form definition", async ({ onTestFinished }) => {
   const root = document.createElement("div");
@@ -140,11 +140,18 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
   expect(confirm.mock.calls).toEqual([[{ temperature: -2.12547 }], [{ temperature: -1.8125 }]]);
 });
 
-it("updates PoC form labels without replacing the input or losing the draft", async ({
+it("updates form labels without replacing the input or losing the draft", async ({
   onTestFinished,
 }) => {
   const root = document.createElement("div");
-  const app = createApp(Poc, { hass: { language: "en", callWS: vi.fn() } });
+  const { state, setLocale } = createBreweryLocalization();
+  const i18n = useStore(state);
+  const confirm = vi.fn();
+  const hass = { language: "en", callWS: vi.fn() };
+  await setLocale("en");
+  const app = createApp(() =>
+    h(BreweryForm, { definition: waterVolumes, i18n: i18n.value, hass, onConfirm: confirm }),
+  );
   document.body.append(root);
   app.mount(root);
   onTestFinished(() => {
@@ -152,14 +159,12 @@ it("updates PoC form labels without replacing the input or losing the draft", as
     root.remove();
   });
 
-  root.querySelector("button")!.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector("form")?.textContent).toContain("Mash water volume"),
-  );
+  expect(root.querySelector("form")?.textContent).toContain("Mash water volume");
   const input = root.querySelector<HTMLInputElement>("form input")!;
   input.value = "26.512345";
   input.dispatchEvent(new Event("input"));
-  [...root.querySelectorAll("button")].find((button) => button.textContent === "EN / RU")!.click();
+  await setLocale("ru");
+  await nextTick();
 
   await vi.waitFor(() =>
     expect(root.querySelector("form")?.textContent).toContain("Объём воды для затора"),
@@ -167,11 +172,7 @@ it("updates PoC form labels without replacing the input or losing the draft", as
   expect(root.querySelector("form input")).toBe(input);
   expect(input.value).toBe("26.512345");
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() =>
-    expect(JSON.parse(root.querySelector("output")!.textContent!)).toMatchObject({
-      mash: 26.512345,
-    }),
-  );
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mash: 26.512345 }));
 });
 
 it("waits for lazy selectors, then blocks edits and submission while pending", async ({
@@ -246,7 +247,26 @@ it("keeps the active definition and resets only declared drafts on selection cha
   }
   const root = document.createElement("div");
   const hass = shallowRef({ language: "en", callWS: vi.fn() });
-  const app = createApp({ render: () => h(Poc, { hass: hass.value }) });
+  const { state, setLocale } = createBreweryLocalization();
+  const i18n = useStore(state);
+  const open = shallowRef(true);
+  const pending = shallowRef(false);
+  const errors = shallowRef<Record<string, string>>();
+  const confirm = vi.fn<(values: FormValues) => void>();
+  await setLocale("en");
+  const app = createApp(() =>
+    open.value
+      ? h(BreweryForm, {
+          definition: gravitySample,
+          hass: hass.value,
+          i18n: i18n.value,
+          pending: pending.value,
+          errors: errors.value,
+          onConfirm: confirm,
+          onCancel: () => (open.value = false),
+        })
+      : null,
+  );
   document.body.append(root);
   app.mount(root);
   onTestFinished(() => {
@@ -269,7 +289,6 @@ it("keeps the active definition and resets only declared drafts on selection cha
     control(name).dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
   const submit = () => root.querySelector("form")!.requestSubmit();
 
-  button("Gravity sample").click();
   await vi.waitFor(() => expect(button("Confirm").disabled).toBe(false));
   expect(number("gravity").value).toBe("1.05");
   expect(number("temperature").value).toBe("20");
@@ -279,8 +298,8 @@ it("keeps the active definition and resets only declared drafts on selection cha
   input(original, "1,025");
   original.focus();
   select("scale", "sg");
-  hass.value = { ...hass.value };
-  button("EN / RU").click();
+  hass.value = { ...hass.value, language: "ru" };
+  await setLocale("ru");
   await vi.waitFor(() => expect(root.querySelector("form")?.textContent).toContain("Значение"));
   expect(document.activeElement).toBe(original);
   expect(control("scale")).toBe(scale);
@@ -298,20 +317,21 @@ it("keeps the active definition and resets only declared drafts on selection cha
   input(number("gravity"), "0");
   submit();
   await nextTick();
-  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({
+  expect(confirm).toHaveBeenLastCalledWith({
     scale: "brix",
     gravity: 0,
     instrument: "sample",
   });
 
-  root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  confirm.mockImplementationOnce(() => (pending.value = true));
   input(number("gravity"), "2.12547");
   input(number("temperature"), "23");
   submit();
   await nextTick();
   expect(number("gravity").disabled).toBe(true);
   select("scale", "sg");
-  button("Return server error").click();
+  errors.value = { base: "ui.form.invalid" };
+  pending.value = false;
   await nextTick();
   expect(control("scale").value).toBe("brix");
   expect(number("gravity").value).toBe("2.12547");
@@ -329,7 +349,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   expect(number("gravity")).toBeNull();
   submit();
   await nextTick();
-  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({ instrument: "sample" });
+  expect(confirm).toHaveBeenLastCalledWith({ instrument: "sample" });
   select("scale", "sg");
   await nextTick();
   expect(number("gravity").value).toBe("");
@@ -337,7 +357,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   root.querySelector<HTMLButtonElement>('form button[type="button"]')!.click();
   await nextTick();
   expect(root.querySelector("form")).toBeNull();
-  button("Gravity sample").click();
+  open.value = true;
   await nextTick();
   expect(number("gravity").value).toBe("1,05");
 });

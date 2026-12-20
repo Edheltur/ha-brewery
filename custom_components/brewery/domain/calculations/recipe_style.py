@@ -36,12 +36,6 @@ class StyleRange:
     outside: bool
 
 
-def find_bjcp_style(catalog: BjcpCatalog, style: StyleIdentity) -> Style | None:
-    """Identify a recipe style in the supplied BJCP catalogue."""
-    match, _ = resolve_bjcp_style(catalog, style)
-    return match
-
-
 def resolve_bjcp_style(
     catalog: BjcpCatalog, style: StyleIdentity
 ) -> tuple[Style | None, str | None]:

@@ -71,7 +71,6 @@ class AvailableTransition:
     blocking_actions: tuple[str, ...] = ()
 
 
-type AvailableCommand = AvailableAction | AvailableTransition
 type CommandAvailability = ActionAvailability | AvailableTransition
 
 
@@ -299,27 +298,6 @@ class ProcessExecutor[Context, Payload, Result]:
                     )
                 )
         return tuple(commands)
-
-    def available_commands(
-        self,
-        state: StageState,
-        context: Context,
-        *,
-        observed_at: datetime,
-        facts: Mapping[str, object] | None = None,
-        confirmed: frozenset[str] = frozenset(),
-    ) -> tuple[AvailableCommand, ...]:
-        """List currently offered commands in process order."""
-        available: list[AvailableCommand] = []
-        for command in self.inspect_commands(
-            state, context, observed_at=observed_at, facts=facts, confirmed=confirmed
-        ):
-            if isinstance(command, AvailableTransition):
-                if not command.blocking_actions:
-                    available.append(command)
-            elif command.command is not None:
-                available.append(command.command)
-        return tuple(available)
 
     def require_stage_exit(
         self,

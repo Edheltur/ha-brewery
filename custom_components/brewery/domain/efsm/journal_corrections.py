@@ -94,18 +94,6 @@ def validate_timeline(
             )
 
 
-def stage_durations(
-    brew: StartedBrew, *, observed_at: datetime
-) -> dict[str, timedelta]:
-    """Derive elapsed times of visited work stages from accepted transitions."""
-    intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
-    return {
-        stage: end - start
-        for stage, (start, end) in intervals.items()
-        if stage not in {"completed", "cancelled"}
-    }
-
-
 def boil_addition_durations(
     brew: StartedBrew, *, observed_at: datetime
 ) -> dict[str, timedelta]:
