@@ -16,6 +16,17 @@
       --divider-color: #bbb;
       --error-color: #a22;
     }
+    @media (prefers-color-scheme: dark) {
+      body {
+        background: #171717;
+        --card-background-color: #222;
+        --primary-text-color: #f0f0f0;
+        --secondary-text-color: #bbb;
+        --divider-color: #777;
+        --error-color: #ff8a80;
+        color: var(--primary-text-color);
+      }
+    }
     #shell {
       box-sizing: border-box;
       padding: 12px;

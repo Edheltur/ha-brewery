@@ -289,7 +289,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   await nextTick();
   expect(number("gravity").value).toBe("");
   expect(number("temperature").value).toBe("");
-  expect(number("gravity").getAttribute("aria-required")).not.toBe("true");
+  expect(number("gravity").required).toBe(false);
   expect(root.querySelector("form")?.textContent).toContain("Брикс (°Bx)");
   expect(control("instrument").value).toBe("sample");
   input(number("gravity"), "0");
@@ -317,7 +317,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   input(number("gravity"), "2,");
   select("scale", "sg");
   await nextTick();
-  expect(number("gravity").getAttribute("aria-required")).toBe("true");
+  expect(number("gravity").required).toBe(true);
   expect(number("gravity").value).toBe("");
   expect(number("temperature").value).toBe("");
   input(number("gravity"), "1,04");

@@ -11,7 +11,6 @@ const props = defineProps<{
   unit?: string;
   helper?: string;
   describedBy?: string;
-  compact?: boolean;
   error?: string;
   required?: boolean;
   disabled?: boolean;
@@ -19,7 +18,7 @@ const props = defineProps<{
   restoreFocus?: boolean;
   draftFocusName?: string;
 }>();
-defineEmits<{ input: [value: string] }>();
+const emit = defineEmits<{ input: [value: string]; readingWidth: [width: number] }>();
 const id = useId();
 const hasHaInput = Boolean(customElements.get("ha-input"));
 const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
@@ -29,6 +28,38 @@ const native = computed(
     !hasHaInput ||
     Boolean(props.describedBy && (!canDescribeAcrossRoots || useNativeDescription.value)),
 );
+const frame = useTemplateRef<HTMLElement>("frame");
+const measure = useTemplateRef<HTMLElement>("measure");
+const measureValue = useTemplateRef<HTMLElement>("measureValue");
+const stacked = shallowRef(false);
+const readingWidth = shallowRef(0);
+watchPostEffect((onCleanup) => {
+  const box = frame.value;
+  const content = measure.value;
+  const reading = measureValue.value;
+  if (!box || !content || !reading || typeof ResizeObserver === "undefined") return;
+  // The clipped measurement is independent of the current layout and keeps
+  // the same native input mounted when the value or available space changes.
+  const observer = new ResizeObserver(() => {
+    if (!box.clientWidth) return;
+    stacked.value = Boolean(props.label || props.unit) && content.offsetWidth > box.clientWidth;
+    const probe = getComputedStyle(content);
+    const minWidth =
+      reading.offsetWidth +
+      content.offsetWidth -
+      content.clientWidth +
+      parseFloat(probe.paddingInlineStart) +
+      parseFloat(probe.paddingInlineEnd);
+    if (minWidth !== readingWidth.value) {
+      readingWidth.value = minWidth;
+      emit("readingWidth", minWidth);
+    }
+  });
+  observer.observe(box);
+  observer.observe(content);
+  observer.observe(reading);
+  onCleanup(() => observer.disconnect());
+});
 const control = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("control");
 watch(
   [control, () => props.disabled],
@@ -87,60 +118,145 @@ let restored = false;
 </script>
 
 <template>
-  <div v-if="native" class="native" v-bind="{ ...$attrs, 'data-draft-focus': draftFocusName }">
-    <label v-if="label" :for="fieldId ?? id">{{ label }}</label>
-    <div class="input">
-      <input
-        ref="control"
-        :id="fieldId ?? id"
-        type="text"
-        :inputmode="signed ? undefined : 'decimal'"
-        :value="value"
-        :disabled="disabled"
-        :aria-label="accessibleLabel"
-        :aria-required="required"
-        :aria-invalid="Boolean(error)"
-        :aria-describedby="
-          [describedBy, helper && id + '-help', error && id + '-error'].filter(Boolean).join(' ') ||
-          undefined
-        "
-        @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
-      />
-      <span v-if="unit">{{ unit }}</span>
-    </div>
-    <small v-if="helper" :id="id + '-help'" class="helper">{{ helper }}</small>
-    <small v-if="error" :id="id + '-error'" role="alert">{{ error }}</small>
-  </div>
-  <label v-if="!native && compact && label" class="compact-label" @click="control?.focus()">
-    {{ label }}<span v-if="required" aria-hidden="true">*</span>
-  </label>
-  <ha-input
-    v-if="!native"
-    ref="control"
-    v-bind="{
-      ...$attrs,
-      'data-draft-focus': draftFocusName,
-      'accessible-label': accessibleLabel ?? (compact ? label : undefined),
-    }"
-    type="text"
-    appearance="outlined"
-    :inputmode="signed ? undefined : 'decimal'"
-    :class="{ compact }"
-    :label.prop="compact ? undefined : label"
-    :value.prop="value"
-    :hint.prop="error ? undefined : helper"
-    :invalid.prop="Boolean(error)"
-    :validationMessage.prop="error"
-    :required.prop="required ?? false"
-    :disabled.prop="disabled ?? false"
-    @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
+  <div
+    ref="frame"
+    class="decimal"
+    :class="{ stacked, invalid: error, disabled }"
+    :style="{ '--decimal-reading-width': `${readingWidth}px` }"
+    v-bind="$attrs"
   >
-    <span v-if="unit" slot="end">{{ unit }}</span>
-  </ha-input>
-  <small v-if="!native && error && helper" class="helper">{{ helper }}</small>
+    <div class="measurement" aria-hidden="true">
+      <div ref="measure" class="measure">
+        <span v-if="label">{{ label }}</span>
+        <span ref="measureValue" class="measure-value">{{ value }}</span>
+        <span v-if="unit">{{ unit }}</span>
+      </div>
+    </div>
+    <div v-if="stacked" class="heading" @click="control?.focus()">
+      <span aria-hidden="true">{{ label }}</span>
+      <span v-if="unit" class="unit">{{ unit }}</span>
+    </div>
+    <template v-if="native">
+      <div class="native">
+        <label v-if="!stacked && label" :for="fieldId ?? id" aria-hidden="true">{{ label }}</label>
+        <input
+          ref="control"
+          :id="fieldId ?? id"
+          v-bind="{ 'data-draft-focus': draftFocusName }"
+          type="text"
+          :inputmode="signed ? undefined : 'decimal'"
+          :value="value"
+          :disabled="disabled"
+          :required="required"
+          :aria-label="accessibleLabel ?? label"
+          :aria-invalid="Boolean(error)"
+          :aria-describedby="
+            [describedBy, helper && id + '-help', error && id + '-error']
+              .filter(Boolean)
+              .join(' ') || undefined
+          "
+          @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
+        />
+        <span v-if="!stacked && unit" class="unit">{{ unit }}</span>
+      </div>
+      <small v-if="helper" :id="id + '-help'" class="helper">{{ helper }}</small>
+      <small v-if="error" :id="id + '-error'" role="alert">{{ error }}</small>
+    </template>
+    <ha-input
+      v-else
+      ref="control"
+      v-bind="{ 'data-draft-focus': draftFocusName, 'accessible-label': accessibleLabel ?? label }"
+      type="text"
+      appearance="outlined"
+      :inputmode="signed ? undefined : 'decimal'"
+      :value.prop="value"
+      :hint.prop="error ? undefined : helper"
+      :invalid.prop="Boolean(error)"
+      :validationMessage.prop="error"
+      :required.prop="required ?? false"
+      :disabled.prop="disabled ?? false"
+      @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
+    >
+      <span
+        v-if="!stacked && label"
+        class="start"
+        slot="start"
+        aria-hidden="true"
+        @click="control?.focus()"
+        >{{ label }}</span
+      >
+      <span v-if="!stacked && unit" class="unit" slot="end">{{ unit }}</span>
+    </ha-input>
+    <small v-if="!native && error && helper" class="helper">{{ helper }}</small>
+  </div>
 </template>
 
 <style scoped>
+.decimal {
+  position: relative;
+  min-inline-size: 0;
+  --field-padding: 8px;
+  --field-gap: 8px;
+  --field-border: var(--ha-color-border-neutral-quiet, var(--divider-color));
+  --field-background: var(--card-background-color);
+  --field-radius: var(--ha-border-radius-md, 8px);
+}
+.decimal:not(.disabled):hover {
+  --field-border: var(--ha-color-border-neutral-normal, var(--divider-color));
+}
+.decimal:not(.invalid):focus-within {
+  --field-border: var(--primary-color);
+}
+.decimal.disabled {
+  --field-background: var(--ha-color-form-background-disabled, var(--secondary-background-color));
+}
+.decimal.invalid {
+  --field-border: var(--error-color);
+}
+.measurement {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  visibility: hidden;
+  pointer-events: none;
+}
+.measure {
+  display: flex;
+  gap: var(--field-gap);
+  width: max-content;
+  padding-inline: var(--field-padding);
+  border-inline: 1px solid transparent;
+  white-space: pre;
+}
+.measure-value {
+  min-inline-size: 3ch;
+  padding-inline-end: 2px;
+}
+.heading,
+.native {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--field-gap);
+  padding-inline: var(--field-padding);
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-background);
+}
+.heading {
+  align-items: start;
+  border-bottom: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  padding-block-start: 4px;
+  overflow-wrap: anywhere;
+}
+.heading span:first-child {
+  min-inline-size: 0;
+}
+.heading span:nth-child(2) {
+  white-space: nowrap;
+}
 .helper {
   display: block;
   color: var(--secondary-text-color);
@@ -148,34 +264,63 @@ let restored = false;
 }
 ha-input {
   display: block;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
-ha-input.compact::part(wa-base) {
+ha-input::part(wa-base),
+.native {
   min-height: 44px;
+  border-color: var(--field-border);
+  background: var(--field-background);
 }
-.compact-label,
-.native label {
-  display: block;
-  margin-bottom: 4px;
+ha-input::part(wa-base) {
+  padding-inline: var(--field-padding);
+  gap: var(--field-gap);
 }
-.input {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+ha-input::part(wa-input) {
+  font: inherit;
+  text-align: end;
+  min-inline-size: 0;
+  padding-inline: 0;
+}
+ha-input::part(wa-hint) {
+  overflow-wrap: anywhere;
+}
+.start {
+  white-space: nowrap;
 }
 input {
   flex: 1;
   box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-height: 42px;
+  padding: 0;
   font: inherit;
+  text-align: end;
   color: var(--primary-text-color);
-  background: var(--secondary-background-color);
-  border: 1px solid var(--divider-color);
-  border-radius: 8px;
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+.stacked ha-input::part(wa-base),
+.stacked .native {
+  gap: 0;
+  /* Give the reading its measured width in a tighter, nested editor. */
+  padding-inline: clamp(
+    3px,
+    calc((100% - var(--decimal-reading-width) + 2 * var(--field-padding)) / 2),
+    var(--field-padding)
+  );
+  border-top: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.native:focus-within,
+.decimal:focus-within .heading,
+ha-input:focus-within::part(wa-base) {
+  box-shadow:
+    inset 1px 0 var(--field-border),
+    inset -1px 0 var(--field-border);
 }
 </style>

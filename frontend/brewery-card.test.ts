@@ -6769,7 +6769,8 @@ it("keeps a sample correction draft after a field error and submits the correcte
     picker!.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
     await nextTick();
   };
-  const unit = (name: string) => fixture.input(name).parentElement?.textContent;
+  const unit = (name: string) =>
+    fixture.input(name).closest(".decimal")?.querySelector(".unit")?.textContent;
   expect(unit("hydrometer")).toBe("%");
   await selectHydrometer("hydrometer_sg_20c");
   expect(unit("hydrometer")).toBe("SG");
@@ -9427,7 +9428,9 @@ it.each([
       expect(fixture.input("value").value).toBe(
         language === "ru" ? String(reading.value).replace(".", ",") : String(reading.value),
       );
-      expect(fixture.input("value").parentElement?.textContent).toBe(reading.unit);
+      expect(fixture.input("value").closest(".decimal")?.querySelector(".unit")?.textContent).toBe(
+        reading.unit,
+      );
       await fixture.click(language === "ru" ? "Отмена" : "Cancel");
       await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
     }

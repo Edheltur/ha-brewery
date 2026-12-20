@@ -151,6 +151,24 @@ def forms() -> dict:
         "rows": [ph_names],
     }
 
+    cases["single historical volume"] = {
+        "schema": [
+            {
+                "name": "volume",
+                "label_key": "brew.journal.fields.volume",
+                "required": True,
+                "selector": {
+                    "number": {
+                        "mode": "box",
+                        "step": "any",
+                        "unit_of_measurement": "gal",
+                    }
+                },
+            }
+        ],
+        "data": {"volume": unusual["volume"]["value"]},
+    }
+
     for name, form in cases.items():
         data = form["data"]
         for field in form["schema"]:

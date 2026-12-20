@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { vDescribe } from "../ha-button-description";
-import { computed, shallowRef, useId } from "vue";
+import { computed, shallowRef, shallowReactive, useId } from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import {
   selectorGroup,
@@ -184,6 +184,7 @@ const layout = computed(() => {
     return [{ ...group, compact }];
   });
 });
+const readingWidths = shallowReactive<Record<string, number>>({});
 const helperId = (row: FormRow) => `${id}-${row.field.name}-method`;
 const hasSharedHelper = (row: FormRow) => row.control !== "selector" && Boolean(row.helper);
 function describedBy(row: FormRow, group: FormRow[]) {
@@ -373,7 +374,14 @@ function confirm() {
         :key="group.key"
         :class="[group.grouped ? 'field-row' : 'ungrouped', { 'compact-row': group.compact }]"
         v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
-        :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
+        :style="
+          group.grouped
+            ? {
+                '--field-count': group.fields.length,
+                '--reading-width': `${group.compact ? Math.max(...group.fields.map(({ field }) => readingWidths[field.name] ?? 0)) : 0}px`,
+              }
+            : undefined
+        "
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">
           <slot name="before-field" :field-name="group.fields[0].field.name" />
@@ -382,7 +390,7 @@ function confirm() {
           v-for="row in group.fields"
           :key="`${row.field.name}:${row.revision}`"
           :inert="pending ?? false"
-          class="field"
+          :class="['field', { 'number-field': row.control === 'number' }]"
         >
           <slot
             v-if="!group.grouped || row !== group.fields[0]"
@@ -398,7 +406,6 @@ function confirm() {
             :label="row.label"
             :accessible-label="row.accessibleLabel"
             :unit="row.unit"
-            :compact="group.compact"
             :helper="group.grouped ? undefined : row.helper"
             :described-by="group.grouped ? describedBy(row, group.fields) : undefined"
             :error="errorMessage(row.field.name)"
@@ -406,6 +413,7 @@ function confirm() {
             :required="row.field.required"
             :signed="row.inputMode !== 'decimal'"
             @input="numberChanged(row, $event)"
+            @reading-width="group.compact && (readingWidths[row.field.name] = $event)"
           />
           <template v-else-if="row.control === 'date'">
             <label
@@ -519,6 +527,9 @@ function confirm() {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.number-field {
+  margin-bottom: 10px;
+}
 label {
   display: block;
   margin-bottom: 4px;
@@ -596,7 +607,7 @@ form {
   column-gap: var(--field-gap);
 }
 .field-row.compact-row {
-  --field-min-width: 8em;
+  --field-min-width: max(8em, var(--reading-width));
 }
 .field-row .field {
   /* Switch every field to a full line when the whole row cannot fit. */
@@ -606,6 +617,9 @@ form {
   flex: 1 1 clamp(0px, (var(--row-min-width) - 100%) * 1000, 100%);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.compact-row .field {
+  flex: 1 1 min(100%, var(--field-min-width));
 }
 .row-help {
   color: var(--secondary-text-color);

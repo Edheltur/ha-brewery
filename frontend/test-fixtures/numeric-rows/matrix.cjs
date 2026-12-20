@@ -3,6 +3,7 @@ const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
 const url = "http://127.0.0.1:4158/frontend/test-fixtures/numeric-rows/";
 const input = "ha-input, .native input";
+const visibleLabel = '.heading span:first-child, .start[slot="start"], .native label';
 
 async function open(page, mode = "") {
   await page.goto(`${url}?mode=${mode}`);
@@ -12,6 +13,9 @@ async function open(page, mode = "") {
 async function mount(page, name, language, size) {
   await page.evaluate((args) => window.matrix.mount(...args), [name, language, size]);
   await page.locator("form .confirm").waitFor();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
 }
 
 async function geometry(page, name, language, width, size) {
@@ -22,11 +26,23 @@ async function geometry(page, name, language, width, size) {
     const fields = row.locator(":scope > .field");
     assert.equal(await fields.count(), 2, name);
     const [left, right] = await Promise.all([0, 1].map((i) => fields.nth(i).boundingBox()));
-    if (size === 16) {
-      assert.equal(left.y, right.y, name);
+    const longHistoricalVolume =
+      name.startsWith("journal ") &&
+      (await fields.first().locator(input).count()) &&
+      (await fields.first().getByRole("textbox").inputValue()).length > 15;
+    if (size === 16 && !longHistoricalVolume) {
+      assert.equal(
+        left.y,
+        right.y,
+        `${name} ${width} ${size} ${language} ${await row.getAttribute("data-form-row")} ${JSON.stringify([left, right])}`,
+      );
       assert.ok(left.x + left.width < right.x, name);
+      assert.ok(Math.abs(left.width - right.width) < 1, name);
     } else {
-      assert.ok(left.y + left.height <= right.y, name);
+      assert.ok(
+        left.y + left.height <= right.y,
+        `${name} ${width} ${size} ${language} ${await row.getAttribute("data-form-row")} ${JSON.stringify([left, right])}`,
+      );
       assert.equal(left.x, right.x, name);
     }
     for (const field of await fields.all()) {
@@ -37,8 +53,12 @@ async function geometry(page, name, language, width, size) {
             ? control
             : control.shadowRoot.querySelector("wa-input").shadowRoot.querySelector("input");
           const field = control.closest(".field");
-          const label = field.querySelector("label");
-          const unit = field.querySelector('[slot="end"], .native .input span');
+          const label = field.querySelector(
+            '.heading span:first-child, .start[slot="start"], .native label',
+          );
+          const unit = field.querySelector(
+            '[slot="end"], .heading span:nth-child(2), .native span',
+          );
           const boxes = [real, label, ...(unit ? [unit] : [])].map((part) =>
             part.getBoundingClientRect(),
           );
@@ -46,7 +66,13 @@ async function geometry(page, name, language, width, size) {
           range.selectNodeContents(label);
           const lines = [...range.getClientRects()];
           const bounds = field.getBoundingClientRect();
+          const style = getComputedStyle(real);
+          const canvas = document.createElement("canvas").getContext("2d");
+          canvas.font = style.font;
           return {
+            valueWidth: canvas.measureText(real.value).width,
+            inputWidth:
+              real.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
             value: real.value,
             enabled: !real.disabled,
             label: label.textContent.trim(),
@@ -59,7 +85,11 @@ async function geometry(page, name, language, width, size) {
           };
         });
         assert.ok(
-          measured.label && measured.value && measured.enabled && measured.fits,
+          measured.label &&
+            measured.value &&
+            measured.enabled &&
+            measured.fits &&
+            measured.valueWidth <= measured.inputWidth,
           JSON.stringify({ name, measured }),
         );
         const expected = await page.evaluate(
@@ -95,6 +125,51 @@ async function geometry(page, name, language, width, size) {
   assert.ok(
     await page.locator("form").evaluate((form) => form.scrollWidth <= form.clientWidth + 1),
     `${name} ${language} ${width} ${size}`,
+  );
+}
+
+async function singleVolume(page, language, width, size) {
+  await mount(page, "single historical volume", language, size);
+  const control = page.locator("form .decimal ha-input");
+  const field = page.locator("form .decimal");
+  const label = language === "ru" ? "Объём" : "Volume";
+  const textbox = control.getByRole("textbox", { name: label, exact: true });
+  const value = language === "ru" ? "12,34567890123456" : "12.34567890123456";
+  await textbox.fill("");
+  assert.equal(await field.locator(visibleLabel).innerText(), label);
+  await textbox.fill(value);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  if (size === 28) await field.locator(".heading .unit").waitFor();
+  if (size === 16 && language === "en" && width === 360)
+    await field.locator('.unit[slot="end"]').waitFor();
+  assert.equal(
+    await field.locator(".unit").innerText(),
+    language === "ru" ? "галлон (США)" : "US gal",
+  );
+  assert.equal(await field.locator(visibleLabel).innerText(), label);
+  assert.match(await textbox.ariaSnapshot(), /\[required\]/);
+  const geometry = await control.evaluate((host) => {
+    const wa = host.shadowRoot.querySelector("wa-input");
+    const real = wa.shadowRoot.querySelector("input");
+    const style = getComputedStyle(real);
+    const canvas = document.createElement("canvas").getContext("2d");
+    canvas.font = style.font;
+    return {
+      focused: real.matches(":focus"),
+      size: style.fontSize,
+      width: real.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      text: canvas.measureText(real.value).width,
+    };
+  });
+  assert.equal(geometry.size, `${size}px`);
+  assert.ok(geometry.focused && geometry.text <= geometry.width, JSON.stringify(geometry));
+  assert.equal(await textbox.inputValue(), value);
+  await page.keyboard.press("Tab");
+  assert.ok(!(await field.evaluate((element) => element.matches(":focus-within"))));
+  assert.ok(
+    await page.locator("form").evaluate((form) => form.scrollWidth <= form.clientWidth + 1),
   );
 }
 
@@ -142,7 +217,10 @@ async function descriptions(page, mode) {
     const method = await helper.textContent();
     const controls = await row.locator(input).all();
     assert.equal(controls.length, 2);
-    assert.equal(await row.locator(".field").nth(1).locator("label").textContent(), "Temperature");
+    assert.equal(
+      await row.locator(".field").nth(1).locator(visibleLabel).textContent(),
+      "Temperature",
+    );
     for (const control of controls) {
       assert.equal(await control.evaluate((element) => element.matches("ha-input")), !mode);
     }
@@ -182,7 +260,7 @@ async function descriptions(page, mode) {
     window.matrix.select("hydrometer_instrument", "stevenson_reeves_s1500"),
   );
   await row.getByRole("textbox", { name: /S1500/ }).waitFor();
-  const label = await row.locator("label").first().innerText();
+  const label = await row.locator(visibleLabel).first().innerText();
   await check([label, "Hydrometer sample temperature"]);
   const hidden = await helper.textContent();
   await page.evaluate(() => window.matrix.select("hydrometer_instrument", null));
@@ -228,19 +306,28 @@ async function descriptions(page, mode) {
     await open(page);
     const cases = await page.evaluate(() => Object.keys(window.matrix.cases));
     let runs = 0;
-    for (const width of [320, 360]) {
-      await page.setViewportSize({ width, height: 1100 });
-      for (const language of ["en", "ru"]) {
-        for (const size of [16, 28]) {
-          for (const name of cases) {
-            await geometry(page, name, language, width, size);
-            runs++;
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      for (const width of [320, 360]) {
+        await page.setViewportSize({ width, height: 1100 });
+        for (const language of ["en", "ru"]) {
+          for (const size of [16, 28]) {
+            for (const name of cases) {
+              if (name === "single historical volume") {
+                await singleVolume(page, language, width, size);
+              } else {
+                await geometry(page, name, language, width, size);
+                runs++;
+              }
+            }
           }
+          await journalFocus(page, language);
         }
-        await journalFocus(page, language);
       }
     }
-    console.log(`${runs} form layouts, four focus and precision checks`);
+    console.log(
+      `${runs} form layouts, 16 full-width volume checks, eight journal focus and precision checks`,
+    );
     for (const mode of ["", "no-reflection", "no-wa-input"]) {
       await open(page, mode);
       await descriptions(page, mode);
