@@ -43,7 +43,6 @@ const appliedAuthorIndex = ref<number>();
 const authorIndex = ref(0);
 const author = computed(() => props.water.author[authorIndex.value]);
 const form = useTemplateRef<HTMLFormElement>("form");
-const targetHeading = useTemplateRef<HTMLElement>("targetHeading");
 const focusError = ref<Ion>();
 const format = computed(() =>
   createQuantityFormatter(
@@ -178,14 +177,16 @@ async function useAuthor(event: MouseEvent) {
   appliedAuthorIndex.value = authorIndex.value;
 
   const button = event.currentTarget as HTMLElement;
-  const heading = targetHeading.value;
   const root = button.getRootNode() as Document | ShadowRoot;
-  if (!heading || showAuthorPreview.value || root.activeElement !== button) return;
-  // Transfer ownership while the focused button is still mounted.
-  heading.focus({ preventScroll: true });
+  if (event.detail !== 0 || showAuthorPreview.value || root.activeElement !== button) return;
+
+  // Move keyboard focus before Vue removes the button. The active tab stays mounted.
+  const customTab = root.getElementById(`${id}-custom`);
+  if (!customTab) return;
+  customTab.focus({ preventScroll: true });
   await nextTick();
-  if (root.activeElement === heading)
-    heading.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (root.activeElement === customTab)
+    customTab.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function fixInput() {
@@ -415,7 +416,7 @@ function photo(name: string) {
             </ha-button>
           </div>
         </section>
-        <strong ref="targetHeading" class="target-heading" tabindex="-1">
+        <strong class="target-heading">
           {{ i18n.t("water.profiles.target_composition") }}
         </strong>
         <div class="concentrations">
@@ -470,7 +471,7 @@ function photo(name: string) {
             </strong>
           </template>
         </div>
-        <div v-if="tab === 'functional'" class="summary-description">
+        <div v-if="tab === 'functional' && selectedProfile" class="summary-description">
           <p
             v-for="entry in functional"
             :key="entry.name"
@@ -551,10 +552,6 @@ function photo(name: string) {
 }
 .special {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
-}
-.target-heading:focus {
-  outline: 2px solid var(--primary-color);
-  outline-offset: -2px;
 }
 .concentrations {
   display: flex;
