@@ -376,6 +376,7 @@ const quote = shallowRef<{
   recipeRevision: number;
 }>();
 const mineralization = shallowRef<MineralizationDraft>();
+let initialMineralization: MineralizationDraft;
 const mineralizationFailure = shallowRef<CatalogFailure>();
 const mineralizationStale = ref(false);
 const mineralizationPending = ref(false);
@@ -401,7 +402,11 @@ function setMineralization(value?: MineralizationDraft) {
 
 async function toggleMineralization() {
   if (pending.value || uncertainCreate.value) return;
-  setMineralization(mineralization.value ? undefined : mineralizationDraft(hasTargets.value));
+  if (mineralization.value) setMineralization();
+  else {
+    initialMineralization = mineralizationDraft(hasTargets.value);
+    setMineralization(initialMineralization);
+  }
   await nextTick();
   (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus();
 }
@@ -786,7 +791,10 @@ const waterDirty = computed(() => {
   return (
     (waterTouched.value && (changedVolume || changedScale)) ||
     !!quote.value ||
-    (!!editor && JSON.stringify(editor) !== JSON.stringify(mineralizationDraft(hasTargets.value)))
+    (!!editor &&
+      ((hasTargets.value && editor.mode !== initialMineralization.mode) ||
+        JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.forms) ||
+        Object.values(editor.doses).some((dose) => dose.trim() !== "")))
   );
 });
 const calculation = computed(() => {
@@ -866,6 +874,7 @@ watch(
     const previous = restored.value?.form;
     waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
     const previousMode = previous?.edits?.mineralization_mode;
+    initialMineralization = mineralizationDraft(hasTargets.value);
     mineralization.value = formView.value
       ? (restored.value?.mineralization ??
         (restored.value?.mineralization !== null &&

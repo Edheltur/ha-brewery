@@ -11966,6 +11966,16 @@ it("discards only the mineralization draft and rejects a preview from before rec
   await plan.open();
   const reserve = 'input[id$="-sparge_water_reserve_volume"]';
   await vi.waitFor(() => expect(plan.input(reserve)).toBeTruthy());
+  plan.button("Set up mineralization")!.click();
+  const dose = 'input[id$="-calcium_chloride_anhydrous"]';
+  await vi.waitFor(() => expect(plan.input(dose)).toBeTruthy());
+  expect(plan.root().querySelector(".water-dirty")).toBeNull();
+  plan.enter(dose, "0.075");
+  await vi.waitFor(() => expect(plan.root().querySelector(".water-dirty")).not.toBeNull());
+  plan.enter(dose, "");
+  await vi.waitFor(() => expect(plan.root().querySelector(".water-dirty")).toBeNull());
+  plan.button("Cancel mineralization editing")!.click();
+  await vi.waitFor(() => expect(plan.button("Set up mineralization")).toBeTruthy());
   plan.scaling(true);
   await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
   plan.previews[0]!.resolve({
