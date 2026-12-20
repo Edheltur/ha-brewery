@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="714" height="704" viewBox="0 0 714 704" role="img" aria-labelledby="title desc">
   <title id="title">Каталог — рецепты и партии</title>
-  <desc id="desc">Слева обычный каталог: текстовая кнопка импорта в заголовке рецептов, слева в строках рецептов бокал с цветом напитка, название и стиль с IBU и ABV, справа стрелка. Справа узкий каталог с сохранёнными данными при ошибке чтения и контекстным повтором, переносом длинного стиля и пустым бокалом при неизвестной цветности. Ниже девять примерных силуэтов. Значения, оттенки и размеры иллюстративны; поведение определяют BREW-0160, BREW-0161 и BREW-0169; для партий общий календарный компонент с компактной компоновкой и фактическим терминальным временем.</desc>
+  <desc id="desc">Слева обычный каталог: текстовая кнопка импорта в заголовке рецептов, слева в строках рецептов бокал с цветом напитка, название и стиль с IBU и ABV, справа стрелка. Справа узкий каталог с сохранёнными данными при ошибке чтения и контекстным повтором, переносом длинного стиля и пустым бокалом при неизвестной цветности. Ниже девять примерных силуэтов. Значения, оттенки и размеры иллюстративны; поведение определяют BREW-0160, BREW-0161 и BREW-0169; для партий общий календарный компонент с компактной компоновкой и фактическим терминальным временем. Нет видимого общего заголовка; доступное имя и Back «Каталог» сохраняются. При чтении целевого объекта список остаётся видимым, при ожидании дольше 400 мс один локальный индикатор.</desc>
   <style>
     text { font-family: Roboto, Noto, sans-serif; font-size: 13px; fill: #141414; }
     .heading { font-size: 18px; font-weight: 700; }
@@ -18,8 +18,8 @@
   <text x="16" y="23" class="muted">Обычный каталог · 360</text>
   <text x="394" y="23" class="muted">Узкий каталог · 320 · ошибка обновления</text>
   <g transform="translate(8 34)">
-    <rect width="362" height="474" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="27" class="heading">Каталог</text>
+    <rect width="362" height="440" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <g transform="translate(0 -34)">
     <text x="16" y="61" class="group">Рецепты</text>
     <use href="#import-icon" x="224" y="46"/>
     <text x="252" y="61" class="link">Импорт</text>
@@ -29,11 +29,12 @@
     <path d="M16 266H346" class="rule"/>
     <text x="16" y="293" class="group">Партии</text>
     <use href="#calendar-clock" x="20" y="322"/><text x="60" y="324" class="value">Завтрак Декабриста</text><text x="60" y="342" class="muted">19 декабря, суббота · 10:00</text><text x="60" y="358" class="muted">Запланирована</text><path d="M334 333l5 6-5 6" class="chevron"/>
-    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">12 декабря, суббота · 18:42</text><text x="60" y="425" style="fill:#00883c;font-size:12px">Завершена</text><text x="60" y="441" class="muted">Наблюдение · 0,1 дн.</text><path d="M334 405l5 6-5 6" class="chevron"/>
+    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">12 декабря, суббота · 18:42</text><text x="60" y="425" style="fill:#00883c;font-size:12px">Завершена</text><text x="60" y="441" class="muted">Ожидание старта брожения</text><path d="M334 405l5 6-5 6" class="chevron"/>
+    </g>
   </g>
   <g transform="translate(386 34)">
-    <rect width="320" height="474" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="27" class="heading">Каталог</text>
+    <rect width="320" height="440" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <g transform="translate(0 -34)">
     <text x="16" y="61" class="group">Рецепты</text>
     <use href="#import-icon" x="224" y="46"/>
     <text x="252" y="61" class="link">Импорт</text>
@@ -46,6 +47,7 @@
     <path d="M16 292H304" class="rule"/>
     <text x="16" y="319" class="group">Партии</text>
     <use href="#calendar-clock" x="20" y="348"/><text x="60" y="350" class="value">Завтрак Декабриста</text><text x="60" y="368" class="muted">19 декабря, суббота · 10:00</text><text x="60" y="384" class="muted">Запланирована</text><path d="M292 359l5 6-5 6" class="chevron"/>
+    </g>
   </g>
   <text x="16" y="539" class="group">Девять форм бокалов · ориентир для реализации</text>
   <g transform="translate(8 556)"><svg x="19" y="0" width="40" height="48" viewBox="0 0 40 48" aria-hidden="true"><defs><clipPath id="bowl6"><path d="M5 3H35L30 43Q20 46 10 43Z"/></clipPath></defs><g clip-path="url(#bowl6)"><path d="M0 10H40V48H0Z" fill="#c68a2b"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M5 3H35L30 43Q20 46 10 43Z" class="glass"/></svg><text x="39" y="68" text-anchor="middle" class="muted">Пинта</text></g>
