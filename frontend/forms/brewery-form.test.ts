@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { createBreweryLocalization } from "../localization";
+import type { FormDefinition } from "./models.jsonschema";
 import BreweryForm from "./brewery-form.vue";
 import { preparation, waterVolumes } from "./examples";
 import Poc from "./poc/poc.vue";
@@ -129,7 +130,9 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
   await submit("30,01");
   expect(temperature.getAttribute("aria-invalid")).toBe("true");
   expect(temperature.closest(".field")?.querySelector(".helper")?.textContent).toBe("°C");
-  expect(temperature.closest(".field")?.querySelector("[role=alert]")).toBeTruthy();
+  expect(temperature.closest(".field")?.querySelector("[role=alert]")?.textContent).toBe(
+    "At most 30 °C",
+  );
   expect(confirm).not.toHaveBeenCalled();
 
   await submit("-2,12547");
@@ -517,4 +520,110 @@ it("describes both hydrometer inputs with one method even when temperature is in
     hydrometer: 0,
     hydrometer_temperature: 20.125,
   });
+});
+
+it("focuses local errors only on confirmation and keeps the raw draft across region changes", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const { state, setLocale } = createBreweryLocalization();
+  const hass = shallowRef({
+    language: "ru",
+    locale: { number_format: "decimal_comma" as "decimal_comma" | "comma_decimal" },
+    callWS: vi.fn(),
+  });
+  const errors = shallowRef<Record<string, string>>({});
+  const confirm = vi.fn();
+  const definition: FormDefinition = {
+    schema: [
+      {
+        name: "hidden",
+        label_key: "ui.fields.amount",
+        visible: { field: "temperature", value: "hidden" },
+        selector: { number: { mode: "box", min: 0, step: "any" } },
+      },
+      {
+        name: "temperature",
+        label_key: "ui.fields.amount",
+        required: true,
+        selector: {
+          number: { mode: "box", min: 0, max: 102.5, step: "any", unit_of_measurement: "C" },
+        },
+      },
+      {
+        name: "count",
+        label_key: "ui.fields.amount",
+        selector: { number: { mode: "box", step: 3, min: 2 } },
+      },
+      {
+        name: "volume",
+        label_key: "ui.fields.amount",
+        selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
+      },
+    ],
+    data: { hidden: -1, count: 3, volume: -1 },
+    rows: [["temperature", "count"]],
+  };
+  await setLocale("ru");
+  const app = createApp({
+    setup: () => () =>
+      h(BreweryForm, {
+        definition,
+        hass: hass.value,
+        i18n: state.get(),
+        errors: errors.value,
+        onConfirm: confirm,
+      }),
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const form = root.querySelector("form")!;
+  const [temperature, count, volume] = form.querySelectorAll("input");
+  function enter(input: HTMLInputElement, value: string) {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  }
+  expect(form.querySelector("[role=alert]")).toBeNull();
+  count.focus();
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.activeElement).toBe(temperature));
+  expect(temperature.closest(".field")?.textContent).toContain("Обязательное поле");
+  expect(count.closest(".field")?.textContent).toContain("Шаг 3 от 2");
+  expect(volume.closest(".field")?.textContent).toContain("Не менее 0 л");
+  enter(volume, "");
+  enter(temperature, ",");
+  await nextTick();
+  expect(form.textContent).toContain("Введите число");
+  enter(temperature, "102,75");
+  temperature.setSelectionRange(3, 3);
+  await nextTick();
+  expect(form.textContent).toContain("От 0 до 102,5 °C");
+  await setLocale("en");
+  hass.value = { ...hass.value, language: "en", locale: { number_format: "comma_decimal" } };
+  await nextTick();
+  expect(form.textContent).toContain("From 0 to 102.5 °C");
+  expect(document.activeElement).toBe(temperature);
+  expect(temperature.value).toBe("102,75");
+  expect(temperature.selectionStart).toBe(3);
+  enter(temperature, "12,5");
+  await nextTick();
+  expect(document.activeElement).toBe(temperature);
+  expect(temperature.getAttribute("aria-invalid")).toBe("false");
+  expect(confirm).not.toHaveBeenCalled();
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.activeElement).toBe(count));
+  enter(count, "5");
+  await nextTick();
+  form.requestSubmit();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ temperature: 12.5, count: 5 });
+  count.focus();
+  errors.value = { base: "ui.states.component_unavailable" };
+  await nextTick();
+  expect(form.querySelector("[role=alert]")).toBeTruthy();
+  expect(document.activeElement).toBe(count);
+  expect(confirm).toHaveBeenCalledOnce();
 });

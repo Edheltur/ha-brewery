@@ -5,6 +5,7 @@ defineOptions({ inheritAttrs: false });
 
 const props = defineProps<{
   fieldId?: string;
+  focusTarget?: boolean;
   value: string;
   label?: string;
   accessibleLabel?: string;
@@ -142,7 +143,10 @@ let restored = false;
         <input
           ref="control"
           :id="fieldId ?? id"
-          v-bind="{ 'data-draft-focus': draftFocusName }"
+          v-bind="{
+            'data-draft-focus': draftFocusName,
+            'data-error-control': focusTarget ? '' : undefined,
+          }"
           type="text"
           :inputmode="signed ? undefined : 'decimal'"
           :value="value"
@@ -165,7 +169,11 @@ let restored = false;
     <ha-input
       v-else
       ref="control"
-      v-bind="{ 'data-draft-focus': draftFocusName, 'accessible-label': accessibleLabel ?? label }"
+      v-bind="{
+        'data-draft-focus': draftFocusName,
+        'data-error-control': focusTarget ? '' : undefined,
+        'accessible-label': accessibleLabel ?? label,
+      }"
       type="text"
       appearance="outlined"
       :inputmode="signed ? undefined : 'decimal'"

@@ -110,12 +110,13 @@ function choose(entry: Entry) {
 
 const custom = computed(() => {
   const values: Targets = {};
-  const invalid = new Set<Ion>();
+  const invalid = new Map<Ion, "number_invalid" | "number_min">();
   for (const ion of ions) {
     const raw = draft.value[ion]?.trim();
     if (!raw) continue;
     const value = parseDecimal(raw);
-    if (value === undefined || value < 0) invalid.add(ion);
+    if (value === undefined) invalid.set(ion, "number_invalid");
+    else if (value < 0) invalid.set(ion, "number_min");
     else values[ion] = value;
   }
   return { values, invalid };
@@ -129,9 +130,14 @@ const firstError = computed(() => {
   if (selected.value !== "custom" || customReady.value) return undefined;
   return ions.find((ion) => custom.value.invalid.has(ion)) ?? ions[0];
 });
-const inputError = computed(() =>
-  i18n.value.t(custom.value.invalid.size ? "ui.form.invalid" : "water.messages.insufficient"),
-);
+function inputError(ion: Ion) {
+  const { t } = i18n.value;
+  const error = custom.value.invalid.get(ion);
+  if (error === "number_invalid") return t("ui.form.number_invalid");
+  if (error === "number_min")
+    return t("ui.form.number_min", { min: `0 ${t("water.fields.concentration_unit")}` });
+  if (firstError.value === ion) return t("water.messages.insufficient");
+}
 const showAuthorPreview = computed(
   () =>
     author.value &&
@@ -432,7 +438,7 @@ function photo(name: string) {
             :unit="i18n.t('water.fields.concentration_unit')"
             :value="draft[ion] ?? ''"
             :disabled="disabled"
-            :error="custom.invalid.has(ion) || firstError === ion ? inputError : undefined"
+            :error="inputError(ion)"
             :restore-focus="focusError === ion"
             :described-by="`${id}-unit`"
             @input="edit(ion, $event)"
