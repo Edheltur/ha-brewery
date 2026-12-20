@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { vDescribe } from "../ha-button-description";
-import { computed, nextTick, shallowRef, shallowReactive, useId, useTemplateRef } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  shallowRef,
+  shallowReactive,
+  useId,
+  useTemplateRef,
+  watch,
+} from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import {
   selectorGroup,
@@ -367,37 +376,85 @@ function dateDescription(row: FormRow, grouped: boolean) {
   );
 }
 
-function activeControl(root: Document | ShadowRoot | undefined): Element | null | undefined {
-  const active = root?.activeElement;
-  return active?.shadowRoot?.activeElement ? activeControl(active.shadowRoot) : active;
+const canConfirm = computed(
+  () => !props.pending && !props.confirmDisabled && validDefinition.value && ready.value,
+);
+let focusRequest: AbortController | undefined;
+
+function cancelErrorFocus() {
+  focusRequest?.abort();
+  focusRequest = undefined;
 }
 
-let attempt = 0;
-async function focusFirstError(names: ReadonlySet<string>, current: number) {
-  const root = form.value?.getRootNode() as Document | ShadowRoot | undefined;
-  const origin = activeControl(root);
-  await nextTick();
-  for (const field of form.value?.querySelectorAll<HTMLElement>("[data-form-field]") ?? []) {
-    const name = field.dataset.formField!;
-    if (!names.has(name)) continue;
-    const host = field.querySelector<HTMLElement>("[data-error-control]");
-    const control = host && (await formControl(host));
-    if (current !== attempt || activeControl(root) !== origin || props.pending || !ready.value)
+watch(
+  [
+    form,
+    canConfirm,
+    () => props.definition,
+    () => props.i18n,
+    decimal,
+    () => props.errors,
+    draft,
+    numericInput,
+  ],
+  cancelErrorFocus,
+  { flush: "sync" },
+);
+onScopeDispose(cancelErrorFocus);
+
+async function focusFirstError(element: HTMLFormElement, names: ReadonlySet<string>) {
+  const request = new AbortController();
+  focusRequest = request;
+  const { signal } = request;
+  const stop = () => request.abort();
+  const roots = new Set<EventTarget>([element.getRootNode(), element.ownerDocument]);
+  // Events within one shadow host may be retargeted out of the document's event path.
+  for (
+    let root = element.ownerDocument.activeElement?.shadowRoot;
+    root;
+    root = root.activeElement?.shadowRoot
+  )
+    roots.add(root);
+  for (const root of roots) {
+    for (const event of ["focusin", "focusout", "input"])
+      root.addEventListener(event, stop, { capture: true, signal });
+  }
+
+  try {
+    await nextTick();
+    for (const field of element.querySelectorAll<HTMLElement>("[data-form-field]")) {
+      if (signal.aborted) return;
+      const name = field.dataset.formField!;
+      if (!names.has(name)) continue;
+      const host = field.querySelector<HTMLElement>("[data-error-control]");
+      const control = host && (await formControl(host));
+      if (signal.aborted || !canConfirm.value || form.value !== element) return;
+      if (!control?.isConnected || !Object.hasOwn(result.value.errors, name)) continue;
+      stop();
+      control.focus({ preventScroll: true });
+      const scroll = { block: "nearest", inline: "nearest" } as const;
+      if (control.matches('[role="radio"]')) {
+        // A radio list can be taller than the viewport. Keep the error by its first choice.
+        field.querySelector(".selector-field .field-help")?.scrollIntoView?.(scroll);
+        control.scrollIntoView?.(scroll);
+      } else {
+        field.scrollIntoView?.(scroll);
+      }
       return;
-    if (!control?.isConnected || !Object.hasOwn(result.value.errors, name)) continue;
-    control.focus({ preventScroll: true });
-    field.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    return;
+    }
+  } finally {
+    stop();
+    if (focusRequest === request) focusRequest = undefined;
   }
 }
 
 function confirm() {
-  if (props.pending || props.confirmDisabled || !validDefinition.value || !ready.value) return;
-  const current = ++attempt;
+  if (!canConfirm.value) return;
+  cancelErrorFocus();
   attempted.value = true;
   const errors = Object.keys(result.value.errors);
-  if (errors.length) void focusFirstError(new Set(errors), current);
-  else emit("confirm", result.value.values);
+  if (!errors.length) emit("confirm", result.value.values);
+  else if (form.value) void focusFirstError(form.value, new Set(errors));
 }
 </script>
 
@@ -495,24 +552,29 @@ function confirm() {
               />
             </div>
           </template>
-          <ha-selector
-            v-else-if="stateOf('selector') === 'ready'"
-            v-selector-error="errorMessage(row.field.name)"
-            v-bind="{ 'data-error-control': '', 'data-error': errorMessage(row.field.name) }"
-            :hass.prop="hass"
-            :name.prop="row.field.name"
-            :selector.prop="row.config"
-            :value.prop="draft[row.field.name]"
-            :label.prop="row.label"
-            :helper.prop="row.helper"
-            :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
-            :required.prop="row.field.required ?? false"
-            @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
-          />
+          <div v-else class="selector-field">
+            <ha-selector
+              v-if="stateOf('selector') === 'ready'"
+              v-selector-error="errorMessage(row.field.name)"
+              v-bind="{ 'data-error-control': '', 'data-error': errorMessage(row.field.name) }"
+              :hass.prop="hass"
+              :name.prop="row.field.name"
+              :selector.prop="row.config"
+              :value.prop="draft[row.field.name]"
+              :label.prop="row.label"
+              :helper.prop="row.helper"
+              :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
+              :required.prop="row.field.required ?? false"
+              @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
+            />
+            <div v-if="errorMessage(row.field.name)" class="field-help">
+              <div class="error" role="alert">{{ errorMessage(row.field.name) }}</div>
+            </div>
+          </div>
           <div
             v-if="
-              (row.control === 'date' && row.helper && !group.grouped) ||
-              (row.control !== 'number' && errorMessage(row.field.name))
+              row.control === 'date' &&
+              ((row.helper && !group.grouped) || errorMessage(row.field.name))
             "
             :id="`${id}-${row.field.name}-help`"
             class="field-help"
@@ -583,6 +645,13 @@ function confirm() {
   margin-bottom: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.selector-field {
+  display: flex;
+  flex-direction: column;
+}
+.selector-field > ha-selector[data-radio-error] + .field-help {
+  order: -1;
 }
 .number-field {
   margin-bottom: 10px;

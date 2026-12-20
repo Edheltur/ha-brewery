@@ -27,6 +27,7 @@ export async function formControl(host: HTMLElement): Promise<HTMLElement | unde
 async function describeSelector(host: HTMLElement, error: string | undefined) {
   const control = await formControl(host);
   if (!control?.isConnected || host.dataset.error !== error) return;
+  host.toggleAttribute("data-radio-error", Boolean(error) && control.matches('[role="radio"]'));
   if (error) {
     control.setAttribute("aria-invalid", "true");
     control.setAttribute("aria-description", error);
