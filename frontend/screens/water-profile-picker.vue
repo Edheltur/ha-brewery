@@ -38,6 +38,8 @@ const initialTab =
 const tab = ref<Tab>(initialTab);
 const selected = ref(recognized?.name ?? (initialTab === "custom" ? "custom" : undefined));
 type Ion = (typeof ions)[number];
+const ionReadingWidths = ref<Partial<Record<Ion, number>>>({});
+const ionReadingWidth = computed(() => Math.max(0, ...Object.values(ionReadingWidths.value)));
 const draft = shallowRef<Partial<Record<Ion, string>>>({});
 const appliedAuthorIndex = ref<number>();
 const authorIndex = ref(0);
@@ -416,27 +418,26 @@ function photo(name: string) {
             </ha-button>
           </div>
         </section>
-        <strong class="target-heading">
-          {{ i18n.t("water.profiles.target_composition") }}
-        </strong>
-        <div class="concentrations">
+        <div class="target-heading">
+          <strong>{{ i18n.t("water.profiles.target_composition") }}</strong>
+          <span :id="`${id}-unit`">{{ i18n.t("water.fields.concentration_unit") }}</span>
+        </div>
+        <div class="concentrations" :style="{ '--ion-reading-width': `${ionReadingWidth}px` }">
           <DecimalInput
             v-for="ion in ions"
             :key="ion"
             :field-id="`${id}-${ion}`"
+            stack-label
             :label="i18n.t(`water.concentration_labels.${ion}`)"
-            :unit="i18n.t('water.fields.concentration_unit')"
             :value="draft[ion] ?? ''"
             :disabled="disabled"
             :error="inputError(ion)"
             :restore-focus="focusError === ion"
             :described-by="`${id}-unit`"
             @input="edit(ion, $event)"
+            @reading-width="ionReadingWidths[ion] = $event"
           />
         </div>
-        <span :id="`${id}-unit`" class="visually-hidden">{{
-          i18n.t("water.fields.concentration_unit")
-        }}</span>
         <div v-if="selected === 'custom' || !selected" class="diagnosis">
           <span role="status">{{ i18n.t(`water.messages.${status}`) }}</span>
           <ha-expansion-panel
@@ -516,8 +517,7 @@ function photo(name: string) {
 .picker,
 .custom,
 .cities,
-.special,
-.concentrations {
+.special {
   display: grid;
   gap: 8px;
 }
@@ -553,13 +553,23 @@ function photo(name: string) {
 .special {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
 }
-.concentrations {
+.target-heading {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
 }
-.concentrations > * {
-  flex: 1 1 min(100%, max(8em, 42%, var(--decimal-reading-width)));
+.target-heading span {
+  color: var(--secondary-text-color);
+}
+.concentrations {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(11em, 42%, var(--ion-reading-width))), 1fr)
+  );
+  gap: 8px;
 }
 .tile {
   box-sizing: border-box;

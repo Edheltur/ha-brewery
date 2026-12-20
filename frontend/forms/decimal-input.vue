@@ -10,6 +10,7 @@ const props = defineProps<{
   label?: string;
   accessibleLabel?: string;
   unit?: string;
+  stackLabel?: boolean;
   helper?: string;
   describedBy?: string;
   error?: string;
@@ -32,7 +33,8 @@ const native = computed(
 const frame = useTemplateRef<HTMLElement>("frame");
 const measure = useTemplateRef<HTMLElement>("measure");
 const measureValue = useTemplateRef<HTMLElement>("measureValue");
-const stacked = shallowRef(false);
+const needsStack = shallowRef(false);
+const stacked = computed(() => props.stackLabel || needsStack.value);
 const readingWidth = shallowRef(0);
 watchPostEffect((onCleanup) => {
   const box = frame.value;
@@ -43,7 +45,7 @@ watchPostEffect((onCleanup) => {
   // the same native input mounted when the value or available space changes.
   const observer = new ResizeObserver(() => {
     if (!box.clientWidth) return;
-    stacked.value = Boolean(props.label || props.unit) && content.offsetWidth > box.clientWidth;
+    needsStack.value = Boolean(props.label || props.unit) && content.offsetWidth > box.clientWidth;
     const probe = getComputedStyle(content);
     const minWidth =
       reading.offsetWidth +
@@ -208,6 +210,8 @@ let restored = false;
   --field-border: var(--ha-color-border-neutral-quiet, var(--divider-color));
   --field-background: var(--card-background-color);
   --field-radius: var(--ha-border-radius-md, 8px);
+  --field-value-color: var(--primary-text-color);
+  --field-label-color: var(--secondary-text-color);
 }
 .decimal:not(.disabled):hover {
   --field-border: var(--ha-color-border-neutral-normal, var(--divider-color));
@@ -217,6 +221,8 @@ let restored = false;
 }
 .decimal.disabled {
   --field-background: var(--ha-color-form-background-disabled, var(--secondary-background-color));
+  --field-value-color: var(--disabled-text-color);
+  --field-label-color: var(--disabled-text-color);
 }
 .decimal.invalid {
   --field-border: var(--error-color);
@@ -250,6 +256,12 @@ let restored = false;
   border: 1px solid var(--field-border);
   border-radius: var(--field-radius);
   background: var(--field-background);
+}
+.heading,
+.native label,
+.start,
+.unit {
+  color: var(--field-label-color);
 }
 .heading {
   align-items: start;
@@ -286,6 +298,7 @@ ha-input::part(wa-base) {
   gap: var(--field-gap);
 }
 ha-input::part(wa-input) {
+  color: var(--field-value-color);
   font: inherit;
   text-align: end;
   min-inline-size: 0;
@@ -306,7 +319,7 @@ input {
   padding: 0;
   font: inherit;
   text-align: end;
-  color: var(--primary-text-color);
+  color: var(--field-value-color);
   background: transparent;
   border: 0;
   outline: 0;
