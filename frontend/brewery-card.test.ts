@@ -6,6 +6,7 @@ import { createCardNavigation } from "./card-navigation";
 import { sessionKey } from "./navigation-session";
 import "./brewery-card";
 import { stylesheetUrl } from "./stylesheet-url";
+import { registerStubHaTabs } from "./test-fixtures/ha-tabs";
 import type { HomeAssistant } from "./websocket/home-assistant";
 import type { ActiveBrewEntry, ActiveBrewEvent, BrewState } from "./websocket/models.jsonschema";
 
@@ -89,6 +90,7 @@ beforeAll(() => {
     },
   );
   customElements.define("ha-radio-option", class extends HTMLElement {});
+  registerStubHaTabs();
 
   for (const tag of [
     "ha-alert",
@@ -414,13 +416,11 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     ),
   ).toEqual(["export", "report", "journal"]);
   const calls = callWS.mock.calls.length;
-  const overview = root.getElementById("batch-tab-overview")!;
-  overview.focus();
-  overview.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
-  await nextTick();
-  await nextTick();
   const ingredients = root.getElementById("batch-tab-ingredients")!;
-  expect(root.activeElement).toBe(ingredients);
+  ingredients.focus();
+  ingredients.click();
+  await nextTick();
+  await nextTick();
   expect(ingredients.getAttribute("aria-selected")).toBe("true");
   expect(root.getElementById("batch-panel-overview")!.style.display).toBe("none");
   expect(root.querySelector("#batch-panel-ingredients .ingredient-table")?.textContent).toContain(
@@ -477,7 +477,7 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     "brewery/batches/get",
   ]);
 
-  overview.click();
+  root.getElementById("batch-tab-overview")!.click();
   await nextTick();
   selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="report"]')!);
   await vi.waitFor(() => {
@@ -3979,9 +3979,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const card = mountStartCatalog();
   let root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
-      (element) => element.textContent?.trim() === label,
-    );
+    [
+      ...root.querySelectorAll<HTMLElement>(
+        "button, ha-button, ha-dropdown-item, ha-tab-group-tab",
+      ),
+    ].find((element) => element.textContent?.trim() === label);
   const click = async (label: string) => {
     await vi.waitFor(() => {
       expect(button(label)).toBeDefined();

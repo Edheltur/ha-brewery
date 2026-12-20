@@ -47,7 +47,7 @@ declare module "vue" {
       active: string;
       onWaTabShow?: (event: CustomEvent<{ name: string }>) => void;
     }>;
-    "ha-tab-group-tab": Element<{ panel: string; disabled: boolean }>;
+    "ha-tab-group-tab": Element<{ panel: string; disabled?: boolean }>;
     "ha-checkbox": Element<{
       checked: boolean;
       value?: string;

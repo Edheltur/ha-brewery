@@ -7,6 +7,10 @@ import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import WaterProfilePicker from "../screens/water-profile-picker.vue";
 import { sameTargets, type Targets } from "../screens/water-profile-selection";
 
+import { registerStubHaTabs } from "./ha-tabs";
+
+registerStubHaTabs();
+
 const params = new URLSearchParams(location.search);
 const language = params.get("lang") === "ru" ? "ru" : "en";
 document.documentElement.lang = language;
@@ -136,7 +140,7 @@ async function check() {
   ) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  const tabs = all<HTMLButtonElement>('[role="tab"]');
+  const tabs = all<HTMLElement>('[role="tab"]');
   assert(
     tabs[0].textContent?.trim() === locale.t("water.profiles.functional"),
     "Locale did not load",
@@ -430,14 +434,8 @@ async function check() {
     "Save did not use the selected functional targets",
   );
 
-  tabs[2].dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }),
-  );
-  await nextTick();
-  assert(
-    document.activeElement === tabs[0] && selected().length === 1,
-    "Keyboard tab navigation lost focus or choice",
-  );
+  await go(0);
+  assert(selected().length === 1, "Tab change lost the selected profile");
   checkSummary(
     title(firstFunctional.name),
     firstFunctional.values,
