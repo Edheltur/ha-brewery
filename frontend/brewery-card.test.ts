@@ -11286,41 +11286,63 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   ).toBe(false);
 });
 
-it("collapses confirmed readiness and sends the initial charge transition once", async () => {
+it("retries readiness refusals and heats only after both groups are confirmed", async () => {
+  renderNativeTransitionButton = true;
+  onTestFinished(() => {
+    renderNativeTransitionButton = false;
+  });
   const snapshot = preparationSnapshot();
-  const [operation, transition] = snapshot.commands;
-  if (operation?.kind !== "action" || transition?.kind !== "transition")
+  const [brewery, transition] = snapshot.commands;
+  if (brewery?.kind !== "action" || transition?.kind !== "transition")
     throw new Error("Invalid preparation fixture");
-  const instruments = { ...operation, name: "prepare_instruments" };
-  snapshot.commands.splice(1, 0, instruments);
+  const instruments = { ...brewery, name: "prepare_instruments" };
+  const initiallyBlocked = {
+    ...transition,
+    blocking_actions: [brewery.name, instruments.name],
+  };
+  const afterBrewery = { ...transition, blocking_actions: [instruments.name] };
+  snapshot.commands = [brewery, instruments, initiallyBlocked];
+
+  const fact = (action: string, id: string) => ({
+    entry: {
+      type: "operation_completed" as const,
+      action,
+      stage: "preparation" as const,
+      id,
+      occurred_at: brewObserved,
+    },
+    form: { schema: [], data: {} },
+    can_delete: true,
+  });
+  const breweryFact = fact(brewery.name, "brewery-ready");
   const preparing = brewSnapshot({
     ...snapshot,
     revision: 2,
-    commands: [instruments, { ...transition, blocking_actions: [] }],
+    commands: [instruments, afterBrewery],
     journal: [
       {
         stage: "preparation",
         entered_at: brewStart,
         duration_seconds: 30,
-        entries: [
-          {
-            entry: {
-              type: "operation_completed",
-              action: operation.name,
-              stage: "preparation",
-              id: "brewery-ready",
-              occurred_at: brewObserved,
-            },
-            form: { schema: [], data: {} },
-            can_delete: true,
-          },
-        ],
+        entries: [breweryFact],
+      },
+    ],
+  });
+  const reopened = brewSnapshot({ ...snapshot, revision: 3 });
+  const prepared = brewSnapshot({
+    ...preparing,
+    revision: 5,
+    commands: [{ ...transition, blocking_actions: [] }],
+    journal: [
+      {
+        ...preparing.journal[0]!,
+        entries: [breweryFact, fact(instruments.name, "instruments-ready")],
       },
     ],
   });
   const heating = brewSnapshot({
     ...snapshot,
-    revision: 3,
+    revision: 6,
     stage: "mash_water_heating",
     stage_program: {
       initial_grain: { value: 1.23456, unit: "kg" },
@@ -11333,88 +11355,191 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   });
   const mashing = brewSnapshot({
     ...snapshot,
-    revision: 6,
+    revision: 7,
     stage: "mashing",
     stage_program: { mash: snapshot.stage_program!.mash },
     commands: [],
   });
-  const result = Promise.withResolvers<unknown>();
+
+  const confirmRefusal = Promise.withResolvers<unknown>();
   const confirm = Promise.withResolvers<unknown>();
+  const cancelRefusal = Promise.withResolvers<unknown>();
   const cancel = Promise.withResolvers<unknown>();
-  const reopened = brewSnapshot({ ...snapshot, revision: 3 });
-  const heatingAfterReconfirm = { ...heating, revision: 5 };
-  const fixture = brewFixture(snapshot, ({ action, type, expected_revision }) => {
-    if (action === operation.name)
-      return expected_revision === 1
-        ? confirm.promise
-        : { outcome: "applied", state: { ...preparing, revision: 4 } };
-    if (type === "brewery/brews/delete_entry") return cancel.promise;
-    if (action === transition.name) return { outcome: "applied", state: heatingAfterReconfirm };
-    if (action === "start_mashing") return result.promise;
-    throw new Error(String(action));
+  const confirmInstruments = Promise.withResolvers<unknown>();
+  const result = Promise.withResolvers<unknown>();
+  const confirmBrewery = vi
+    .fn()
+    .mockReturnValueOnce(confirmRefusal.promise)
+    .mockReturnValueOnce(confirm.promise)
+    .mockReturnValueOnce({ outcome: "applied", state: { ...preparing, revision: 4 } });
+  const cancelBrewery = vi
+    .fn()
+    .mockReturnValueOnce(cancelRefusal.promise)
+    .mockReturnValueOnce(cancel.promise);
+  const fixture = brewFixture(snapshot, (request) => {
+    if (request.action === brewery.name) return confirmBrewery(request);
+    if (request.type === "brewery/brews/delete_entry") return cancelBrewery(request);
+    if (request.action === instruments.name) return confirmInstruments.promise;
+    if (request.action === transition.name) return { outcome: "applied", state: heating };
+    if (request.action === "start_mashing") return result.promise;
+    throw new Error(String(request.action));
   });
+
   await fixture.open();
-  const [breweryGroup, other] = fixture.root.querySelectorAll<ExpansionPanel>(
-    ".operations ha-expansion-panel",
-  );
-  const group = breweryGroup!;
-  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
-  other!.shadowRoot!.querySelector("button")!.click();
+  const groups = fixture.root.querySelectorAll<ExpansionPanel>(".operations ha-expansion-panel");
+  expect(groups).toHaveLength(2);
+  const group = groups[0]!;
+  const other = groups[1]!;
   const summary = group.shadowRoot!.querySelector("button")!;
-  summary.click();
-  const confirmLabel = "Confirm readiness";
-  const clearLabel = "Cancel readiness";
+  const otherSummary = other.shadowRoot!.querySelector("button")!;
   const button = group.querySelector<HaButton>("ha-button")!;
-  button.focus();
-  button.click();
-  button.click();
-  await nextTick();
-  expect(button.getAttribute("aria-busy")).toBe("true");
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(
-    fixture.callWS.mock.calls.filter(([request]) => request.action === operation.name),
-  ).toHaveLength(1);
-  expect(group.expanded).toBe(true);
-  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
-  confirm.resolve({ outcome: "applied", state: preparing });
-  await vi.waitFor(() => expect(group.expanded).toBe(false));
-  expect(group.shadowRoot!.activeElement).toBe(summary);
-  expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 2");
-  expect(other!.expanded).toBe(true);
-  expect(group.querySelector('[slot="leading-icon"] ha-icon')?.getAttribute("icon")).toBe(
-    "mdi:check",
-  );
-  summary.click();
-  expect(group.expanded).toBe(true);
-  const clear = fixture.button(clearLabel)!;
-  expect(clear).toBe(button);
-  clear.focus();
-  clear.click();
-  clear.click();
-  await nextTick();
-  expect(clear.getAttribute("aria-busy")).toBe("true");
-  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeTruthy();
-  expect(
-    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/delete_entry"),
-  ).toHaveLength(1);
-  cancel.resolve({ outcome: "applied", state: reopened });
-  await vi.waitFor(() => expect(clear.textContent?.trim()).toBe(confirmLabel));
-  expect(fixture.root.activeElement).toBe(clear);
-  expect(group.expanded).toBe(true);
-  expect(other!.expanded).toBe(true);
-  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
-  expect(fixture.callWS).toHaveBeenCalledWith({
+  const otherButton = other.querySelector<HaButton>("ha-button")!;
+  const heat = fixture.root.querySelector<HaButton>(".transition ha-button")!;
+  const description = () =>
+    heat.shadowRoot!.querySelector("button")!.getAttribute("aria-description");
+  const error = () => fixture.root.querySelector('[role="alert"]');
+  const icon = (panel: ExpansionPanel) => panel.querySelector('[slot="leading-icon"] ha-icon');
+  const count = () => fixture.root.querySelector(".readiness-count")?.textContent?.trim();
+  const bothReasons = "Brewery not prepared. Instruments not prepared";
+  const instrumentReason = "Instruments not prepared";
+  const refusal = {
+    code: "brew_action_unavailable",
+    translation_domain: "brewery",
+    translation_key: "brew_action_unavailable",
+  };
+  const execute = (action: string, revision: number) => ({
+    type: "brewery/brews/execute",
+    batch_id: snapshot.batch_id,
+    expected_revision: revision,
+    action,
+  });
+  const deleteBrewery = {
     type: "brewery/brews/delete_entry",
     batch_id: snapshot.batch_id,
     expected_revision: 2,
     entry_id: "brewery-ready",
+  };
+
+  function expectBlocked(reasons: string) {
+    expect(heat.disabled).toBe(true);
+    expect(description()).toBe(reasons);
+    expect(fixture.root.querySelector(".transition [data-code]")).toBeNull();
+    heat.click();
+    expect(
+      fixture.callWS.mock.calls.filter(([request]) => request.action === transition.name),
+    ).toHaveLength(0);
+  }
+  function expectBothOpen() {
+    expect(group.expanded).toBe(true);
+    expect(other.expanded).toBe(true);
+  }
+  async function pressTwice(control: HaButton) {
+    control.focus();
+    control.click();
+    control.click();
+    await nextTick();
+    expect(control).toHaveProperty("loading", true);
+    expect(control.getAttribute("aria-busy")).toBe("true");
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+  }
+  async function expectRefusal() {
+    await vi.waitFor(() => {
+      expect(button.getAttribute("aria-busy")).toBe("false");
+      expect(button.getAttribute("aria-disabled")).toBe("false");
+      expect(button).toHaveProperty("loading", false);
+      expect(error()?.textContent?.trim()).toBe("Could not complete the request. Try again.");
+    });
+    expectBothOpen();
+  }
+
+  summary.click();
+  otherSummary.click();
+  await vi.waitFor(() => expectBlocked(bothReasons));
+  await pressTwice(button);
+  expect(confirmBrewery.mock.calls).toEqual([[execute(brewery.name, 1)]]);
+  expect(icon(group)).toBeNull();
+  expectBothOpen();
+  confirmRefusal.reject(refusal);
+  await expectRefusal();
+  expect(fixture.root.activeElement).toBe(button);
+  expect(count()).toBe("Ready: 0 of 2");
+  expect(icon(group)).toBeNull();
+  expect(button.textContent?.trim()).toBe("Confirm readiness");
+  expectBlocked(bothReasons);
+
+  await pressTwice(button);
+  expect(confirmBrewery.mock.calls).toEqual([
+    [execute(brewery.name, 1)],
+    [execute(brewery.name, 1)],
+  ]);
+  confirm.resolve({ outcome: "applied", state: preparing });
+  await vi.waitFor(() => {
+    expect(group.expanded).toBe(false);
+    expect(description()).toBe(instrumentReason);
+    expect(error()).toBeNull();
   });
-  clear.click();
-  const otherSummary = other!.shadowRoot!.querySelector("button")!;
+  expect(group.shadowRoot!.activeElement).toBe(summary);
+  expect(count()).toBe("Ready: 1 of 2");
+  expect(other.expanded).toBe(true);
+  expect(icon(group)?.getAttribute("icon")).toBe("mdi:check");
+  expectBlocked(instrumentReason);
+
+  summary.click();
+  expectBothOpen();
+  expect(button.textContent?.trim()).toBe("Cancel readiness");
+  await pressTwice(button);
+  expect(cancelBrewery.mock.calls).toEqual([[deleteBrewery]]);
+  expect(icon(group)).toBeTruthy();
   otherSummary.focus();
-  await vi.waitFor(() => expect(group.expanded).toBe(false));
-  expect(other!.shadowRoot!.activeElement).toBe(otherSummary);
+  cancelRefusal.reject(refusal);
+  await expectRefusal();
+  expect(other.shadowRoot!.activeElement).toBe(otherSummary);
+  expect(count()).toBe("Ready: 1 of 2");
+  expect(icon(group)?.getAttribute("icon")).toBe("mdi:check");
+  expect(button.textContent?.trim()).toBe("Cancel readiness");
+  expectBlocked(instrumentReason);
+
+  await pressTwice(button);
+  expect(cancelBrewery.mock.calls).toEqual([[deleteBrewery], [deleteBrewery]]);
+  cancel.resolve({ outcome: "applied", state: reopened });
+  await vi.waitFor(() => {
+    expect(button.textContent?.trim()).toBe("Confirm readiness");
+    expect(description()).toBe(bothReasons);
+    expect(error()).toBeNull();
+  });
+  expect(fixture.root.activeElement).toBe(button);
+  expectBothOpen();
+  expect(count()).toBe("Ready: 0 of 2");
+  expect(icon(group)).toBeNull();
+  expectBlocked(bothReasons);
+
+  button.click();
+  otherSummary.focus();
+  await vi.waitFor(() => {
+    expect(group.expanded).toBe(false);
+    expect(description()).toBe(instrumentReason);
+  });
+  expect(other.shadowRoot!.activeElement).toBe(otherSummary);
+  expectBlocked(instrumentReason);
+  await pressTwice(otherButton);
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.action === instruments.name),
+  ).toEqual([[execute(instruments.name, 4)]]);
+  expect(count()).toBe("Ready: 1 of 2");
+  expect(icon(other)).toBeNull();
+  expectBlocked(instrumentReason);
+  confirmInstruments.resolve({ outcome: "applied", state: prepared });
+  await vi.waitFor(() => {
+    expect(count()).toBe("Ready: 2 of 2");
+    expect(description()).toBeNull();
+    expect(heat.disabled).toBe(false);
+  });
+  expect(icon(other)?.getAttribute("icon")).toBe("mdi:check");
+  expect(other.shadowRoot!.activeElement).toBe(otherSummary);
   await fixture.click("Start heating mash water");
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.action === transition.name),
+  ).toEqual([[execute(transition.name, 5)]]);
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
   expect(
     [...fixture.root.querySelectorAll("dt")].find(
@@ -11438,7 +11563,7 @@ it("collapses confirmed readiness and sends the initial charge transition once",
       type: "brewery/brews/execute",
       action: "start_mashing",
       batch_id: snapshot.batch_id,
-      expected_revision: 5,
+      expected_revision: 6,
     },
   ]);
   result.resolve({ outcome: "applied", state: mashing });
