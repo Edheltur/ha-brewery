@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import ContextMessage from "../../context-message.vue";
 import ReportChart from "../../charts/report-chart.vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
-import { journalDisplay, type JournalEntry } from "../brew-display";
+import { journalDisplay, warningDescription, type JournalEntry } from "../brew-display";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import type { BrewReport } from "../use-brew-report";
 import { metrologyXAxis, pairedCoordinates } from "./report-metrology";
@@ -36,6 +37,13 @@ const groups = computed(() =>
         coordinates: pairedCoordinates(sample, group.applied_wcf),
         hydrometer: source(hydrometer, "hydrometer"),
         refractometer: source(refractometer, "refractometer", sample.refractometer_brix_before_wcf),
+        diagnostics: {
+          hydrometer: hydrometer ? display.value.densityMessages(hydrometer) : [],
+          refractometer:
+            refractometer && refractometer !== hydrometer
+              ? display.value.densityMessages(refractometer)
+              : [],
+        },
         hydrometerContext,
         refractometerContext,
         sharedContext:
@@ -157,6 +165,7 @@ const chartGroups = computed(() =>
         :x-ticks="{ stepSize: xAxis.stepSize, maximumFractionDigits: 1 }"
         symmetric-y
         y-unit="plato"
+        y-tick-unit="°P"
         mode="scatter"
         :locale="language"
         :number-format="numberFormat"
@@ -181,7 +190,7 @@ const chartGroups = computed(() =>
               <span v-if="row.sharedContext">{{ row.sharedContext }}</span>
             </p>
             <dl class="pair-values">
-              <div v-for="kind in instrumentKinds" :key="kind">
+              <div v-for="kind in instrumentKinds" :key="kind" class="pair-instrument">
                 <dt>{{ i18n.t(`brew.report.metrology.${kind}`) }}</dt>
                 <dd class="pair-value">
                   {{
@@ -200,13 +209,23 @@ const chartGroups = computed(() =>
                         ?.text ?? "—"
                     }}
                   </div>
+                  <ContextMessage
+                    v-for="message in row.diagnostics[kind]"
+                    :key="message.code"
+                    :code="message.code"
+                    severity="warning"
+                    inline
+                    quiet
+                    :description="warningDescription(i18n, message.description)"
+                    >{{ message.text }}</ContextMessage
+                  >
                 </dd>
               </div>
-              <div>
+              <div class="pair-metric">
                 <dt>{{ i18n.t("brew.report.metrology.observed") }}</dt>
                 <dd class="pair-value">{{ factor(row.sample.wcf) }}</dd>
               </div>
-              <div>
+              <div class="pair-metric">
                 <dt>{{ i18n.t("brew.report.metrology.pair_difference") }}</dt>
                 <dd class="pair-value">{{ value(row.coordinates.y, "plato", true) }}</dd>
               </div>
@@ -255,19 +274,24 @@ const chartGroups = computed(() =>
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 0.75em;
+  text-align: start;
   margin: 0;
 }
 .pair-values dd {
   margin: 0;
 }
-.pair-values > div {
+.pair-instrument {
   display: grid;
   grid-template-rows: subgrid;
-  grid-row: span 2;
-}
-.pair-values > div:nth-child(-n + 2) {
   grid-row: span 3;
   padding-block-end: 0.25em;
+}
+.pair-metric {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.5em;
 }
 .pair-values dt {
   color: var(--secondary-text-color);
