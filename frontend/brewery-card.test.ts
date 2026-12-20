@@ -2886,7 +2886,11 @@ it("requires a fresh plan after a preparation revision conflict before retrying"
   await vi.waitFor(() => expect(panel.textContent).toContain("Added"));
 });
 
-async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unknown>) {
+async function mountWaterProfileEditor(
+  write?: (message: unknown) => Promise<unknown>,
+  options: { duplicateAuthor?: boolean; noTarget?: boolean } = {},
+) {
+  const author = { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} };
   const recipe = {
     ...stout,
     recipe: {
@@ -2901,8 +2905,10 @@ async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unk
       },
     },
     water: {
-      targets: { sulfate: 150, chloride: 50, calcium: 80.005 },
-      author: [{ name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} }],
+      targets: options.noTarget ? {} : { sulfate: 150, chloride: 50, calcium: 80.005 },
+      author: options.duplicateAuthor
+        ? [author, { ...author, values: { sulfate: 42, sodium: 0 } }]
+        : [author],
       catalog: [
         {
           name: "pale_hoppy",
@@ -3027,7 +3033,8 @@ it.each(["saved", "newly selected"])(
     expect(root.activeElement).toBe(initialFocus);
     useAuthor.click();
     await nextTick();
-    expect(root.activeElement).toBe(start === "saved" ? heading : customTab);
+    expect(heading.hasAttribute("tabindex")).toBe(false);
+    expect(root.activeElement).toBe(customTab);
     expect(input(0).value).toBe("");
     expect(input(2).value).toBe("0");
     expect(input(4).value).toBe("40.5");
@@ -3035,12 +3042,18 @@ it.each(["saved", "newly selected"])(
     await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
     if (start === "newly selected") {
-      input(4).value = "120,5";
-      input(4).dispatchEvent(new Event("input"));
+      const sulfate = input(4);
+      sulfate.focus();
+      sulfate.value = "120,5";
+      sulfate.setSelectionRange(3, 3);
+      sulfate.dispatchEvent(new Event("input"));
       await vi.waitFor(() =>
         expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance"),
       );
       expect(editor.querySelector(".author-preview")).toBeTruthy();
+      expect(input(4)).toBe(sulfate);
+      expect(root.activeElement).toBe(sulfate);
+      expect(sulfate.selectionStart).toBe(3);
       firstDiagnosis.resolve({});
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance");
@@ -3059,6 +3072,56 @@ it.each(["saved", "newly selected"])(
     await expand(true);
     expect(input(2).value).toBe("0");
     expect(input(4).value).toBe(String(values.sulfate));
+  },
+);
+
+it("shows no description gap before choosing a science water target", async () => {
+  const { editor, expand, choose, requests } = await mountWaterProfileEditor(undefined, {
+    noTarget: true,
+  });
+  await expand(true);
+  expect(editor.querySelector(".summary-description")).toBeNull();
+  await choose(0);
+  expect(editor.querySelector(".summary-description")).toBeTruthy();
+  expect(requests("/set_water_targets")).toHaveLength(0);
+});
+
+it.each(["keyboard", "touch", "focus moved"] as const)(
+  "applies the second same-name author composition with %s activation",
+  async (activation) => {
+    const { editor, expand, tab, input, requests } = await mountWaterProfileEditor(undefined, {
+      duplicateAuthor: true,
+    });
+    await expand(true);
+    await tab("Custom");
+    const selector = editor.querySelector<HTMLElement & { options: { label: string }[] }>(
+      ".author ha-select",
+    )!;
+    expect(selector.options.map(({ label }) => label)).toEqual([
+      "Sparge water (1)",
+      "Sparge water (2)",
+    ]);
+    selector.dispatchEvent(new CustomEvent("selected", { detail: { value: 1 } }));
+    await nextTick();
+    const button = editor.querySelector<HTMLElement>(".author-preview ha-button")!;
+    const customTab = editor.querySelector<HTMLElement>('ha-tab-group-tab[panel="custom"]')!;
+    const root = editor.getRootNode() as ShadowRoot;
+    const field = input(0);
+    button.focus();
+    if (activation === "focus moved") field.focus();
+    button.dispatchEvent(
+      new PointerEvent("click", {
+        bubbles: true,
+        detail: activation === "touch" ? 1 : 0,
+        pointerType: activation === "touch" ? "touch" : "",
+      }),
+    );
+    await nextTick();
+    const expectedFocus = { keyboard: customTab, touch: null, "focus moved": field };
+    expect(root.activeElement).toBe(expectedFocus[activation]);
+    expect(editor.querySelector(".author-preview")).toBeNull();
+    expect(input(4).value).toBe("42");
+    expect(requests("/set_water_targets")).toHaveLength(0);
   },
 );
 
