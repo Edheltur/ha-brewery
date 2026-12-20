@@ -12506,7 +12506,7 @@ it("compares restored raw water input with the latest confirmed plan", async () 
   plan.button("Добавить водоподготовку")!.click();
   await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("23"));
   expect(dirty()).toBeNull();
-  plan.enter(mash, "24");
+  plan.enter(mash, "2,125470");
   await vi.waitFor(() => expect(dirty()).not.toBeNull());
   const reads = plan.requests("brewery/batches/get").length;
   plan.confirm().click();
@@ -12518,13 +12518,18 @@ it("compares restored raw water input with the latest confirmed plan", async () 
     expect(plan.requests("brewery/batches/get")).toHaveLength(reads + 1);
     expect(plan.confirm().disabled).toBe(false);
   });
-  expect(plan.input(mash).value).toBe("24");
+  expect(plan.input(mash).value).toBe("2,125470");
   plan.enter(mash, "23");
   await nextTick();
   expect(dirty()).not.toBeNull();
   plan.enter(mash, "25");
   await vi.waitFor(() => expect(dirty()).toBeNull());
-  expect(plan.writes()).toHaveLength(1);
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      type: "brewery/batches/set_water_volumes",
+      mash_water_volume: 2.12547,
+    }),
+  ]);
 });
 
 it("discards only the mineralization draft and rejects a preview from before reconnect", async () => {
