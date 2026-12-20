@@ -8,7 +8,7 @@ PYTHONPATH=. uv run --no-sync python frontend/test-fixtures/numeric-rows/forms.p
 python frontend/test-fixtures/action-menus/serve.py /path/to/hass_frontend --numeric-rows
 
 BREW_FORMS_DATA=/tmp/brewery-numeric-forms.json npm exec --no -- vite \
-  --config frontend/test-fixtures/numeric-rows/vite.config.ts --port 4158 --strictPort
+  --config frontend/test-fixtures/numeric-rows/vite.config.ts --host 127.0.0.1 --port 4158 --strictPort
 
 BREW_PLAYWRIGHT=/path/to/playwright BREW_CHROMIUM=/path/to/chromium \
   node frontend/test-fixtures/numeric-rows/matrix.cjs
