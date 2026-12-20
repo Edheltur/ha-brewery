@@ -4,7 +4,7 @@ import { createQuantityFormatter } from "../quantity-format";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 type Quantity = Readonly<{ value: number; unit: string }>;
-defineProps<{
+const props = defineProps<{
   percentage?: Quantity;
   water?: Quantity;
   outdated?: boolean;
@@ -13,6 +13,11 @@ defineProps<{
 const { i18n, formatting } = useRecipeScreenUi();
 const formatter = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
+);
+const waterVolume = computed(() =>
+  props.water && props.water.value > 0
+    ? formatter.value.quantity({ value: props.water.value, unit: "ml" }, "conditioningWater")
+    : undefined,
 );
 </script>
 
@@ -24,10 +29,9 @@ const formatter = computed(() =>
         {{ formatter.quantity(percentage, "source") }}
       </slot>
     </div>
-    <dl v-if="water">
-      <dt>{{ i18n.t("ui.planning.grain_add_water") }}</dt>
-      <dd :class="{ outdated }">{{ formatter.quantity(water, "conditioningWater") }}</dd>
-    </dl>
+    <p v-if="waterVolume" :class="{ outdated }" class="water-instruction">
+      {{ i18n.t("ui.planning.grain_add_water", { amount: waterVolume }) }}
+    </p>
   </div>
 </template>
 
@@ -50,12 +54,9 @@ const formatter = computed(() =>
   flex: 0 1 11em;
   max-inline-size: 100%;
 }
-dl {
+.water-instruction {
   margin: 0;
   min-inline-size: 0;
-}
-dd {
-  margin: 0;
   font-variant-numeric: tabular-nums;
 }
 .outdated {

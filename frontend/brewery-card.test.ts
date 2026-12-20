@@ -4968,7 +4968,7 @@ it.each(["refusal", "disconnect", "revision conflict", "revision reconnect"])(
       blocked();
       expect(field().disabled).toBe(false);
       expect(choices()).toHaveLength(0);
-      expect(root.querySelector(".grain-conditioning dd")).toBeNull();
+      expect(root.querySelector(".grain-conditioning .water-instruction")).toBeNull();
       expect(action("Retry")).toBeUndefined();
       holdFresh = true;
       enter("2,5");
@@ -11245,17 +11245,23 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   if (operation?.kind !== "action") throw new Error("Missing preparation action");
   snapshot.commands[0] = { ...operation, name: "prepare_grain" };
   const malt = { name: "Pale malt", mass: { value: 1.23456, unit: "kg" as const } };
+  const munich = { name: "Munich", mass: { value: 3.66544, unit: "kg" as const } };
   snapshot.stage_program!.grain = {
     items: [
       { ...malt, mill: true },
+      { ...munich, mill: true },
       { name: "Flakes", mass: { value: 12.34567890123456, unit: "g" }, mill: false },
     ],
     has_grain: true,
-    requires_conditioning: false,
+    requires_conditioning: true,
     requires_milling: true,
-    milling_items: [malt],
-    total_mass: { value: 1.2469056789012345, unit: "kg" },
-    milling_mass: malt.mass,
+    milling_items: [malt, munich],
+    total_mass: { value: 4.912345678901234, unit: "kg" },
+    milling_mass: { value: 4.9, unit: "kg" },
+    conditioning: {
+      percentage: { value: 2, unit: "%" },
+      water_mass: { value: 98, unit: "g" },
+    },
   };
   const fixture = brewFixture(
     snapshot,
@@ -11270,9 +11276,11 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   group.shadowRoot!.querySelector("button")!.click();
   expect([...group.querySelectorAll("tbody .quantity")].map((cell) => cell.textContent)).toEqual([
     "1,23456 kg",
+    "3,66544 kg",
     "12,34567890123456 g",
   ]);
-  expect(group.querySelector(".grain-summary")?.textContent).toContain("1,25 kg");
+  expect(group.querySelector(".grain-summary")?.textContent).toContain("4,91 kg");
+  expect(group.querySelector(".water-instruction")?.textContent?.trim()).toBe("Add 98 mL of water");
   expect(
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
   ).toBe(false);
@@ -11281,12 +11289,14 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
 it("collapses confirmed readiness and sends the initial charge transition once", async () => {
   const snapshot = preparationSnapshot();
   const [operation, transition] = snapshot.commands;
-  if (!operation || transition?.kind !== "transition")
+  if (operation?.kind !== "action" || transition?.kind !== "transition")
     throw new Error("Invalid preparation fixture");
+  const instruments = { ...operation, name: "prepare_instruments" };
+  snapshot.commands.splice(1, 0, instruments);
   const preparing = brewSnapshot({
     ...snapshot,
     revision: 2,
-    commands: [{ ...transition, blocking_actions: [] }],
+    commands: [instruments, { ...transition, blocking_actions: [] }],
     journal: [
       {
         stage: "preparation",
@@ -11330,6 +11340,7 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   });
   const result = Promise.withResolvers<unknown>();
   const confirm = Promise.withResolvers<unknown>();
+  const cancel = Promise.withResolvers<unknown>();
   const reopened = brewSnapshot({ ...snapshot, revision: 3 });
   const heatingAfterReconfirm = { ...heating, revision: 5 };
   const fixture = brewFixture(snapshot, ({ action, type, expected_revision }) => {
@@ -11337,18 +11348,23 @@ it("collapses confirmed readiness and sends the initial charge transition once",
       return expected_revision === 1
         ? confirm.promise
         : { outcome: "applied", state: { ...preparing, revision: 4 } };
-    if (type === "brewery/brews/delete_entry") return { outcome: "applied", state: reopened };
+    if (type === "brewery/brews/delete_entry") return cancel.promise;
     if (action === transition.name) return { outcome: "applied", state: heatingAfterReconfirm };
     if (action === "start_mashing") return result.promise;
     throw new Error(String(action));
   });
   await fixture.open();
-  const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  const [breweryGroup, other] = fixture.root.querySelectorAll<ExpansionPanel>(
+    ".operations ha-expansion-panel",
+  );
+  const group = breweryGroup!;
+  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
+  other!.shadowRoot!.querySelector("button")!.click();
   const summary = group.shadowRoot!.querySelector("button")!;
   summary.click();
   const confirmLabel = "Confirm readiness";
-  const clearLabel = "Clear readiness";
-  const button = fixture.button(confirmLabel)!;
+  const clearLabel = "Cancel readiness";
+  const button = group.querySelector<HaButton>("ha-button")!;
   button.focus();
   button.click();
   button.click();
@@ -11358,28 +11374,46 @@ it("collapses confirmed readiness and sends the initial charge transition once",
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.action === operation.name),
   ).toHaveLength(1);
+  expect(group.expanded).toBe(true);
+  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
   confirm.resolve({ outcome: "applied", state: preparing });
   await vi.waitFor(() => expect(group.expanded).toBe(false));
   expect(group.shadowRoot!.activeElement).toBe(summary);
-  expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 1");
+  expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 1 of 2");
+  expect(other!.expanded).toBe(true);
+  expect(group.querySelector('[slot="leading-icon"] ha-icon')?.getAttribute("icon")).toBe(
+    "mdi:check",
+  );
   summary.click();
   expect(group.expanded).toBe(true);
   const clear = fixture.button(clearLabel)!;
-  expect(clear.getAttribute("aria-pressed")).toBe("true");
+  expect(clear).toBe(button);
   clear.focus();
   clear.click();
-  await vi.waitFor(() => expect(fixture.button(confirmLabel)).toBe(clear));
+  clear.click();
+  await nextTick();
+  expect(clear.getAttribute("aria-busy")).toBe("true");
+  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeTruthy();
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/delete_entry"),
+  ).toHaveLength(1);
+  cancel.resolve({ outcome: "applied", state: reopened });
+  await vi.waitFor(() => expect(clear.textContent?.trim()).toBe(confirmLabel));
   expect(fixture.root.activeElement).toBe(clear);
   expect(group.expanded).toBe(true);
-  expect(clear.getAttribute("aria-pressed")).toBe("false");
+  expect(other!.expanded).toBe(true);
+  expect(group.querySelector('[slot="leading-icon"] ha-icon')).toBeNull();
   expect(fixture.callWS).toHaveBeenCalledWith({
     type: "brewery/brews/delete_entry",
     batch_id: snapshot.batch_id,
     expected_revision: 2,
     entry_id: "brewery-ready",
   });
-  await fixture.click(confirmLabel);
+  clear.click();
+  const otherSummary = other!.shadowRoot!.querySelector("button")!;
+  otherSummary.focus();
   await vi.waitFor(() => expect(group.expanded).toBe(false));
+  expect(other!.shadowRoot!.activeElement).toBe(otherSummary);
   await fixture.click("Start heating mash water");
   await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
   expect(

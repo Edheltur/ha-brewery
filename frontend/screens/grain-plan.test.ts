@@ -12,6 +12,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
       options: [{ index: 0, name, mass }],
       grain: {
         has_grain: true,
+        requires_milling: value > 0,
         total_mass: mass,
         milling_mass: mass,
         ...(water === undefined
@@ -38,14 +39,14 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
     },
   };
   const hass = shallowRef<HomeAssistant | undefined>(client);
-  const props = reactive({ recipeId: "vienna", recipeRevision: 1, scale: 1 });
+  const props = reactive({ recipeId: "vienna", recipeRevision: 1, scale: 1, editing: true });
   const saved = { milling_indices: [0] };
   const onChange = vi.fn();
   const renderError = vi.fn();
   const app = createApp({
     setup() {
       provideRecipeScreenUi(() => hass.value);
-      return () => h(GrainPlan, { ...props, saved, editing: true, onChange });
+      return () => h(GrainPlan, { ...props, saved, onChange });
     },
   });
   app.config.errorHandler = renderError;
@@ -53,9 +54,9 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   app.mount(root);
   onTestFinished(() => app.unmount());
   const conditioning = () => root.querySelector<HTMLInputElement>(".conditioning input")!;
-  const option = () => root.querySelector("ha-checkbox");
+  const option = () => root.querySelector<HTMLInputElement>("ha-checkbox");
   const mass = () => root.querySelector(".grain-summary dd")?.textContent;
-  const water = () => root.querySelector(".grain-conditioning dd")?.textContent;
+  const water = () => root.querySelector(".water-instruction")?.textContent?.trim();
   const outdated = () => root.querySelector(".grain-summary dd.outdated");
   const retry = () => root.querySelector<HTMLButtonElement>("[role=alert] ha-button")!;
 
@@ -72,6 +73,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
     ),
   ).toEqual(["Vienna", "4 kg"]);
   expect(conditioning().value).toBe("");
+  expect(water()).toBeUndefined();
   expect(callWS.mock.lastCall?.[0]).not.toHaveProperty("grain_conditioning");
 
   callWS.mockResolvedValue(preview("Vienna", 8));
@@ -99,6 +101,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   );
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ grain_conditioning: 0 });
   expect(conditioning().value).toBe("0.0");
+  expect(water()).toBeUndefined();
   expect(mass()).toBe("8 of 8 kg");
 
   const old = Promise.withResolvers<unknown>();
@@ -126,15 +129,15 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   enterConditioning("2.0");
   expect(callWS.mock.lastCall?.[0]).toMatchObject({ ...draft, recipe_scale: 2 });
 
-  fresh.resolve(preview("Fresh Vienna", 6, 120));
-  await vi.waitFor(() => expect(water()).toBe("120 g"));
+  fresh.resolve(preview("Fresh Vienna", 4.9, 98));
+  await vi.waitFor(() => expect(water()).toBe("Add 98 mL of water"));
   expect(outdated()).toBeNull();
   expect(
     Array.from(
       option()?.querySelectorAll(".grain-option > span") ?? [],
       (cell) => cell.textContent,
     ),
-  ).toEqual(["Fresh Vienna", "6 kg"]);
+  ).toEqual(["Fresh Vienna", "4.9 kg"]);
   expect(onChange).toHaveBeenLastCalledWith(draft, true, [0]);
   expect(conditioning().value).toBe("2.0");
   expect(root.querySelector<HTMLInputElement>("ha-checkbox")?.checked).toBe(true);
@@ -148,9 +151,33 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
       option()?.querySelectorAll(".grain-option > span") ?? [],
       (cell) => cell.textContent,
     ),
-  ).toEqual(["Fresh Vienna", "6 kg"]);
-  expect(water()).toBe("120 g");
+  ).toEqual(["Fresh Vienna", "4.9 kg"]);
+  expect(water()).toBe("Add 98 mL of water");
   expect(onChange.mock.calls).toHaveLength(changes);
+
+  callWS.mockResolvedValue({
+    ...preview("Fresh Vienna", 4.9),
+    grain: {
+      ...preview("Fresh Vienna", 4.9).grain,
+      requires_milling: false,
+      milling_mass: { value: 0, unit: "kg" },
+    },
+  });
+  option()!.checked = false;
+  option()!.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(mass()).toBe("0 of 4.9 kg"));
+  expect(water()).toBeUndefined();
+  expect(conditioning().value).toBe("2.0");
+
+  callWS.mockResolvedValue(preview("Fresh Vienna", 4.9, 98));
+  option()!.checked = true;
+  option()!.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(water()).toBe("Add 98 mL of water"));
+  expect(conditioning().value).toBe("2.0");
+  expect(callWS.mock.lastCall?.[0]).toMatchObject(draft);
+  props.editing = false;
+  await nextTick();
+  expect(water()).toBe("Add 98 mL of water");
 
   expect(renderError).not.toHaveBeenCalled();
 });
