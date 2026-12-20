@@ -695,16 +695,16 @@ it("keeps complete and partial samples in order and matches the journal densitie
 
 it("keeps the saved pH status outside the sample form while the draft changes", async () => {
   const view = mountBrew(mashState());
-  await vi.waitFor(() => expect(view.root.textContent).toContain("Within target"));
+  await vi.waitFor(() => expect(view.root.textContent).toContain("Within range"));
   await view.click("Measure sample");
   const input = view.root.querySelector<HTMLInputElement>('form input[id$="-ph"]')!;
   input.focus();
   input.value = "6,117";
   input.dispatchEvent(new Event("input"));
   await settle();
-  expect(view.root.textContent).toContain("Within target");
-  expect(view.root.querySelector("form")?.textContent).not.toContain("Outside target");
-  expect(view.root.querySelector("form")?.textContent).not.toContain("Within target");
+  expect(view.root.textContent).toContain("Within range");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Out of range");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Within range");
   expect(document.activeElement).toBe(input);
 });
 

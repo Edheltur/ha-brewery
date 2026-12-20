@@ -208,6 +208,20 @@ const readiness = computed(() =>
   }),
 );
 
+const visibleReadiness = computed(() => {
+  if (props.state.stage === "preparation")
+    return props.state.stage_program ? readiness.value : operations.value;
+  if (props.state.stage === "cooling")
+    return operations.value.filter(({ name }) => name === "prepare_fermenter");
+  return [];
+});
+
+function visibleTransitionReasons(command: Transition) {
+  return transitionReasons(command).filter(
+    ({ code }) => !visibleReadiness.value.some(({ name, fact }) => name === code && !fact),
+  );
+}
+
 watch(
   () => props.state,
   (state, previous) => {
@@ -474,15 +488,12 @@ function mashPhAge(readingTime: string, elapsed: number | undefined) {
 function phNumber(value: number) {
   return display.value.measurement({ value, unit: "pH" });
 }
-function phStatus(value: number) {
+const mashPhSeverity = computed(() => {
+  const reading = latestMashPh.value;
   const target = props.state.mash_ph_target;
-  if (!target) return undefined;
-  return i18n.value.t(
-    value >= target.lower && value <= target.upper
-      ? "ui.planning.mash_ph_within"
-      : "ui.planning.mash_ph_outside",
-  );
-}
+  if (!reading || !target) return null;
+  return reading.value >= target.lower && reading.value <= target.upper ? "success" : "warning";
+});
 
 const confirmation = shallowRef<{
   stage: string;
@@ -944,25 +955,33 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </time>
       </BrewClock>
     </header>
-    <div v-if="state.stage === 'mashing'">
+    <div v-if="state.stage === 'mashing'" class="mash-ph">
       <p>
-        {{ i18n.t("ui.planning.mash_ph_target") }} ·
+        {{ i18n.t("ui.planning.active_mash_ph_target") }} ·
         {{
           state.mash_ph_target
             ? `${phNumber(state.mash_ph_target.lower)}–${phNumber(state.mash_ph_target.upper)}`
             : i18n.t("ui.planning.unknown")
         }}
       </p>
-      <p>
-        {{ i18n.t("ui.planning.latest_mash_ph") }} ·
-        {{ latestMashPh ? phNumber(latestMashPh.value) : i18n.t("ui.states.no_data") }}
-        <BrewClock v-if="latestMashPh" v-slot="{ elapsed }">
+      <p v-if="latestMashPh">
+        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ phNumber(latestMashPh.value) }}
+        <BrewClock v-slot="{ elapsed }">
           · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge(latestMashPh.time, elapsed) }) }}
         </BrewClock>
-        <template v-if="latestMashPh && state.mash_ph_target">
-          · {{ phStatus(latestMashPh.value) }}
-        </template>
       </p>
+      <ContextMessage v-else severity="info" inline>
+        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ i18n.t("ui.states.no_data") }}
+      </ContextMessage>
+      <ContextMessage v-if="mashPhSeverity" :severity="mashPhSeverity" inline>
+        {{
+          i18n.t(
+            mashPhSeverity === "success"
+              ? "ui.planning.mash_ph_within"
+              : "ui.planning.mash_ph_outside",
+          )
+        }}
+      </ContextMessage>
     </div>
     <section
       v-if="state.sparge && spargeVolumes"
@@ -1237,7 +1256,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <div v-if="admin" class="transitions">
         <div v-for="command in primaryTransitions" :key="command.name" class="transition">
           <ContextMessage
-            v-for="reason in transitionReasons(command)"
+            v-for="reason in visibleTransitionReasons(command)"
             :key="reason.code"
             :code="reason.code"
             severity="warning"
@@ -1326,6 +1345,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.mash-ph {
+  display: grid;
+  gap: 0.25rem;
+}
+.mash-ph p,
 .readiness-count {
   margin: 0;
 }
@@ -1337,6 +1361,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
+  gap: 0.5rem;
+}
+.transition {
+  display: grid;
   gap: 0.5rem;
 }
 .transition ha-button {

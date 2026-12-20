@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  severity: "info" | "warning" | "error";
+  severity: "info" | "success" | "warning" | "error";
   inline?: boolean;
   icon?: string;
   quiet?: boolean;
@@ -10,6 +10,7 @@ defineProps<{
 
 const icons = {
   info: "mdi:information-outline",
+  success: "mdi:check-circle-outline",
   warning: "mdi:alert-outline",
   error: "mdi:alert-circle-outline",
 };
@@ -56,6 +57,9 @@ ha-icon {
 }
 .info ha-icon {
   color: var(--secondary-text-color);
+}
+.success ha-icon {
+  color: var(--success-color, #2e7d32);
 }
 .warning ha-icon {
   color: var(--warning-color, #b85f00);
