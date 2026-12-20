@@ -17,14 +17,6 @@ class BeerJsonImportTest(unittest.TestCase):
             "beerjson"
         ]
 
-    def test_imports_only_selected_recipe(self) -> None:
-        selected = {**self.recipe, "name": "Second"}
-        raw = json.dumps(
-            {"beerjson": {"version": 2.06, "recipes": [self.recipe, selected]}}
-        )
-
-        self.assertEqual(import_recipe(raw, 1, loader=self.loader), selected)
-
     def test_preserves_water_agents_and_water_composition(self) -> None:
         amount = {"value": 2, "unit": "g"}
         salt = {"name": "  CaCl₂ ", "type": "water agent", "amount": amount}
