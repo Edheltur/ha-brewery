@@ -70,7 +70,6 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
         program.sparge_with_reserve &&
         display.volumeAtReference(program.sparge_with_reserve.value, 'calculatedWater'),
     }"
-    source-precision
   />
 
   <p v-if="section === 'brewery'" class="hint">{{ i18n.t("brew.preparation.brewery_hint") }}</p>

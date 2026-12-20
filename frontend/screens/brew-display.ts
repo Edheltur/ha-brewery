@@ -128,7 +128,10 @@ export function brewDisplay(
     );
   }
 
-  function temperedVolume(pair: TemperedVolume, context: "calculatedWater" | "measuredVolume") {
+  function temperedVolume(
+    pair: TemperedVolume,
+    context: "calculatedWater" | "measuredVolume" | "topUp",
+  ) {
     return i18n.t("brew.messages.volume_at_reference", {
       volume: format.quantity(pair.volume, context) ?? "",
       temperature: quantity(pair.temperature, "brewReport") ?? "",

@@ -252,7 +252,7 @@ function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.s
   const first = row.actions[0];
   if (row.portion)
     return i18n.value.t("brew.actions.add_sparge_portion", {
-      amount: display.value.quantity(row.portion.volume, "spargeRemainder") ?? "",
+      amount: display.value.quantity(row.portion.volume, "source") ?? "",
     });
   if (row.sparge && first.name === "add_manual_sparge_water")
     return i18n.value.t("brew.actions.other_sparge_portion");
@@ -271,13 +271,22 @@ function destinationTitle(command: BrewAction, stage: string) {
 }
 
 function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
-  const { recommended_top_up_volume: recommended, density_unavailable: unavailable } =
-    command.parameters;
+  const {
+    recommended_top_up_volume: recommended,
+    top_up_below_step: belowStep,
+    density_unavailable: unavailable,
+  } = command.parameters;
   const { t, translateOptional } = i18n.value;
+  if (isTemperedVolume(belowStep))
+    return {
+      text: t("brew.messages.recommended_top_up", {
+        amount: display.value.quantity(belowStep.volume, "topUp") ?? "",
+      }),
+    };
   if (isTemperedVolume(recommended))
     return {
       text: t("brew.messages.recommended_top_up", {
-        amount: display.value.temperedVolume(recommended, "calculatedWater") ?? "",
+        amount: display.value.temperedVolume(recommended, "topUp") ?? "",
       }),
     };
 
@@ -612,7 +621,7 @@ function title(command: BrewCommand, stage = props.state.stage) {
   if (command.kind === "action") {
     const portion = command.parameters.volume;
     if (portion && typeof portion === "object" && "volume" in portion)
-      amount = display.value.quantity(portion.volume, "spargeRemainder");
+      amount = display.value.quantity(portion.volume, "source");
   }
   return display.value.command(stage, command.name, amount);
 }

@@ -127,7 +127,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             sample = next(
                 row for row in raw["brew"]["journal"] if row["type"] == "sample"
             )
-            sample["hydrometer"]["value"]["value"] = 1.06
+            sample["hydrometer"]["value"]["value"] = 1.0538560587212333
             with store.transaction():
                 store.update(
                     "batch",
@@ -145,7 +145,16 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         entries.flow.async_progress_by_handler.return_value = []
         flow.return_value = {"type": FlowResultType.FORM, "flow_id": "reopened"}
         self.assertEqual((await send("open"))["flow_id"], "reopened")
-        self.assertEqual(flow.call_args.kwargs["data"]["initial_sg"], 1.06)
+        self.assertEqual(flow.call_args.kwargs["data"]["initial_sg"], 1.0539)
+        persisted = await storage.async_run(
+            lambda store: store.read("batch", batch["id"])
+        )
+        sample = next(
+            row
+            for row in persisted.payload["brew"]["journal"]
+            if row["type"] == "sample"
+        )
+        self.assertEqual(sample["hydrometer"]["value"]["value"], 1.0538560587212333)
 
         entries.async_entry_for_domain_unique_id.return_value = SimpleNamespace(
             source="user"

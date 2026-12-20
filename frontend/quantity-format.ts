@@ -38,7 +38,8 @@ const fractionDigits = {
   measuredVolume: { l: summaryDigits.l, ml: -2 },
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
-  spargeRemainder: { l: 2 },
+  topUp: { l: 1 },
+  recipeScale: { "1": 3 },
   waterPlanConcentration: { "mg/l": 0 },
   waterPlanDeviation: { "mg/l": 1 },
   waterProfile: { "1": 2, "mg/l": 1, "mg/l CaCO₃": 1 },
@@ -64,7 +65,6 @@ const exactSmallDoses = new Set<QuantityContext>([
   "ingredientDose",
   "saltDose",
   "liquidAcidDose",
-  "spargeRemainder",
 ]);
 
 function precision(unit: string, context: QuantityContext) {

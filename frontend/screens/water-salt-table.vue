@@ -11,7 +11,6 @@ type Mass = { value: number; unit: keyof typeof gramsPerUnit };
 const props = defineProps<{
   doses: readonly { salt: string; vessel: Vessel; mass: Mass }[];
   volumes?: Partial<Record<Vessel, string | undefined>>;
-  sourcePrecision?: boolean;
 }>();
 const { i18n, formatting } = useRecipeScreenUi();
 const rows = computed(() => {
@@ -23,11 +22,7 @@ const rows = computed(() => {
   const rows = new Map<string, Partial<Record<Vessel, string>>>();
   for (const { salt, vessel, mass } of props.doses) {
     const row = rows.get(salt) ?? {};
-    row[vessel] = format.number(
-      mass.value * gramsPerUnit[mass.unit],
-      "g",
-      props.sourcePrecision ? "source" : "saltDose",
-    );
+    row[vessel] = format.number(mass.value * gramsPerUnit[mass.unit], "g", "saltDose");
     rows.set(salt, row);
   }
   return [...rows];
