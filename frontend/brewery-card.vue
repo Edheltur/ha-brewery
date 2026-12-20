@@ -6,6 +6,7 @@ import {
   onScopeDispose,
   provide,
   ref,
+  shallowRef,
   useTemplateRef,
   watch,
   type Ref,
@@ -15,10 +16,18 @@ import { onSet } from "nanostores";
 import type { StartBrewSession } from "./screens/start-brew-draft";
 import type { ShoppingSession } from "./screens/shopping-draft";
 import type { PlanningDrafts } from "./planning-draft";
-import type { CardNavigation } from "./card-navigation";
+import { useDelayedPending } from "./screens/use-delayed-pending";
+import type { CardNavigation, Screen } from "./card-navigation";
 import { useCardScroll } from "./card-scroll";
 import { missingBatchRoute } from "./card-navigation-context";
-import type { HomeAssistant } from "./websocket/home-assistant";
+import {
+  breweryWsError,
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "./websocket/home-assistant";
+import type { Commands, RecipeResult } from "./websocket/models.jsonschema";
+import { recipeCatalog } from "./recipe-catalog-api";
 import BrewReportScreen from "./screens/brew-report-screen.vue";
 import BrewScreen from "./screens/brew-screen.vue";
 import BatchPlanning from "./screens/batch-planning.vue";
@@ -26,7 +35,7 @@ import RecipeCatalog from "./screens/recipe-catalog.vue";
 import CurrentBrew from "./screens/current-brew.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";
-import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
+import { provideRecipeScreenUi, type CatalogFailure } from "./screens/recipe-screen-ui";
 
 const props = defineProps<{
   hass?: HomeAssistant;
@@ -115,6 +124,124 @@ function returnToCatalog(uncertain = false) {
   navigation.replace({ name: "catalog" });
 }
 
+type PlanningRead =
+  | { kind: "batch"; result: Commands["brewery/batches/get"]["result"] }
+  | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
+type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }>;
+type Opening = { target: ReadTarget; reading: boolean; failure?: CatalogFailure };
+const opening = shallowRef<Opening>();
+const showOpening = useDelayedPending(() => opening.value?.reading === true);
+let seed:
+  | { screen: ReadTarget; recipe: RecipeResult }
+  | { screen: ReadTarget; planning: PlanningRead }
+  | undefined;
+const recipeSeed = (target: Screen) =>
+  seed?.screen === target && "recipe" in seed ? seed.recipe : undefined;
+const planningSeed = (target: Screen) =>
+  seed?.screen === target && "planning" in seed ? seed.planning : undefined;
+
+watch(
+  [screen, () => hass.value?.user?.is_admin],
+  () => {
+    opening.value = undefined;
+    if (seed?.screen !== screen.value) seed = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  [() => hass.value?.connection, attached],
+  ([connection, connected], [previous], onCleanup) => {
+    let resume: ReadTarget | undefined;
+    const disconnected = () => {
+      if (opening.value?.reading) {
+        resume = opening.value.target;
+        opening.value = undefined;
+      }
+    };
+    const ready = () => {
+      const target = resume;
+      resume = undefined;
+      if (target && !opening.value) void openObject(target);
+    };
+    if (!connected || connection !== previous) disconnected();
+    if (!connected) return;
+    if (connection !== previous && connection?.connected !== false) ready();
+    connection?.addEventListener("disconnected", disconnected);
+    connection?.addEventListener("ready", ready);
+    const stop = watch([screen, () => hass.value?.user?.is_admin], () => (resume = undefined), {
+      flush: "sync",
+    });
+    onCleanup(() => {
+      stop();
+      connection?.removeEventListener("disconnected", disconnected);
+      connection?.removeEventListener("ready", ready);
+    });
+  },
+  { immediate: true, flush: "sync" },
+);
+onScopeDispose(() => {
+  opening.value = undefined;
+});
+
+async function openObject(target: ReadTarget) {
+  const client = hass.value;
+  if (!client || !attached() || !inView() || active.value?.pending) return;
+  if (client.connection?.connected === false) return;
+  const origin = screen.value;
+  const hostWindow = props.scrollHost?.ownerDocument.defaultView ?? window;
+  const request = { target, reading: true };
+  opening.value = request;
+  const valid = () =>
+    opening.value === request &&
+    screen.value === origin &&
+    attached() &&
+    inView() &&
+    !hostWindow.history.state?.dialog &&
+    client.connection?.connected !== false;
+  try {
+    if (target.name === "recipe") {
+      const recipe = await recipeCatalog(client).get(target.id);
+      if (!valid()) return;
+      seed = { screen: target, recipe };
+      navigation.push(target);
+    } else {
+      const planning: PlanningRead = target.batchId
+        ? {
+            kind: "batch",
+            result: await callBreweryWS(client, {
+              type: "brewery/batches/get",
+              batch_id: target.batchId,
+            }),
+          }
+        : {
+            kind: "form",
+            result: await callBreweryWS(client, {
+              type: "brewery/batches/create_form",
+              recipe_id: target.recipeId,
+            }),
+          };
+      if (!valid()) return;
+      navigation.openPlanning(target.recipeId, target.batchId, target.reportOnOpen);
+      const committed = navigation.state.get().screen;
+      if (committed !== origin && committed.name === "planning")
+        seed = { screen: committed, planning };
+    }
+    opening.value = undefined;
+  } catch (error) {
+    if (!valid()) return;
+    const code = wsErrorCode(error);
+    if (code === "recipe_not_found" || code === "batch_not_found") {
+      opening.value = undefined;
+      if (origin.name !== "catalog") returnToCatalog();
+      return;
+    }
+    const failure = await breweryWsError(client, error);
+    if (valid()) opening.value = { target, reading: false, failure };
+  } finally {
+    if (opening.value === request) opening.value = undefined;
+  }
+}
+
 function confirmImport(key: number, origin: typeof screen.value) {
   return (id: string) => {
     if (
@@ -189,8 +316,11 @@ provide(missingBatchRoute, leaveMissingBatch);
       :returning-from-import="returningFromImport"
       :panel="panelScroll"
       @import="navigation.push({ name: 'import' })"
-      @open="(id) => navigation.push({ name: 'recipe', id })"
-      @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId, true)"
+      @open="(id) => openObject({ name: 'recipe', id })"
+      @open-batch="
+        (recipeId, batchId) =>
+          openObject({ name: 'planning', recipeId, batchId, reportOnOpen: true })
+      "
     />
   </KeepAlive>
   <RecipeImport
@@ -208,9 +338,10 @@ provide(missingBatchRoute, leaveMissingBatch);
     v-else-if="screen.name === 'recipe'"
     ref="active"
     :id="screen.id"
+    :initial-recipe="recipeSeed(screen)"
     :deletion="navigation.deletion(screen)"
     :key="current.key"
-    @plan="screen.name === 'recipe' && navigation.openPlanning(screen.id)"
+    @plan="screen.name === 'recipe' && openObject({ name: 'planning', recipeId: screen.id })"
     @reimport="(target) => navigation.push({ name: 'import', target })"
     :can-back="current.canBack"
     @back="back()"
@@ -221,6 +352,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     ref="active"
     :key="`${current.key}:${screen.batchId ?? ''}`"
     :recipe-id="screen.recipeId"
+    :initial-read="planningSeed(screen)"
     :creation="navigation.creation(current.key, screen)"
     :batch-id="screen.batchId"
     :tab="current.context?.tab"
@@ -266,7 +398,20 @@ provide(missingBatchRoute, leaveMissingBatch);
     @open-batch="
       screen.name === 'report' &&
       screen.recipeId &&
-      navigation.openPlanning(screen.recipeId, screen.batchId)
+      openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
     "
   />
+  <div v-if="showOpening" role="status">
+    <ha-spinner aria-hidden="true" />
+    {{ i18n.t("ui.states.loading") }}
+  </div>
+  <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
+    {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
+    <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{
+      opening.failure.path
+    }}</code>
+    <ha-button appearance="plain" @click="openObject(opening.target)">
+      {{ i18n.t("ui.actions.retry") }}
+    </ha-button>
+  </ha-alert>
 </template>

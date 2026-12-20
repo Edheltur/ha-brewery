@@ -73,6 +73,9 @@ type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 
 const props = defineProps<{
   recipeId: string;
+  initialRead?:
+    | { kind: "batch"; result: Batch }
+    | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
   batchId?: string;
   tab?: BatchTab;
   reportOnOpen?: boolean;
@@ -479,12 +482,12 @@ const busy = computed(
     (running.value && !refreshing.value) ||
     shopping.value ||
     preparationPending.value ||
-    exportPending.value ||
     attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
+const coolingConfirmed = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
@@ -1168,13 +1171,20 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
   if (mass > 0) return water.mash_water_volume / mass;
 }
 
+let initialRead = props.initialRead;
+
 async function read(client: HomeAssistant, preserveForm = false) {
   if (!onlineContext.value || disposed) return;
   client = hass.value ?? client;
   const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
+  const seed = initialRead;
+  initialRead = undefined;
   if (id) {
-    const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
+    const result =
+      seed?.kind === "batch"
+        ? seed.result
+        : await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed || epoch !== connectionEpoch) return;
     batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
@@ -1190,10 +1200,13 @@ async function read(client: HomeAssistant, preserveForm = false) {
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
-    const result = await callBreweryWS(client, {
-      type: "brewery/batches/create_form",
-      recipe_id: props.recipeId,
-    });
+    const result =
+      seed?.kind === "form"
+        ? seed.result
+        : await callBreweryWS(client, {
+            type: "brewery/batches/create_form",
+            recipe_id: props.recipeId,
+          });
     if (disposed || epoch !== connectionEpoch) return;
     const previousKey = creationFields.value?.key;
     creationPlan.value = result;
@@ -1211,9 +1224,16 @@ async function read(client: HomeAssistant, preserveForm = false) {
     }
   }
   reloadRequired.value = false;
+  coolingConfirmed.value = false;
 }
 
-const showReloadRetry = computed(() => reloadRequired.value && !running.value && !pending.value);
+const showReloadRetry = computed(
+  () =>
+    reloadRequired.value &&
+    !running.value &&
+    !pending.value &&
+    hass.value?.connection?.connected !== false,
+);
 const retryAfterContent = computed(
   () =>
     (!id && Boolean(creationFields.value)) ||
@@ -1560,14 +1580,24 @@ function saveCooling(values: FormValues) {
   if (!current?.edit_form || reloadRequired.value) return;
   void run(async (client) => {
     if (!client.user?.is_admin) return;
-    await callBreweryWS(client, {
+    const epoch = connectionEpoch;
+    const confirmed = await callBreweryWS(client, {
       type: "brewery/batches/set_cooling",
       ...revision(current),
       ...coolingFields(values),
+    }).catch((error: unknown) => {
+      const code = wsErrorCode(error);
+      if (!disposed && (typeof code !== "string" || code === "unknown_error"))
+        reloadRequired.value = true;
+      throw error;
     });
+    if (disposed) return;
+    batch.value = { ...current, ...confirmed };
+    coolingConfirmed.value = true;
+    reloadRequired.value = true;
     animateSection("cooling");
     entry.value = undefined;
-    await read(client);
+    if (epoch === connectionEpoch) await read(client);
   });
 }
 
@@ -1642,6 +1672,9 @@ function start(instruments: string[]) {
     <ha-alert v-if="dialog === 'error'" alert-type="error" role="alert">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
+    <p v-if="coolingConfirmed && showReloadRetry" role="status">
+      {{ i18n.t("ui.planning.cooling_saved") }}
+    </p>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
@@ -1895,6 +1928,7 @@ function start(instruments: string[]) {
               <MoreActions
                 :disabled="menuDisabled"
                 :pending="exportPending"
+                delay-pending
                 @select="
                   (action, trigger) =>
                     selectMoreAction(action, trigger, download, openCreation, openRecipe)

@@ -1300,7 +1300,7 @@ it.each(["success", "missing", "manual retry"] as const)(
     else old.reject({ code: "batch_not_found" });
     await vi.waitFor(() => expect(getB).toHaveBeenCalledOnce());
     expect(root.textContent).not.toContain("Stale plan");
-    expect(row()).toBeNull();
+    expect(row()).toBeTruthy();
     if (scenario !== "missing") {
       fresh.resolve(batch);
       await vi.waitFor(() => {
@@ -1592,7 +1592,7 @@ it("keeps the previous catalog on return and discards a refresh from the previou
   await vi.waitFor(() => expect(root.textContent).toContain("No recipes"));
 });
 
-it("discards a recipe response after leaving and reopening the same recipe", async () => {
+it("discards a superseded recipe read while keeping the catalog visible", async () => {
   const stale = Promise.withResolvers<typeof stout>();
   const fresh = Promise.withResolvers<typeof stout>();
   const get = vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
@@ -1612,7 +1612,7 @@ it("discards a recipe response after leaving and reopening the same recipe", asy
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(1);
-  root.querySelector("ha-button")!.click(); // Back
+  expect(root.querySelector("h2")?.textContent).toBe("Catalog");
   await open();
   await nextTick();
   expect(get).toHaveBeenCalledTimes(2);
@@ -3760,6 +3760,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let cooling: { chiller_type?: string; use_prechiller?: boolean } = {};
   let revision = 1;
   let externalCoolingChange = false;
+  let rejectCoolingRefresh = false;
   const volumes: {
     mash_water_volume: number;
     sparge_water_volume: number;
@@ -3815,7 +3816,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             throw { code: "planning_conflict" };
           }
           cooling = { chiller_type: request.chiller_type, use_prechiller: request.use_prechiller };
-          return { batch: planned, revision: ++revision };
+          if (rejectCoolingRefresh) {
+            rejectCoolingRefresh = false;
+            rejectNextRead = true;
+          }
+          return { batch: { ...planned, clarifications: cooling }, revision: ++revision };
         case "brewery/batches/get":
           if (waterRejectionNeedsRead) {
             waterRejectionNeedsRead = false;
@@ -4271,6 +4276,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(chiller()?.value).toBe("unspecified");
   expect(prechiller()?.value).toBe(false);
   changeSelector(chiller()!, "none");
+  rejectCoolingRefresh = true;
   await nextTick();
   expect(prechiller()).toBeUndefined();
   await click("Save");
@@ -4281,7 +4287,16 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     chiller_type: "none",
   };
   expect(coolingWrites()).toEqual([noChiller]);
-  await vi.waitFor(() => expect(root.textContent).toContain("Not applicable"));
+  await vi.waitFor(() => expect(root.textContent).toContain("Cooling settings saved."));
+  expect(root.querySelector(".cooling-values")?.textContent).toContain("Not applicable");
+  expect(button("Edit cooling")).toHaveProperty("disabled", true);
+  const callsBeforeCoolingRetry = callWS.mock.calls.length;
+  await click("Retry");
+  await vi.waitFor(() => expect(button("Edit cooling")).toHaveProperty("disabled", false));
+  expect(callWS.mock.calls.slice(callsBeforeCoolingRetry).map(([request]) => request)).toEqual([
+    { type: "brewery/batches/get", batch_id: "batch-1" },
+  ]);
+  expect(coolingWrites()).toEqual([noChiller]);
   expect(root.textContent).not.toContain("Freeze ice for the pre-chiller");
   expect(root.textContent).toContain("Water plan accepted.");
 
@@ -4615,6 +4630,7 @@ async function openBatchCreation(
   options: {
     list?: () => unknown;
     get?: () => unknown;
+    getRecipe?: () => unknown;
     history?: boolean;
     sessionUser?: string;
     connection?: HomeAssistant["connection"];
@@ -4626,7 +4642,7 @@ async function openBatchCreation(
       case "brewery/recipes/list":
         return [recipeEntry(stout)];
       case "brewery/recipes/get":
-        return stout;
+        return options.getRecipe ? options.getRecipe() : stout;
       case "brewery/batches/list":
         return options.list?.() ?? [];
       case "brewery/batches/create_form":
@@ -5483,6 +5499,40 @@ function mockHistory(onTestFinished: (cleanup: () => void) => void) {
   return { previous, pop };
 }
 
+it("retries the recipe in its Back entry and preserves Forward to the batch", async ({
+  onTestFinished,
+}) => {
+  const { previous, pop } = mockHistory(onTestFinished);
+  let recipeReads = 0;
+  const create = vi.fn(async () => ({ batch: { id: "batch-1" }, revision: 1 }));
+  const { root, confirm } = await openBatchCreation(create, {
+    history: true,
+    getRecipe: () => {
+      if (++recipeReads === 2) throw new Error("Temporary recipe read failure");
+      return stout;
+    },
+  });
+  const { click, action } = waterEditor(root);
+  confirm().click();
+  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  const batchEntry = history.state;
+  const recipeHistoryEntry = previous.at(-1);
+  expect(previous).toHaveLength(2);
+  pop(recipeHistoryEntry);
+  await vi.waitFor(() => expect(action("Retry")).toBeTruthy());
+  expect(root.querySelector("form")).toBeNull();
+  expect(history.state).toEqual(recipeHistoryEntry);
+  await click("Retry");
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  expect(history.state).toEqual(recipeHistoryEntry);
+  pop(batchEntry);
+  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  expect(history.state).toEqual(batchEntry);
+  expect(previous).toHaveLength(2);
+  expect(recipeReads).toBe(3);
+  expect(create).toHaveBeenCalledOnce();
+});
+
 it("keeps the confirmed batch on Forward when the first get fails", async ({ onTestFinished }) => {
   const { previous, pop } = mockHistory(onTestFinished);
   const get = vi
@@ -5556,8 +5606,8 @@ it("preserves the uncertain create through the catalog until explicit retry", as
   expect(create).toHaveBeenCalledOnce();
   rejectedRead.reject(new Error("Cannot read planning proposal"));
   await vi.waitFor(() => expect(action("Retry")?.disabled).toBe(false));
-  expect(action(retryLabel).disabled).toBe(true);
-  action(retryLabel).click();
+  expect(action(retryLabel)).toBeUndefined();
+  expect(root.querySelector("h2")?.textContent).toBe("Dry stout");
   expect(create).toHaveBeenCalledOnce();
   await click("Retry");
   await vi.waitFor(() => expect(formReads).toBe(3));
@@ -8406,6 +8456,10 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   ).toHaveLength(1);
   await nextTick();
   expect(trigger.getAttribute("aria-busy")).toBe("true");
+  expect(root.querySelector("ha-spinner")).toBeNull();
+  await vi.waitFor(() =>
+    expect([...root.querySelectorAll("ha-spinner")]).toEqual([trigger.querySelector("ha-spinner")]),
+  );
   result.resolve({ name: "Dry/stout", document });
   await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
   await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());

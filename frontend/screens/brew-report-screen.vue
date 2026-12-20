@@ -21,6 +21,7 @@ import ReportMetrology from "./report/report-metrology.vue";
 import ReportSummary from "./report/report-summary.vue";
 import ReportTiming from "./report/report-timing.vue";
 import ReportVolumes from "./report/report-volumes.vue";
+import { useDelayedPending } from "./use-delayed-pending";
 import { useBrewReport } from "./use-brew-report";
 
 const props = defineProps<{
@@ -36,10 +37,11 @@ const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
   props.batchId,
   onlineContext,
 );
+const updating = useDelayedPending(() => Boolean(snapshot.value && loading.value));
 const readError = computed(
   () =>
     failure.value ??
-    (!loading.value && (!snapshot.value || !live.value || mismatch.value)
+    (!loading.value && (mismatch.value || (!snapshot.value && !live.value))
       ? {
           message: i18n.value.t(
             mismatch.value ? "brew.report.revision_mismatch" : "brew.messages.disconnected",
@@ -159,7 +161,7 @@ const duration = computed(() => {
         <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>
-          <span v-if="loading">{{ i18n.t("brew.report.snapshot_updating") }}</span>
+          <span v-if="updating">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span v-else-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
         </div>
         <ha-alert v-if="recipeFailure && !recipe" alert-type="error" role="status">
