@@ -4,7 +4,7 @@ import { createApp, h, nextTick } from "vue";
 import { createBreweryLocalization } from "../localization";
 import { waterVolumes } from "./examples";
 
-it.each(["confirm", "cancel", "field"] as const)(
+it.each(["confirm", "cancel", "field", "stacked"] as const)(
   "retains focus on %s when HA buttons register after the timeout",
   async (focus) => {
     vi.resetModules();
@@ -17,6 +17,9 @@ it.each(["confirm", "cancel", "field"] as const)(
     const app = createApp(() =>
       h(BreweryForm, {
         definition: waterVolumes,
+        stackedActions: focus === "stacked",
+        confirmLabel: focus === "stacked" ? "Save water preparation" : undefined,
+        cancelLabel: focus === "stacked" ? "Discard changes" : undefined,
         i18n: state.get(),
         hass: { language: "en", callWS: vi.fn() },
         onConfirm: confirm,
@@ -47,7 +50,15 @@ it.each(["confirm", "cancel", "field"] as const)(
     input.dispatchEvent(new Event("input"));
     const nativeConfirm = root.querySelector<HTMLButtonElement>("button.confirm")!;
     const nativeCancel = root.querySelector<HTMLButtonElement>(".actions button[type=button]")!;
-    const focused = focus === "confirm" ? nativeConfirm : nativeCancel;
+    if (focus === "stacked") {
+      expect([...root.querySelectorAll(".actions button")]).toEqual([nativeConfirm, nativeCancel]);
+      expect(nativeConfirm.textContent?.trim()).toBe("Save water preparation");
+      expect(nativeCancel.textContent?.trim()).toBe("Discard changes");
+      nativeCancel.click();
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(confirm).not.toHaveBeenCalled();
+    }
+    const focused = focus === "confirm" || focus === "stacked" ? nativeConfirm : nativeCancel;
     focused.focus();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(document.activeElement).toBe(focused);

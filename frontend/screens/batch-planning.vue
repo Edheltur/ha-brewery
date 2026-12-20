@@ -18,7 +18,7 @@ import { batchDate, isTerminalStage } from "./batch-calendar";
 import { bjcpStyleWithOriginal } from "../localization";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
-import { collectValues, decimalFormatter } from "../forms/form-values";
+import { collectValues, decimalFormatter, type FormDraft } from "../forms/form-values";
 import { colorSwatch } from "../recipe-color";
 import { recipeMetrics, colorDescription } from "./recipe-heading";
 import RecipeGlass from "./recipe-glass.vue";
@@ -778,17 +778,26 @@ const scaleRequired = ref(
 const planningVolumes = computed(() => entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
 const waterTouched = ref(false);
-let initialWaterValues: FormValues = {};
+const waterFormDraft = shallowRef<FormDraft>();
+
+function changeWaterDraft(form: FormDraft) {
+  waterFormDraft.value = form;
+  saveDraft({ form });
+}
 const waterDirty = computed(() => {
   if (!form.value || !formView.value) return false;
-  const changedVolume = volumes.some(
-    (name) => scaledDraft.value[name] !== initialWaterValues[name],
+  const confirmed = collectValues(form.value.schema, form.value.data).values;
+  const changedVolume = volumes.some((name) => scaledDraft.value[name] !== confirmed[name]);
+  const invalidVolume = volumes.some(
+    (name) =>
+      scaledDraft.value[name] === undefined && !!waterFormDraft.value?.numbers?.[name]?.trim(),
   );
   const changedScale =
     hasScaleField.value &&
-    (scaledDraft.value.scale_recipe === true) !== (initialWaterValues.scale_recipe === true);
+    (scaledDraft.value.scale_recipe === true) !== (confirmed.scale_recipe === true);
   const editor = mineralization.value;
   return (
+    invalidVolume ||
     (waterTouched.value && (changedVolume || changedScale)) ||
     !!quote.value ||
     (!!editor &&
@@ -867,11 +876,11 @@ watch(
     activeScale.value = undefined;
     scaleError.value = undefined;
     failedScale.value = undefined;
-    initialWaterValues = form.value ? collectValues(form.value.schema, form.value.data).values : {};
     scaledDraft.value = formView.value?.values() ?? {};
     mineralizationFailure.value = undefined;
     mineralizationStale.value = false;
     const previous = restored.value?.form;
+    waterFormDraft.value = previous;
     waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
     const previousMode = previous?.edits?.mineralization_mode;
     initialMineralization = mineralizationDraft(hasTargets.value);
@@ -947,10 +956,9 @@ function changePlanningForm(name: string, values: FormValues) {
 }
 
 function changeVolumeText(name: string, values: FormValues) {
-  if (
-    (activeScale.value === "restore" || interruptedScale === "restore") &&
-    volumes.some((field) => field === name)
-  )
+  if (!volumes.some((field) => field === name)) return;
+  waterTouched.value = true;
+  if (activeScale.value === "restore" || interruptedScale === "restore")
     changePlanningForm(name, values);
 }
 
@@ -1258,6 +1266,11 @@ async function run(
       leaveAfterMissing();
       return;
     }
+    if (
+      planningVolumes.value &&
+      (errorCode === "planning_conflict" || errorCode === "water_plan_outdated")
+    )
+      reloadRequired.value = true;
     const message = await breweryWsError(client, error);
     if (disposed || epoch !== connectionEpoch) return;
     if (localFailure) localFailure(message);
@@ -1982,7 +1995,7 @@ function start(instruments: string[]) {
             :definition="form"
             :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
             :restore-focus="restored?.focus"
-            @draft-change="saveDraft({ form: $event })"
+            @draft-change="changeWaterDraft"
             @draft-focus="saveDraftFocus"
             :hass="hass"
             :i18n="i18n"
