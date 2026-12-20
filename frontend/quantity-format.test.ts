@@ -60,13 +60,15 @@ it("uses the display step for the context and keeps the supplied unit", async ()
 });
 
 it.each([
-  ["en", "g", "L"],
-  ["ru", "г", "л"],
-])("shares %s unit labels with forms", async (language, mass, volume) => {
+  ["en", "g", "L", "US beer bbl", "imp bbl"],
+  ["ru", "г", "л", "пивной баррель (США)", "баррель (имп.)"],
+])("shares %s unit labels with forms", async (language, mass, volume, us, imperial) => {
   const i18n = await localization(language);
   expect(quantityUnitLabel(i18n, "g")).toBe(mass);
   expect(quantityUnitLabel(i18n, "l")).toBe(volume);
   expect(quantityUnitLabel(i18n, undefined, "units.volume.l")).toBe(volume);
+  expect(quantityUnitLabel(i18n, "bbl")).toBe(us);
+  expect(quantityUnitLabel(i18n, "ibbl")).toBe(imperial);
   expect(quantityUnitLabel(i18n, "dimensionless")).toBe("");
   expect(quantityUnitLabel(i18n, "custom")).toBe("custom");
 });

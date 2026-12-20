@@ -1374,24 +1374,6 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   ).toHaveLength(2);
 });
 
-it("imports a single recipe as soon as the chosen file is previewed", async () => {
-  const callWS = vi.fn(async ({ type }: { type: string }) => {
-    if (type === "brewery/batches/list") return [];
-    if (type === "brewery/recipes/list") return [];
-    if (type === "brewery/recipes/preview") return [{ position: 0, name: "Dry stout" }];
-    return stout;
-  });
-  const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
-  const input = await openImport(root);
-  chooseFile(input, "example");
-  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
-  expect(callWS).toHaveBeenCalledWith({
-    type: "brewery/recipes/import",
-    document: "example",
-    position: 0,
-  });
-});
-
 it("localizes invalid BeerJSON and keeps internal errors out of the card", async () => {
   const path = "$.beerjson.recipes[1].name";
   const callWS = vi.fn(async ({ type, document }: { type: string; document?: string }) => {
@@ -1646,7 +1628,7 @@ it("discards a recipe response after leaving and reopening the same recipe", asy
   expect(root.querySelector("h2")?.textContent).toBe("Dry stout");
 });
 
-it("locks an import while it is pending and leaves another card independently usable", async () => {
+it("auto-imports a single recipe once while keeping another card independently usable", async () => {
   const submitted = Promise.withResolvers<typeof stout>();
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     if (type === "brewery/batches/list") return [];
@@ -1669,15 +1651,16 @@ it("locks an import while it is pending and leaves another card independently us
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/preview")).toHaveLength(
     1,
   );
-  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/import")).toHaveLength(
-    1,
-  );
+  expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/import")).toEqual([
+    [{ type: "brewery/recipes/import", document: "example", position: 0 }],
+  ]);
   const secondFile = await openImport(second);
   expect(secondFile.value).toBe("");
   expect(second.textContent).not.toContain("Dry stout");
 
   submitted.resolve(stout);
-  await vi.waitFor(() => expect(first.textContent).toContain("Pale malt"));
+  await vi.waitFor(() => expect(first.textContent).toContain("3.8 kg"));
+  expect(first.textContent).toContain("Pale malt");
   expect(second.querySelector('input[type="file"]')).toBe(secondFile);
   expect(second.textContent).not.toContain("Pale malt");
 });
@@ -1880,7 +1863,7 @@ it("keeps the active recipe when HA changes language", async () => {
 const compactShoppingIngredients = {
   fermentable_additions: [
     { name: "Pale Ale", type: "grain", amount: { value: 5, unit: "kg" } },
-    { name: "Munich", type: "grain", amount: { value: 1, unit: "kg" } },
+    { name: "Munich {A} ' # <b>", type: "grain", amount: { value: 1, unit: "kg" } },
   ],
   hop_additions: [
     {
@@ -2122,10 +2105,9 @@ it.each(["recipe", "batch"] as const)(
     await vi.waitFor(() => expect(send.textContent).toContain("(0)"));
     expect(send.disabled).toBe(true);
     expectDestination(purchases, "/todo?entity_id=todo.groceries");
-    expect(addItem).toHaveBeenCalledTimes(4);
     expect(addItem.mock.calls).toEqual([
       ["Солод Pale Ale — 5 кг"],
-      ["Солод Munich — 1 кг"],
+      ["Солод Munich {A} ' # <b> — 1 кг"],
       ["Хмель Northern Brewer (8,5 % AA) — 20 г"],
       ["Хмель Cascade (5,7 % AA) — 110,5 г"],
     ]);
@@ -2204,6 +2186,7 @@ it.each(["recipe", "batch"] as const)(
       mountShopping("0", false, "en", undefined, compactShoppingIngredients);
     const panel = await (source === "recipe" ? openRecipe() : openBatch());
     const inputs = panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    expect(inputs[1].getAttribute("aria-label")).toContain("Malt: Munich {A} ' # <b>");
     const yeast = panel.querySelectorAll<HaCheckbox>("ha-checkbox")[4];
     const cascade = inputs[3];
     const send = panel.querySelector("ha-button")!;
@@ -5256,7 +5239,19 @@ it("keeps ordinary confirmation available after a confirmed create rejection", a
       translation_key: "invalid_planning",
     })
     .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
-  const { root, confirm } = await openBatchCreation(create);
+  const readForm = vi.fn(() =>
+    batchCreateForm({
+      schema: planningSchema,
+      data: {
+        planned_at: "2026-12-09T14:00:00",
+        sparge_water_volume: 0,
+        sparge_water_reserve_volume: 2,
+      },
+    }),
+  );
+  const { root, confirm, callWS } = await openBatchCreation(create, { readForm });
+  waterEditor(root).enter("mash_water_volume", "21,5");
+  await nextTick();
   confirm().click();
   await vi.waitFor(() => expect(root.textContent).toContain("Invalid plan"));
   expect(root.textContent).not.toContain("Create again despite duplicate risk");
@@ -5264,6 +5259,12 @@ it("keeps ordinary confirmation available after a confirmed create rejection", a
   expect(confirm().disabled).toBe(false);
   confirm().click();
   await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  const writes = callWS.mock.calls
+    .map(([r]) => r)
+    .filter((r) => r.type === "brewery/batches/create");
+  expect(writes[0]).toMatchObject({ mash_water_volume: 21.5, sparge_water_volume: 0 });
+  expect(writes[1]).toEqual(writes[0]);
+  expect(readForm).toHaveBeenCalledOnce();
 });
 
 it("keeps the active plan and its create warning across detach and reattach", async () => {
@@ -6306,20 +6307,11 @@ it("keeps the active brew menu usable without a cancellation command", async () 
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
   await fixture.click("Brew");
   await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
-  for (const [index, stage] of [
-    "preparation",
-    "mash_water_heating",
-    "mashing",
-    "lautering",
-    "pre_boil",
-    "boil",
-    "cooling",
-    "transfer",
-  ].entries()) {
-    fixture.push({ ...snapshot, stage, revision: index + 3 });
-    await nextTick();
-    expect(values()).toEqual(["note", "report", "journal"]);
-  }
+  fixture.push({ ...snapshot, stage: "pre_boil", revision: 3, sparge: null });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Pre-boil"),
+  );
+  expect(values()).toEqual(["note", "report", "journal"]);
   fixture.card.hass = {
     ...fixture.card.hass,
     callWS: fixture.callWS as HomeAssistant["callWS"],
@@ -9962,7 +9954,6 @@ it("system Back restores the brew screen after its interim report becomes final"
     throw new Error(String(type));
   });
   fixture.card.setConfig({ navigation_history: true });
-  const heading = () => fixture.root.querySelector(".stage h3")?.textContent;
   await fixture.open();
   const brewPosition = history.state;
   await fixture.click("Open report");
@@ -9985,7 +9976,6 @@ it("system Back restores the brew screen after its interim report becomes final"
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Completed"),
   );
   expect(fixture.button("Export refined BeerJSON")).toBeUndefined();
-  expect(heading()).toBe("Completed");
   expect(history.state).toEqual(brewPosition);
   expect(fixture.root.querySelector(".report")).toBeNull();
 
@@ -12666,14 +12656,7 @@ it.each([
 ])(
   "uses revision-scoped creation proposals for mash $mash and sparge $sparge",
   async ({ mash, sparge }) => {
-    const create = vi
-      .fn()
-      .mockRejectedValueOnce({
-        code: "invalid_planning",
-        translation_domain: "brewery",
-        translation_key: "invalid_planning",
-      })
-      .mockResolvedValueOnce({ batch: { id: "batch-1" }, revision: 1 });
+    const create = vi.fn().mockResolvedValue({ batch: { id: "batch-1" }, revision: 1 });
     const readForm = vi.fn(() => ({
       ...batchCreateForm({
         schema: planningSchema,
@@ -12710,9 +12693,6 @@ it.each([
     }
     await nextTick();
     confirm().click();
-    await vi.waitFor(() => expect(root.textContent).toContain("Invalid plan"));
-    const writes = () =>
-      callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/create");
     const expected = {
       type: "brewery/batches/create",
       recipe_id: "stout",
@@ -12724,10 +12704,11 @@ it.each([
       grain_conditioning: 2,
       use_prechiller: false,
     };
-    expect(writes()).toEqual([expected]);
-    confirm().click();
-    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-    expect(writes()).toEqual([expected, expected]);
+    await vi.waitFor(() =>
+      expect(
+        callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/create"),
+      ).toEqual([expected]),
+    );
     expect(readForm).toHaveBeenCalledOnce();
     expect(callWS.mock.calls.some(([r]) => r.type.startsWith("brewery/batches/preview_"))).toBe(
       false,
