@@ -14,8 +14,8 @@ rules:
     status: done
     comment: "Local brand/icon.png and brand/icon@2x.png are included by scripts/build.py."
   common-modules:
-    status: exempt
-    comment: "No entity platforms, shared entity base class or data update coordinator."
+    status: done
+    comment: "No data update coordinator or shared entity base class; there is nothing to move to common modules."
   config-flow:
     status: done
     comment: "config_flow.py provides the confirmation flow; manifest.json enables it; translations are provided."
@@ -85,8 +85,8 @@ rules:
     status: done
     comment: "manifest.json lists @Edheltur as codeowner."
   log-when-unavailable:
-    status: todo
-    comment: "Review logging of persistent storage failures and recovery; there is no remote connection."
+    status: exempt
+    comment: "No entities; the rule does not apply to this integration."
   parallel-updates:
     status: exempt
     comment: "No entity updates or polling."
@@ -170,5 +170,5 @@ rules:
     status: exempt
     comment: "No external HTTP client."
   strict-typing:
-    status: done
-    comment: "pyproject.toml enables mypy strict for custom_components/brewery and tests/typechecks; just check-backend includes type checking."
+    status: todo
+    comment: "The integration is checked by mypy strict, but dependency typing is incomplete: jsonschema and DAQP imports suppress missing typing information."
