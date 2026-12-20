@@ -42,6 +42,7 @@ const appliedAuthorIndex = ref<number>();
 const authorIndex = ref(0);
 const author = computed(() => props.water.author[authorIndex.value]);
 const form = useTemplateRef<HTMLFormElement>("form");
+const targetHeading = useTemplateRef<HTMLElement>("targetHeading");
 const focusError = ref<Ion>();
 const format = computed(() =>
   createQuantityFormatter(
@@ -172,11 +173,21 @@ function inspectAuthor(event: CustomEvent<{ value?: number }>) {
   }
 }
 
-function useAuthor() {
+async function useAuthor(event: MouseEvent) {
   if (props.disabled || !author.value) return;
   copyToDraft(author.value.values);
   selected.value = "custom";
   appliedAuthorIndex.value = authorIndex.value;
+
+  const button = event.currentTarget as HTMLElement;
+  const heading = targetHeading.value;
+  const root = button.getRootNode() as Document | ShadowRoot;
+  if (!heading || showAuthorPreview.value || root.activeElement !== button) return;
+  // Transfer ownership while the focused button is still mounted.
+  heading.focus({ preventScroll: true });
+  await nextTick();
+  if (root.activeElement === heading)
+    heading.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function fixInput() {
@@ -409,7 +420,9 @@ function photo(name: string) {
             </ha-button>
           </div>
         </section>
-        <strong>{{ i18n.t("water.profiles.target_composition") }}</strong>
+        <strong ref="targetHeading" class="target-heading" tabindex="-1">
+          {{ i18n.t("water.profiles.target_composition") }}
+        </strong>
         <div class="concentrations">
           <DecimalInput
             v-for="ion in ions"
@@ -555,6 +568,10 @@ function photo(name: string) {
 }
 .special {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+}
+.target-heading:focus {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
 }
 .concentrations {
   display: flex;

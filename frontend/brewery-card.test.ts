@@ -3002,8 +3002,16 @@ it.each(["saved", "newly selected"])(
     expect(editor.querySelector(".author")?.textContent).toContain("Sparge water");
     expect(editor.querySelector(".author-preview")?.textContent).toContain("0 mg/l");
     expect(editor.querySelector(".author-preview")?.textContent).toContain("—");
-    editor.querySelector<HTMLElement>(".author-preview ha-button")!.click();
+    const useAuthor = editor.querySelector<HTMLElement>(".author-preview ha-button")!;
+    const heading = editor.querySelector<HTMLElement>(".target-heading")!;
+    const customTab = editor.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+    const root = editor.getRootNode() as ShadowRoot;
+    const initialFocus = start === "saved" ? useAuthor : customTab;
+    initialFocus.focus();
+    expect(root.activeElement).toBe(initialFocus);
+    useAuthor.click();
     await nextTick();
+    expect(root.activeElement).toBe(start === "saved" ? heading : customTab);
     expect(input(0).value).toBe("");
     expect(input(2).value).toBe("0");
     expect(input(4).value).toBe("40.5");
