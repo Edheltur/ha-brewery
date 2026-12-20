@@ -29,6 +29,8 @@ const props = defineProps<{
   confirmDisabled?: boolean;
   confirmDescription?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
+  stackedActions?: boolean;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
@@ -268,7 +270,11 @@ function setNumbers(values: Readonly<Record<string, number | undefined>>) {
   draftChanged();
 }
 
-defineExpose({ setNumbers, values: () => result.value.values });
+defineExpose({
+  setNumbers,
+  values: () => result.value.values,
+  hasNumberText: (name: string) => Boolean(numericInput.value[name]?.trim()),
+});
 
 function focusChanged(event: FocusEvent) {
   if (!props.initialDraft) return;
@@ -479,43 +485,38 @@ function confirm() {
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
       <slot name="before-actions" />
     </template>
-    <div class="actions" @focusin="fallbackFocused = nativeActions" @focusout="leaveActions">
-      <button
-        v-if="nativeActions"
-        type="button"
-        :disabled="validDefinition && pending"
-        @click="emit('cancel')"
+    <div
+      class="actions"
+      :class="{ 'stacked-actions': stackedActions }"
+      @focusin="fallbackFocused = nativeActions"
+      @focusout="leaveActions"
+    >
+      <slot name="action-note" />
+      <template
+        v-for="action in stackedActions ? ['confirm', 'cancel'] : ['cancel', 'confirm']"
+        :key="action"
       >
-        {{ t("ui.actions.cancel") }}
-      </button>
-      <button
-        v-if="nativeActions && validDefinition"
-        type="submit"
-        class="confirm"
-        v-describe="confirmDescription ?? ''"
-        :disabled="!ready || pending || confirmDisabled"
-      >
-        {{ confirmLabel ?? t("ui.actions.confirm") }}
-      </button>
-      <template v-if="!nativeActions">
-        <ha-button
+        <component
+          :is="nativeActions ? 'button' : 'ha-button'"
+          v-if="action === 'confirm' && validDefinition"
+          :type="nativeActions ? 'submit' : 'button'"
+          class="confirm"
+          v-describe="confirmDescription ?? ''"
+          :disabled.prop="!ready || pending || confirmDisabled"
+          @click="!nativeActions && confirm()"
+        >
+          {{ confirmLabel ?? t("ui.actions.confirm") }}
+        </component>
+        <component
+          :is="nativeActions ? 'button' : 'ha-button'"
+          v-else-if="action === 'cancel'"
           type="button"
           appearance="plain"
           :disabled.prop="validDefinition && pending"
           @click="emit('cancel')"
         >
-          {{ t("ui.actions.cancel") }}
-        </ha-button>
-        <ha-button
-          v-if="validDefinition"
-          type="button"
-          class="confirm"
-          v-describe="confirmDescription ?? ''"
-          :disabled.prop="!ready || pending || confirmDisabled"
-          @click="confirm"
-        >
-          {{ confirmLabel ?? t("ui.actions.confirm") }}
-        </ha-button>
+          {{ cancelLabel ?? t("ui.actions.cancel") }}
+        </component>
       </template>
     </div>
   </form>
@@ -551,6 +552,23 @@ label {
 }
 .actions {
   justify-content: flex-end;
+}
+.stacked-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block-start: 16px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--divider-color);
+  overflow-wrap: anywhere;
+}
+.stacked-actions > ha-button::part(base) {
+  height: auto;
+  min-height: 44px;
+}
+.stacked-actions > ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 input,
 button {
