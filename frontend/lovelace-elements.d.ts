@@ -73,6 +73,13 @@ declare module "vue" {
       variant?: "brand" | "danger";
       onClick?: (event: MouseEvent) => void;
     }>;
+    "ha-select": Element<{
+      label?: string;
+      options: { value: number; label: string }[];
+      value: number;
+      disabled: boolean;
+      onSelected?: (event: CustomEvent<{ value?: number }>) => void;
+    }>;
     "ha-dropdown": Element<{
       placement?: "top-end";
       onWaSelect?: (event: CustomEvent<{ item: { value: string } }>) => void;

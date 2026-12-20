@@ -1052,6 +1052,7 @@
       "historical": "История",
       "custom": "Свой",
       "custom_composition": "Индивидуальный состав",
+      "target_composition": "Целевой состав",
       "not_set": "Не задан",
       "deviations": "Отклонения",
       "total": "Сумма шести ионов",
@@ -1124,8 +1125,8 @@
       "sparge_water_reserve_volume": "Резерв промывочной воды"
     },
     "actions": {
-      "apply_profile": "Выбрать этот состав",
-      "copy_profile": "Скопировать состав",
+      "use_profile": "Использовать состав",
+      "fix_concentrations": "Исправить концентрации",
       "calculate": "Рассчитать",
       "calculate_dosages": "Рассчитать навески",
       "accept_salt_additions": "Принять навески солей",
@@ -1138,7 +1139,7 @@
       "reachable": "В допусках",
       "unreachable": "Вне допусков",
       "unavailable": "Проверка недоступна",
-      "custom_selected": "Выбран индивидуальный состав.",
+      "fix_concentrations_to_save": "Проверьте концентрации перед сохранением.",
       "unknown_ion_contribution": "Вклад соли в концентрации ионов неизвестен.",
       "salt_additions_outdated": "Навески солей устарели.",
       "profile_matches_style": "Совпадает код BJCP"
