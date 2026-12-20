@@ -101,11 +101,11 @@ it.each([
       },
     });
     await nextTick();
-    expect(text(".sample-amount")).toEqual([
+    expect(text(".reading-amount")).toEqual([
       `1${radix}0524811234567892 SG`,
       `0${radix}${"0".repeat(39)}1 °Bx`,
     ]);
-    expect(text(".sample-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
+    expect(text(".reading-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
 
     const joint = row.value;
     row.value = { ...joint, density: { sg: 1.0142, warning_key: warning } };

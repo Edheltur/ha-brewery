@@ -554,6 +554,144 @@ function expectStageContrast(colors: readonly string[]) {
   );
 }
 
+async function checkJournalLayout() {
+  const snapshot = fullReportState();
+  const stage = snapshot.journal.at(-1)!;
+  const occurred_at = stage.entered_at;
+  const value = Number("13.987654321098765");
+  const reading = {
+    instrument: "kegland_kl25072",
+    value: { value, unit: "brix" },
+  } as const;
+  const common = { stage: stage.stage, occurred_at };
+  const density = fact({
+    ...common,
+    id: "legacy-density",
+    type: "measurement",
+    metric: "density",
+    ...reading,
+    temperature: { value: 29, unit: "C" },
+  });
+  density.density = { reason_key: "ui.density.temperature_outside_correction" };
+  density.form = {
+    schema: [
+      {
+        name: "value",
+        label_key: "brew.journal.fields.value",
+        selector: {
+          number: { mode: "box", step: "any", unit_label_key: "units.recipe_target.brix" },
+        },
+      },
+    ],
+    data: { value },
+  };
+  stage.entries = [
+    density,
+    fact({
+      ...common,
+      id: "legacy-ph",
+      type: "measurement",
+      metric: "ph",
+      value: { value: 5.43, unit: "pH" },
+    }),
+    fact({
+      ...common,
+      id: "volume",
+      type: "measurement",
+      metric: "volume",
+      value: { volume: { value: 29.5, unit: "l" }, temperature: { value: 100, unit: "C" } },
+    }),
+    fact({ ...common, id: "sample", type: "sample", refractometer: reading }),
+  ];
+  snapshot.journal = [stage];
+  card.style.fontSize = settings.has("large") ? "28px" : "14px";
+  card.style.setProperty("--secondary-background-color", dark ? "#252525" : "#f3f3f3");
+  const hass = {
+    language,
+    user: { is_admin: true },
+    themes: { darkMode: dark },
+    locale: { number_format: "language", time_format: "24" },
+  } as HomeAssistant;
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass);
+      return () =>
+        h(BrewJournal, {
+          state: snapshot,
+          live: true,
+          mutate: async () => {
+            throw Error("Unexpected journal mutation");
+          },
+        });
+    },
+  });
+  app.mount(root.appendChild(document.createElement("div")));
+  await until(
+    () => root.querySelector(".entry .reading-amount")?.textContent?.endsWith("°Bx"),
+    "Missing localized journal reading",
+  );
+  await frame();
+  const [gravity, ph, volume, sample] = [...root.querySelectorAll<HTMLElement>(".entry")].slice(1);
+  check(gravity && ph && volume && sample, "Missing journal entries");
+  const expected = "13.987654321098764".replace(".", language === "ru" ? "," : ".");
+  const amount = gravity.querySelector<HTMLElement>(".reading-amount");
+  check(
+    amount?.textContent?.replaceAll(" ", " ") === expected + " °Bx",
+    "Source reading changed: " + JSON.stringify(amount?.textContent),
+  );
+  const suffix = amount.lastElementChild!;
+  check(suffix.textContent?.replaceAll(" ", " ") === "4 °Bx", "Last digit separated from unit");
+  check(
+    !!gravity.querySelector("[data-code='ui.density.temperature_outside_correction'] .accessible"),
+    "Missing density diagnostic",
+  );
+  check(
+    gravity.querySelector(".readings")?.textContent?.includes("29"),
+    "Missing sample temperature",
+  );
+  check(
+    ph.querySelector(".readings")?.textContent?.includes(language === "ru" ? "5,43" : "5.43"),
+    "Missing pH",
+  );
+  const edit = gravity.querySelector("ha-icon-button")!;
+  const editBounds = edit.getBoundingClientRect();
+  check(edit.shadowRoot && editBounds.width >= 44, "Missing Home Assistant edit control");
+  check(
+    suffix.getBoundingClientRect().top >= editBounds.bottom - 1,
+    "Reading overlaps edit button",
+  );
+  const range = document.createRange();
+  range.selectNodeContents(amount);
+  const bounds = gravity.getBoundingClientRect();
+  check(
+    [...range.getClientRects()].every(
+      ({ left, right }) => left >= bounds.left - 1 && right <= bounds.right + 1,
+    ),
+    "Source reading overflows",
+  );
+  for (const row of [gravity, ph, volume, sample]) {
+    check(row.clientWidth > 0 && row.scrollWidth <= row.clientWidth + 1, "Journal row overflows");
+  }
+  check(card.scrollWidth <= card.clientWidth + 1, "Journal overflows the card");
+  const left = (selector: string) => volume.querySelector(selector)!.getBoundingClientRect().left;
+  check(
+    left(".measurement-detail") === left(".facts > strong") && volume.textContent!.includes("100"),
+    "Volume or temperature moved",
+  );
+  const sampleDetail = sample.querySelector(".sample-detail")!;
+  check(
+    sampleDetail.getBoundingClientRect().width === sample.getBoundingClientRect().width,
+    "Sample lost its width",
+  );
+  check(
+    getComputedStyle(sampleDetail).backgroundColor ===
+      (dark ? "rgb(37, 37, 37)" : "rgb(243, 243, 243)"),
+    "Sample lost its theme background",
+  );
+  app.unmount();
+  metrics.push({ journal: "pass", language, width, dark, fontSize: card.style.fontSize });
+}
+
 async function run() {
   const haModule = settings.get("ha");
   const tags = [
@@ -591,6 +729,8 @@ async function run() {
       root.append(copy);
     }
   }
+
+  if (settings.has("journal-layout")) return checkJournalLayout();
 
   const batchA = "batch-1";
   const batchB = "batch-2";

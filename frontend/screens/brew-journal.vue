@@ -333,6 +333,10 @@ function remove(event: MouseEvent) {
   });
 }
 
+function isInstrumentMeasurement(entry: JournalEntry["entry"]) {
+  return entry.type === "measurement" && (entry.metric === "density" || entry.metric === "ph");
+}
+
 function rows(stage: JournalStage) {
   const current = draft.value;
   if (
@@ -377,13 +381,16 @@ function rows(stage: JournalStage) {
             <div class="facts">
               <strong>{{ display.label(row) }}</strong>
               <BrewMeasurementDetail
-                v-if="row.entry.type === 'measurement'"
+                v-if="row.entry.type === 'measurement' && !isInstrumentMeasurement(row.entry)"
                 :row="row"
                 :display="display"
               />
               <span
                 v-else-if="
-                  row.entry.type !== 'sample' && row.entry.type !== 'note' && display.summary(row)
+                  row.entry.type !== 'sample' &&
+                  row.entry.type !== 'measurement' &&
+                  row.entry.type !== 'note' &&
+                  display.summary(row)
                 "
               >
                 {{ display.summary(row) }}
@@ -401,6 +408,12 @@ function rows(stage: JournalStage) {
           <BrewMeasurementDetail
             v-if="row.entry.type === 'sample'"
             class="sample-detail"
+            :row="row"
+            :display="display"
+          />
+          <BrewMeasurementDetail
+            v-else-if="isInstrumentMeasurement(row.entry)"
+            class="instrument-detail"
             :row="row"
             :display="display"
           />
@@ -511,12 +524,15 @@ time {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.sample-detail {
+.sample-detail,
+.instrument-detail {
   margin-block-end: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.sample-detail {
   padding: 0.5rem;
   border-radius: var(--ha-border-radius-sm, 8px);
   background: var(--secondary-background-color);
-  overflow-wrap: anywhere;
 }
 .entry-content > ha-icon {
   color: var(--journal-stage-color, var(--secondary-text-color));
