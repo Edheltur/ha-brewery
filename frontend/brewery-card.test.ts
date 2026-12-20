@@ -3270,6 +3270,12 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     id: "batch-1",
     brew: { recipe_id: "stout", planned_at: "2026-12-10T10:15:00Z" },
   };
+  const defaults = {
+    mash_ph_lower: 5.234567,
+    mash_ph_upper: 5.678901,
+    mash_ph_lower_default: 5.234567,
+    mash_ph_upper_default: 5.678901,
+  };
   let revision = 1;
   let target: { lower: number; upper: number } | undefined;
   let failRead = false;
@@ -3297,11 +3303,15 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
           batch: { ...planned, ...(target ? { clarifications: { mash_ph_target: target } } : {}) },
           revision,
           recipe_revision: 1,
+          author_mash_ph: [
+            { step: "Maltose rest", at: "start", value: 5.345678 },
+            { step: "Maltose rest", at: "end", value: 5.456789 },
+          ],
           edit_form: {
             schema: mashPhFields,
             data: target
-              ? { ...mashPhDefaults, mash_ph_lower: target.lower, mash_ph_upper: target.upper }
-              : mashPhDefaults,
+              ? { ...defaults, mash_ph_lower: target.lower, mash_ph_upper: target.upper }
+              : defaults,
           },
         };
       case "brewery/batches/set_mash_ph_target":
@@ -3317,11 +3327,15 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     }
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
-  card.hass = {
-    language: "en",
-    callWS: callWS as HomeAssistant["callWS"],
-    user: { is_admin: true },
+  const setLocale = (language: string, numberFormat: string) => {
+    card.hass = {
+      language,
+      locale: { number_format: numberFormat },
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { is_admin: true },
+    };
   };
+  setLocale("en", "comma_decimal");
   const root = card.shadowRoot!;
   const button = (label: string) =>
     [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
@@ -3333,7 +3347,15 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     await nextTick();
   };
   const restore = () =>
-    root.querySelector<HTMLButtonElement>('ha-icon-button[label="Restore 5.20–5.60"]')!;
+    root.querySelector<HTMLButtonElement>("section[aria-label] .editor-heading ha-icon-button")!;
+  const expectRestoreLabel = (label: string) => {
+    expect(restore().getAttribute("label")).toBe(label);
+    expect(restore().title).toBe(label);
+  };
+  const authorPoints = () =>
+    [...root.querySelectorAll("section[aria-label] form li")].map((point) =>
+      point.textContent?.trim().replace(/\s+/g, " "),
+    );
   const enter = (limit: string, value: string) => {
     input(limit).value = value;
     input(limit).dispatchEvent(new Event("input"));
@@ -3347,7 +3369,7 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
   const summary = () => root.querySelector('section[aria-label="Mash pH target"]');
-  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.20–5.60"));
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.234567–5.678901"));
   expect(writes()).toEqual([]);
   const headings = [...root.querySelectorAll("section h3")].map((node) => node.textContent?.trim());
   expect(
@@ -3356,7 +3378,7 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     ),
   ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
   await click("Edit mash pH target");
-  expect(input("lower").value).toBe("5.20");
+  expect(input("lower").value).toBe("5.234567");
   expect(restore().disabled).toBe(true);
   for (const [limit, value] of [
     ["lower", ""],
@@ -3368,44 +3390,80 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
     expect(button("Save")?.disabled).toBe(true);
     restore().click();
     await nextTick();
-    expect(input("lower").value).toBe("5.20");
-    expect(input("upper").value).toBe("5.60");
+    expect(input("lower").value).toBe("5.234567");
+    expect(input("upper").value).toBe("5.678901");
     expect(restore().disabled).toBe(true);
     expect(writes()).toHaveLength(0);
   }
-  enter("lower", "5.31234");
+  enter("lower", "5.234568");
+  await nextTick();
+  expect(restore().disabled).toBe(false);
+  expectRestoreLabel("Restore 5.234567–5.678901");
+  const lowerInput = input("lower");
+  setLocale("ru", "comma_decimal");
+  await vi.waitFor(() => expectRestoreLabel("Восстановить 5.234567–5.678901"));
+  expect(authorPoints()).toEqual([
+    "Maltose rest · Начало паузы · 5.345678",
+    "Maltose rest · Конец паузы · 5.456789",
+  ]);
+  setLocale("ru", "decimal_comma");
+  await vi.waitFor(() => expectRestoreLabel("Восстановить 5,234567–5,678901"));
+  expect(input("lower")).toBe(lowerInput);
+  expect(input("lower").value).toBe("5.234568");
+  expect(input("upper").value).toBe("5,678901");
+  expect(restore().disabled).toBe(false);
+  const regionalPoints = [
+    "Maltose rest · Начало паузы · 5,345678",
+    "Maltose rest · Конец паузы · 5,456789",
+  ];
+  expect(authorPoints()).toEqual(regionalPoints);
+  expect(button("Отмена")).toBeTruthy();
+  expect(button("Сохранить")?.disabled).toBe(false);
+  restore().click();
+  await nextTick();
+  expect(input("lower").value).toBe("5,234567");
+  expect(input("upper").value).toBe("5,678901");
+  expect(restore().disabled).toBe(true);
+  expect(authorPoints()).toEqual(regionalPoints);
+  expect(writes()).toHaveLength(0);
+  enter("lower", "5.234568");
+  setLocale("en", "comma_decimal");
+  await vi.waitFor(() => expectRestoreLabel("Restore 5.234567–5.678901"));
+  expect(input("lower")).toBe(lowerInput);
+
   await click("Save");
   await vi.waitFor(() => expect(button("Retry")).toBeTruthy());
   expect(button("Save")?.disabled).toBe(true);
+  expect(restore().disabled).toBe(true);
   await click("Retry");
   await vi.waitFor(() => expect(button("Save")?.disabled).toBe(false));
   expect(writes()).toHaveLength(1);
-  expect(input("lower").value).toBe("5.31234");
-  expect(input("upper").value).toBe("5.60");
+  expect(input("lower").value).toBe("5.234568");
+  expect(input("upper").value).toBe("5.678901");
   await click("Save");
   expect(writes()).toEqual(
     [1, 2].map((expected_revision) => ({
       type: "brewery/batches/set_mash_ph_target",
       batch_id: planned.id,
       expected_revision,
-      mash_ph_target: { lower: 5.31234, upper: 5.6 },
+      mash_ph_target: { lower: 5.234568, upper: 5.678901 },
     })),
   );
-  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.31234–5.60"));
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.234568–5.678901"));
   await click("Edit mash pH target");
-  expect(input("lower").value).toBe("5.31234");
+  expect(input("lower").value).toBe("5.234568");
   restore().click();
   await nextTick();
-  expect(input("lower").value).toBe("5.20");
+  expect(input("lower").value).toBe("5.234567");
   await click("Cancel");
-  expect(summary()?.textContent).toContain("5.31234–5.60");
+  expect(summary()?.textContent).toContain("5.234568–5.678901");
   expect(writes()).toHaveLength(2);
   await click("Edit mash pH target");
   restore().click();
   await nextTick();
   await click("Save");
-  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.20–5.60"));
-  expect(writes().at(-1)?.mash_ph_target).toEqual({ lower: 5.2, upper: 5.6 });
+  await vi.waitFor(() => expect(summary()?.textContent).toContain("5.234567–5.678901"));
+  expect(writes().at(-1)?.mash_ph_target).toEqual({ lower: 5.234567, upper: 5.678901 });
 });
 
 it("plans a batch and requires a fresh accepted plan after a stale start", async () => {
