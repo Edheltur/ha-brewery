@@ -9926,7 +9926,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
   expect(measurements?.textContent).toContain("12.345 %");
   expect(measurements?.textContent).toContain("13.987 °Bx");
   await fixture.click("Open log");
-  const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry-content .facts")).find(
+  const sampleFacts = Array.from(fixture.root.querySelectorAll(".entry > .sample-detail")).find(
     (facts) => facts.textContent?.includes("13.987 °Bx"),
   );
   expect(sampleFacts?.textContent).toContain("12.345 %");
@@ -10050,7 +10050,7 @@ it.each([
       {
         id: "optical",
         instrument: optical,
-        value: 13.987,
+        value: Number("13.987654321098765"),
         checkpoint: "end",
         occurred_at: brewObserved,
         unit: "°Bx",
@@ -10078,8 +10078,16 @@ it.each([
     const fixture = brewFixture(
       snapshot,
       ({ type }) => {
+        if (type === "brewery/brews/correct_entry") {
+          const updated = structuredClone(snapshot);
+          updated.revision = 2;
+          const corrected = updated.journal[0]!.entries[1]!.entry;
+          if (corrected.type === "measurement" && corrected.metric === "density")
+            corrected.temperature = { value: 21, unit: "C" };
+          return { outcome: "applied", state: updated };
+        }
         if (type !== "brewery/brews/report") return undefined;
-        return brewReport(1, {
+        return brewReport(2, {
           density: readings.map(({ occurred_at }) => ({
             occurred_at,
             stage: "boil",
@@ -10097,11 +10105,12 @@ it.each([
     }
     await fixture.click(log);
     for (const reading of readings) {
-      const row = Array.from(fixture.root.querySelectorAll(".entry-content")).find((element) =>
+      const row = Array.from(fixture.root.querySelectorAll(".entry")).find((element) =>
         element.textContent?.includes(primary(reading)),
       );
       expect(row).toBeDefined();
-      row!.querySelector<HTMLElement>("ha-icon-button")!.click();
+      const edit = row!.querySelector<HTMLElement>("ha-icon-button")!;
+      edit.click();
       await nextTick();
       expect(fixture.input("value").value).toBe(
         language === "ru" ? String(reading.value).replace(".", ",") : String(reading.value),
@@ -10109,8 +10118,26 @@ it.each([
       expect(fixture.input("value").closest(".decimal")?.querySelector(".unit")?.textContent).toBe(
         reading.unit,
       );
-      await fixture.click(language === "ru" ? "Отмена" : "Cancel");
-      await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+      if (reading.id === "optical") {
+        fixture.enter("temperature", "21");
+        await fixture.click(language === "ru" ? "Сохранить запись" : "Save entry");
+        expect(fixture.callWS).toHaveBeenLastCalledWith({
+          type: "brewery/brews/correct_entry",
+          batch_id: "batch-1",
+          entry_id: "optical",
+          expected_revision: 1,
+          values: { instrument: optical, value: reading.value, temperature: 21 },
+        });
+      } else {
+        await fixture.click(language === "ru" ? "Отмена" : "Cancel");
+      }
+      await vi.waitFor(() => {
+        expect(fixture.root.querySelector("form")).toBeNull();
+        expect(fixture.root.activeElement).toBe(edit);
+        if (reading.id === "optical") {
+          expect(row!.querySelector(".readings")?.textContent).toContain("21 °C");
+        }
+      });
     }
     await fixture.click(back);
     await fixture.click(report);

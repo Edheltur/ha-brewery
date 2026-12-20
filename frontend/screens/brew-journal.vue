@@ -333,6 +333,10 @@ function remove(event: MouseEvent) {
   });
 }
 
+function isInstrumentMeasurement(entry: JournalEntry["entry"]) {
+  return entry.type === "measurement" && (entry.metric === "density" || entry.metric === "ph");
+}
+
 function rows(stage: JournalStage) {
   const current = draft.value;
   if (
@@ -369,12 +373,7 @@ function rows(stage: JournalStage) {
           <strong>{{ i18n.t("brew.fields.started_at") }}</strong>
         </li>
         <li v-for="(row, position) in rows(stage)" :key="row.entry.id" class="entry">
-          <div
-            class="entry-content"
-            :class="{
-              'measurement-entry': row.entry.type === 'sample' || row.entry.type === 'measurement',
-            }"
-          >
+          <div class="entry-content">
             <time :datetime="row.entry.occurred_at">{{
               display.eventTime(row.entry.occurred_at)
             }}</time>
@@ -382,11 +381,18 @@ function rows(stage: JournalStage) {
             <div class="facts">
               <strong>{{ display.label(row) }}</strong>
               <BrewMeasurementDetail
-                v-if="row.entry.type === 'sample' || row.entry.type === 'measurement'"
+                v-if="row.entry.type === 'measurement' && !isInstrumentMeasurement(row.entry)"
                 :row="row"
                 :display="display"
               />
-              <span v-else-if="row.entry.type !== 'note' && display.summary(row)">
+              <span
+                v-else-if="
+                  row.entry.type !== 'sample' &&
+                  row.entry.type !== 'measurement' &&
+                  row.entry.type !== 'note' &&
+                  display.summary(row)
+                "
+              >
                 {{ display.summary(row) }}
               </span>
               <span v-if="row.entry.text" class="note">{{ row.entry.text }}</span>
@@ -399,6 +405,18 @@ function rows(stage: JournalStage) {
               @click="edit(stage, row, position, $event)"
             />
           </div>
+          <BrewMeasurementDetail
+            v-if="row.entry.type === 'sample'"
+            class="sample-detail"
+            :row="row"
+            :display="display"
+          />
+          <BrewMeasurementDetail
+            v-else-if="isInstrumentMeasurement(row.entry)"
+            class="instrument-detail"
+            :row="row"
+            :display="display"
+          />
           <div
             v-if="draft?.kind === 'edit' && draft.row.entry.id === row.entry.id"
             :ref="setEditor"
@@ -496,6 +514,7 @@ ha-expansion-panel {
   display: grid;
   grid-template-columns: 5ch 24px minmax(0, 1fr) auto;
   align-items: start;
+  line-height: max(24px, 1.5em);
   gap: 0.5rem;
   padding-block: 0.5rem;
   overflow-wrap: anywhere;
@@ -505,29 +524,25 @@ time {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.measurement-entry {
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+.sample-detail,
+.instrument-detail {
+  margin-block-end: 0.5rem;
+  overflow-wrap: anywhere;
 }
-.measurement-entry .facts {
-  display: contents;
-}
-.measurement-entry .facts > strong {
-  grid-column: 3;
-}
-.measurement-entry .facts > :not(strong) {
-  grid-column: 1 / -1;
-}
-.measurement-entry > ha-icon-button {
-  grid-column: 4;
-  grid-row: 1;
+.sample-detail {
+  padding: 0.5rem;
+  border-radius: var(--ha-border-radius-sm, 8px);
+  background: var(--secondary-background-color);
 }
 .entry-content > ha-icon {
   color: var(--journal-stage-color, var(--secondary-text-color));
 }
 .entry-content ha-icon-button {
   --ha-icon-button-size: 44px;
+  margin-block: -0.5rem;
 }
 .facts {
+  min-width: 0;
   display: grid;
   gap: 0.25rem;
 }
