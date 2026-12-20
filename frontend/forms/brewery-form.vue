@@ -270,7 +270,11 @@ function setNumbers(values: Readonly<Record<string, number | undefined>>) {
   draftChanged();
 }
 
-defineExpose({ setNumbers, values: () => result.value.values });
+defineExpose({
+  setNumbers,
+  values: () => result.value.values,
+  hasNumberText: (name: string) => Boolean(numericInput.value[name]?.trim()),
+});
 
 function focusChanged(event: FocusEvent) {
   if (!props.initialDraft) return;

@@ -11744,6 +11744,7 @@ function planningReviewFixture(
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
     language: "en",
+    layout: "panel",
   };
   const previews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
   const waterPreviews: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
@@ -11827,7 +11828,7 @@ function planningReviewFixture(
     });
     connection = socket;
     card = document.createElement("brewery-card") as CardElement;
-    card.layout = "panel";
+    card.layout = state.layout;
     card.preview = false;
     card.setConfig({ navigation_history: false });
     card.hass = {
@@ -12022,6 +12023,30 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     ]);
   },
 );
+
+it("tracks invalid raw water input in Masonry without a navigation session", async () => {
+  const plan = planningReviewFixture("water-masonry", "water-masonry");
+  plan.state.layout = "masonry";
+  plan.state.savedMash = undefined;
+  plan.state.language = "ru";
+  plan.replace();
+  const storage = vi.spyOn(sessionStorage, "setItem");
+  onTestFinished(() => storage.mockRestore());
+  await plan.open(true, "Добавить водоподготовку");
+  const mash = 'input[id$="-mash_water_volume"]';
+  const dirty = () => plan.root().querySelector(".water-dirty");
+  await vi.waitFor(() => expect(plan.input(mash)?.value).toBe(""));
+  expect(dirty()).toBeNull();
+
+  plan.enter(mash, ",");
+  await vi.waitFor(() => expect(dirty()?.textContent?.trim()).toBe("Есть несохранённые изменения"));
+  expect(plan.input(mash).value).toBe(",");
+  plan.enter(mash, "");
+  await vi.waitFor(() => expect(dirty()).toBeNull());
+  expect(plan.input(mash).value).toBe("");
+  expect(plan.writes()).toHaveLength(0);
+  expect(storage).not.toHaveBeenCalled();
+});
 
 it("compares restored raw water input with the latest confirmed plan", async () => {
   const save = Promise.withResolvers<never>();

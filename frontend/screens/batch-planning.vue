@@ -18,7 +18,7 @@ import { batchDate, isTerminalStage } from "./batch-calendar";
 import { bjcpStyleWithOriginal } from "../localization";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
-import { collectValues, decimalFormatter, type FormDraft } from "../forms/form-values";
+import { collectValues, decimalFormatter } from "../forms/form-values";
 import { colorSwatch } from "../recipe-color";
 import { recipeMetrics, colorDescription } from "./recipe-heading";
 import RecipeGlass from "./recipe-glass.vue";
@@ -778,19 +778,13 @@ const scaleRequired = ref(
 const planningVolumes = computed(() => entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
 const waterTouched = ref(false);
-const waterFormDraft = shallowRef<FormDraft>();
-
-function changeWaterDraft(form: FormDraft) {
-  waterFormDraft.value = form;
-  saveDraft({ form });
-}
 const waterDirty = computed(() => {
-  if (!form.value || !formView.value) return false;
+  const view = formView.value;
+  if (!form.value || !view) return false;
   const confirmed = collectValues(form.value.schema, form.value.data).values;
   const changedVolume = volumes.some((name) => scaledDraft.value[name] !== confirmed[name]);
   const invalidVolume = volumes.some(
-    (name) =>
-      scaledDraft.value[name] === undefined && !!waterFormDraft.value?.numbers?.[name]?.trim(),
+    (name) => scaledDraft.value[name] === undefined && view.hasNumberText(name),
   );
   const changedScale =
     hasScaleField.value &&
@@ -880,7 +874,6 @@ watch(
     mineralizationFailure.value = undefined;
     mineralizationStale.value = false;
     const previous = restored.value?.form;
-    waterFormDraft.value = previous;
     waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
     const previousMode = previous?.edits?.mineralization_mode;
     initialMineralization = mineralizationDraft(hasTargets.value);
@@ -1995,7 +1988,7 @@ function start(instruments: string[]) {
             :definition="form"
             :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
             :restore-focus="restored?.focus"
-            @draft-change="changeWaterDraft"
+            @draft-change="saveDraft({ form: $event })"
             @draft-focus="saveDraftFocus"
             :hass="hass"
             :i18n="i18n"
