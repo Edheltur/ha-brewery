@@ -41,8 +41,18 @@ class ExpansionPanel extends HTMLElement {
   }
 }
 
+let renderNativeTransitionButton = false;
+
 class HaButton extends HTMLElement {
   disabled = false;
+
+  connectedCallback() {
+    if (!renderNativeTransitionButton || !this.closest(".transition") || this.shadowRoot) return;
+    const control = document.createElement("button");
+    control.setAttribute("part", "base");
+    control.append(document.createElement("slot"));
+    this.attachShadow({ mode: "open" }).append(control);
+  }
 
   override focus(options?: FocusOptions) {
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
@@ -6516,11 +6526,12 @@ it("saves the mash reading without showing a draft pH status", async () => {
       },
     ],
   });
-  const fixture = brewFixture(snapshot, (request) =>
-    request.type === "brewery/brews/execute"
-      ? { outcome: "applied", state: { ...snapshot, revision: 2 } }
-      : undefined,
-  );
+  let attempts = 0;
+  const fixture = brewFixture(snapshot, (request) => {
+    if (request.type !== "brewery/brews/execute") return;
+    if (++attempts === 1) throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+    return { outcome: "applied", state: { ...snapshot, revision: 2 } };
+  });
   const writes = () =>
     fixture.callWS.mock.calls
       .map(([request]) => request)
@@ -6530,25 +6541,29 @@ it("saves the mash reading without showing a draft pH status", async () => {
   await vi.waitFor(() => expect(fixture.input("ph")).toBeTruthy());
   fixture.enter("ph", "5.4");
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Within target"),
+    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Within range"),
   );
   fixture.enter("ph", "5.9");
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Outside target"),
+    expect(fixture.root.querySelector("form")?.textContent).not.toContain("Out of range"),
   );
   expect(writes()).toEqual([]);
   fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
-  await vi.waitFor(() =>
-    expect(writes()).toEqual([
-      {
-        type: "brewery/brews/execute",
-        batch_id: "batch-1",
-        action: "measure_sample",
-        expected_revision: 1,
-        values: { ph: 5.9 },
-      },
-    ]),
-  );
+  const write = {
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    action: "measure_sample",
+    expected_revision: 1,
+    values: { ph: 5.9 },
+  };
+  await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+  expect(writes()).toEqual([write]);
+  expect(fixture.input("ph").value).toBe("5.9");
+  expect(fixture.root.querySelector(".mash-ph .warning, .mash-ph .success")).toBeNull();
+  fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeNull();
+  expect(writes()).toEqual([write, write]);
 });
 
 type MeasurementAction = Extract<BrewState["commands"][number], { kind: "action" }>;
@@ -6868,51 +6883,102 @@ it.each([false, true])(
   },
 );
 
-it("shows a mash reading outside the pinned target and leaves the transition available", async () => {
-  const snapshot = brewSnapshot({
-    stage: "mashing",
-    sparge: null,
-    mash_ph_target: { lower: 5.2, upper: 5.6 },
-    commands: [
-      {
-        kind: "transition",
-        name: "finish_mashing",
-        to: "lautering",
-        skipped_actions: [],
-        blocking_actions: [],
-      },
-    ],
-    journal: [
-      {
-        stage: "mashing",
-        entered_at: brewStart,
-        duration_seconds: 7200,
-        entries: [
-          {
-            entry: {
-              type: "sample",
-              id: "mash-ph",
-              stage: "mashing",
-              occurred_at: "2026-10-25T01:55:00Z",
-              ph: { instrument: "ph818", value: { value: 5.9, unit: "pH" } },
+it.each([
+  ["en", false],
+  ["en", true],
+  ["ru", false],
+  ["ru", true],
+] as const)(
+  "shows the current mash pH status in %s (dark: %s) without blocking the transition",
+  async (language, darkMode) => {
+    const [target, latest, empty, outside, within, age, separator] =
+      language === "ru"
+        ? [
+            "Целевой pH",
+            "Последний pH",
+            "Нет данных",
+            "Вне диапазона",
+            "В диапазоне",
+            "5 мин назад",
+            ",",
+          ]
+        : ["Target pH", "Latest pH", "No data", "Out of range", "Within range", "5 min ago", "."];
+    const snapshot = brewSnapshot({
+      stage: "mashing",
+      sparge: null,
+      mash_ph_target: { lower: 5.2, upper: 5.6 },
+      commands: [
+        {
+          kind: "transition",
+          name: "finish_mashing",
+          to: "lautering",
+          skipped_actions: [],
+          blocking_actions: [],
+        },
+      ],
+      journal: [
+        {
+          stage: "mashing",
+          entered_at: brewStart,
+          duration_seconds: 7200,
+          entries: [
+            {
+              entry: {
+                type: "sample",
+                id: "mash-ph",
+                stage: "mashing",
+                occurred_at: "2026-10-25T01:55:00Z",
+                ph: { instrument: "ph818", value: { value: 5.7, unit: "pH" } },
+              },
+              form: { schema: [], data: {} },
+              can_delete: true,
             },
-            form: { schema: [], data: {} },
-            can_delete: true,
-          },
-        ],
+          ],
+        },
+      ],
+    });
+    const fixture = brewFixture({ ...snapshot, journal: [] }, () => undefined, language);
+    fixture.card.hass = { ...fixture.client, themes: { darkMode } };
+    await fixture.open();
+    const ph = fixture.root.querySelector(".mash-ph")!;
+    expect(ph.textContent).toContain(target);
+    expect(ph.textContent).toContain(latest);
+    expect(ph.querySelector(".info")?.textContent).toContain(empty);
+
+    fixture.push({ ...snapshot, revision: 2 });
+    await vi.waitFor(() => {
+      expect(ph.querySelector(".warning")?.textContent).toBe(outside);
+      expect(ph.querySelector(".warning ha-icon")?.getAttribute("icon")).toBe("mdi:alert-outline");
+      expect(ph.textContent).toContain(`5${separator}70`);
+      expect(ph.textContent).toContain(age);
+    });
+    const journal = structuredClone(snapshot.journal);
+    const reading = journal[0]!.entries[0]!.entry;
+    if (reading.type !== "sample" || !reading.ph) throw new Error("Missing mash pH reading");
+    journal[0]!.entries.push({
+      ...journal[0]!.entries[0]!,
+      entry: {
+        ...reading,
+        id: "mash-ph-recheck",
+        ph: { ...reading.ph, value: { value: 5.4, unit: "pH" } },
       },
-    ],
-  });
-  const fixture = brewFixture(snapshot, () => undefined);
-  await fixture.open();
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("Outside target"));
-  expect(fixture.root.textContent).toContain("5 min ago");
-  expect(fixture.root.querySelector(".transitions ha-button")).toMatchObject({ disabled: false });
-  const { mash_ph_target: _, ...historic } = snapshot;
-  fixture.push({ ...historic, revision: 2 });
-  await vi.waitFor(() => expect(fixture.root.textContent).not.toContain("Outside target"));
-  expect(fixture.root.textContent).toContain("Unknown");
-});
+    });
+    fixture.push({ ...snapshot, revision: 3, journal });
+    await vi.waitFor(() => {
+      expect(ph.querySelector(".warning")).toBeNull();
+      expect(ph.querySelector(".success")?.textContent).toBe(within);
+      expect(ph.querySelector(".success ha-icon")?.getAttribute("icon")).toBe(
+        "mdi:check-circle-outline",
+      );
+      expect(ph.textContent).toContain(`5${separator}40`);
+    });
+    expect(fixture.root.querySelector(".transitions ha-button")).toMatchObject({ disabled: false });
+    const { mash_ph_target: _, ...historic } = snapshot;
+    fixture.push({ ...historic, revision: 4, journal });
+    await vi.waitFor(() => expect(ph.querySelector(".message")).toBeNull());
+    expect(ph.textContent).toContain(`5${separator}40`);
+  },
+);
 
 it("keeps a sample correction draft after a field error and submits the corrected reading", async () => {
   const temperature = densityReadingField("hydrometer_temperature", "C", "units.temperature.C");
@@ -7283,6 +7349,9 @@ it.each([true, false])(
       expect(newest).not.toContain("5.32");
     };
     await vi.waitFor(check);
+    const warning = fixture.root.querySelector(".measurements .warning");
+    if (usable) expect(warning).toBeNull();
+    else expect(warning?.textContent).toContain("Temp. outside correction range");
     fixture.push({ ...initial, stage: "pre_boil", revision: 2, sparge: null });
     await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
     check();
@@ -13806,4 +13875,134 @@ it("shows only the current server transition blockers and never sends a blocked 
   expect(reasons()).toEqual([]);
   expect(action.disabled).toBe(false);
   expect(fixture.callWS.mock.calls).toHaveLength(baseline);
+});
+
+it("retains all preparation blocker descriptions while collapsed groups show readiness", async () => {
+  renderNativeTransitionButton = true;
+  onTestFinished(() => {
+    renderNativeTransitionButton = false;
+  });
+  const snapshot = preparationSnapshot();
+  const [brewery, transition] = snapshot.commands;
+  if (brewery?.kind !== "action" || transition?.kind !== "transition")
+    throw new Error("Invalid preparation fixture");
+  const instruments = { ...brewery, name: "prepare_instruments" };
+  const initial = {
+    ...snapshot,
+    commands: [
+      brewery,
+      instruments,
+      { ...transition, blocking_actions: [brewery.name, instruments.name, "manual_check"] },
+    ],
+  };
+  const fixture = brewFixture(initial, () => {
+    throw new Error("Unexpected write");
+  });
+  await fixture.open();
+  const groups = [
+    ...fixture.root.querySelectorAll<ExpansionPanel>(".operations ha-expansion-panel"),
+  ];
+  expect(groups.map(({ expanded }) => expanded)).toEqual([false, false]);
+  expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 2");
+  const button = fixture.root.querySelector<HaButton>(".transition ha-button")!;
+  expect(button.disabled).toBe(true);
+  await vi.waitFor(() =>
+    expect(button.shadowRoot!.querySelector("button")?.getAttribute("aria-description")).toBe(
+      "Brewery not prepared. Instruments not prepared. manual_check",
+    ),
+  );
+  expect(
+    [...fixture.root.querySelectorAll(".transition [data-code]")].map((node) =>
+      node.getAttribute("data-code"),
+    ),
+  ).toEqual(["manual_check"]);
+});
+
+it("retains the fermenter blocker on refusal and clears it only when the server acknowledges readiness", async () => {
+  renderNativeTransitionButton = true;
+  onTestFinished(() => {
+    renderNativeTransitionButton = false;
+  });
+  const operation = {
+    kind: "action",
+    name: "prepare_fermenter",
+    action_type: "confirm_operation",
+    parameters: {},
+    form: { schema: [], data: {} },
+    hints: [],
+    timing: [],
+  } satisfies BrewState["commands"][number];
+  const transition = {
+    kind: "transition",
+    name: "finish_cooling",
+    to: "transfer",
+    blocking_actions: [operation.name],
+    skipped_actions: [],
+  } satisfies BrewState["commands"][number];
+  const snapshot = brewSnapshot({
+    stage: "cooling",
+    sparge: null,
+    commands: [operation, transition],
+  });
+  const reply = Promise.withResolvers<unknown>();
+  const writes = vi.fn(() => {
+    if (writes.mock.calls.length === 1)
+      throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+    return reply.promise;
+  });
+  const fixture = brewFixture(snapshot, (request) => {
+    expect(request).toMatchObject({
+      type: "brewery/brews/execute",
+      expected_revision: snapshot.revision,
+      action: operation.name,
+    });
+    return writes();
+  });
+  await fixture.open();
+  const button = fixture.root.querySelector<HaButton>(".transition ha-button")!;
+  const description = () =>
+    button.shadowRoot!.querySelector("button")!.getAttribute("aria-description");
+  const blocked = () => {
+    expect(button.disabled).toBe(true);
+    expect(description()).toBe("Fermenter not prepared");
+    expect(fixture.root.querySelector(".transition [data-code]")).toBeNull();
+  };
+  await vi.waitFor(blocked);
+  await fixture.click("Confirm fermenter readiness");
+  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  blocked();
+  await fixture.click("Confirm fermenter readiness");
+  blocked();
+  expect(writes).toHaveBeenCalledTimes(2);
+  reply.resolve({
+    outcome: "applied",
+    state: {
+      ...snapshot,
+      revision: 2,
+      commands: [{ ...transition, blocking_actions: [] }],
+      journal: [
+        {
+          stage: "cooling",
+          entered_at: brewStart,
+          entries: [
+            {
+              entry: {
+                type: "operation_completed",
+                action: operation.name,
+                stage: "cooling",
+                id: "fermenter-ready",
+                occurred_at: brewObserved,
+              },
+              form: { schema: [], data: {} },
+              can_delete: true,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await vi.waitFor(() => {
+    expect(button.disabled).toBe(false);
+    expect(description()).toBeNull();
+  });
 });
