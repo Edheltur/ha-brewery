@@ -5,7 +5,6 @@ import {
   onActivated,
   onDeactivated,
   ref,
-  useId,
   useTemplateRef,
   watch,
   watchPostEffect,
@@ -59,7 +58,6 @@ const {
   computed(() => active.value && onlineContext.value),
 );
 
-const descriptionId = useId();
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
 const recipesEmpty = computed(
@@ -279,7 +277,7 @@ function fermentationLine(batch: Batch) {
     <RecipeScreen
       :title="i18n.t('ui.catalog.title')"
       :fill-panel="panel && empty && !deleteUncertain"
-      :requires="batches.length ? ['lists'] : []"
+      :requires="recipes.length || batches.length ? ['lists'] : []"
       :pending="starting || recipesLoading || batchesLoading"
       :initial-pending="
         !recipesRead &&
@@ -317,7 +315,7 @@ function fermentationLine(batch: Batch) {
         icon="mdi:book-open-variant"
         class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
-        :description="i18n.t('ui.catalog.recipes_empty_description')"
+        :description="admin ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
       >
         <RecipeImportButton v-if="admin" primary @click="emit('import')" />
       </BreweryEmptyState>
@@ -340,44 +338,44 @@ function fermentationLine(batch: Batch) {
           :blocked="!connected || starting || recipesLoading"
           @retry="retry('recipes')"
         />
-        <ul v-if="recipes.length" class="recipes">
-          <li v-for="(entry, index) in recipes" :key="entry.id">
-            <button
-              type="button"
-              class="recipe-row catalog-row"
-              :aria-describedby="`${descriptionId}-${index}`"
-              @click="emit('open', entry.id)"
-            >
+        <ha-list-base
+          v-if="recipes.length"
+          class="recipes"
+          :aria-label="i18n.t('ui.catalog.recipes')"
+        >
+          <ha-list-item-button
+            v-for="entry in recipes"
+            :key="entry.id"
+            class="catalog-row recipe-row"
+            :aria-description="colorDescription(entry.color_estimate, quantity, i18n)"
+            @click="emit('open', entry.id)"
+          >
+            <span slot="start" class="recipe-glass" aria-hidden="true">
               <RecipeGlass
                 :glass="entry.glass"
                 :fill="entry.color_estimate && colorSwatch(entry.color_estimate)"
               />
-              <span class="recipe-text">
-                <span>{{ entry.name }}</span>
-                <span v-if="entry.style || entry.ibu || entry.alcohol_by_volume" class="targets">
-                  <span v-if="entry.style">{{ entry.style }}</span>
-                  <span
-                    v-for="(metric, index) in recipeMetrics(entry, quantity)"
-                    :key="index"
-                    class="metric"
-                  >
-                    {{ index || entry.style ? " · " : "" }}{{ metric }}
-                  </span>
-                </span>
-                <span :id="`${descriptionId}-${index}`" hidden>{{
-                  colorDescription(entry.color_estimate, quantity, i18n)
-                }}</span>
+            </span>
+            <span slot="headline">{{ entry.name }}</span>
+            <span v-if="entry.style || entry.ibu || entry.alcohol_by_volume" slot="supporting-text">
+              <span v-if="entry.style">{{ entry.style }}</span>
+              <span
+                v-for="(metric, index) in recipeMetrics(entry, quantity)"
+                :key="index"
+                class="metric"
+              >
+                {{ index || entry.style ? " · " : "" }}{{ metric }}
               </span>
-              <span aria-hidden="true">›</span>
-            </button>
-          </li>
-        </ul>
+            </span>
+            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
+          </ha-list-item-button>
+        </ha-list-base>
         <BreweryEmptyState
           v-else-if="recipesEmpty"
           section
           icon="mdi:book-open-variant"
           :heading="i18n.t('ui.catalog.recipes_empty')"
-          :description="i18n.t('ui.catalog.recipes_empty_description')"
+          :description="admin ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
         >
           <RecipeImportButton v-if="admin" primary @click="emit('import')" />
         </BreweryEmptyState>
@@ -398,7 +396,11 @@ function fermentationLine(batch: Batch) {
           :blocked="!connected || starting || batchesLoading"
           @retry="retry('batches')"
         />
-        <ha-list-base v-if="batches.length" class="batches">
+        <ha-list-base
+          v-if="batches.length"
+          class="batches"
+          :aria-label="i18n.t('ui.catalog.batches')"
+        >
           <ha-list-item-button
             v-for="batch in batches"
             :key="batch.batch_id"
@@ -419,7 +421,7 @@ function fermentationLine(batch: Batch) {
                 </div>
               </BatchCalendar>
             </div>
-            <span slot="end" aria-hidden="true">›</span>
+            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
           </ha-list-item-button>
         </ha-list-base>
         <BreweryEmptyState
@@ -427,7 +429,7 @@ function fermentationLine(batch: Batch) {
           section
           icon="mdi:pot-steam-outline"
           :heading="i18n.t('ui.catalog.batches_empty')"
-          :description="i18n.t('ui.catalog.batches_empty_description')"
+          :description="admin ? i18n.t('ui.catalog.batches_empty_description') : undefined"
         />
       </section>
     </RecipeScreen>
@@ -456,47 +458,20 @@ h2 {
 .batches {
   margin-block: 12px;
 }
-.recipes {
-  padding: 0;
-  list-style: none;
+.recipe-glass {
+  display: flex;
+  pointer-events: none;
 }
-.recipe-row {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  width: 100%;
-  padding: 4px 8px 4px 0;
-  border: 0;
-  border-radius: var(--ha-border-radius-sm, 4px);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.recipe-row:hover {
-  background: var(--secondary-background-color);
-}
-.recipe-row:focus-visible {
-  outline: 2px solid var(--primary-color);
-  outline-offset: -2px;
-}
-.recipe-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.targets {
-  display: block;
+ha-icon[slot="end"] {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  --mdc-icon-size: 24px;
+  flex: none;
 }
 .metric {
   white-space: nowrap;
 }
-.batches ha-list-item-button::part(headline),
-.batches ha-list-item-button::part(supporting-text) {
+ha-list-item-button::part(headline),
+ha-list-item-button::part(supporting-text) {
   white-space: normal;
   overflow-wrap: anywhere;
 }

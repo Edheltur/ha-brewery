@@ -14,13 +14,23 @@ const props = defineProps<{
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
-  backLabel?: string;
+  navigationTitle?: string;
   blockActions?: boolean;
   retainContent?: boolean;
   requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { hass, available, i18n } = useRecipeScreenUi();
+const { hass, available, i18n, backDestination } = useRecipeScreenUi();
+const backLabel = computed(() => {
+  const destination = backDestination.value;
+  return destination
+    ? i18n.value.t(`ui.navigation.${destination}`)
+    : i18n.value.t("brew.actions.back");
+});
+const backName = computed(() => {
+  const destination = backDestination.value;
+  return destination ? i18n.value.t(`ui.navigation.back_to_${destination}`) : backLabel.value;
+});
 const host = useTemplateRef<HTMLElement>("host");
 const { state: components } = useHaComponents(
   () => props.requires ?? [],
@@ -39,7 +49,7 @@ const initial = computed(
 </script>
 
 <template>
-  <section
+  <ha-card
     v-if="available || retainContent"
     ref="host"
     class="card"
@@ -50,16 +60,20 @@ const initial = computed(
     }"
     :aria-busy="initial || loading || i18n.status === 'switching'"
   >
-    <ha-button
-      v-if="canBack && i18n.status !== 'initial'"
-      :disabled="backDisabled"
-      appearance="plain"
-      @click="emit('back')"
-      >‹ {{ backLabel ?? i18n.t("ui.catalog.back") }}</ha-button
-    >
+    <div v-if="canBack && i18n.status !== 'initial'" class="navigation">
+      <ha-button
+        :accessibleLabel.prop="backName"
+        :disabled="backDisabled"
+        appearance="plain"
+        @click="emit('back')"
+      >
+        <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
+        {{ backLabel }}
+      </ha-button>
+      <h2 v-if="navigationTitle && !initial">{{ navigationTitle }}</h2>
+    </div>
     <div v-if="title && !initial" class="heading">
       <h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2>
-      <slot name="heading-action" />
     </div>
     <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
       <slot />
@@ -80,16 +94,12 @@ const initial = computed(
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
     <slot v-if="!initial" name="after-status" />
-  </section>
+  </ha-card>
 </template>
 
 <style scoped>
 .card {
   padding: 16px;
-  color: var(--primary-text-color);
-  background: var(--ha-card-background, var(--card-background-color));
-  border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color));
-  border-radius: var(--ha-card-border-radius, 12px);
   overflow-wrap: anywhere;
 }
 .fill-panel {
@@ -109,7 +119,7 @@ const initial = computed(
   display: grid;
   grid-template-areas: "screen";
 }
-.initial > ha-button {
+.initial > .navigation {
   grid-area: screen;
   place-self: start;
 }
@@ -118,14 +128,13 @@ const initial = computed(
   place-self: center;
 }
 .heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   margin-bottom: 12px;
 }
-.heading :slotted(ha-icon-button) {
-  flex: none;
+.navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 h2 {
   min-width: 0;

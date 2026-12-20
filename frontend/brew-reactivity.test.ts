@@ -305,7 +305,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(editor.scrollTop).toBe(42);
 
   await view.click("Cancel");
-  await view.click("‹ Back");
+  await view.click("Brew");
   view.publish({ ...mashState(), revision: 2 });
   await settle();
   await view.click("Measure sample");

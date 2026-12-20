@@ -14,7 +14,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
-const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const { admin, hass, i18n, onlineContext } = useRecipeScreenUi();
 
 const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
@@ -195,6 +195,7 @@ watch(
   <div ref="selection">
     <RecipeScreen
       :title="empty && panel ? undefined : i18n.t('ui.card.current_brew_title')"
+      :fill-panel="panel && empty"
       focusable-title
       :pending="loading"
       :initial-pending="loading && !read && !failure"
@@ -221,16 +222,16 @@ watch(
                 formatDateTime(brew.started_at, hass)
               }}</time>
             </span>
-            <span slot="end" aria-hidden="true">›</span>
+            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
           </ha-list-item-button>
         </ha-list-base>
         <BreweryEmptyState
           v-else-if="empty"
-          :panel="panel"
+          class="current-empty"
           :section="!panel"
           icon="mdi:pot-steam-outline"
           :heading="i18n.t('ui.card.no_active_brews')"
-          :description="i18n.t('ui.card.no_active_brews_description')"
+          :description="admin ? i18n.t('ui.card.no_active_brews_description') : undefined"
         />
       </template>
       <p v-if="disconnected || (failure && brews.length)" role="status">
@@ -251,6 +252,14 @@ watch(
 </template>
 
 <style scoped>
+.current-empty {
+  flex: 1;
+}
+.current-brews ha-icon[slot="end"] {
+  color: var(--secondary-text-color);
+  --mdc-icon-size: 24px;
+  flex: none;
+}
 .current-brews ha-list-item-button::part(headline),
 .current-brews ha-list-item-button::part(supporting-text) {
   white-space: normal;

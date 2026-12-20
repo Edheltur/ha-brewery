@@ -1188,6 +1188,22 @@
   },
   "ui": {
     "navigation": {
+      "back_to_import": "Return to recipe import",
+      "catalog": "Catalog",
+      "active_brews": "Brews",
+      "recipe": "Recipe",
+      "planning": "Batch",
+      "brew": "Brew",
+      "report": "Report",
+      "journal": "Log",
+      "back_to_catalog": "Return to catalog",
+      "back_to_active_brews": "Return to the list of active brews",
+      "back_to_recipe": "Return to recipe",
+      "back_to_planning": "Return to batch",
+      "back_to_brew": "Return to brew",
+      "back_to_report": "Return to report",
+      "back_to_journal": "Return to log",
+
       "interrupted_write": "Home Assistant did not confirm an operation. Check the current recipes or batches before trying it again.",
       "verified": "I checked the result",
       "import": "Import recipe",

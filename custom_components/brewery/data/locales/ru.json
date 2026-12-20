@@ -1188,6 +1188,22 @@
   },
   "ui": {
     "navigation": {
+      "back_to_import": "Вернуться к импорту рецепта",
+      "catalog": "Каталог",
+      "active_brews": "Варки",
+      "recipe": "Рецепт",
+      "planning": "Партия",
+      "brew": "Варка",
+      "report": "Отчёт",
+      "journal": "Журнал",
+      "back_to_catalog": "Вернуться к каталогу",
+      "back_to_active_brews": "Вернуться к списку активных варок",
+      "back_to_recipe": "Вернуться к рецепту",
+      "back_to_planning": "Вернуться к партии",
+      "back_to_brew": "Вернуться к варке",
+      "back_to_report": "Вернуться к отчёту",
+      "back_to_journal": "Вернуться к журналу",
+
       "interrupted_write": "Home Assistant не подтвердил операцию. Перед повтором проверьте актуальные рецепты или партии.",
       "verified": "Результат проверен",
       "import": "Импорт рецепта",
