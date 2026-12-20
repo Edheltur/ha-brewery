@@ -4,6 +4,7 @@ import { fermentationStatus, useFermentations } from "./fermentation-data";
 import {
   computed,
   onActivated,
+  onBeforeUnmount,
   onDeactivated,
   ref,
   useTemplateRef,
@@ -61,6 +62,7 @@ const {
 
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
+const recipesHeading = useTemplateRef<HTMLElement>("recipesHeading");
 const recipesEmpty = computed(
   () =>
     connected.value &&
@@ -156,6 +158,7 @@ let focus:
       host: HTMLElement;
       element: HTMLElement;
       region: HTMLElement;
+      sharedRetry: boolean;
       neighbors?: HTMLElement[];
     }
   | undefined;
@@ -175,7 +178,14 @@ watch(sources, () => {
   let inner = element;
   while (inner.shadowRoot?.activeElement instanceof HTMLElement)
     inner = inner.shadowRoot.activeElement;
-  focus = { root, host: element, element: inner, region, neighbors };
+  focus = {
+    root,
+    host: element,
+    element: inner,
+    region,
+    neighbors,
+    sharedRetry: subscriptionError.value?.contains(element) ?? false,
+  };
 });
 
 function canRestoreFocus(root: Document | ShadowRoot) {
@@ -186,6 +196,27 @@ function canRestoreFocus(root: Document | ShadowRoot) {
     root.host.matches(":focus-within")
   );
 }
+
+let deferredRetryRoot: Document | ShadowRoot | undefined;
+function cancelDeferredRetryFocus() {
+  const root = deferredRetryRoot;
+  const owner = root instanceof Document ? root : root?.ownerDocument;
+  owner?.removeEventListener("focusin", cancelDeferredRetryFocus, true);
+  deferredRetryRoot = undefined;
+}
+onDeactivated(cancelDeferredRetryFocus);
+onBeforeUnmount(cancelDeferredRetryFocus);
+
+watch(
+  recipesHeading,
+  (heading) => {
+    const root = deferredRetryRoot;
+    if (!heading || !root) return;
+    cancelDeferredRetryFocus();
+    if (heading.isConnected && canRestoreFocus(root)) heading.focus({ preventScroll: true });
+  },
+  { flush: "post" },
+);
 
 watch(
   sources,
@@ -223,7 +254,13 @@ watch(
         ? saved.region.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]")
         : undefined) ??
       catalog.value?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
-    target?.focus({ preventScroll: true });
+    if (target) {
+      target.focus({ preventScroll: true });
+    } else if (saved.sharedRetry) {
+      // RecipeScreen removes its slot while the first nonempty catalog loads HA lists.
+      deferredRetryRoot = saved.root;
+      catalog.value?.ownerDocument.addEventListener("focusin", cancelDeferredRetryFocus, true);
+    }
   },
   { flush: "post" },
 );
@@ -325,7 +362,7 @@ function fermentationLine(batch: Batch) {
         class="catalog-region"
       >
         <header class="catalog-heading">
-          <h2 tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
+          <h2 ref="recipesHeading" tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
           <RecipeImportButton v-if="admin && !recipesEmpty" @click="emit('import')" />
         </header>
         <CatalogReadError
