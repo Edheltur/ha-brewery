@@ -22,6 +22,8 @@ _COMPONENTS = (
     86725,
     28731,
     81680,
+    58180,  # HA tabs in the recipe water panel
+    71286,
 )
 
 

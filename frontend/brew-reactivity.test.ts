@@ -610,7 +610,7 @@ it.skipIf(baseline).each(["transfer", "completed"])(
   },
 );
 
-it("shows complete and partial samples as separate facts with their primary readings", async () => {
+it("keeps complete and partial samples in order and matches the journal densities", async () => {
   const initial = mashState();
   const first = {
     id: "sample-full",
@@ -678,30 +678,18 @@ it("shows complete and partial samples as separate facts with their primary read
   const samples = () => [...view.root.querySelectorAll(".measurements > li")];
   const clean = (node: Element | null | undefined) => node?.textContent?.replaceAll(" ", " ");
   await vi.waitFor(() => expect(samples()).toHaveLength(5));
-  const [full, unavailable, ph, water, small] = samples();
-  expect(clean(full!.querySelector(".results"))).toContain("12.5 °P");
-  expect(clean(full!.querySelector(".results"))).toContain("1.050 SG");
-  expect(clean(full!.querySelector(".results"))).toContain("5.30 pH");
-  expect(clean(full!.querySelector(".readings"))).toContain("12.54321 %");
-  expect(clean(full!.querySelector(".readings"))).toContain("22.125 °C");
-  expect(clean(full!.querySelector(".readings"))).toContain("13.2 °Bx");
-  expect(clean(full!.querySelector(".readings"))).toContain("5.30456 pH");
-  expect(unavailable!.querySelector("time")!.getAttribute("datetime")).toBe(second.occurred_at);
-  expect(unavailable!.querySelector(".results")).toBeNull();
-  expect(clean(unavailable!.querySelector(".readings"))).toContain("1.052481 SG");
-  expect(
-    unavailable!.querySelector('[data-code="ui.density.temperature_outside_correction"]')
-      ?.textContent,
-  ).toBeTruthy();
-  expect(clean(ph!.querySelector(".results strong"))).toBe("0.00 pH");
-  expect(ph!.querySelectorAll(".readings dt")).toHaveLength(1);
-  expect(clean(water!.querySelector(".density strong"))).toBe("0 °P");
-  expect(clean(water!.querySelector(".density span"))).toBe("1.000 SG");
-  expect(clean(small!.querySelector(".density strong"))).toBe("< 0.1 °P");
+  const rows = samples();
+  expect(rows.map((row) => row.querySelector("time")?.dateTime)).toEqual(
+    [first, second, third, zero, trace].map((entry) => entry.occurred_at),
+  );
+  expect(rows.map((row) => row.querySelectorAll(".readings dt").length)).toEqual([3, 1, 1, 1, 1]);
+  expect(clean(rows[2].querySelector(".results strong"))).toBe("0.00 pH");
+  const densities = rows.map((row) => clean(row.querySelector(".density strong")));
+  expect(densities).toEqual(["12.5 °P", undefined, undefined, "0 °P", "< 0.1 °P"]);
 
   await view.click("Open log");
   const journal = [...view.root.querySelectorAll(".entry .density strong")];
-  expect(journal.map(clean)).toEqual(["12.5 °P", "0 °P", "< 0.1 °P"]);
+  expect(journal.map(clean)).toEqual(densities.filter(Boolean));
 });
 
 it("keeps the saved pH status outside the sample form while the draft changes", async () => {

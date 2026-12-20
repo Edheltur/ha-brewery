@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
 const url = "http://127.0.0.1:4158/frontend/test-fixtures/numeric-rows/";
@@ -304,7 +305,18 @@ async function descriptions(page, mode) {
     const page = await browser.newPage({ viewport: { width: 320, height: 1100 } });
     page.on("pageerror", (error) => console.error(error));
     await open(page);
-    const cases = await page.evaluate(() => Object.keys(window.matrix.cases));
+    const cases = await page.evaluate(() => window.matrix.cases);
+    const layouts = new Map();
+    for (const [name, form] of Object.entries(cases)) {
+      if (name === "single historical volume") continue;
+      const match = [...layouts].find(
+        ([other, definition]) =>
+          name.startsWith("journal ") === other.startsWith("journal ") &&
+          isDeepStrictEqual(form, definition),
+      );
+      if (match) console.log(`Same layout: ${name} = ${match[0]}`);
+      else layouts.set(name, form);
+    }
     let runs = 0;
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
@@ -312,14 +324,11 @@ async function descriptions(page, mode) {
         await page.setViewportSize({ width, height: 1100 });
         for (const language of ["en", "ru"]) {
           for (const size of [16, 28]) {
-            for (const name of cases) {
-              if (name === "single historical volume") {
-                await singleVolume(page, language, width, size);
-              } else {
-                await geometry(page, name, language, width, size);
-                runs++;
-              }
+            for (const name of layouts.keys()) {
+              await geometry(page, name, language, width, size);
+              runs++;
             }
+            await singleVolume(page, language, width, size);
           }
           await journalFocus(page, language);
         }
