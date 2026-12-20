@@ -1820,7 +1820,7 @@ class BrewJournalTest(TestCase):
             execute("finish_brew", {})
 
     def _start_lautering(
-        self, store: DocumentStore, plan_l: float | None
+        self, store: DocumentStore, plan_l: float | None, *, portion_l: float = 2
     ) -> BrewJournal:
         current = store.read("batch", self.batch_id)
         assert current is not None
@@ -1830,6 +1830,13 @@ class BrewJournalTest(TestCase):
             del plan["sparge_water_volume"]
         else:
             plan["sparge_water_volume"] = _tempered(plan_l, 20)
+        brew = batch["brew"]
+        assert "started_at" in brew
+        for stage in brew["process"]["stages"]:
+            for command in stage.get("commands", ()):
+                if command["name"] == "add_sparge_water":
+                    assert "portion" in command
+                    command["portion"]["value"] = portion_l
         with store.transaction():
             stored = store.update(
                 "batch",
@@ -1937,6 +1944,41 @@ class BrewJournalTest(TestCase):
                     expected_revision=result.revision,
                     occurred_at=added_at,
                 )
+
+    def test_sparge_preserves_exact_portion_when_rounding_would_exceed_it(self) -> None:
+        self._assert_exact_sparge_portion(0.01234, 0.011)
+
+    def test_sparge_preserves_exact_portion_when_rounding_would_zero_it(self) -> None:
+        self._assert_exact_sparge_portion(0.003, 0.02)
+
+    def _assert_exact_sparge_portion(
+        self, portion_l: float, remaining_at_80: float
+    ) -> None:
+        with open_document_store(self.path) as store:
+            planned = recalculate_volume_l(remaining_at_80, 80, 20)
+            journal = self._start_lautering(store, planned, portion_l=portion_l)
+            revision, offer, warnings = self._sparge_offer(journal)
+            self.assertEqual(offer, {"volume": _tempered(portion_l, 80)})
+            self.assertEqual(warnings, ("add_sparge_water",))
+            result = journal.execute(
+                self.batch_id,
+                "add_sparge_water",
+                {},
+                expected_revision=revision,
+                occurred_at=_SECOND,
+            )
+            brew = result.payload["brew"]
+            assert "started_at" in brew
+            entry = brew["journal"][-1]
+            assert entry["type"] == "sparge_water_added"
+            self.assertEqual(entry["volume"], _tempered(portion_l, 80))
+            progress = sparge_progress(result.payload)
+            assert progress is not None
+            added = recalculate_volume_l(portion_l, 80, 20)
+            self.assertAlmostEqual(progress.added_l, added)
+            self.assertAlmostEqual(progress.remaining_l, max(0, planned - added))
+            next_offer = None if remaining_at_80 < portion_l else offer
+            self.assertEqual(self._sparge_offer(journal)[1], next_offer)
 
     def test_unknown_sparge_plan_accepts_only_manual_volume(self) -> None:
         with open_document_store(self.path) as store:

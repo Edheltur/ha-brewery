@@ -7066,6 +7066,35 @@ const spargeCommands: BrewState["commands"] = [
   },
 ];
 
+it.each([
+  [0.01234, "Add 0.01234 L"],
+  [0.003, "Add 0.003 L"],
+])("shows the exact offered sparge portion %s on its button", async (portion, label) => {
+  const commands = spargeCommands.map((command) =>
+    command.kind === "action"
+      ? {
+          ...command,
+          parameters: {
+            volume: {
+              volume: { value: portion, unit: "l" },
+              temperature: { value: 80, unit: "C" },
+            },
+          },
+        }
+      : command,
+  );
+  const initial = brewSnapshot({ commands });
+  const fixture = brewFixture(initial, () => ({ outcome: "applied", state: initial }));
+  await fixture.open();
+  await fixture.click(label);
+  expect(fixture.callWS).toHaveBeenCalledWith({
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    expected_revision: 1,
+    action: "add_sparge_water",
+  });
+});
+
 it("records a planned sparge portion with one tap and confirms skipped operations against the same revision", async ({
   onTestFinished,
 }) => {
@@ -12172,6 +12201,10 @@ function planningReviewFixture(
     button,
     input,
     requests,
+    lastRead: () =>
+      callWS.mock.results[
+        callWS.mock.calls.findLastIndex(([request]) => request.type === "brewery/batches/get")
+      ]?.value,
     root: () => root,
     enter(selector: string, value: string) {
       const field = input(selector);
@@ -12220,7 +12253,14 @@ it.each([
 ])("shows a compact water plan for %s L of mash water", async (mash, summary, factor) => {
   const scale = mash / 19;
   const sparge = 15 * scale;
-  const plan = planningReviewFixture(`precision-${mash}`, `precision-${mash}`);
+  const id = `precision-${mash}`;
+  const plan = planningReviewFixture(id, id, 15, undefined, (request) => {
+    plan.state.savedMash = request.mash_water_volume as number;
+    plan.state.savedSparge = request.sparge_water_volume as number;
+    plan.state.savedScale = request.recipe_scale as number;
+    plan.state.batchRevision++;
+    return {};
+  });
   plan.state.basis = { mash: 19, sparge: 15 };
   plan.state.savedMash = mash;
   plan.state.savedSparge = sparge;
@@ -12238,6 +12278,45 @@ it.each([
     expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
   );
   expect(plan.writes()).toHaveLength(0);
+  if (mash !== 16) return;
+
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  plan.previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash, sparge },
+    original: stout.recipe,
+    effective: stout.recipe,
+  });
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  const reads = () => plan.requests("brewery/batches/get");
+  const count = reads().length;
+  plan.confirm().click();
+  await vi.waitFor(() => {
+    expect(reads()).toHaveLength(count + 1);
+    expect(plan.root().querySelector(".water-volumes")?.textContent).toContain(
+      "Sparge water volume: 12.63 L",
+    );
+  });
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      type: "brewery/batches/set_water_volumes",
+      batch_id: id,
+      expected_revision: 10,
+      mash_water_volume: 16,
+      sparge_water_volume: sparge,
+      recipe_scale: scale,
+    }),
+  ]);
+  expect(await plan.lastRead()).toMatchObject({
+    batch: { recipe_scale: scale },
+    edit_form: { data: { sparge_water_volume: sparge } },
+    revision: 11,
+  });
+  (plan.button("Add water preparation") ?? plan.button("Edit water preparation"))!.click();
+  await vi.waitFor(() =>
+    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
+  );
 });
 
 it("explains an unavailable scale from the latest batch read and omits it from the write", async () => {
