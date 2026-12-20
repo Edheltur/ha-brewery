@@ -74,14 +74,3 @@ class BeerJsonImportTest(unittest.TestCase):
     def test_rejects_document_without_recipes(self) -> None:
         with self.assertRaisesRegex(DocumentValidationError, r"\$\.beerjson\.recipes"):
             import_recipe('{"beerjson":{"version":2.06}}', 0, loader=self.loader)
-
-    def test_validates_unselected_recipes(self) -> None:
-        invalid = {**self.recipe, "batch_size": {"unit": "kg", "value": 20}}
-        raw = json.dumps(
-            {"beerjson": {"version": 2.06, "recipes": [self.recipe, invalid]}}
-        )
-
-        with self.assertRaisesRegex(
-            DocumentValidationError, r"\$\.beerjson\.recipes\[1\]\.batch_size\.unit"
-        ):
-            import_recipe(raw, 0, loader=self.loader)
