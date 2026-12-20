@@ -146,7 +146,32 @@ function additionProjection(stage) {
 let state = snapshot("lautering");
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
+let startProjection = {};
+let failBatchRead = false;
+let failBrewSubscription = false;
+const blockerScenario = params.has("blockers");
 window.fixture = {
+  reconnect({ fail = false } = {}) {
+    failBatchRead = fail && batchStatus === "planned";
+    failBrewSubscription = fail && brew;
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  },
+  setAdmin(is_admin) {
+    el.hass = { ...client, user: { is_admin } };
+  },
+  setStartProjection(next) {
+    startProjection = next;
+  },
+  setBlockers(blocking_actions, deliver = true) {
+    const next = snapshot("transfer");
+    next.commands.find(({ name }) => name === "finish_brew").blocking_actions = blocking_actions;
+    state = { ...next, revision: state.revision + 1 };
+    if (deliver) publish(state);
+    return state.revision;
+  },
   stages: activeStages.map(({ name }) => name),
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
@@ -315,6 +340,11 @@ const connection = Object.assign(new EventTarget(), {
   connected: true,
   subscribeMessage: async (cb, msg) => {
     if (msg.type === "brewery/brews/subscribe") {
+      if (blockerScenario) calls.push(msg);
+      if (failBrewSubscription) {
+        failBrewSubscription = false;
+        throw { code: "unauthorized" };
+      }
       publish = cb;
       cb(state);
     }
@@ -340,6 +370,10 @@ const callWS = async (msg) => {
           ]
         : [];
     case "brewery/batches/get":
+      if (failBatchRead) {
+        failBatchRead = false;
+        throw { code: "unauthorized" };
+      }
       return {
         batch: {
           id: "batch-1",
@@ -376,6 +410,11 @@ const callWS = async (msg) => {
             data: { planned_at: "2026-10-25T02:00:00" },
           },
           start_form: { schema: [], data: {} },
+          ...(blockerScenario && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            ...startProjection,
+          }),
         }),
       };
     case "brewery/brews/get":
@@ -408,7 +447,19 @@ const callWS = async (msg) => {
         },
       };
     }
+    case "brewery/batches/preview_grain":
+      return { options: [], grain: { has_grain: false } };
+    case "brewery/batches/start":
+      throw { code: "unauthorized" };
     case "brewery/brews/execute":
+      if (blockerScenario && msg.action === "finish_brew") {
+        return {
+          outcome: "confirmation_required",
+          state,
+          skipped_actions: ["measure_residual"],
+        };
+      }
+    // Fall through to the existing deferred mutation fixture.
     case "brewery/brews/delete_entry":
       return new Promise((resolve, reject) => {
         window.fixture.refuse = () => reject({ code: "unauthorized" });
@@ -462,8 +513,12 @@ const callWS = async (msg) => {
 const el = document.createElement("brewery-card");
 el.setConfig({});
 el.layout = "panel";
+if (blockerScenario) {
+  el.style.fontSize = "28px";
+  el.style.setProperty("--ha-font-size-m", "28px");
+}
 el.preview = false;
-el.hass = {
+const client = {
   callWS,
   connection,
   language,
@@ -471,6 +526,7 @@ el.hass = {
   config: { time_zone: "Europe/Riga" },
   themes: { darkMode: params.has("dark") },
 };
+el.hass = client;
 document.querySelector("main").append(el);
 el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
