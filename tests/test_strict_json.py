@@ -39,12 +39,10 @@ class StrictJsonTests(unittest.TestCase):
     def test_round_trip_preserves_integer_and_other_json_types(self) -> None:
         document = loads('[9007199254740993, "9007199254740993", true, null, 0]')
 
-        self.assertIsInstance(document, list)
         self.assertEqual(
             document, [9007199254740993, "9007199254740993", True, None, 0]
         )
         reloaded = loads(dumps(document))
-        self.assertIsInstance(reloaded, list)
         self.assertEqual(reloaded, document)
         self.assertIs(reloaded[2], True)
         self.assertIs(type(reloaded[4]), int)

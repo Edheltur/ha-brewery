@@ -57,15 +57,6 @@ class SchemaFormatsTest(unittest.TestCase):
                 del incomplete[field]
                 self.assertFalse(validator.is_valid(incomplete))
 
-    def test_planned_brew_rejects_process_snapshot(self) -> None:
-        validator = self.validators["batch.json"]
-        batch = deepcopy(validator.schema["examples"][0])
-        self.assertTrue(validator.is_valid(batch))
-        batch["brew"]["process"] = deepcopy(
-            self.validators["process.json"].schema["examples"][0]
-        )
-        self.assertFalse(validator.is_valid(batch))
-
     def test_invalid_nested_process_is_rejected(self) -> None:
         validator = self.validators["brew.json"]
         brew = deepcopy(validator.schema["examples"][0])

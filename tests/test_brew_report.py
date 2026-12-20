@@ -348,11 +348,13 @@ class BrewReportTest(TestCase):
         raw = _batch()
         brew = raw["brew"]
         fact = brew["journal"].pop(2)
-        self.assertIsNone(self._report(raw).extract.grain_kg)
-        self.assertIsNone(self._report(raw).extract.boil_start.potential_kg)
+        extract = self._report(raw).extract
+        self.assertIsNone(extract.grain_kg)
+        self.assertIsNone(extract.boil_start.potential_kg)
         brew["journal"].insert(2, fact)
-        self.assertAlmostEqual(self._report(raw).extract.grain_kg, 4.5)
-        self.assertAlmostEqual(self._report(raw).extract.boil_start.potential_kg, 3.6)
+        extract = self._report(raw).extract
+        self.assertAlmostEqual(extract.grain_kg, 4.5)
+        self.assertAlmostEqual(extract.boil_start.potential_kg, 3.6)
 
     def test_completed_brew_normalizes_balances_and_uses_actual_times(self) -> None:
         raw = _batch()

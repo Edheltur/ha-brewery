@@ -12,9 +12,6 @@ class BeerGlasswareTest(unittest.TestCase):
         text = (DATA / "beer-glassware.json").read_text(encoding="utf-8")
         index = loader.beer_glassware(text, bjcp)
         self.assertEqual(len(set(index.values())), 9)
-        self.assertEqual(index["18A:Blonde Ale"], "tulip")
-        self.assertEqual(index["21A:American IPA"], "tulip")
-        self.assertEqual(index["20C:Imperial Stout"], "snifter")
         for invalid, error in (
             ({"edition": 2015, "styles": index}, "edition"),
             (

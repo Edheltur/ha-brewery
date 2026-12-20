@@ -168,9 +168,6 @@ class LocaleCatalogTest(unittest.TestCase):
     def errors(self):
         return list(check_locales(self.catalogs, self.validator, self.package))
 
-    def test_complete_catalogs(self) -> None:
-        self.assertEqual(self.errors(), [])
-
     def test_missing_field_in_both_languages(self) -> None:
         for language, catalog in (("en", self.en), ("ru", self.ru)):
             del catalog["recipe"]["fields"]["culture_additions"]

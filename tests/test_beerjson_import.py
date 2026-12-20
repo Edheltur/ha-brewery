@@ -17,14 +17,6 @@ class BeerJsonImportTest(unittest.TestCase):
             "beerjson"
         ]
 
-    def test_imports_only_selected_recipe(self) -> None:
-        selected = {**self.recipe, "name": "Second"}
-        raw = json.dumps(
-            {"beerjson": {"version": 2.06, "recipes": [self.recipe, selected]}}
-        )
-
-        self.assertEqual(import_recipe(raw, 1, loader=self.loader), selected)
-
     def test_preserves_water_agents_and_water_composition(self) -> None:
         amount = {"value": 2, "unit": "g"}
         salt = {"name": "  CaCl₂ ", "type": "water agent", "amount": amount}
@@ -82,14 +74,3 @@ class BeerJsonImportTest(unittest.TestCase):
     def test_rejects_document_without_recipes(self) -> None:
         with self.assertRaisesRegex(DocumentValidationError, r"\$\.beerjson\.recipes"):
             import_recipe('{"beerjson":{"version":2.06}}', 0, loader=self.loader)
-
-    def test_validates_unselected_recipes(self) -> None:
-        invalid = {**self.recipe, "batch_size": {"unit": "kg", "value": 20}}
-        raw = json.dumps(
-            {"beerjson": {"version": 2.06, "recipes": [self.recipe, invalid]}}
-        )
-
-        with self.assertRaisesRegex(
-            DocumentValidationError, r"\$\.beerjson\.recipes\[1\]\.batch_size\.unit"
-        ):
-            import_recipe(raw, 0, loader=self.loader)

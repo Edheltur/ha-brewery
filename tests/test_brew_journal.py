@@ -1256,16 +1256,18 @@ class BrewJournalTest(TestCase):
                 ("measure_end_volume", volume),
             ):
                 self._submit_boil_command(store, name, payload)
-            self.assertFalse(boil_checkpoint(self._read_brew(), "start").paired)
-            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
+            brew = self._read_brew()
+            self.assertFalse(boil_checkpoint(brew, "start").paired)
+            self.assertFalse(boil_checkpoint(brew, "end").paired)
 
             self._submit_boil_command(store, "measure_start_density", density)
             self._submit_boil_command(store, "measure_end_density", density)
             self._submit_boil_command(
                 store, "add_top_up_water", {"volume": _tempered(2, 20)}
             )
-            self.assertTrue(boil_checkpoint(self._read_brew(), "start").paired)
-            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
+            brew = self._read_brew()
+            self.assertTrue(boil_checkpoint(brew, "start").paired)
+            self.assertFalse(boil_checkpoint(brew, "end").paired)
             self._submit_boil_command(store, "measure_end_density", density)
             self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
             self._submit_boil_command(store, "measure_end_volume", volume)
@@ -3075,8 +3077,9 @@ class BrewJournalTest(TestCase):
                 self.assertEqual(store.read("batch", self.batch_id), before)
             linked = {**optical, "paired_with": source_id}
             self._submit_boil_command(store, "measure_start_density", linked)
-            secondary_id = self._read_brew()["journal"][-1]["id"]
-            (group,) = wort_correction_factors(self._read_brew())
+            brew = self._read_brew()
+            secondary_id = brew["journal"][-1]["id"]
+            (group,) = wort_correction_factors(brew)
             self.assertAlmostEqual(group.average, 1.05)
             self.assertEqual(group.applied_wcf, 1.04)
             self.assertEqual(group.count, 1)
