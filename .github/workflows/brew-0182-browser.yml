@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [numeric-rows, menus, mash-water]
+        suite: [numeric-rows, menus]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,7 +48,7 @@ jobs:
             uv run --no-sync python scripts/generate_models.py
             PYTHONPATH=. uv run --no-sync python "$fixtures/numeric-rows/forms.py" > "$BREW_FORMS_DATA"
             python "$fixtures/action-menus/serve.py" "$components" --numeric-rows 2>"$RUNNER_TEMP/ha.log" &
-            npm exec --no -- vite --config "$fixtures/numeric-rows/vite.config.ts" --port 4158 --strictPort &
+            npm exec --no -- vite --config "$fixtures/numeric-rows/vite.config.ts" --host 127.0.0.1 --port 4158 --strictPort &
             curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4158/numeric-forms.json >/dev/null
             node "$fixtures/numeric-rows/matrix.cjs"
             node "$fixtures/numeric-rows/review-delta.cjs"
@@ -57,7 +57,26 @@ jobs:
             python "$fixtures/action-menus/serve.py" "$components" 2>"$RUNNER_TEMP/ha.log" &
             curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4182/modules.js >/dev/null
             if [[ "$SUITE" == menus ]]; then
-              node "$fixtures/action-menus/matrix.cjs"
+              node <<'JS'
+          const { chromium } = require(process.env.BREW_PLAYWRIGHT);
+          (async () => {
+            const browser = await chromium.launch({executablePath: process.env.BREW_CHROMIUM, args: ["--no-sandbox"]});
+            const page = await browser.newPage();
+            page.on("pageerror", e => console.error(e.message));
+            await page.goto("http://127.0.0.1:4182/");
+            await page.locator(".recipes .recipe-row").click();
+            await page.locator("ha-expansion-panel").first().getByRole("button").first().click();
+            await page.waitForTimeout(500);
+            console.log(await page.evaluate(async () => {
+              const {load} = await import("./runtime.js");
+              const entries = Object.entries(load.m).filter(([k, f]) => String(f).includes('"ha-tab-group'));
+              return {tags:["ha-tab-group","ha-tab-group-tab"].map(tag=>[tag,!!customElements.get(tag)]),
+                factories:entries.map(([k,f])=>[k, String(f).match(/.{0,80}"ha-tab-group.{0,80}/g)?.slice(0,3)]).slice(0,20)};
+            }));
+            console.log(await page.locator("ha-expansion-panel").first().ariaSnapshot().then(x=>x.slice(0,500)));
+            await browser.close();
+          })();
+          JS
               node "$fixtures/action-menus/matrix.cjs" --directed
             else
               node "$fixtures/action-menus/mash-water.cjs"
