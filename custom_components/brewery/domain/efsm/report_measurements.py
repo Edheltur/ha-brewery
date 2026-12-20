@@ -324,13 +324,3 @@ def transfer_observation(
                 return None
         return result, entry if entry["type"] == "sample" else None
     return None
-
-
-def boil_boundary_readings(
-    brew: StartedBrew, checkpoint: Literal["start", "end"]
-) -> tuple[TemperedVolume, NormalizedDensity] | None:
-    """Pair explicit boundary readings from the same interval between additions."""
-    point = boil_checkpoint(brew, checkpoint)
-    if point.paired and point.volume is not None and point.density is not None:
-        return point.volume, point.density
-    return None

@@ -173,33 +173,6 @@ def density_form(
     }
 
 
-@dataclass(frozen=True, slots=True)
-class PairedDensityAction:
-    """A second reading form bound to an existing observation."""
-
-    paired_with: str
-    form: FormDefinition
-    label_key: str = "ui.density.measure_with_another_instrument"
-
-
-def paired_density_action(
-    profiles: Iterable[InstrumentProfile],
-    *,
-    source_id: str,
-    pair_sources: Mapping[str, list[str]],
-) -> PairedDensityAction | None:
-    """Build the optional action from the measurement offer for this entry."""
-    names = pair_sources.get(source_id)
-    if not names:
-        return None
-    return PairedDensityAction(
-        source_id,
-        density_form(
-            (profile for profile in profiles if profile["name"] in names), selected=None
-        ),
-    )
-
-
 def reason_key(reason: DensityUnavailable) -> str:
     """Map the domain result to a locale key for projection consumers."""
     return f"ui.density.{reason}"

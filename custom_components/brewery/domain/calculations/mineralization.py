@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
 
-    from ..quantities import Mass, Volume  # noqa: TID252
+    from ..quantities import Volume  # noqa: TID252
 
 _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
@@ -33,21 +33,6 @@ class Mineralization(NamedTuple):
     masses_g: dict[str, float]
     concentrations_mg_l: Ions
     deviations_mg_l: dict[Ion, float]
-
-
-def calculate_mineralization(
-    volume: Volume,
-    masses: Mapping[str, Mass],
-    catalog: SaltCatalog,
-    targets: Ions | None = None,
-) -> Mineralization | None:
-    """Calculate using rounded masses by salt form and the full preparation volume."""
-    return _calculate_mineralization(
-        volume.magnitude_in("l"),
-        ((name, mass.decimal_magnitude_in("g")) for name, mass in masses.items()),
-        catalog,
-        targets,
-    )
 
 
 def _calculate_mineralization(

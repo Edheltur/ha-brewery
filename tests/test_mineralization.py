@@ -4,10 +4,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from custom_components.brewery.domain.calculations.mineralization import (
-    calculate_mineralization,
     calculate_mineralization_plan,
 )
-from custom_components.brewery.domain.quantities import Mass, Volume
+from custom_components.brewery.domain.quantities import Volume
 from custom_components.brewery.models.generated.salts import SaltCatalog
 
 _DIHYDRATE = "calcium_chloride_dihydrate"
@@ -23,12 +22,13 @@ class MineralizationTest(unittest.TestCase):
         cls.catalog = json.loads(path.read_text(encoding="utf-8"))
 
     def test_catalog_reference_and_partial_targets(self) -> None:
-        result = calculate_mineralization(
+        result = calculate_mineralization_plan(
             Volume({"value": 20, "unit": "l"}),
-            {_DIHYDRATE: Mass({"value": 2000, "unit": "mg"})},
+            Volume({"value": 0, "unit": "l"}),
+            {_DIHYDRATE: 0.1},
             self.catalog,
             {"calcium": 30, "chloride": 0},
-        )
+        ).mash
         assert result is not None
         self.assertEqual(result.masses_g, {_DIHYDRATE: 2})
         self.assertAlmostEqual(result.concentrations_mg_l["calcium"], 27.26)
@@ -43,16 +43,17 @@ class MineralizationTest(unittest.TestCase):
         )
 
     def test_contributions_use_individually_rounded_masses(self) -> None:
-        result = calculate_mineralization(
+        result = calculate_mineralization_plan(
             Volume({"value": 2000, "unit": "ml"}),
+            Volume({"value": 0, "unit": "l"}),
             {
-                _DIHYDRATE: Mass({"value": 0.205, "unit": "g"}),
-                _GYPSUM: Mass({"value": 0.204, "unit": "g"}),
-                "sodium_chloride": Mass({"value": 0.004, "unit": "g"}),
+                _DIHYDRATE: 0.1025,
+                _GYPSUM: 0.102,
+                "sodium_chloride": 0.002,
             },
             self.catalog,
             {"calcium": 50},
-        )
+        ).mash
         assert result is not None
         self.assertEqual(result.masses_g, {_DIHYDRATE: 0.21, _GYPSUM: 0.20})
         self.assertAlmostEqual(result.concentrations_mg_l["calcium"], 51.903)
@@ -70,64 +71,82 @@ class MineralizationTest(unittest.TestCase):
         assert plan.mash is not None
         self.assertEqual(plan.mash.masses_g, {_DIHYDRATE: 3.54})
 
-    def test_equivalent_masses_round_the_same_at_a_decimal_tie(self) -> None:
-        for mass in (
-            Mass({"value": 0.000385, "unit": "kg"}),
-            Mass({"value": 0.385, "unit": "g"}),
-            Mass({"value": 385, "unit": "mg"}),
+    def test_equivalent_volumes_round_the_same_at_a_decimal_tie(self) -> None:
+        for volume in (
+            Volume({"value": 2, "unit": "l"}),
+            Volume({"value": 2000, "unit": "ml"}),
         ):
-            with self.subTest(amount=mass.to_dict()):
-                result = calculate_mineralization(
-                    Volume({"value": 2, "unit": "l"}),
-                    {_DIHYDRATE: mass},
+            with self.subTest(volume=volume.to_dict()):
+                plan = calculate_mineralization_plan(
+                    volume,
+                    Volume({"value": 0, "unit": "l"}),
+                    {_DIHYDRATE: 0.1925},
                     self.catalog,
                 )
-                assert result is not None
-                self.assertEqual(result.masses_g, {_DIHYDRATE: 0.39})
+                assert plan.mash is not None
+                self.assertEqual(plan.mash.masses_g, {_DIHYDRATE: 0.39})
 
     def test_negative_volume_is_rejected(self) -> None:
         with self.assertRaisesRegex(
             ValueError, "Preparation volume cannot be negative"
         ):
-            calculate_mineralization(
-                Volume({"value": -1, "unit": "l"}), {}, self.catalog
-            )
-
-    def test_negative_mass_is_rejected_before_rounding(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Salt mass cannot be negative"):
-            calculate_mineralization(
-                Volume({"value": 2, "unit": "l"}),
-                {_DIHYDRATE: Mass({"value": -0.004, "unit": "g"})},
+            calculate_mineralization_plan(
+                Volume({"value": -1, "unit": "l"}),
+                Volume({"value": 0, "unit": "l"}),
+                {},
                 self.catalog,
             )
+
+    def test_negative_and_nonfinite_doses_are_rejected(self) -> None:
+        for dose in (-0.002, float("inf"), float("nan")):
+            with (
+                self.subTest(dose=dose),
+                self.assertRaisesRegex(
+                    ValueError, "Expected a finite nonnegative dose"
+                ),
+            ):
+                calculate_mineralization_plan(
+                    Volume({"value": 2, "unit": "l"}),
+                    Volume({"value": 0, "unit": "l"}),
+                    {_DIHYDRATE: dose},
+                    self.catalog,
+                )
 
     def test_zero_volume_has_no_masses_or_profile(self) -> None:
         self.assertIsNone(
-            calculate_mineralization(
+            calculate_mineralization_plan(
                 Volume({"value": 0, "unit": "l"}),
-                {_DIHYDRATE: Mass({"value": 1, "unit": "g"})},
+                Volume({"value": 0, "unit": "l"}),
+                {_DIHYDRATE: 0.5},
                 self.catalog,
                 {"calcium": 30},
-            )
+            ).mash
         )
 
     def test_empty_doses_produce_an_osmosis_profile(self) -> None:
-        result = calculate_mineralization(
-            Volume({"value": 2, "unit": "l"}), {}, self.catalog, {"calcium": 30}
-        )
+        result = calculate_mineralization_plan(
+            Volume({"value": 2, "unit": "l"}),
+            Volume({"value": 0, "unit": "l"}),
+            {},
+            self.catalog,
+            {"calcium": 30},
+        ).mash
         assert result is not None
         self.assertEqual(result.masses_g, {})
         self.assertEqual(set(result.concentrations_mg_l.values()), {0})
         self.assertEqual(result.deviations_mg_l, {"calcium": -30})
 
-    def test_positive_mass_requires_known_ion_contributions(self) -> None:
-        for name, message in (
-            ("calcium_chloride", "Unknown salt form"),
-            ("calcium_carbonate", "Ion contributions are unknown"),
-        ):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
-                calculate_mineralization(
+    def test_dose_requires_known_ion_contributions(self) -> None:
+        for name in ("calcium_chloride", "calcium_carbonate"):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(
+                    ValueError, f"No ion contributions for salt form: {name}"
+                ),
+            ):
+                calculate_mineralization_plan(
                     Volume({"value": 2, "unit": "l"}),
-                    {name: Mass({"value": 1, "unit": "g"})},
+                    Volume({"value": 0, "unit": "l"}),
+                    {name: 0.5},
                     self.catalog,
                 )

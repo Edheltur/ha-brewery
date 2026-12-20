@@ -16,7 +16,6 @@ from custom_components.brewery.adapters.boil_conditions import (
     boil_conditions_form,
     boil_conditions_from_form,
 )
-from custom_components.brewery.adapters.instruments import paired_density_action
 from custom_components.brewery.adapters.mash_water import (
     mash_water_form,
     mash_water_from_form,
@@ -42,11 +41,11 @@ from custom_components.brewery.domain.efsm import (
 from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.efsm.journal_corrections import (
     boil_addition_durations,
-    stage_durations,
+    stage_intervals,
 )
 from custom_components.brewery.domain.efsm.report_measurements import (
     actual_mash_water,
-    boil_boundary_readings,
+    boil_checkpoint,
 )
 from custom_components.brewery.domain.efsm.sparge import sparge_progress
 from custom_components.brewery.domain.efsm.transfer import (
@@ -1241,7 +1240,7 @@ class BrewJournalTest(TestCase):
                 {"volume": 0, "temperature": 68},
             )
 
-    def test_boil_boundary_readings_follow_checkpoint_and_event_order(self) -> None:
+    def test_boil_checkpoint_follow_checkpoint_and_event_order(self) -> None:
         density = {
             "instrument": "test_hydrometer",
             "value": {"value": 1.061, "unit": "sg"},
@@ -1257,24 +1256,26 @@ class BrewJournalTest(TestCase):
                 ("measure_end_volume", volume),
             ):
                 self._submit_boil_command(store, name, payload)
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "start"))
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self.assertFalse(boil_checkpoint(self._read_brew(), "start").paired)
+            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
 
             self._submit_boil_command(store, "measure_start_density", density)
             self._submit_boil_command(store, "measure_end_density", density)
             self._submit_boil_command(
                 store, "add_top_up_water", {"volume": _tempered(2, 20)}
             )
-            self.assertIsNotNone(boil_boundary_readings(self._read_brew(), "start"))
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self.assertTrue(boil_checkpoint(self._read_brew(), "start").paired)
+            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
             self._submit_boil_command(store, "measure_end_density", density)
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
             self._submit_boil_command(store, "measure_end_volume", volume)
             brew = self._read_brew()
-            pair = boil_boundary_readings(brew, "end")
-            assert pair is not None
-            self.assertAlmostEqual(pair[0].liters_at(20), 20)
-            self.assertAlmostEqual(pair[1].sg, 1.060)
+            pair = boil_checkpoint(brew, "end")
+            assert pair.paired
+            assert pair.volume is not None
+            assert pair.density is not None
+            self.assertAlmostEqual(pair.volume.liters_at(20), 20)
+            self.assertAlmostEqual(pair.density.sg, 1.060)
 
             # A correction to the same instant, in another timezone, keeps journal order.
             addition = next(
@@ -1285,10 +1286,10 @@ class BrewJournalTest(TestCase):
             addition["occurred_at"] = _FIRST.astimezone(
                 timezone(timedelta(hours=5))
             ).isoformat()
-            self.assertIsNotNone(boil_boundary_readings(brew, "end"))
+            self.assertTrue(boil_checkpoint(brew, "end").paired)
             # Moving the addition after the readings invalidates the previously valid pair.
             addition["occurred_at"] = (_FIRST + timedelta(seconds=1)).isoformat()
-            self.assertIsNone(boil_boundary_readings(brew, "end"))
+            self.assertFalse(boil_checkpoint(brew, "end").paired)
 
             addition["occurred_at"] = _FIRST.isoformat()
             brew["journal"].insert(
@@ -1302,7 +1303,7 @@ class BrewJournalTest(TestCase):
                     "recipe_addition_index": 0,
                 },
             )
-            self.assertIsNone(boil_boundary_readings(brew, "end"))
+            self.assertFalse(boil_checkpoint(brew, "end").paired)
 
     def test_boil_start_pair_survives_partial_repeats_after_addition(self) -> None:
         start = _FIRST.replace(hour=12, minute=0)
@@ -1344,30 +1345,34 @@ class BrewJournalTest(TestCase):
         for late in (last_volume, last_density):
             with self.subTest(late=late):
                 brew["journal"] = [*journal[:-2], late]
-                pair = boil_boundary_readings(brew, "start")
-                assert pair is not None
-                self.assertEqual(pair[0].to_dict(), _tempered(25, 100))
-                self.assertAlmostEqual(pair[1].sg, 1.050)
+                pair = boil_checkpoint(brew, "start")
+                assert pair.paired
+                assert pair.volume is not None
+                assert pair.density is not None
+                self.assertEqual(pair.volume.to_dict(), _tempered(25, 100))
+                self.assertAlmostEqual(pair.density.sg, 1.050)
 
         # Both repeated readings at the same instant are later in journal order.
         addition["occurred_at"] = after_addition.astimezone(
             timezone(timedelta(hours=5))
         ).isoformat()
         brew["journal"] = journal
-        pair = boil_boundary_readings(brew, "start")
-        assert pair is not None
-        self.assertEqual(pair[0].to_dict(), _tempered(27, 100))
-        self.assertAlmostEqual(pair[1].sg, 1.046)
+        pair = boil_checkpoint(brew, "start")
+        assert pair.paired
+        assert pair.volume is not None
+        assert pair.density is not None
+        self.assertEqual(pair.volume.to_dict(), _tempered(27, 100))
+        self.assertAlmostEqual(pair.density.sg, 1.046)
 
         # Moving the addition between the initial readings breaks the initial pair.
         addition["occurred_at"] = (start + timedelta(seconds=30)).isoformat()
         brew["journal"] = [*journal[:-2], last_density]
-        self.assertIsNone(boil_boundary_readings(brew, "start"))
+        self.assertFalse(boil_checkpoint(brew, "start").paired)
 
         # At equal times append order still keeps opposite sides apart.
         addition["occurred_at"] = after_addition.isoformat()
         brew["journal"] = [*journal[:-5], last_density, addition, last_volume]
-        self.assertIsNone(boil_boundary_readings(brew, "start"))
+        self.assertFalse(boil_checkpoint(brew, "start").paired)
 
     def test_boil_conditions_are_atomic_and_suggested_in_observation_order(
         self,
@@ -2402,8 +2407,10 @@ class BrewJournalTest(TestCase):
                 ],
             )
             self.assertEqual(
-                stage_durations(changed, observed_at=observed)["mashing"],
-                _FIRST - _SECOND,
+                stage_intervals(
+                    changed, list(changed["journal"]), observed_at=observed
+                )["mashing"],
+                (_SECOND, _FIRST),
             )
             closed = journal.add_historical(
                 self.batch_id,
@@ -2967,11 +2974,13 @@ class BrewJournalTest(TestCase):
                 )
                 revision = added.revision
             brew = self._read_brew()
-            start_pair = boil_boundary_readings(brew, "start")
-            assert start_pair is not None
-            self.assertEqual(start_pair[0].to_dict(), _tempered(25, 100))
-            self.assertAlmostEqual(start_pair[1].sg, 1.050)
-            self.assertIsNone(boil_boundary_readings(brew, "end"))
+            start_pair = boil_checkpoint(brew, "start")
+            assert start_pair.paired
+            assert start_pair.volume is not None
+            assert start_pair.density is not None
+            self.assertEqual(start_pair.volume.to_dict(), _tempered(25, 100))
+            self.assertAlmostEqual(start_pair.density.sg, 1.050)
+            self.assertFalse(boil_checkpoint(brew, "end").paired)
             added = journal.add_historical(
                 self.batch_id,
                 "boil",
@@ -2981,7 +2990,7 @@ class BrewJournalTest(TestCase):
                 occurred_at=repeated_at,
                 observed_at=observed_at,
             )
-            self.assertIsNotNone(boil_boundary_readings(self._read_brew(), "end"))
+            self.assertTrue(boil_checkpoint(self._read_brew(), "end").paired)
             corrected = journal.correct_entry(
                 self.batch_id,
                 addition["id"],
@@ -2990,7 +2999,7 @@ class BrewJournalTest(TestCase):
                 occurred_at=_FIRST + timedelta(seconds=30),
                 observed_at=observed_at,
             )
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "start"))
+            self.assertFalse(boil_checkpoint(self._read_brew(), "start").paired)
             moved_again = journal.correct_entry(
                 self.batch_id,
                 addition["id"],
@@ -2999,7 +3008,7 @@ class BrewJournalTest(TestCase):
                 occurred_at=observed_at,
                 observed_at=observed_at,
             )
-            self.assertIsNone(boil_boundary_readings(self._read_brew(), "end"))
+            self.assertFalse(boil_checkpoint(self._read_brew(), "end").paired)
             journal.delete_entry(
                 self.batch_id,
                 addition["id"],
@@ -3007,11 +3016,13 @@ class BrewJournalTest(TestCase):
                 observed_at=observed_at,
             )
         brew = self._read_brew()
-        start_pair = boil_boundary_readings(brew, "start")
-        assert start_pair is not None
-        self.assertEqual(start_pair[0].to_dict(), _tempered(25, 100))
-        self.assertAlmostEqual(start_pair[1].sg, 1.046)
-        self.assertIsNotNone(boil_boundary_readings(brew, "end"))
+        start_pair = boil_checkpoint(brew, "start")
+        assert start_pair.paired
+        assert start_pair.volume is not None
+        assert start_pair.density is not None
+        self.assertEqual(start_pair.volume.to_dict(), _tempered(25, 100))
+        self.assertAlmostEqual(start_pair.density.sg, 1.046)
+        self.assertTrue(boil_checkpoint(brew, "end").paired)
 
     def test_explicit_density_pair_is_atomic_and_recomputed_after_edits(self) -> None:
         hydro = {
@@ -3044,12 +3055,6 @@ class BrewJournalTest(TestCase):
             sources = offer.parameters["pair_sources"]
             assert isinstance(profiles, list)
             assert isinstance(sources, dict)
-            action = paired_density_action(
-                profiles, source_id=source_id, pair_sources=sources
-            )
-            assert action is not None
-            self.assertEqual(action.paired_with, source_id)
-            self.assertEqual(action.form["data"], {})
             self.assertEqual(
                 set(sources[source_id]),
                 {
