@@ -21,7 +21,7 @@ const editing = ref(false);
 const attempts = props.creation ? useStore(props.creation.state) : undefined;
 const attempt = computed(() => attempts?.value[props.id]);
 const pending = computed(() => downloading.value || attempt.value?.phase === "pending");
-defineExpose({ pending, downloading });
+defineExpose({ pending, downloading, download });
 const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
 const canCreate = computed(() =>
   Boolean(
@@ -67,7 +67,10 @@ watch(
   { immediate: true },
 );
 
-async function download(isCurrent: () => boolean = () => true) {
+async function download(
+  isCurrent: () => boolean = () => true,
+  reportFailure?: (failure: CatalogFailure) => void,
+) {
   const client = hass.value;
   if (!client || props.disabled || pending.value) return;
   downloading.value = true;
@@ -91,12 +94,15 @@ async function download(isCurrent: () => boolean = () => true) {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
   } catch (error) {
-    if (disposed || !isCurrent()) return;
-    if (wsErrorCode(error) === "recipe_scale_outdated") emit("scaleOutdated", error);
-    else {
-      const localized = await breweryWsError(client, error);
-      if (!disposed && isCurrent()) failure.value = localized;
+    if (!isCurrent() || (disposed && !reportFailure)) return;
+    if (!disposed && wsErrorCode(error) === "recipe_scale_outdated") {
+      emit("scaleOutdated", error);
+      return;
     }
+    const localized = await breweryWsError(client, error);
+    if (!isCurrent()) return;
+    if (disposed) reportFailure?.(localized);
+    else failure.value = localized;
   } finally {
     downloading.value = false;
     if (!disposed) emit("pending", false);

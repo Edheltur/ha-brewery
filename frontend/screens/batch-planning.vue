@@ -79,7 +79,11 @@ const props = defineProps<{
   batchId?: string;
   tab?: BatchTab;
   reportOnOpen?: boolean;
-  exportLease?: (batchId: string) => { current: () => boolean; release: () => void };
+  exportLease?: (batchId: string) => {
+    current: () => boolean;
+    release: () => void;
+    reportFailure: (failure: CatalogFailure) => void;
+  };
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
@@ -621,7 +625,7 @@ const savedDoses = computed(() =>
 function selectMoreAction(
   action: string,
   trigger: HTMLElement,
-  download: (isCurrent: () => boolean) => Promise<void>,
+  download: InstanceType<typeof RecipeExportActions>["download"],
   openCreation: () => void,
   openRecipe: () => void,
 ) {
@@ -654,13 +658,13 @@ function selectMoreAction(
 
 async function exportBatch(
   trigger: HTMLElement,
-  download: (isCurrent: () => boolean) => Promise<void>,
+  download: InstanceType<typeof RecipeExportActions>["download"],
 ) {
   const epoch = connectionEpoch;
   const isCurrent = () => !disposed && epoch === connectionEpoch && trigger.isConnected;
   const lease = id ? props.exportLease?.(id) : undefined;
   try {
-    await download(lease?.current ?? isCurrent);
+    await download(lease?.current ?? isCurrent, lease?.reportFailure);
   } finally {
     lease?.release();
   }

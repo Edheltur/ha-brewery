@@ -151,6 +151,8 @@ const reportSeed = (target: Screen) =>
   seed?.screen === target && "report" in seed ? seed.report : undefined;
 
 const reportExport = ref(false);
+const reportExportFailure = shallowRef<CatalogFailure>();
+watch(screen, () => (reportExportFailure.value = undefined), { flush: "sync" });
 let cancelExport: (() => void) | undefined;
 onScopeDispose(() => cancelExport?.());
 const showReportExport = useDelayedPending(
@@ -199,7 +201,14 @@ function batchExportLease(batchId: string) {
   );
   cancelExport = release;
   connection?.addEventListener("disconnected", release);
-  return { current: () => valid && inView() && connection?.connected !== false, release };
+  const current = () => valid && inView() && connection?.connected !== false;
+  return {
+    current,
+    release,
+    reportFailure(failure: CatalogFailure) {
+      if (current() && destination === screen.value) reportExportFailure.value = failure;
+    },
+  };
 }
 
 watch(
@@ -320,7 +329,6 @@ async function openDestination(destination: Destination) {
     } else {
       await readBrew(target, client, valid, mode);
     }
-    opening.value = undefined;
   } catch (error) {
     if (!valid()) return;
     const code = wsErrorCode(error);
@@ -544,6 +552,11 @@ provide(missingBatchRoute, leaveMissingBatch);
       openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
     "
   />
+  <ha-alert v-if="reportExportFailure" alert-type="error" role="alert">
+    {{ i18n.t("ui.export.completed_batch") }}
+    <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
+    <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
+  </ha-alert>
   <div v-if="showReportExport" role="status">
     <ha-spinner aria-hidden="true" />
     {{ i18n.t("ui.export.completed_batch") }}
