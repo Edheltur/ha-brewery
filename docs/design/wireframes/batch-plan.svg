@@ -14,6 +14,7 @@
     .action { fill: #fff; font-weight: 500; }
   </style>
   <defs>
+    <path id="back-arrow" d="M14 8H2m5-5L2 8l5 5" fill="none" stroke="#007a9e" stroke-width="1.6" stroke-linejoin="round"/>
     <symbol id="malt" viewBox="0 0 16 16"><path d="M8 15V2m0 4Q2 6 3 2q5 1 5 4m0 4Q2 10 3 6q5 1 5 4m0 3q6 0 5-4-5 1-5 4m0-4q6 0 5-4-5 1-5 4" fill="none" stroke="currentColor"/></symbol>
     <symbol id="hop" viewBox="0 0 16 16"><path d="M8 2Q-1 7 8 15q9-8 0-13Zm-3 4 3 4 3-4m-7 3 4 4 4-4M8 2V0" fill="none" stroke="#507527"/></symbol>
     <symbol id="yeast" viewBox="0 0 16 16"><path d="M4 13c-5-4 4-13 9-9s-4 13-9 9Z" fill="none" stroke="#8956AA"/><circle cx="7" cy="10" r="1" fill="#8956AA"/><circle cx="10" cy="7" r="1" fill="#8956AA"/></symbol>
@@ -27,7 +28,7 @@
   <text x="394" y="23" class="muted">Создание · неизвестная промывка · 320</text>
   <g transform="translate(8 34)">
     <rect width="362" height="228" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="26" class="link">‹ Назад к рецепту</text>
+    <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Рецепт</text>
     <svg x="16" y="42" width="36" height="44" viewBox="0 0 40 48" role="img" aria-label="Светлый пильзнер, цветность 4 SRM"><defs><clipPath id="create-pils"><path d="M6 3H34L23 36H17Z"/></clipPath></defs><g clip-path="url(#create-pils)"><path d="M0 10H40V48H0Z" fill="#edc04c"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M6 3H34L23 36H17Z" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M17 36V41L9 44H31L23 41V36" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
     <text x="64" y="58" class="heading">Северный свет</text>
     <text x="64" y="78" class="muted">German Pils · 25 л · 35 IBU · 4,8%</text>
@@ -42,7 +43,7 @@
   </g>
   <g transform="translate(386 34)">
     <rect width="320" height="328" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="26" class="link">‹ Назад к рецепту</text>
+    <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Рецепт</text>
     <svg x="16" y="42" width="36" height="44" viewBox="0 0 40 48" role="img" aria-label="Тёмный стаут, цветность 30 SRM"><defs><clipPath id="create-stout"><path d="M5 3H35L34 9Q39 12 34 16L29 43H11L6 16Q1 12 6 9Z"/></clipPath></defs><g clip-path="url(#create-stout)"><path d="M0 10H40V48H0Z" fill="#26130d"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M5 3H35L34 9Q39 12 34 16L29 43H11L6 16Q1 12 6 9Z" fill="none" stroke="#777" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
     <text x="64" y="58" class="heading">Чёрный фермент</text>
     <text x="64" y="76" class="muted">Oatmeal Stout · 20 л · 30 IBU · 5,2%</text>
@@ -82,7 +83,7 @@
   <text x="394" y="23" class="muted">Технология · сохранённый план</text>
   <g transform="translate(8 34)">
     <rect x="0" y="0" width="362" height="548" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <text x="16" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Светлый эль (Blonde Ale) · BJCP 18A</text>
     <use href="#calendar-clock" x="16" y="91"/><text x="48" y="104" class="value">19 декабря, суббота · 10:00</text>
@@ -121,7 +122,7 @@
   </g>
   <g transform="translate(386 34)">
     <rect x="0" y="0" width="362" height="706" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <text x="16" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Светлый эль (Blonde Ale) · BJCP 18A</text>
     <use href="#calendar-clock" x="16" y="91"/><text x="48" y="104" class="value">19 декабря, суббота · 10:00</text>
@@ -165,7 +166,7 @@
   <text x="394" y="771" class="muted">Контекстное редактирование · другой черновик</text>
   <g transform="translate(8 784)">
     <rect x="0" y="0" width="362" height="591" rx="12" fill="#fff" stroke="#e0e0e0"/>
-    <text x="16" y="26" class="link">‹ Назад к каталогу</text>
+    <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <text x="16" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Светлый эль (Blonde Ale) · BJCP 18A</text>
     <use href="#calendar-clock" x="16" y="91"/><text x="48" y="104" class="value">19 декабря, суббота · 10:00</text>
