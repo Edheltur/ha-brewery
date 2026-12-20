@@ -31,7 +31,7 @@ const summaryDigits = {
 const fractionDigits = {
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
   fermentable: { mg: -3, g: 0, kg: summaryDigits.kg },
-  conditioningWater: { g: 0 },
+  conditioningWater: { ml: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
   calculatedWater: { l: 2 },

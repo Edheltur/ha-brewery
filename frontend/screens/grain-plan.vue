@@ -103,15 +103,6 @@ const checked = computed(() =>
     .map(({ index }) => index),
 );
 
-const conditioningWater = computed(() => {
-  const grain = preview.value?.grain;
-  if (!grain) return undefined;
-  return (
-    grain.conditioning?.water_mass ??
-    (grain.milling_mass?.value === 0 ? { value: 0, unit: "g" } : undefined)
-  );
-});
-
 function payload(): Draft {
   return {
     ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
@@ -296,7 +287,16 @@ watch(
     >
       {{ i18n.t("batch.actions.confirm_milling_selection") }}
     </ha-button>
-    <GrainConditioning v-if="editing" compact :water="conditioningWater" :outdated="outdated">
+    <GrainConditioning
+      v-if="editing"
+      compact
+      :water="
+        checked.length && (percentage ?? 0) > 0 && validPercentage
+          ? preview?.grain.conditioning?.water_mass
+          : undefined
+      "
+      :outdated="outdated"
+    >
       <DecimalInput
         class="conditioning"
         draft-focus-name="grain_conditioning"
@@ -314,12 +314,8 @@ watch(
       />
     </GrainConditioning>
     <GrainConditioning
-      v-else-if="
-        !editing &&
-        preview?.grain.requires_milling &&
-        (preview.grain.conditioning || saved?.grain_conditioning === 0)
-      "
-      :percentage="preview.grain.conditioning?.percentage ?? { value: 0, unit: '%' }"
+      v-else-if="preview?.grain.requires_milling && preview.grain.conditioning"
+      :percentage="preview.grain.conditioning.percentage"
       :water="preview.grain.conditioning?.water_mass"
       :outdated="outdated"
     />
