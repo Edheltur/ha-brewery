@@ -1052,6 +1052,7 @@
       "historical": "History",
       "custom": "Custom",
       "custom_composition": "Custom composition",
+      "target_composition": "Target composition",
       "not_set": "Not set",
       "deviations": "Deviations",
       "total": "Total of six ions",
@@ -1124,8 +1125,8 @@
       "sparge_water_reserve_volume": "Sparge water reserve"
     },
     "actions": {
-      "apply_profile": "Choose this composition",
-      "copy_profile": "Copy composition",
+      "use_profile": "Use composition",
+      "fix_concentrations": "Edit concentrations",
       "calculate": "Calculate",
       "calculate_dosages": "Calculate dosages",
       "accept_salt_additions": "Accept salt dosages",
@@ -1138,7 +1139,7 @@
       "reachable": "Within tolerance",
       "unreachable": "Outside tolerance",
       "unavailable": "Check unavailable",
-      "custom_selected": "Custom composition selected.",
+      "fix_concentrations_to_save": "Check the concentrations before saving.",
       "unknown_ion_contribution": "The ion contribution of a salt is unknown.",
       "salt_additions_outdated": "Salt dosages are out of date.",
       "profile_matches_style": "BJCP code match"

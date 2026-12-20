@@ -2928,7 +2928,9 @@ async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unk
       case "brewery/recipes/set_water_targets":
         if (write) await write(message);
         return {
+          ...recipe,
           revision: 2,
+          water: { ...recipe.water, targets: message.values },
           recipe: {
             ...recipe.recipe,
             target_ions: { unit: "mg/l", values: message.values },
@@ -2983,67 +2985,107 @@ async function mountWaterProfileEditor(write?: (message: unknown) => Promise<unk
   return { recipe, editor, expand, tab, save, saveButton, requests, choose, input, firstDiagnosis };
 }
 
-it("keeps recipe water selection and the individual draft independent across tabs", async () => {
-  const { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis } =
+it.each(["saved", "newly selected"])(
+  "uses author water instead of the %s target",
+  async (start) => {
+    const { recipe, editor, expand, tab, save, requests, choose, input, firstDiagnosis } =
+      await mountWaterProfileEditor();
+    await expand(true);
+    expect(editor.querySelector(".profile-summary")?.textContent).toContain("80.005 mg/l");
+    if (start === "newly selected") {
+      await tab("History");
+      await choose(0);
+    }
+    await tab("Custom");
+    expect(input(0).value).toBe(start === "saved" ? "80.005" : "51");
+    expect(editor.querySelector(".author ha-select")).toBeNull();
+    expect(editor.querySelector(".author")?.textContent).toContain("Sparge water");
+    expect(editor.querySelector(".author-preview")?.textContent).toContain("0 mg/l");
+    expect(editor.querySelector(".author-preview")?.textContent).toContain("—");
+    editor.querySelector<HTMLElement>(".author-preview ha-button")!.click();
+    await nextTick();
+    expect(input(0).value).toBe("");
+    expect(input(2).value).toBe("0");
+    expect(input(4).value).toBe("40.5");
+    expect(editor.querySelector(".author-preview")).toBeNull();
+    await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+
+    if (start === "newly selected") {
+      input(4).value = "120,5";
+      input(4).dispatchEvent(new Event("input"));
+      await vi.waitFor(() =>
+        expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance"),
+      );
+      expect(editor.querySelector(".author-preview")).toBeTruthy();
+      firstDiagnosis.resolve({});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance");
+    }
+    expect(requests("/set_water_targets")).toHaveLength(0);
+    await save();
+    const values = { sodium: 0, sulfate: start === "saved" ? 40.5 : 120.5 };
+    await vi.waitFor(() => expect(requests("/set_water_targets")).toHaveLength(1));
+    expect(requests("/set_water_targets")[0][0]).toEqual({
+      type: "brewery/recipes/set_water_targets",
+      recipe_id: recipe.recipe.id,
+      expected_revision: recipe.revision,
+      values,
+    });
+    await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
+    await expand(true);
+    expect(input(2).value).toBe("0");
+    expect(input(4).value).toBe(String(values.sulfate));
+  },
+);
+
+it("retains raw water input during tab visits and replaces it on explicit profile choice", async () => {
+  const { editor, expand, tab, save, saveButton, choose, input, requests } =
     await mountWaterProfileEditor();
   await expand(true);
-  expect(editor.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
-  expect(editor.querySelector(".profile-summary")?.textContent).toContain("80.005 mg/l");
   await tab("History");
   await save();
-  expect(requests("/set_water_targets")).toHaveLength(0);
-
-  await expand(true);
-  await tab("History");
-  await choose(0);
-  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
-  expect(requests("/diagnose_water_targets")).toHaveLength(0);
-  await tab("Science");
-  await choose(0);
-  expect(editor.querySelector(".profile-summary")?.textContent).toContain("80 mg/l");
-  await tab("Custom");
-  expect(input(0).value).toBe("80");
-  await expand(false);
-  expect(editor.querySelector("form")).toBeNull();
   expect(requests("/set_water_targets")).toHaveLength(0);
 
   await expand(true);
   await tab("Custom");
   expect(input(0).value).toBe("80.005");
-  editor.querySelector<HTMLButtonElement>(".author ha-button")!.click();
-  await nextTick();
-  expect(input(2).value).toBe("0");
-  expect(input(4).value).toBe("40.5");
-  expect(editor.querySelector(".custom > ha-button")).toBeTruthy();
-  await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
-  input(4).value = "120,5";
+  input(4).value = ",";
   input(4).dispatchEvent(new Event("input"));
-  input(0).value = "0";
-  input(0).dispatchEvent(new Event("input"));
-  await vi.waitFor(() =>
-    expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance"),
-  );
-
-  firstDiagnosis.resolve({});
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance");
+  for (const name of ["Science", "History"]) {
+    await tab(name);
+    expect(saveButton().disabled).toBe(true);
+    expect(editor.querySelector(".save-reason")?.textContent).toContain("Check the concentrations");
+    await save();
+    editor.querySelector<HTMLElement>(".save-reason ha-button")!.click();
+    await vi.waitFor(() =>
+      expect((input(4).getRootNode() as ShadowRoot).activeElement).toBe(input(4)),
+    );
+    expect(input(4).value).toBe(",");
+    expect(input(4).getAttribute("aria-invalid")).toBe("true");
+  }
+  expect(requests("/set_water_targets")).toHaveLength(0);
 
   await tab("History");
   await choose(0);
-  expect(requests("/diagnose_water_targets")).toHaveLength(2);
+  expect(editor.querySelector(".save-reason")).toBeNull();
+  expect(saveButton().disabled).toBe(false);
   await tab("Custom");
-  expect(input(4).value).toBe("120,5");
-  editor.querySelector<HTMLButtonElement>(".custom > ha-button")!.click();
+  expect(input(0).value).toBe("51");
+  expect(input(4).value).toBe("700");
+  expect(requests("/diagnose_water_targets")).toHaveLength(0);
+  input(4).value = "120,5";
+  input(4).dispatchEvent(new Event("input"));
   await tab("Science");
   await save();
-  await vi.waitFor(() =>
-    expect(requests("/set_water_targets")[0]?.[0]).toEqual({
-      type: "brewery/recipes/set_water_targets",
-      recipe_id: recipe.recipe.id,
-      expected_revision: recipe.revision,
-      values: { sulfate: 120.5, sodium: 0, calcium: 0 },
-    }),
-  );
+  await vi.waitFor(() => expect(requests("/set_water_targets")).toHaveLength(1));
+  expect(requests("/set_water_targets")[0][0].values).toEqual({
+    calcium: 51,
+    magnesium: 5,
+    sodium: 0,
+    chloride: 0,
+    sulfate: 120.5,
+    bicarbonate: 61,
+  });
 });
 
 it("saves only the ions of the explicitly selected replacement water profile", async () => {
@@ -3096,6 +3138,8 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   const { editor, expand, tab, input, requests, firstDiagnosis } = await mountWaterProfileEditor();
   await expand(true);
   await tab("Custom");
+  input(4).value = "149";
+  input(4).dispatchEvent(new Event("input"));
   await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
   await expand(false);
@@ -3109,7 +3153,7 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   expect(requests("/diagnose_water_targets").map(([message]) => message)).toEqual([
     {
       type: "brewery/recipes/diagnose_water_targets",
-      values: { calcium: 80.005, sulfate: 150, chloride: 50 },
+      values: { calcium: 80.005, sulfate: 149, chloride: 50 },
     },
     {
       type: "brewery/recipes/diagnose_water_targets",
