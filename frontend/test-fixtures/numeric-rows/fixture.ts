@@ -14,7 +14,7 @@ let missingWaInput = mode === "no-wa-input";
 if (mode === "no-wa-input") {
   const querySelector = ShadowRoot.prototype.querySelector;
   ShadowRoot.prototype.querySelector = function (selector: string) {
-    if (missingWaInput && selector === "wa-input" && this.host.matches("ha-input.compact"))
+    if (missingWaInput && selector === "wa-input" && this.host.matches(".compact-row ha-input"))
       return null;
     return querySelector.call(this, selector);
   };

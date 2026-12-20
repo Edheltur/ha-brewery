@@ -141,7 +141,7 @@ async function check() {
     tabs[0].textContent?.trim() === locale.t("water.profiles.functional"),
     "Locale did not load",
   );
-  const save = one<HTMLButtonElement>('[type="submit"]');
+  const save = one<HTMLElement>('.actions ha-button[appearance="filled"]');
   const format = createQuantityFormatter(locale, language);
   const summaryTitle = () => one(".summary-title > strong");
   const recommendation = one('[id$="-recommended"]');
@@ -343,7 +343,7 @@ async function check() {
     lineCounts.add(
       Math.round(bounds(paragraph).height / parseFloat(getComputedStyle(paragraph).lineHeight)),
     );
-    const geometry = snapshot(".profile-summary dl > div, .profile-summary dt, .actions button");
+    const geometry = snapshot(".profile-summary dl > div, .profile-summary dt, .actions ha-button");
     baseline ??= geometry;
     assert(geometry === baseline, `Summary or actions moved for ${entry.name}`);
   }
@@ -394,6 +394,10 @@ async function check() {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
   assert(document.activeElement === input, "Typing lost focus");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const concentrations = one<HTMLElement>(".concentrations");
+  assert(contains(bounds(card), bounds(concentrations)), "Concentrations exceed the card width");
+  assert(concentrations.scrollWidth <= concentrations.clientWidth, "Concentrations overflow");
   await go(0);
   assert(!selected().length, "Viewing science replaced custom target");
   const customTitle = locale.t("water.profiles.custom");

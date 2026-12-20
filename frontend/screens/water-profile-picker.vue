@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId, watch } from "vue";
+import { computed, ref, shallowReactive, shallowRef, useId, watch } from "vue";
+import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
 import { recipeCatalog } from "../recipe-catalog-api";
@@ -40,6 +41,7 @@ const draftSelected = ref(selected.value === "custom");
 const selectedTargetsInvalid = ref(false);
 const draft = shallowRef<Partial<Record<(typeof ions)[number], string>>>();
 const authorIndex = ref(0);
+const readingWidths = shallowReactive<Partial<Record<(typeof ions)[number], number>>>({});
 const format = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -118,8 +120,7 @@ const custom = computed(() => {
   return { values, invalid };
 });
 
-function edit(ion: (typeof ions)[number], event: Event) {
-  const raw = (event.target as HTMLInputElement).value;
+function edit(ion: (typeof ions)[number], raw: string) {
   if (raw === (draft.value?.[ion] ?? "")) return;
   draft.value = { ...draft.value, [ion]: raw };
   chooseCustom();
@@ -344,21 +345,20 @@ function photo(name: string) {
           </ha-button>
         </div>
         <div class="concentrations">
-          <label v-for="ion in ions" :key="ion">
-            <span>{{ i18n.t(`water.concentration_labels.${ion}`) }}</span>
-            <span class="reading">
-              <input
-                type="text"
-                inputmode="decimal"
-                :value="draft?.[ion] ?? ''"
-                :disabled="disabled"
-                :aria-invalid="custom.invalid.has(ion)"
-                :aria-describedby="`${id}-unit`"
-                @input="edit(ion, $event)"
-              />
-              <span aria-hidden="true">{{ i18n.t("water.fields.concentration_unit") }}</span>
-            </span>
-          </label>
+          <DecimalInput
+            v-for="ion in ions"
+            :key="ion"
+            :field-id="`${id}-${ion}`"
+            :label="i18n.t(`water.concentration_labels.${ion}`)"
+            :unit="i18n.t('water.fields.concentration_unit')"
+            :value="draft?.[ion] ?? ''"
+            :disabled="disabled"
+            :error="custom.invalid.has(ion) ? i18n.t('ui.form.invalid') : undefined"
+            :described-by="`${id}-unit`"
+            :style="{ '--reading-width': `${readingWidths[ion] ?? 0}px` }"
+            @input="edit(ion, $event)"
+            @reading-width="readingWidths[ion] = $event"
+          />
         </div>
         <span :id="`${id}-unit`" class="visually-hidden">{{
           i18n.t("water.fields.concentration_unit")
@@ -463,6 +463,10 @@ function photo(name: string) {
 .picker {
   margin-block: 12px;
   container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+}
+.custom {
+  grid-template-columns: minmax(0, 1fr);
 }
 .tabs,
 .matrix {
@@ -490,16 +494,20 @@ function photo(name: string) {
   hyphens: auto;
   overflow-wrap: anywhere;
 }
-.special,
-.concentrations {
+.special {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
 }
 .concentrations {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7.5rem, 42%)), 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  --decimal-reading-padding: 3px;
+}
+.concentrations > * {
+  flex: 1 1 min(100%, max(8em, 42%, var(--reading-width)));
 }
 button,
 select,
-input:not([type="radio"]),
 .tile {
   box-sizing: border-box;
   background: var(--secondary-background-color);
@@ -652,13 +660,6 @@ dd {
 }
 .reading {
   justify-content: space-between;
-}
-.reading input {
-  flex: 1;
-  width: 60%;
-}
-input[aria-invalid="true"] {
-  border-color: var(--error-color);
 }
 select {
   max-inline-size: 100%;

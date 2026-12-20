@@ -278,6 +278,7 @@ async function send() {
       <div class="quantity">
         <DecimalInput
           :value="row.quantity"
+          :label="i18n.t('ui.fields.amount')"
           :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
           :unit="quantityUnitLabel(i18n, row.unit)"
           :disabled="disabled || sending || row.unconfirmed || !row.selected"

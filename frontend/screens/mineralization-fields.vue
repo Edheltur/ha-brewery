@@ -176,7 +176,8 @@ function doseError(name: string) {
         <DecimalInput
           :field-id="`${id}-dose-${name}`"
           :value="draft.doses[name] ?? ''"
-          :accessible-label="titles[name]"
+          :label="i18n.t('water.fields.dosage')"
+          :accessible-label="`${i18n.t('water.fields.dosage')} · ${titles[name]}`"
           :unit="i18n.t('ui.planning.dose_unit')"
           :error="doseError(name)"
           :disabled="disabled"
