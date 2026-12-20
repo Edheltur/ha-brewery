@@ -413,6 +413,9 @@ async function check() {
     "Returning to history replaced custom target",
   );
   checkSummary(customTitle, customTargets);
+  await go(2);
+  assert(one<HTMLInputElement>(".custom input").value === "42.125", "Tab visit lost custom draft");
+  await go(1);
   await pick(one<HTMLInputElement>(".city input"));
   checkSummary(title(historical[0].name), historical[0].values);
   await go(0);
@@ -427,7 +430,10 @@ async function check() {
     description(firstFunctional.name),
   );
   await go(2);
-  assert(one<HTMLInputElement>(".custom input").value === "42.125", "Custom draft was lost");
+  assert(
+    one<HTMLInputElement>(".custom input").value === String(firstFunctional.values[ions[0]] ?? ""),
+    "Explicit selection did not update the custom editor",
+  );
   save.click();
   assert(
     saves[1] && sameTargets(saves[1], firstFunctional.values),
