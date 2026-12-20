@@ -3,13 +3,24 @@ import { useI18n } from "../localization";
 import type { breweryWsError, HomeAssistant } from "../websocket/home-assistant";
 
 export type CatalogFailure = Awaited<ReturnType<typeof breweryWsError>>;
-const screenUi: InjectionKey<ReturnType<typeof createScreenUi>> = Symbol();
+export type BackDestination =
+  | "catalog"
+  | "active_brews"
+  | "recipe"
+  | "planning"
+  | "brew"
+  | "report"
+  | "journal"
+  | "import";
+
+const screenUi: InjectionKey<ReturnType<typeof provideRecipeScreenUi>> = Symbol();
 
 export function provideRecipeScreenUi(
   hass: () => HomeAssistant | undefined,
   attached = () => true,
+  backDestination: () => BackDestination | undefined = () => undefined,
 ) {
-  const ui = createScreenUi(hass, attached);
+  const ui = { ...createScreenUi(hass, attached), backDestination: toRef(backDestination) };
   provide(screenUi, ui);
   return ui;
 }

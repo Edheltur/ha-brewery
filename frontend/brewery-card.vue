@@ -47,7 +47,16 @@ const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
 const attached = () => props.attached?.value ?? true;
 const hass = computed(() => (props.client ? props.client.value : props.hass));
-const { i18n } = provideRecipeScreenUi(() => hass.value, attached);
+const { i18n } = provideRecipeScreenUi(
+  () => hass.value,
+  attached,
+  () => {
+    const { entries, cursor } = current.value;
+    const previous = entries[cursor - 1]?.screen.name;
+    if (previous === "catalog" && props.currentBrew) return "active_brews";
+    return previous;
+  },
+);
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const returningFromImport = ref(false);

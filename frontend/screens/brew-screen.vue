@@ -73,9 +73,7 @@ async function mutate(request: BrewRequest) {
     "
     :can-back="canBack"
     :back-disabled="pending"
-    :back-label="
-      journal ? i18n.t('brew.actions.back') : (recipeName ?? i18n.t('brew.actions.back'))
-    "
+    :navigation-title="journal ? undefined : (recipeName ?? i18n.t('brew.title'))"
     :retain-content="state !== undefined"
     :initial-pending="loading && !state"
     :scroll-ready="Boolean(state)"

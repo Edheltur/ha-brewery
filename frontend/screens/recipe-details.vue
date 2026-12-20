@@ -9,7 +9,7 @@ import {
 } from "../websocket/home-assistant";
 import type { CardDeletion, ReimportTarget } from "../card-navigation";
 import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
-import { deleteIcon, useDeletion } from "./use-deletion";
+import { useDeletion } from "./use-deletion";
 import MoreActions from "./more-actions.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -75,11 +75,11 @@ const {
   leave: (uncertain) => emit("catalog", uncertain),
 });
 
-function askDelete(event: MouseEvent) {
+function askDelete(trigger: HTMLElement) {
   const current = recipe.value;
   if (!current) return;
   ask(
-    event,
+    trigger,
     i18n.value.t("ui.deletion.recipe_prompt", { name: current.recipe.beerjson.name }),
     (client) =>
       callBreweryWS(client, {
@@ -104,6 +104,7 @@ async function selectMoreAction(
       revision: current.revision,
     });
   }
+  if (action === "delete") askDelete(trigger);
   if (action === "export") {
     const request = load.value;
     const isCurrent = () => load.value === request && trigger.isConnected;
@@ -192,15 +193,6 @@ function waterSaved(result: RecipeResult) {
     :back-disabled="pending"
     @back="emit('back')"
   >
-    <template #heading-action>
-      <ha-icon-button
-        v-if="displayed && hass?.user?.is_admin"
-        :label="i18n.t('ui.deletion.recipe')"
-        :path="deleteIcon"
-        :disabled="!recipe || pending || confirming || dialog !== 'ready'"
-        @click="askDelete"
-      />
-    </template>
     <RecipeIngredients
       v-if="displayed"
       :recipe="displayed.recipe.beerjson"
@@ -261,6 +253,16 @@ function waterSaved(result: RecipeResult) {
             <ha-dropdown-item value="export" :disabled="!recipe || pending || confirming">
               {{ i18n.t("ui.export.recipe") }}
             </ha-dropdown-item>
+            <template v-if="hass?.user?.is_admin" #danger>
+              <ha-dropdown-item
+                value="delete"
+                variant="danger"
+                :disabled="!recipe || pending || confirming || dialog !== 'ready'"
+              >
+                <ha-icon slot="icon" icon="mdi:delete" aria-hidden="true" />
+                {{ i18n.t("ui.deletion.recipe") }}
+              </ha-dropdown-item>
+            </template>
           </MoreActions>
         </div>
       </template>

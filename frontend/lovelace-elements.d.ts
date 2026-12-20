@@ -35,6 +35,7 @@ declare module "vue" {
   }
 
   interface GlobalComponents {
+    "ha-card": Element<unknown>;
     "ha-icon": Element<{ icon: string }>;
     "ha-icon-button": Element<{
       label?: string;
