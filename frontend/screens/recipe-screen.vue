@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "./use-delayed-pending";
 import { computed, useTemplateRef } from "vue";
 import { useHaComponents, type HaComponentGroup } from "../ha-components";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
@@ -46,6 +47,9 @@ const initial = computed(
     components.value === "loading" ||
     (components.value === "ready" && props.initialPending),
 );
+const showPending = useDelayedPending(
+  () => loading.value && !initial.value && !props.inlinePending,
+);
 </script>
 
 <template>
@@ -78,7 +82,7 @@ const initial = computed(
     <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
       <slot />
     </div>
-    <div v-if="initial || (loading && !inlinePending)" role="status" class="status loading">
+    <div v-if="initial || showPending" role="status" class="status loading">
       <ha-spinner aria-hidden="true" />
       {{
         i18n.status === "initial"

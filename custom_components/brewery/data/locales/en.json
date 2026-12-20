@@ -1341,6 +1341,7 @@
       "actual_concentration": "Calculated concentrations",
       "title": "Batch plan",
       "create": "Plan a batch",
+      "cooling_saved": "Cooling settings saved. Retry to refresh the batch.",
       "invalid_date": "Choose a valid, unambiguous date and time in Home Assistant’s time zone.",
       "conflict": "The batch or recipe changed. Review the current plan before trying again.",
       "outdated": "The water plan is out of date. Recalculate and save water preparation.",

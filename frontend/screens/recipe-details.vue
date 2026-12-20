@@ -23,6 +23,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
   id: string;
+  initialRecipe?: RecipeResult;
   canBack: boolean;
   deletion: CardDeletion;
 }>();
@@ -48,7 +49,10 @@ const exportEpoch = ref(0);
 const busy = computed(() => sending.value || savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
-const load = shallowRef<Load>({ phase: "idle" });
+const load = shallowRef<Load>(
+  props.initialRecipe ? { phase: "ready", recipe: props.initialRecipe } : { phase: "idle" },
+);
+let seeded = Boolean(props.initialRecipe);
 const recipe = computed(() => (load.value.phase === "ready" ? load.value.recipe : undefined));
 const displayed = computed<RecipeResult | undefined>(
   (previous) => recipe.value ?? (previous?.recipe.id === props.id ? previous : undefined),
@@ -135,7 +139,8 @@ watch(
       connection?.removeEventListener("disconnected", invalidate);
       invalidate();
     });
-    if (connection?.connected !== false) read();
+    if (connection?.connected !== false && !seeded) read();
+    seeded = false;
   },
   { immediate: true, flush: "sync" },
 );
@@ -241,6 +246,7 @@ function waterSaved(result: RecipeResult) {
           <MoreActions
             :disabled="!recipe || pending || confirming"
             :pending="exportPending"
+            delay-pending
             @select="(action, trigger) => selectMoreAction(action, trigger, download)"
           >
             <ha-dropdown-item
@@ -268,7 +274,9 @@ function waterSaved(result: RecipeResult) {
       </template>
     </RecipeExportActions>
     <template #after-status>
-      <p v-if="displayed && !recipe" role="status">{{ i18n.t("ui.catalog.recipe_stale") }}</p>
+      <p v-if="displayed && load.phase === 'failed'" role="status">
+        {{ i18n.t("ui.catalog.recipe_stale") }}
+      </p>
 
       <ha-alert v-if="uncertain" alert-type="error" role="alert">
         {{ i18n.t("ui.deletion.uncertain") }}

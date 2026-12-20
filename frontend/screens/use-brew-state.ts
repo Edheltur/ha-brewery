@@ -22,9 +22,11 @@ export function useBrewState(
   hass: Ref<HomeAssistant | undefined>,
   batchId: string,
   onlineContext: Ref<boolean>,
+  initial?: BrewState,
 ) {
   const missingBatch = inject(missingBatchRoute, undefined);
-  const state = shallowRef<BrewState>();
+  const state = shallowRef(initial);
+  let first = initial;
   const live = ref(false);
   const loading = ref(true);
   const failure = shallowRef<Awaited<ReturnType<typeof breweryWsError>>>();
@@ -83,6 +85,8 @@ export function useBrewState(
         loading.value = true;
         failure.value = undefined;
         try {
+          const seed = first;
+          first = undefined;
           if (connection) {
             if (closing) await closing;
             if (epoch !== generation) return;
@@ -98,10 +102,12 @@ export function useBrewState(
             const stop = await subscription;
             if (epoch === generation) unsubscribe = stop;
           } else {
-            const snapshot = await callBreweryWS(client, {
-              type: "brewery/brews/get",
-              batch_id: batchId,
-            });
+            const snapshot =
+              seed ??
+              (await callBreweryWS(client, {
+                type: "brewery/brews/get",
+                batch_id: batchId,
+              }));
             if (epoch !== generation) return;
             live.value = accept(snapshot);
             loading.value = false;

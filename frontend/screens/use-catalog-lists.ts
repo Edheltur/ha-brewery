@@ -156,7 +156,6 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
       function disconnected() {
         connected.value = false;
         stop();
-        subscriptionFailure.value ??= {};
       }
 
       connection?.addEventListener("ready", ready);

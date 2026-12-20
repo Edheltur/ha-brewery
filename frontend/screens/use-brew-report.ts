@@ -5,10 +5,13 @@ import { useBrewState } from "./use-brew-state";
 
 export type BrewReport = Commands["brewery/brews/report"]["result"];
 
+export type ReportSnapshot = { state: BrewState; report: BrewReport };
+
 export function useBrewReport(
   hass: Ref<HomeAssistant | undefined>,
   batchId: string,
   onlineContext: Ref<boolean>,
+  initial?: ReportSnapshot,
 ) {
   const {
     state,
@@ -16,8 +19,9 @@ export function useBrewReport(
     failure: stateFailure,
     loading,
     refresh,
-  } = useBrewState(hass, batchId, onlineContext);
-  const snapshot = shallowRef<{ state: BrewState; report: BrewReport }>();
+  } = useBrewState(hass, batchId, onlineContext, initial?.state);
+  const snapshot = shallowRef(initial);
+  let first = initial;
   const failure = shallowRef<Awaited<ReturnType<typeof breweryWsError>>>();
   const mismatch = shallowRef(false);
   const reading = shallowRef(false);
@@ -34,6 +38,9 @@ export function useBrewReport(
       mismatch.value = false;
       const client = hass.value;
       if (!connected || revision === undefined || !client) return;
+      const seed = first;
+      first = undefined;
+      if (seed?.state.revision === revision) return;
       reading.value = true;
       try {
         const result = await callBreweryWS(client, {

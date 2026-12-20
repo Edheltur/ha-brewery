@@ -140,6 +140,7 @@ function mountBrew(initial = coolingState()) {
     }),
   });
   const callWS = vi.fn(async ({ type }: { type: string }): Promise<unknown> => {
+    if (type === "brewery/brews/get") return snapshot;
     if (type === "brewery/brews/report") return { ...fullReport(), revision: snapshot.revision };
     if (type === "brewery/batches/get") {
       return {

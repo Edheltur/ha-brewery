@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useTemplateRef, watch } from "vue";
+import type { BrewState } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
 import { provideBrewClock } from "./brew-clock";
 import BrewControls from "./brew-controls.vue";
@@ -11,6 +12,7 @@ import { useBrewState, type BrewRequest } from "./use-brew-state";
 const props = defineProps<{
   batchId: string;
   journal: boolean;
+  initialState?: BrewState;
   recipeName?: string;
   canBack: boolean;
 }>();
@@ -24,10 +26,11 @@ const { state, live, loading, failure, accept, refresh } = useBrewState(
   hass,
   props.batchId,
   onlineContext,
+  props.initialState,
 );
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
 const pending = computed(() => Boolean(editor.value?.blocked));
-defineExpose({ pending });
+defineExpose({ pending, state });
 let observedActiveBrew = false;
 watch(
   [() => state.value?.stage, live, pending],

@@ -6,6 +6,7 @@ import {
   onScopeDispose,
   provide,
   ref,
+  shallowRef,
   useTemplateRef,
   watch,
   type Ref,
@@ -15,10 +16,19 @@ import { onSet } from "nanostores";
 import type { StartBrewSession } from "./screens/start-brew-draft";
 import type { ShoppingSession } from "./screens/shopping-draft";
 import type { PlanningDrafts } from "./planning-draft";
-import type { CardNavigation } from "./card-navigation";
+import { useDelayedPending } from "./screens/use-delayed-pending";
+import type { CardNavigation, Screen } from "./card-navigation";
 import { useCardScroll } from "./card-scroll";
 import { missingBatchRoute } from "./card-navigation-context";
-import type { HomeAssistant } from "./websocket/home-assistant";
+import {
+  breweryWsError,
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "./websocket/home-assistant";
+import type { BrewState, Commands, RecipeResult } from "./websocket/models.jsonschema";
+import { recipeCatalog } from "./recipe-catalog-api";
+import type { ReportSnapshot } from "./screens/use-brew-report";
 import BrewReportScreen from "./screens/brew-report-screen.vue";
 import BrewScreen from "./screens/brew-screen.vue";
 import BatchPlanning from "./screens/batch-planning.vue";
@@ -26,7 +36,7 @@ import RecipeCatalog from "./screens/recipe-catalog.vue";
 import CurrentBrew from "./screens/current-brew.vue";
 import RecipeDetails from "./screens/recipe-details.vue";
 import RecipeImport from "./screens/recipe-import.vue";
-import { provideRecipeScreenUi } from "./screens/recipe-screen-ui";
+import { provideRecipeScreenUi, type CatalogFailure } from "./screens/recipe-screen-ui";
 
 const props = defineProps<{
   hass?: HomeAssistant;
@@ -91,7 +101,7 @@ watch(
   { flush: "sync" },
 );
 watch([() => current.value.key, screen], () => restoreScroll(), { flush: "post" });
-const active = useTemplateRef<{ pending: boolean }>("active");
+const active = useTemplateRef<{ pending: boolean; state?: BrewState }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
     if (
@@ -115,6 +125,267 @@ function returnToCatalog(uncertain = false) {
   navigation.replace({ name: "catalog" });
 }
 
+type PlanningRead =
+  | { kind: "batch"; result: Commands["brewery/batches/get"]["result"] }
+  | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
+type BrewTarget = Extract<Screen, { batchId: string; name: "brew" | "journal" | "report" }>;
+type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }> | BrewTarget;
+type Destination = { target: ReadTarget; mode?: "replace" | "reuse-forward" | "from-planning" };
+type Opening = { destination: Destination; reading: boolean; failure?: CatalogFailure };
+const opening = shallowRef<Opening>();
+const showOpening = useDelayedPending(() => opening.value?.reading === true);
+let seed:
+  | { screen: ReadTarget; recipe: RecipeResult }
+  | { screen: ReadTarget; planning: PlanningRead }
+  | { screen: ReadTarget; brew: BrewState }
+  | { screen: ReadTarget; report: ReportSnapshot }
+  | undefined;
+const recipeSeed = (target: Screen) =>
+  seed?.screen === target && "recipe" in seed ? seed.recipe : undefined;
+const planningSeed = (target: Screen) =>
+  seed?.screen === target && "planning" in seed ? seed.planning : undefined;
+
+const brewSeed = (target: Screen) =>
+  seed?.screen === target && "brew" in seed ? seed.brew : undefined;
+const reportSeed = (target: Screen) =>
+  seed?.screen === target && "report" in seed ? seed.report : undefined;
+
+const reportExport = ref(false);
+const reportExportFailure = shallowRef<CatalogFailure>();
+watch(screen, () => (reportExportFailure.value = undefined), { flush: "sync" });
+let cancelExport: (() => void) | undefined;
+onScopeDispose(() => cancelExport?.());
+const showReportExport = useDelayedPending(
+  () => reportExport.value && screen.value.name === "report",
+);
+
+function batchExportLease(batchId: string) {
+  cancelExport?.();
+  const origin = screen.value;
+  const client = hass.value;
+  const connection = client?.connection;
+  let destination: Screen | undefined;
+  let valid = true;
+  reportExport.value = true;
+  function release() {
+    if (!valid) return;
+    valid = false;
+    cancelExport = undefined;
+    reportExport.value = false;
+    connection?.removeEventListener("disconnected", release);
+    stop();
+  }
+  const stop = watch(
+    [
+      screen,
+      attached,
+      () => hass.value?.connection,
+      () => hass.value?.user?.id,
+      () => hass.value?.user?.is_admin,
+    ],
+    ([target, connected, currentConnection, user, admin]) => {
+      if (
+        !connected ||
+        currentConnection !== connection ||
+        user !== client?.user?.id ||
+        admin !== client?.user?.is_admin
+      ) {
+        release();
+      } else if (target !== origin) {
+        if (!destination && target.name === "report" && target.batchId === batchId)
+          destination = target;
+        else release();
+      } else if (destination) release();
+    },
+    { flush: "sync" },
+  );
+  cancelExport = release;
+  connection?.addEventListener("disconnected", release);
+  const current = () => valid && inView() && connection?.connected !== false;
+  return {
+    current,
+    release,
+    reportFailure(failure: CatalogFailure) {
+      if (current() && destination === screen.value) reportExportFailure.value = failure;
+    },
+  };
+}
+
+watch(
+  [screen, () => hass.value?.user?.is_admin],
+  () => {
+    opening.value = undefined;
+    if (seed?.screen !== screen.value) seed = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  [() => hass.value?.connection, attached],
+  ([connection, connected], [previous], onCleanup) => {
+    let resume: Destination | undefined;
+    const disconnected = () => {
+      if (opening.value?.reading) {
+        resume = opening.value.destination;
+        opening.value = undefined;
+      }
+    };
+    const ready = () => {
+      const target = resume;
+      resume = undefined;
+      if (target && !opening.value) void openDestination(target);
+    };
+    if (!connected || connection !== previous) disconnected();
+    if (!connected) return;
+    if (connection !== previous && connection?.connected !== false) ready();
+    connection?.addEventListener("disconnected", disconnected);
+    connection?.addEventListener("ready", ready);
+    const stop = watch([screen, () => hass.value?.user?.is_admin], () => (resume = undefined), {
+      flush: "sync",
+    });
+    onCleanup(() => {
+      stop();
+      connection?.removeEventListener("disconnected", disconnected);
+      connection?.removeEventListener("ready", ready);
+    });
+  },
+  { immediate: true, flush: "sync" },
+);
+onScopeDispose(() => {
+  opening.value = undefined;
+});
+
+function openObject(target: ReadTarget) {
+  return openDestination({ target });
+}
+
+async function openDestination(destination: Destination) {
+  const { target, mode } = destination;
+  const client = hass.value;
+  if (!client || !attached() || !inView() || active.value?.pending) return;
+  if (client.connection?.connected === false) {
+    const brew = active.value?.state;
+    if (target.name === "journal" && brew?.batch_id === target.batchId) {
+      seed = { screen: target, brew };
+      navigation.push(target);
+    }
+    return;
+  }
+  const origin = screen.value;
+  const hostWindow = props.scrollHost?.ownerDocument.defaultView ?? window;
+  const request = { destination, reading: true };
+  opening.value = request;
+  const valid = () =>
+    opening.value === request &&
+    screen.value === origin &&
+    attached() &&
+    inView() &&
+    (mode === "replace" || !hostWindow.history.state?.dialog) &&
+    client.connection?.connected !== false;
+  try {
+    if (target.name === "recipe") {
+      const recipe = await recipeCatalog(client).get(target.id);
+      if (!valid()) return;
+      seed = { screen: target, recipe };
+      navigation.push(target);
+    } else if (target.name === "planning") {
+      const planning: PlanningRead = target.batchId
+        ? {
+            kind: "batch",
+            result: await callBreweryWS(client, {
+              type: "brewery/batches/get",
+              batch_id: target.batchId,
+            }),
+          }
+        : {
+            kind: "form",
+            result: await callBreweryWS(client, {
+              type: "brewery/batches/create_form",
+              recipe_id: target.recipeId,
+            }),
+          };
+      if (!valid()) return;
+      if (
+        target.reportOnOpen &&
+        planning.kind === "batch" &&
+        planning.result.completed_brew &&
+        target.batchId
+      ) {
+        await readBrew(
+          {
+            name: "report",
+            batchId: target.batchId,
+            recipeId: target.recipeId,
+            recipeName: planning.result.recipe_name,
+          },
+          client,
+          valid,
+        );
+        return;
+      }
+      navigation.openPlanning(target.recipeId, target.batchId, target.reportOnOpen);
+      const committed = navigation.state.get().screen;
+      if (committed !== origin && committed.name === "planning")
+        seed = { screen: committed, planning };
+    } else {
+      await readBrew(target, client, valid, mode);
+    }
+  } catch (error) {
+    if (!valid()) return;
+    const code = wsErrorCode(error);
+    if (code === "recipe_not_found" || code === "batch_not_found") {
+      opening.value = undefined;
+      if (origin.name !== "catalog") returnToCatalog();
+      else if (target.name === "brew") missingBatch.value = true;
+      return;
+    }
+    const mismatch =
+      code === "report_revision_mismatch" && i18n.value.t("brew.report.revision_mismatch");
+    const failure = mismatch
+      ? { message: mismatch, path: undefined }
+      : await breweryWsError(client, error);
+    if (valid()) opening.value = { destination, reading: false, failure };
+  } finally {
+    if (opening.value === request) opening.value = undefined;
+  }
+}
+
+async function readBrew(
+  target: BrewTarget,
+  client: HomeAssistant,
+  valid: () => boolean,
+  mode?: Destination["mode"],
+) {
+  const batch_id = target.batchId;
+  let brew: BrewState;
+  try {
+    brew = await callBreweryWS(client, { type: "brewery/brews/get", batch_id });
+  } catch (error) {
+    // An unstarted batch uses the same brew error as a removed batch.
+    if (valid() && wsErrorCode(error) === "brew_not_started")
+      await callBreweryWS(client, { type: "brewery/batches/get", batch_id });
+    throw error;
+  }
+  if (!valid()) return;
+  if (brew.batch_id !== batch_id) throw new Error("Unexpected brew snapshot");
+  if (target.name === "report") {
+    const report = await callBreweryWS(client, { type: "brewery/brews/report", batch_id });
+    if (!valid()) return;
+    if (report.batch_id !== batch_id || report.revision !== brew.revision)
+      throw { code: "report_revision_mismatch" };
+    seed = { screen: target, report: { state: brew, report } };
+  } else seed = { screen: target, brew };
+
+  if (mode === "from-planning") {
+    const origin = navigation.state.get().screen;
+    if (origin.name === "planning" && origin.reportOnOpen)
+      navigation.replace({ ...origin, reportOnOpen: false }, undefined, true);
+    // Replacing the flag above also invalidates the opening watch.
+    seed = { screen: target, brew };
+  }
+  if (mode === "replace") navigation.replace(target);
+  else navigation.push(target, mode === "reuse-forward");
+}
+
 function confirmImport(key: number, origin: typeof screen.value) {
   return (id: string) => {
     if (
@@ -134,22 +405,23 @@ function leaveMissingBatch(batchId: string) {
 
 function openCurrentBrew(batchId: string, recipeId: string, recipeName: string) {
   if (!inView() || navigation.state.get().screen.name !== "catalog") return;
-  navigation.push({ name: "brew", batchId, recipeId, recipeName });
+  void openObject({ name: "brew", batchId, recipeId, recipeName });
 }
 
 function openBrew(batchId: string, recipeName?: string) {
   const origin = navigation.state.get().screen;
   if (!inView() || origin.name !== "planning") return;
-  if (origin.reportOnOpen) navigation.replace({ ...origin, reportOnOpen: false }, undefined, true);
-  navigation.push({ name: "brew", batchId, recipeId: origin.recipeId, recipeName });
+  void openDestination({
+    target: { name: "brew", batchId, recipeId: origin.recipeId, recipeName },
+    mode: "from-planning",
+  });
 }
 
 function openCompletedReport(batchId: string, recipeName: string | undefined, replace: boolean) {
   const origin = navigation.state.get().screen;
   if (!inView() || origin.name !== "planning") return;
   const report = { name: "report" as const, batchId, recipeId: origin.recipeId, recipeName };
-  if (replace) navigation.replace(report);
-  else navigation.push(report);
+  void openDestination({ target: report, mode: replace ? "replace" : undefined });
 }
 
 function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
@@ -159,8 +431,11 @@ function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   const hasForwardReport = next?.name === "report" && next.batchId === origin.batchId;
   const report = { ...origin, name: "report" as const };
   if (hasForwardReport && reason === "alreadyCompleted") return;
-  if (hasForwardReport || reason === "manual") navigation.push(report, hasForwardReport);
-  else navigation.replace(report);
+  if (opening.value?.destination.target.name === "report" && reason !== "manual") return;
+  void openDestination({
+    target: report,
+    mode: hasForwardReport ? "reuse-forward" : reason === "manual" ? undefined : "replace",
+  });
 }
 
 provide(missingBatchRoute, leaveMissingBatch);
@@ -189,8 +464,11 @@ provide(missingBatchRoute, leaveMissingBatch);
       :returning-from-import="returningFromImport"
       :panel="panelScroll"
       @import="navigation.push({ name: 'import' })"
-      @open="(id) => navigation.push({ name: 'recipe', id })"
-      @open-batch="(recipeId, batchId) => navigation.openPlanning(recipeId, batchId, true)"
+      @open="(id) => openObject({ name: 'recipe', id })"
+      @open-batch="
+        (recipeId, batchId) =>
+          openObject({ name: 'planning', recipeId, batchId, reportOnOpen: true })
+      "
     />
   </KeepAlive>
   <RecipeImport
@@ -208,9 +486,10 @@ provide(missingBatchRoute, leaveMissingBatch);
     v-else-if="screen.name === 'recipe'"
     ref="active"
     :id="screen.id"
+    :initial-recipe="recipeSeed(screen)"
     :deletion="navigation.deletion(screen)"
     :key="current.key"
-    @plan="screen.name === 'recipe' && navigation.openPlanning(screen.id)"
+    @plan="screen.name === 'recipe' && openObject({ name: 'planning', recipeId: screen.id })"
     @reimport="(target) => navigation.push({ name: 'import', target })"
     :can-back="current.canBack"
     @back="back()"
@@ -221,7 +500,9 @@ provide(missingBatchRoute, leaveMissingBatch);
     ref="active"
     :key="`${current.key}:${screen.batchId ?? ''}`"
     :recipe-id="screen.recipeId"
+    :initial-read="planningSeed(screen)"
     :creation="navigation.creation(current.key, screen)"
+    :export-lease="batchExportLease"
     :batch-id="screen.batchId"
     :tab="current.context?.tab"
     @tab="navigation.setBatchTab"
@@ -238,7 +519,7 @@ provide(missingBatchRoute, leaveMissingBatch);
     @catalog="returnToCatalog"
     @open-brew="openBrew"
     @open-completed-report="openCompletedReport"
-    @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
+    @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
   />
   <BrewScreen
     v-else-if="screen.name === 'brew' || screen.name === 'journal'"
@@ -246,10 +527,11 @@ provide(missingBatchRoute, leaveMissingBatch);
     :key="current.key"
     :batch-id="screen.batchId"
     :journal="screen.name === 'journal'"
+    :initial-state="brewSeed(screen)"
     :recipe-name="screen.name === 'brew' ? screen.recipeName : undefined"
     :can-back="current.canBack"
     @back="back()"
-    @open-journal="(batchId) => navigation.push({ name: 'journal', batchId })"
+    @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
     @open-report="openBrewReport"
   />
   <BrewReportScreen
@@ -257,16 +539,39 @@ provide(missingBatchRoute, leaveMissingBatch);
     :key="`${current.key}:${screen.batchId}`"
     :batch-id="screen.batchId"
     :recipe-name="screen.recipeName"
+    :initial-snapshot="reportSeed(screen)"
     :can-back="current.canBack"
     :can-open-batch="Boolean(screen.recipeId)"
     @back="back()"
     @open-journal="
-      screen.name === 'report' && navigation.push({ name: 'journal', batchId: screen.batchId })
+      screen.name === 'report' && openObject({ name: 'journal', batchId: screen.batchId })
     "
     @open-batch="
       screen.name === 'report' &&
       screen.recipeId &&
-      navigation.openPlanning(screen.recipeId, screen.batchId)
+      openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
     "
   />
+  <ha-alert v-if="reportExportFailure" alert-type="error" role="alert">
+    {{ i18n.t("ui.export.completed_batch") }}
+    <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
+    <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
+  </ha-alert>
+  <div v-if="showReportExport" role="status">
+    <ha-spinner aria-hidden="true" />
+    {{ i18n.t("ui.export.completed_batch") }}
+  </div>
+  <div v-if="showOpening" role="status">
+    <ha-spinner aria-hidden="true" />
+    {{ i18n.t("ui.states.loading") }}
+  </div>
+  <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
+    {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
+    <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{
+      opening.failure.path
+    }}</code>
+    <ha-button appearance="plain" @click="openDestination(opening.destination)">
+      {{ i18n.t("ui.actions.retry") }}
+    </ha-button>
+  </ha-alert>
 </template>
