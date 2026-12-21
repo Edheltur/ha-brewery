@@ -5,11 +5,13 @@ import type { RecipeCreation } from "../card-navigation";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
+import { beerJsonFilename } from "./beerjson-filename";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
   source: "recipe" | "batch";
   id: string;
+  start?: string;
   completed?: boolean;
   disabled?: boolean;
   creation?: RecipeCreation;
@@ -73,6 +75,7 @@ async function download(
 ) {
   const client = hass.value;
   if (!client || props.disabled || pending.value) return;
+  const start = props.start;
   downloading.value = true;
   emit("pending", true);
   failure.value = undefined;
@@ -84,7 +87,7 @@ async function download(
     const url = URL.createObjectURL(new Blob([result.document], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${result.name.replace(/[\\/:*?"<>|]/g, "_").trim() || "BeerJSON"}.json`;
+    link.download = beerJsonFilename(result.name, start, client.config?.time_zone ?? "UTC");
     document.body.append(link);
     try {
       link.click();

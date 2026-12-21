@@ -631,7 +631,7 @@ async function directed(page) {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => typeof accept === "function");
   await page.evaluate(() => accept());
-  assert.equal((await download).suggestedFilename(), "Dry stout.json");
+  assert.equal((await download).suggestedFilename(), "Dry stout — 2026-10-25.json");
   await originalFocus(page, plannedOriginal);
   assert.deepEqual(
     await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
