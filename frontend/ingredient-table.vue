@@ -105,12 +105,12 @@ table {
   border-collapse: collapse;
   table-layout: fixed;
   inline-size: 100%;
-  margin-block: 0.5em;
+  margin-block: var(--ha-space-2, 8px);
   line-height: 1.3;
 }
 th,
 td {
-  padding-block: 0.2em;
+  padding-block: var(--ha-space-1, 4px);
   text-align: start;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -122,7 +122,7 @@ tbody th {
   font-weight: normal;
 }
 .amount {
-  padding-inline-start: 0.4em;
+  padding-inline-start: var(--ha-space-2, 8px);
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
@@ -135,7 +135,7 @@ thead .amount {
 .ingredient {
   display: flex;
   align-items: flex-start;
-  gap: 0.35em;
+  gap: var(--ha-space-1, 4px);
 }
 .ingredient ha-icon {
   flex: none;
@@ -145,13 +145,13 @@ thead .amount {
   min-inline-size: 0;
 }
 .reference {
-  padding-block-start: 0.65em;
+  padding-block-start: var(--ha-space-2, 8px);
   font-weight: 500;
 }
 .reference span {
   display: block;
   color: var(--secondary-text-color, inherit);
   font-weight: normal;
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 </style>

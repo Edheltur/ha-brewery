@@ -342,7 +342,7 @@ ha-checkbox::part(label) {
 }
 .aa {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .excluded ha-checkbox > span,
 .excluded .aa {

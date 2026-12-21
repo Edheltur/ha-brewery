@@ -104,7 +104,7 @@ ha-button::part(base) {
   text-align: start;
 }
 /* Keep the action icon beside the title when the explanation wraps. */
-.explained::part(start) {
+:where(ha-button).explained::part(start) {
   align-self: flex-start;
   display: grid;
   place-items: center;
@@ -123,10 +123,10 @@ ha-button::part(label) {
 }
 .command-details {
   display: grid;
-  gap: 0.125em;
-  margin-block-start: 0.125em;
+  gap: calc(var(--ha-space-1, 4px) / 2);
+  margin-block-start: calc(var(--ha-space-1, 4px) / 2);
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
   overflow-wrap: anywhere;
 }
 .command-indicator {
@@ -145,7 +145,7 @@ ha-spinner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 0.5rem;
+  gap: 0 var(--ha-space-2, 8px);
 }
 .sparge-portion ha-button {
   flex: 1 1 10ch;

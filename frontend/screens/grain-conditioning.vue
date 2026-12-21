@@ -40,7 +40,7 @@ const waterVolume = computed(() =>
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.375em 0.75em;
+  gap: calc(var(--ha-space-3, 12px) / 2) var(--ha-space-3, 12px);
   overflow-wrap: anywhere;
 }
 .percentage {
@@ -48,7 +48,7 @@ const waterVolume = computed(() =>
   min-inline-size: 0;
 }
 .compact {
-  margin-block-end: 0.75em;
+  margin-block-end: var(--ha-space-3, 12px);
 }
 .compact .percentage {
   flex: 0 1 11em;

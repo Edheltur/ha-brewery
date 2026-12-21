@@ -46,16 +46,16 @@ const display = computed(() => journalDisplay(i18n.value, formatting.value, prop
 table {
   border-collapse: collapse;
   inline-size: 100%;
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 th,
 td {
-  padding: 0.25rem;
+  padding: var(--ha-space-1, 4px);
   text-align: start;
   vertical-align: top;
 }
 .recorded-time {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 </style>

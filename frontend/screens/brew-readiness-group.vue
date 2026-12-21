@@ -61,8 +61,8 @@ watch(
 <style scoped>
 .content {
   display: grid;
-  gap: 0.375rem;
-  padding: 0 0.25rem 0.25rem;
+  gap: calc(var(--ha-space-3, 12px) / 2);
+  padding: 0 var(--ha-space-1, 4px) var(--ha-space-1, 4px);
 }
 ha-expansion-panel {
   --expansion-panel-content-padding: 0;

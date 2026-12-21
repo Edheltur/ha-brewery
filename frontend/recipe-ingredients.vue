@@ -135,7 +135,10 @@ const format = computed(() =>
           <span
             v-if="target.swatch"
             class="swatch"
-            :style="{ backgroundColor: target.swatch }"
+            :style="{
+              /* ha-lint-disable-next-line ha-colors -- Beer color calculated from SRM. */
+              backgroundColor: target.swatch,
+            }"
             :title="i18n.t('recipe.targets.approximate_color')"
             aria-hidden="true"
           ></span>
@@ -169,12 +172,12 @@ const format = computed(() =>
   color: var(--secondary-text-color, inherit);
 }
 .targets {
-  margin-block: 1em;
+  margin-block: var(--ha-space-4, 16px);
 }
 .target-group {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(var(--target-width), 100%), 1fr));
-  gap: 0.65em;
+  gap: var(--ha-space-2, 8px);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -186,8 +189,8 @@ const format = computed(() =>
 }
 .target-group + .target-group {
   border-block-start: 1px solid var(--divider-color, currentColor);
-  margin-block-start: 0.65em;
-  padding-block-start: 0.65em;
+  margin-block-start: var(--ha-space-2, 8px);
+  padding-block-start: var(--ha-space-2, 8px);
 }
 .targets dt {
   font-weight: 500;
@@ -199,10 +202,10 @@ const format = computed(() =>
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 0.35em;
+  gap: 0 var(--ha-space-1, 4px);
 }
 .density .target-primary {
-  font-size: 1.15em;
+  font-size: max(var(--ha-font-size-l, 16px), var(--ha-font-size-m, 14px));
 }
 .target-primary span {
   min-width: 0;
@@ -211,8 +214,8 @@ const format = computed(() =>
   box-sizing: border-box;
   width: 16px;
   height: 16px;
-  border: 1px solid var(--secondary-text-color, #767676);
-  border-radius: 2px;
+  border: 1px solid var(--divider-color);
+  border-radius: calc(var(--ha-border-radius-sm, 4px) / 2);
 }
 .target-secondary span {
   display: inline-block;

@@ -99,7 +99,7 @@ function prefer(name: string, base: string, event: MouseEvent) {
 }
 .preference {
   display: block;
-  margin-inline-start: calc(20px + var(--ha-space-2, 8px));
+  margin-inline-start: calc(var(--ha-space-5, 20px) + var(--ha-space-2, 8px));
   color: var(--secondary-text-color);
 }
 ha-button.preference {

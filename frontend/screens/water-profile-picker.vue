@@ -545,9 +545,9 @@ function photo(name: string) {
   gap: var(--ha-space-2, 8px);
 }
 
-.brewery-profile-button::part(base) {
+:where(ha-button).brewery-profile-button::part(base) {
   min-block-size: 40px;
-  padding-block: 4px;
+  padding-block: var(--ha-space-1, 4px);
 }
 
 .picker {
@@ -601,7 +601,7 @@ function photo(name: string) {
   border-radius: var(--ha-border-radius-md, 8px);
   min-height: 44px;
   min-width: 0;
-  padding: var(--ha-space-1, 4px) 6px;
+  padding: var(--ha-space-1, 4px) calc(var(--ha-space-3, 12px) / 2);
   font: inherit;
   overflow-wrap: anywhere;
 }
@@ -613,6 +613,7 @@ function photo(name: string) {
   display: grid;
   align-items: center;
   cursor: pointer;
+  /* ha-lint-disable-next-line ha-spacing -- Reserve the absolute star glyph and its inset at enlarged text. */
   padding-inline-end: 1.4em;
 }
 .tile:has(input:checked) {
@@ -633,6 +634,7 @@ function photo(name: string) {
   justify-content: center;
   flex-wrap: wrap;
   padding: var(--ha-space-1, 4px);
+  /* ha-lint-disable-next-line ha-spacing -- The star occupies its own measured line above the tile. */
   padding-block-start: calc(var(--star-size) + var(--ha-space-1, 4px));
 }
 .cell ha-icon {
@@ -641,24 +643,31 @@ function photo(name: string) {
   --iron-icon-height: 19px;
 }
 .row-0 {
+  /* ha-lint-disable-next-line ha-colors -- Water matrix encodes malt shade. */
   background: #f8d674;
 }
 .row-1 {
+  /* ha-lint-disable-next-line ha-colors -- Water matrix encodes malt shade. */
   background: #da8c39;
 }
 .row-2 {
+  /* ha-lint-disable-next-line ha-colors -- Water matrix encodes malt shade. */
   background: #a54b37;
 }
 .malt {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: #482600;
 }
 .hop {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: #073517;
 }
 .row-2 .malt {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: #ffe4a3;
 }
 .row-2 .hop {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: #c9ffc7;
 }
 .star {
@@ -667,11 +676,14 @@ function photo(name: string) {
   inset-inline-end: 4px;
 }
 .cell .star {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: #161616;
+  /* ha-lint-disable-next-line ha-typography -- Star glyph must use the same height as its positioning reserve. */
   font-size: var(--star-size);
   line-height: 1;
 }
 .row-2 .star {
+  /* ha-lint-disable-next-line ha-colors -- Contrast on the malt shade of the water matrix. */
   color: white;
 }
 .special {
@@ -683,7 +695,7 @@ function photo(name: string) {
 }
 .city-copy {
   display: grid;
-  gap: 2px;
+  gap: calc(var(--ha-space-1, 4px) / 2);
 }
 .thumbnail {
   aspect-ratio: 4 / 3;

@@ -499,7 +499,7 @@ function rows(stage: JournalStage) {
 
 <style scoped>
 ha-expansion-panel {
-  margin-block: 0.5rem;
+  margin-block: var(--ha-space-2, 8px);
 }
 .timeline {
   list-style: none;
@@ -515,8 +515,8 @@ ha-expansion-panel {
   grid-template-columns: 5ch 24px minmax(0, 1fr) auto;
   align-items: start;
   line-height: max(24px, 1.5em);
-  gap: 0.5rem;
-  padding-block: 0.5rem;
+  gap: var(--ha-space-2, 8px);
+  padding-block: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 time {
@@ -526,25 +526,26 @@ time {
 }
 .sample-detail,
 .instrument-detail {
-  margin-block-end: 0.5rem;
+  margin-block-end: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 .sample-detail {
-  padding: 0.5rem;
-  border-radius: var(--ha-border-radius-sm, 8px);
+  padding: var(--ha-space-2, 8px);
+  border-radius: var(--ha-border-radius-sm, 4px);
   background: var(--secondary-background-color);
 }
 .entry-content > ha-icon {
+  /* ha-lint-disable-next-line ha-colors -- Journal heading matches the stage series in the report. */
   color: var(--journal-stage-color, var(--secondary-text-color));
 }
 .entry-content ha-icon-button {
   --ha-icon-button-size: 44px;
-  margin-block: -0.5rem;
+  margin-block: calc(-1 * var(--ha-space-2, 8px));
 }
 .facts {
   min-width: 0;
   display: grid;
-  gap: 0.25rem;
+  gap: var(--ha-space-1, 4px);
 }
 .note {
   white-space: pre-wrap;
@@ -552,6 +553,6 @@ time {
 .editor {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding-block: 0.5rem;
+  padding-block: var(--ha-space-2, 8px);
 }
 </style>

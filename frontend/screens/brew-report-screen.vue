@@ -231,7 +231,7 @@ const duration = computed(() => {
 <style scoped>
 .report-status {
   display: grid;
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .report-status > span {
   grid-area: 1 / 1;
@@ -240,29 +240,29 @@ const duration = computed(() => {
   visibility: hidden;
 }
 .report > :deep(.summary) {
-  margin-block-start: 0.35rem;
+  margin-block-start: var(--ha-space-1, 4px);
 }
 .report header {
   color: var(--secondary-text-color);
 }
 .report header h3 {
-  margin: 0 0 0.3rem;
+  margin: 0 0 var(--ha-space-1, 4px);
   color: var(--primary-text-color);
 }
 .report > :deep(section) {
   border-block-start: 1px solid var(--divider-color);
-  margin-block-start: 1rem;
+  margin-block-start: var(--ha-space-4, 16px);
 }
 .fermentation-row + .fermentation-row {
   border-block-start: 1px solid var(--divider-color);
-  margin-block-start: 0.5rem;
-  padding-block-start: 0.5rem;
+  margin-block-start: var(--ha-space-2, 8px);
+  padding-block-start: var(--ha-space-2, 8px);
 }
 .report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics, .sample dl)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-  gap: 0.35rem 0.65rem;
-  margin-block: 0.55rem;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-2, 8px);
 }
 .report :deep(dd:not(.sample dd, .pair-values dd)) {
   margin: 0;
@@ -271,7 +271,7 @@ const duration = computed(() => {
 }
 .report :deep(.hint) {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .report :deep(summary) {
   display: list-item;
@@ -286,7 +286,7 @@ const duration = computed(() => {
 footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-block-start: 0.75rem;
+  gap: var(--ha-space-1, 4px);
+  margin-block-start: var(--ha-space-3, 12px);
 }
 </style>

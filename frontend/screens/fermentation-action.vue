@@ -384,7 +384,7 @@ async function act(action: Action) {
 .flow-feedback {
   display: flex;
   align-items: baseline;
-  gap: 0.4em;
+  gap: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 .flow-feedback > ha-spinner {

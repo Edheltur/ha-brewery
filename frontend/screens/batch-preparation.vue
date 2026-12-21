@@ -255,7 +255,7 @@ async function send(submitted: typeof rows.value) {
   padding-inline-start: 0;
 }
 .tasks li + li {
-  margin-block-start: 0.75rem;
+  margin-block-start: var(--ha-space-3, 12px);
 }
 .tasks ha-checkbox {
   display: block;
@@ -272,11 +272,11 @@ async function send(submitted: typeof rows.value) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.25em 0.5em;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .task-details {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .task-details:empty {
   display: none;
@@ -296,7 +296,7 @@ async function send(submitted: typeof rows.value) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.5rem;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .actions > ha-button {
   max-inline-size: 100%;

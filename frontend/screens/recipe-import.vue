@@ -363,7 +363,7 @@ defineExpose({ pending });
 
 .file-size {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 
 ha-radio-group {

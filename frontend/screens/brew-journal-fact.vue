@@ -19,7 +19,7 @@ const facts = computed(() => props.display.facts(props.row).filter(Boolean).join
 <style scoped>
 time {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
   display: block;
 }
 .note {

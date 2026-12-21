@@ -82,7 +82,7 @@ table {
 }
 th,
 td {
-  padding: 0.35rem 0.25rem;
+  padding: var(--ha-space-1, 4px);
   text-align: start;
   border-block-end: 1px solid var(--divider-color);
 }

@@ -240,7 +240,7 @@ table {
 }
 td,
 th {
-  padding: 0.125em 0.25em;
+  padding: calc(var(--ha-space-1, 4px) / 2) var(--ha-space-1, 4px);
 }
 td:first-child,
 th:first-child {
@@ -257,7 +257,7 @@ td.quantity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 0.25em;
+  gap: var(--ha-space-1, 4px);
   overflow-wrap: anywhere;
 }
 .ingredient-name ha-icon {
@@ -306,7 +306,7 @@ th {
   .boil-program th.quantity {
     width: auto;
     white-space: normal;
-    font-size: 0.875em;
+    font-size: var(--ha-font-size-s, 12px);
     padding-inline: 0;
   }
   .boil-program th.quantity:nth-child(2) {
@@ -346,7 +346,7 @@ dd {
 }
 .instruments {
   display: grid;
-  gap: 0.25em;
+  gap: var(--ha-space-1, 4px);
   list-style: none;
   padding-inline-start: 0;
   overflow-wrap: anywhere;

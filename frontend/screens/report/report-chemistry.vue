@@ -297,6 +297,6 @@ const domain = computed(() =>
 <style scoped>
 .scale {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--ha-space-1, 4px);
 }
 </style>

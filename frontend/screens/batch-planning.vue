@@ -2652,7 +2652,7 @@ watch(
 }
 .creation-heading h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
   color: var(--primary-text-color);
 }
 .visually-hidden {
@@ -2722,7 +2722,7 @@ watch(
 .scale-unavailable {
   display: grid;
   gap: var(--ha-space-1, 4px);
-  margin-block-end: 10px;
+  margin-block-end: calc(var(--ha-space-5, 20px) / 2);
 }
 .scale-unavailable small,
 .water-dirty {

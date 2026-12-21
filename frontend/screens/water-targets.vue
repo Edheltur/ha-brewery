@@ -42,7 +42,7 @@ const formatter = computed(() =>
 dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5em 1em;
+  gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px);
 }
 dd {
   margin: 0;

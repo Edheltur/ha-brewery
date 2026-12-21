@@ -483,7 +483,13 @@ watch(
     <div
       v-if="hasPlotFooter"
       class="plot-footer"
-      :style="plotBounds && { marginLeft: plotBounds.left + 'px', width: plotBounds.width + 'px' }"
+      :style="
+        plotBounds && {
+          /* ha-lint-disable-next-line ha-spacing -- Align the overlay with the measured time axis. */
+          marginLeft: plotBounds.left + 'px',
+          width: plotBounds.width + 'px',
+        }
+      "
     >
       <slot name="plot-footer" :domain="domain" />
     </div>
@@ -574,7 +580,7 @@ table {
 }
 th,
 td {
-  padding: 0.25rem;
+  padding: var(--ha-space-1, 4px);
   text-align: start;
   overflow-wrap: anywhere;
 }
@@ -582,7 +588,7 @@ td {
   pointer-events: none;
 }
 .plot :deep(.point-details) {
-  padding: 0.4rem 0.55rem;
+  padding: var(--ha-space-2, 8px);
   white-space: pre-line;
   max-inline-size: 15rem;
 }

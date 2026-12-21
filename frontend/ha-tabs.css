@@ -13,7 +13,7 @@ ha-tab-group-tab::part(base) {
   box-sizing: border-box;
   min-block-size: 44px;
   justify-content: center;
-  padding: 4px;
+  padding: var(--ha-space-1, 4px);
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: center;
