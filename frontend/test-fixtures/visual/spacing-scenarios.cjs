@@ -286,7 +286,11 @@ module.exports = {
     targets: {
       screen,
       grid: target(".concentrations", "grid-template-columns", "row-gap", "column-gap"),
-      firstField: target(".concentrations .decimal:first-child", "--field-gap", "--field-padding"),
+      firstField: target(
+        ".concentrations .decimal:first-child .measure",
+        "column-gap",
+        "padding-inline-start",
+      ),
       actions: target(".picker > .actions", "row-gap", "column-gap"),
     },
   },

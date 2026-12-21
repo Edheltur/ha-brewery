@@ -429,13 +429,13 @@ function photo(name: string) {
           class="concentrations"
           :style="{
             '--ion-reading-width': `${ionReadingWidth}px`,
-            '--decimal-heading-label-height': `${ionLabelHeight}px`,
           }"
         >
           <DecimalInput
             v-for="ion in ions"
             :key="ion"
             :field-id="`${id}-${ion}`"
+            :heading-height="ionLabelHeight"
             stack-label
             :label="i18n.t(`water.concentration_labels.${ion}`)"
             :value="draft[ion] ?? ''"
@@ -586,8 +586,6 @@ function photo(name: string) {
   color: var(--secondary-text-color);
 }
 .concentrations {
-  /* The probe and the HA input need the same size, even if HA resets the inner font. */
-  --decimal-value-font-size: var(--ha-font-size-m, 1rem);
   display: grid;
   grid-template-columns: repeat(
     auto-fit,

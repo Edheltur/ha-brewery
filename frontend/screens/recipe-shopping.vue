@@ -292,6 +292,7 @@ async function send() {
       </ha-checkbox>
       <DecimalInput
         class="quantity"
+        fit-reading
         :value="row.quantity"
         :label="i18n.t('ui.fields.amount')"
         :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
@@ -348,8 +349,6 @@ ha-checkbox::part(label) {
   color: var(--disabled-text-color);
 }
 .quantity {
-  flex: 0 1 min(100%, max(16ch, var(--decimal-reading-width)));
-  min-width: 0;
   margin-inline-start: auto;
 }
 .send-label {

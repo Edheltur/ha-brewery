@@ -110,7 +110,7 @@ async function scenario(page, width) {
   }
 
   await checkDrafts(measureWort, radio("Record post-boil volume"), volume, temperature, [
-    "21.5",
+    "21,5",
     "97",
     "22.5",
     "98",
@@ -124,7 +124,7 @@ async function scenario(page, width) {
     radio("Measure end-of-boil sample"),
     gravity,
     sampleTemperature,
-    ["1.0500", "19", "1.0600", "20"],
+    ["1.0500", "19", "1,0600", "20"],
   );
   await confirm.click();
   await form.waitFor({ state: "hidden" });
