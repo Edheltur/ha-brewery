@@ -50,7 +50,8 @@ async function pixels(page, before, after) {
         await image.decode();
         return image;
       }
-      const [left, right] = await Promise.all([decode(before), decode(after)]);
+      const left = await decode(before);
+      const right = after ? await decode(after) : left;
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(left.width, right.width);
       canvas.height = Math.max(left.height, right.height);
@@ -61,7 +62,19 @@ async function pixels(page, before, after) {
         return ctx.getImageData(0, 0, canvas.width, canvas.height);
       };
       const a = data(left);
+      async function describe(image, frame) {
+        const { width, height } = image;
+        const raw =
+          width === canvas.width && height === canvas.height
+            ? frame
+            : ctx.getImageData(0, 0, width, height);
+        const digest = await crypto.subtle.digest("SHA-256", raw.data);
+        return { width, height, rgba256: new Uint8Array(digest).toHex() };
+      }
+      const first = await describe(left, a);
+      if (!after) return { frames: [first] };
       const b = data(right);
+      const frames = [first, await describe(right, b)];
       let total = 0;
       const hidden = [0, 0, 0, 0];
       const outsideColor = [255, 0, 86, 255];
@@ -76,9 +89,9 @@ async function pixels(page, before, after) {
         b.data.set(changed ? outsideColor : hidden, offset);
       }
       ctx.putImageData(b, 0, 0);
-      return { total, png: canvas.toDataURL().split(",")[1] };
+      return { frames, total, png: canvas.toDataURL().split(",")[1] };
     },
-    { before: before.toString("base64"), after: after.toString("base64") },
+    { before: before.toString("base64"), after: after?.toString("base64") },
   );
 }
 

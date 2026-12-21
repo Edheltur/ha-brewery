@@ -6,6 +6,11 @@ const path = require("node:path");
 const [base, directory] = process.argv.slice(2);
 fs.mkdirSync(directory, { recursive: true });
 assert.match(base, /^[0-9a-f]{40}$/);
+const index = path.join(directory, "index.html");
+fs.writeFileSync(
+  index,
+  '<!doctype html><meta charset="utf-8"><title>Controls</title><h1>Chromium controls</h1>',
+);
 const sparge = "frontend/screens/brew-controls.vue";
 const recipeFile = "frontend/screens/recipe-screen.vue";
 const env = { ...process.env, GIT_INDEX_FILE: path.join(path.resolve(directory), "index") };
@@ -59,6 +64,10 @@ function run(script, args, negative) {
 }
 function compare(label, left, right, selection, negative, script = "compare") {
   const output = path.join(directory, label);
+  fs.appendFileSync(
+    index,
+    `<p><a href="${label}/index.html">${label}</a> · ${negative ? "expected failure" : "expected success"}</p>`,
+  );
   run(script, [left, right, ...selection, "--output", output], negative);
   const report = JSON.parse(fs.readFileSync(path.join(output, "report.json")));
   assert.ok(report.completed);
@@ -66,12 +75,27 @@ function compare(label, left, right, selection, negative, script = "compare") {
     assert.equal(report.actualPairs, report.expectedPairs);
     assert.deepEqual(report.failures, []);
   }
+  assert.ok(fs.existsSync(path.join(output, "index.html")));
+  for (const pair of report.pairs) {
+    if (pair.status === "incomplete") continue;
+    assert.equal(pair.base.sha, left);
+    assert.equal(pair.head.sha, right);
+    if (pair.status === "equal") {
+      assert.equal(pair.base.file, pair.head.file);
+      assert.match(pair.base.rgba256, /^[a-f0-9]{64}$/);
+      assert.equal(pair.base.rgba256, pair.head.rgba256);
+    }
+    for (const file of [pair.base.file, pair.head.file, pair.diff].filter(Boolean))
+      assert.ok(fs.existsSync(path.join(output, file)));
+  }
   return report.pairs;
 }
 const edit = (from, to, file = sparge) => ({ file, from, to });
-run(
-  "compare",
-  [base, base, "--strict", "recipe/wide", "--report", "recipe/wide"],
+compare(
+  "duplicate",
+  base,
+  base,
+  ["--strict", "recipe/wide", "--report", "recipe/wide"],
   /Duplicate: recipe/,
 );
 const literal = mutate(
@@ -100,6 +124,10 @@ const pairs = compare("equivalent", literal, base, [
   ...broad.flatMap((key) => ["--strict", key]),
 ]);
 assert.equal(pairs.length, broad.length);
+assert.equal(
+  fs.readdirSync(path.join(directory, "equivalent")).filter((f) => f.endsWith(".png")).length,
+  broad.length,
+);
 assert.equal(new Set(pairs.map((pair) => pair.key.split("/")[1])).size, 6);
 const color = mutate(
   base,
@@ -135,6 +163,20 @@ for (const [label, selector, target] of [
   assert.ok(pair.changedPixels > 0);
   assert.equal(pair.head.geometry[target].box[0] - pair.base.geometry[target].box[0], 1);
 }
+const subpixel = mutate(
+  base,
+  [edit(".sparge-secondary {", ".sparge-secondary {\n  position: relative;\n  top: 0.015625px;")],
+  "geometry",
+);
+const [geometry] = compare(
+  "geometry",
+  base,
+  subpixel,
+  ["--strict", "sparge/mobile"],
+  /Strict difference/,
+);
+assert.equal(geometry.changedPixels, 0);
+assert.ok(geometry.geometryChanged && geometry.diff);
 const wrong = mutate(
   base,
   [
