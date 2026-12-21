@@ -701,40 +701,7 @@ async function imageDifference(page, before, after) {
   );
 }
 
-const expectedStates = [
-  "empty",
-  "filled",
-  "plan",
-  "use",
-  "disabled",
-  "fix",
-  "cancel",
-  "save",
-  "pending",
-  "batch-active",
-  "preparation",
-  "readiness-pending",
-  "transition",
-  "transition-blocked",
-  "transition-pending",
-  "flow",
-  "fermentation-blocked",
-  "fermentation-pending",
-  "device",
-  "completed-report",
-  "mineral-retry",
-  "stacked-confirm-blocked",
-  "stacked-cancel",
-  "mineral-preference",
-  "mineral-remove-salts",
-  "stacked-confirm-ready",
-  "start",
-  "taskButton",
-  "taskPending",
-  "tasks-retry",
-  "tasks-retry-blocked",
-  "tasks-stale",
-];
+const expectedStates = require("./button-states.json");
 
 async function compareImages(page, before, after, profile) {
   assert.deepEqual(
