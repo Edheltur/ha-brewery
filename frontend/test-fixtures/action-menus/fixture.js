@@ -611,6 +611,16 @@ const callWS = async (msg) => {
     }
     case "brewery/batches/preview_grain":
       return { options: [], grain: { has_grain: false } };
+    case "brewery/recipes/set_water_targets":
+      if (!buttonStyles) throw Error(msg.type);
+      return new Promise((resolve) => {
+        window.acceptWaterTargets = () =>
+          resolve({
+            recipe,
+            revision: 2,
+            water: { targets: msg.values, author: [], catalog: [] },
+          });
+      });
     case "brewery/batches/send_preparation":
       if (!buttonStyles) throw Error(msg.type);
       return new Promise((resolve, reject) => {
@@ -705,16 +715,6 @@ const callWS = async (msg) => {
           catalog: [],
         },
       };
-    case "brewery/recipes/set_water_targets":
-      if (!buttonStyles) throw Error(msg.type);
-      return new Promise((resolve) => {
-        window.acceptWaterTargets = () =>
-          resolve({
-            recipe,
-            revision: 2,
-            water: { targets: msg.values, author: [], catalog: [] },
-          });
-      });
     case "brewery/recipes/diagnose_water_targets":
       return {};
 
