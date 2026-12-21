@@ -554,6 +554,13 @@ const callWS = async (msg) => {
         recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
         ...(batchStatus === "planned" && {
+          ...(buttonStyles && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            preparation_tasks: [
+              { kind: "collect_ro_water", recipe_name: "Dry stout", water_l: 26.125 },
+            ],
+          }),
           edit_form: {
             schema: [
               {
@@ -565,13 +572,6 @@ const callWS = async (msg) => {
             data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
           start_form: { schema: [], data: {} },
-          ...(buttonStyles && {
-            recipe_revision: 1,
-            water_plan_status: "manual",
-            preparation_tasks: [
-              { kind: "collect_ro_water", recipe_name: "Dry stout", water_l: 26.125 },
-            ],
-          }),
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",

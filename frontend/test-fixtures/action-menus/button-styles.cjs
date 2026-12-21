@@ -15,12 +15,10 @@ async function waitForIcons(page) {
     const card = document.querySelector("brewery-card");
     function ready(root) {
       for (const icon of root.querySelectorAll('ha-icon[icon^="mdi:"]')) {
-        const { top, bottom, width, height } = icon.getBoundingClientRect();
+        const { width, height } = icon.getBoundingClientRect();
         if (
           width &&
           height &&
-          bottom > 0 &&
-          top < innerHeight &&
           getComputedStyle(icon).visibility === "visible" &&
           !icon.shadowRoot?.querySelector("ha-svg-icon")?.path
         )
@@ -607,7 +605,9 @@ async function inBrowser(run, errors, images) {
       // A renderer crash yields no evidence. Repeat the whole surface once on a fresh browser.
       if (
         attempt ||
-        !/Page crashed|Target page, context or browser has been closed/.test(error.message)
+        !/Page crashed|Target crashed|Target page, context or browser has been closed/.test(
+          error.message,
+        )
       )
         throw error;
       if (images) images.length = start;
@@ -655,23 +655,29 @@ async function collect(origin, profile, errors, baseline, images) {
 }
 
 async function imageDifference(page, before, after) {
+  const size = (buffer) => [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
+  const [width, height] = size(before);
+  assert.deepEqual(size(after), [width, height], "Image dimensions differ");
+  const same = before.equals(after);
   return page.evaluate(
-    async ([before, after]) => {
-      const decode = async (data) => {
+    async ({ width, height, same, before, after }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      if (same) return { count: 0, png: canvas.toDataURL().split(",")[1] };
+
+      async function decode(data) {
         const image = new Image();
         image.src = "data:image/png;base64," + data;
         await image.decode();
         return image;
-      };
+      }
       const [left, right] = await Promise.all([decode(before), decode(after)]);
-      if (left.width !== right.width || left.height !== right.height)
-        throw Error("Image dimensions differ");
-      const canvas = new OffscreenCanvas(left.width, left.height);
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       ctx.drawImage(left, 0, 0);
-      const a = ctx.getImageData(0, 0, left.width, left.height);
+      const a = ctx.getImageData(0, 0, width, height);
       ctx.drawImage(right, 0, 0);
-      const b = ctx.getImageData(0, 0, right.width, right.height);
+      const b = ctx.getImageData(0, 0, width, height);
       let count = 0;
       for (let i = 0; i < a.data.length; i += 4) {
         const changed =
@@ -683,52 +689,17 @@ async function imageDifference(page, before, after) {
         b.data.set(changed ? [255, 0, 86, 255] : [0, 0, 0, 0], i);
       }
       ctx.putImageData(b, 0, 0);
-      const blob = await canvas.convertToBlob();
-      const png = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(",")[1]);
-        reader.readAsDataURL(blob);
-      });
-      return { count, png };
+      return { count, png: canvas.toDataURL().split(",")[1] };
     },
-    [before.toString("base64"), after.toString("base64")],
+    {
+      width,
+      height,
+      same,
+      before: same ? "" : before.toString("base64"),
+      after: same ? "" : after.toString("base64"),
+    },
   );
 }
-
-const expectedStates = [
-  "empty",
-  "filled",
-  "plan",
-  "use",
-  "disabled",
-  "fix",
-  "cancel",
-  "save",
-  "pending",
-  "batch-active",
-  "preparation",
-  "readiness-pending",
-  "transition",
-  "transition-blocked",
-  "transition-pending",
-  "flow",
-  "fermentation-blocked",
-  "fermentation-pending",
-  "device",
-  "completed-report",
-  "mineral-retry",
-  "stacked-confirm-blocked",
-  "stacked-cancel",
-  "mineral-preference",
-  "mineral-remove-salts",
-  "stacked-confirm-ready",
-  "start",
-  "taskButton",
-  "taskPending",
-  "tasks-retry",
-  "tasks-retry-blocked",
-  "tasks-stale",
-];
 
 async function compareImages(page, before, after, profile) {
   assert.deepEqual(
