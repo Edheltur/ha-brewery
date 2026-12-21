@@ -43,6 +43,8 @@ function change(event: Event) {
 .operation {
   position: relative;
   display: block;
+  --ha-checkbox-checked-background-color: var(--success-color, #388e3c);
+  --ha-checkbox-checked-background-color-hover: var(--success-color, #388e3c);
   --ha-checkbox-size: 24px;
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-card-border-radius, 12px);
@@ -74,8 +76,6 @@ function change(event: Event) {
 .operation.compact {
   border: 0;
   background: transparent;
-  --ha-checkbox-checked-background-color: var(--success-color, #388e3c);
-  --ha-checkbox-checked-background-color-hover: var(--success-color, #388e3c);
 }
 .compact::part(base) {
   min-height: 48px;

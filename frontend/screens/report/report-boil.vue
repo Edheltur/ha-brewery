@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
-import { stageAppearance } from "../brew-stage-appearance";
+import { seriesColor } from "../brew-stage-appearance";
 import ReportChart from "../../charts/report-chart.vue";
 import type { BrewReport } from "../use-brew-report";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
@@ -13,9 +13,6 @@ const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value, checkpointText, timeAxis } = useReportFormat();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
-const color = computed(() =>
-  dark.value ? stageAppearance("boil")?.dark : stageAppearance("boil")?.light,
-);
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "boil"));
 const timeline = computed(() =>
   stage.value ? boilTimeline(stage.value, props.report.boil_conditions) : undefined,
@@ -106,7 +103,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
           :x-min="0"
           :x-max="stage && stage.elapsed_seconds > 0 ? stage.elapsed_seconds : undefined"
           :show-values="false"
-          :color="color"
+          :color="seriesColor('power', dark)"
         >
           <template #plot-footer="{ domain }">
             <template v-if="domain && domain.max > domain.min && timeline.lid.length">

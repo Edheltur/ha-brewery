@@ -31,7 +31,7 @@ const props = withDefaults(
     automaticYTicks?: boolean;
     valuesLabel: string;
     unavailableLabel: string;
-    color?: string;
+    color: string;
     xMin?: number;
     xTicks?: Readonly<{ stepSize: number; maximumFractionDigits: number }>;
     timeAxis?: Readonly<{ minutes: string; hours: string }>;
@@ -154,7 +154,7 @@ const chartModel = computed<{ signature: string; options: ApexOptions } | undefi
   const mode = props.mode;
   const name = props.title;
   const points = props.points.map(({ x, y }) => ({ x, y }));
-  const color = props.color ?? "var(--primary-color, #147d81)";
+  const color = props.color;
   const foreground = "var(--primary-text-color, currentColor)";
   const axisLabel = axisNumbers.value.format;
   const xTicks = props.xTicks;

@@ -3,7 +3,7 @@ import { computed } from "vue";
 import CoolingMeasurements from "./cooling-measurements.vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
-import { stageAppearance } from "../brew-stage-appearance";
+import { seriesColor } from "../brew-stage-appearance";
 import ReportChart from "../../charts/report-chart.vue";
 import type { BrewReport } from "../use-brew-report";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
@@ -14,9 +14,6 @@ const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value, timeAxis } = useReportFormat();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
-const color = computed(() =>
-  dark.value ? stageAppearance("cooling")?.dark : stageAppearance("cooling")?.light,
-);
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "cooling"));
 const points = computed(() =>
   stage.value ? coolingPoints(stage.value.entered_at, props.report.cooling) : [],
@@ -76,7 +73,7 @@ const chiller = computed(() =>
       :x-min="0"
       :x-max="stage?.elapsed_seconds || undefined"
       :y-annotations="target"
-      :color="color"
+      :color="seriesColor('temperature', dark)"
       :show-values="false"
       :point-details="
         report.cooling.map((reading, index) =>

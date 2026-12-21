@@ -43,6 +43,7 @@ function mount(options: Partial<InstanceType<typeof ReportChart>["$props"]> = {}
     locale: "en-US",
     dark: false,
     title: "Cooling",
+    color: "#3B51A9",
     xLabel: "Time (min)",
     yLabel: "Temperature (°C)",
     valuesLabel: "Exact values",

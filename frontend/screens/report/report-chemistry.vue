@@ -5,7 +5,7 @@ import ReportChart from "../../charts/report-chart.vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { journalDisplay } from "../brew-display";
 import type { BrewReport } from "../use-brew-report";
-import { stageAppearance } from "../brew-stage-appearance";
+import { seriesColor, stageAppearance } from "../brew-stage-appearance";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 import {
   chemistryEvents,
@@ -231,7 +231,7 @@ const domain = computed(() =>
       @time-layout="phLayout = $event"
       :band="phBand"
       :show-values="false"
-      color="#9474D4"
+      :color="seriesColor('ph', dark)"
     />
     <p v-if="!ph.length" class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <ReportChemistryFacts
@@ -278,7 +278,7 @@ const domain = computed(() =>
       @time-layout="densityLayout = $event"
       :point-annotations="target"
       :show-values="false"
-      color="#3784DB"
+      :color="seriesColor('density', dark)"
     />
     <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <ReportChemistryFacts

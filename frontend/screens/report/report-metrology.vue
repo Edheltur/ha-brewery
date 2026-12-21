@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { seriesColor } from "../brew-stage-appearance";
 import { computed } from "vue";
 import ContextMessage from "../../context-message.vue";
 import ReportChart from "../../charts/report-chart.vue";
@@ -167,6 +168,7 @@ const chartGroups = computed(() =>
         y-unit="plato"
         y-tick-unit="°P"
         mode="scatter"
+        :color="seriesColor('difference', dark)"
         :locale="language"
         :number-format="numberFormat"
         :dark="dark"

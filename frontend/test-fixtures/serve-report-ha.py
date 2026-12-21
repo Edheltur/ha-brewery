@@ -18,6 +18,7 @@ _CHUNKS = (
     "13151.6f28bce3e4d0263f.js",
     "98591.19e7cecd6a69a1f9.js",
     "84012.879e1d59f96cc6bc.js",
+    "79321.295e8bc50d28ee8e.js",
 )
 _COMPONENT_MODULES = (24888, 3108, 39024, 35472, 92057, 78793)
 

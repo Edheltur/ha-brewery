@@ -82,6 +82,26 @@ async function checkOperation(page, rows, compact, revision) {
     assert.equal(await box.isChecked(), i === 1 || i === 2);
     assert.equal(await row.getAttribute("aria-busy"), "false");
     assert.equal(await box.isDisabled(), false);
+    if (i === 1) {
+      for (const [value, expected] of [
+        ["initial", "rgb(56, 142, 60)"],
+        ["#0d395b", "rgb(13, 57, 91)"],
+      ]) {
+        await row.evaluate(
+          (node, color) => node.style.setProperty("--success-color", color),
+          value,
+        );
+        await control.evaluate(async (node) => {
+          await new Promise(requestAnimationFrame);
+          await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+        });
+        assert.equal(
+          await control.evaluate((node) => getComputedStyle(node).backgroundColor),
+          expected,
+        );
+      }
+      await row.evaluate((node) => node.style.removeProperty("--success-color"));
+    }
     await focused(row);
     const rect = await row.boundingBox();
     assert.deepEqual([rect.width, rect.height], [initial.width, initial.height]);
