@@ -35,6 +35,12 @@ const report = {
   failures: [],
 };
 
+function writeReport() {
+  const file = path.join(output, "report.json");
+  fs.writeFileSync(file + ".tmp", JSON.stringify(report, null, 2));
+  fs.renameSync(file + ".tmp", file);
+}
+
 function run(command, args, cwd) {
   execFileSync(command, args, { cwd, stdio: "inherit" });
 }
@@ -483,52 +489,74 @@ async function main() {
     const left = build(base, work);
     const right = base === head ? left : build(head, work);
     const urls = [await serve(left, servers), await serve(right, servers)];
-    browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
-    report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
-    const pixelPage = await browser.newPage();
-    const contexts = {};
-    for (const locale of ["ru", "en"]) {
-      const context = await browser.newContext({
-        deviceScaleFactor: 1,
-        locale,
-        timezoneId: "Europe/Riga",
-      });
-      await context.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
-      contexts[locale] = context;
-    }
     comparison: for (const name of names) {
-      for (const variant of variants) {
-        try {
-          await compare(contexts[variant.language], pixelPage, urls, name, variant);
-        } catch (error) {
-          report.failures.push(`${name} ${JSON.stringify(variant)}: ${error.message}`);
+      for (const width of [320, 360, 760]) {
+        // Release Chromium's renderers and decoded HA assets between widths.
+        browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
+        report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
+        const pixelPage = await browser.newPage();
+        const contexts = {};
+        for (const locale of ["ru", "en"]) {
+          const context = await browser.newContext({
+            deviceScaleFactor: 1,
+            locale,
+            timezoneId: "Europe/Riga",
+          });
+          await context.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
+          contexts[locale] = context;
         }
-        if (
-          values["fail-fast"] &&
-          (report.failures.length || report.pairs.at(-1)?.failures.length)
-        ) {
-          report.stoppedEarly = true;
-          break comparison;
+        for (const variant of variants.filter((item) => item.width === width)) {
+          let timer;
+          let timedOut = false;
+          try {
+            await Promise.race([
+              compare(contexts[variant.language], pixelPage, urls, name, variant),
+              new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                  timedOut = true;
+                  reject(Error("Comparison timed out"));
+                }, 90000);
+              }),
+            ]);
+          } catch (error) {
+            report.failures.push(`${name} ${JSON.stringify(variant)}: ${error.message}`);
+          } finally {
+            clearTimeout(timer);
+          }
+          writeReport();
+          if (
+            timedOut ||
+            (values["fail-fast"] &&
+              (report.failures.length || report.pairs.at(-1)?.failures.length))
+          ) {
+            report.stoppedEarly = true;
+            break comparison;
+          }
         }
+        await browser.close();
+        browser = undefined;
       }
     }
   } catch (error) {
     report.failures.push(error.stack);
   } finally {
-    await browser?.close();
-    for (const server of servers) server.kill();
-    fs.rmSync(work, { recursive: true, force: true });
     if (report.actualPairs !== report.expectedPairs)
       report.failures.push("Missing screenshot pairs");
     if (report.pairs.some((pair) => pair.failures.length))
       report.failures.push("Pair comparisons failed");
-    fs.writeFileSync(path.join(output, "report.json"), JSON.stringify(report, null, 2));
+    report.completed = true;
+    writeReport();
     console.log(
       `${report.actualPairs}/${report.expectedPairs} pairs · ${report.failures.join("; ") || "passed"} · ${output}`,
     );
     if (report.failures.length) process.exitCode = 1;
+    for (const server of servers) server.kill();
+    await browser?.close();
+    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
 fs.mkdirSync(output, { recursive: true });
+assert.equal(fs.readdirSync(output).length, 0, "Output directory must be empty");
+writeReport();
 main();

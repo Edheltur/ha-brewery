@@ -142,6 +142,7 @@ module.exports = {
         properties: ["border-radius", "background-color", "padding-inline-start"],
       },
       neighbor: { selector: neighbor, properties: ["color", "transform"] },
+      readout: { selector: ".sparge-total strong", properties: ["color"] },
       block: { selector: ".sparge-progress", properties: ["color"] },
     },
   },

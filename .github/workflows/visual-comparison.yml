@@ -46,6 +46,7 @@ jobs:
           python -m pip install 'home-assistant-frontend==20261028.4'
           npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
       - name: Compare two revisions
+        timeout-minutes: 20
         env:
           REQUESTED_BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
           REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.head }}
