@@ -67,7 +67,7 @@ jobs:
         run: |
           export BREW_HA_FRONTEND
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
-          bash frontend/test-fixtures/visual/ci.sh
+          bash frontend/tests/visual/ci.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:

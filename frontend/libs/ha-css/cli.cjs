@@ -7,7 +7,8 @@ function* files(dir) {
     const path = dir + "/" + file.name;
     if (file.isDirectory()) {
       if (
-        !["test-fixtures", "node_modules", "dist", "coverage", "__tests__"].includes(file.name) &&
+        path !== "frontend/tests" &&
+        !["node_modules", "dist", "coverage", "__tests__"].includes(file.name) &&
         ![
           "frontend/libs/ha-css",
           "frontend/libs/visual-tools",
@@ -17,7 +18,7 @@ function* files(dir) {
         yield* files(path);
     } else if (
       /\.(vue|css|[cm]?[jt]s)$/.test(path) &&
-      !/(?:\.(?:test|typecheck)\.[cm]?[jt]s|^frontend\/(?:vite.config.ts|lovelace-elements.typecheck.vue))$/.test(
+      !/(?:\.(?:test|typecheck|fixture|mock)\.(?:[cm]?[jt]s|vue)|^frontend\/(?:vite\.config\.ts))$/.test(
         path,
       )
     )

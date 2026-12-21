@@ -1,0 +1,157 @@
+<script setup lang="ts">
+import { useDelayedPending } from "./use-delayed-pending";
+import { computed, useTemplateRef } from "vue";
+import { useHaComponents, type HaComponentGroup } from "../ha/ha-components";
+import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
+
+const props = defineProps<{
+  pending: boolean;
+  inlinePending?: boolean;
+  initialPending?: boolean;
+  scrollReady?: boolean;
+  title?: string;
+  focusableTitle?: boolean;
+  fillPanel?: boolean;
+  failure?: CatalogFailure;
+  canBack?: boolean;
+  backDisabled?: boolean;
+  navigationTitle?: string;
+  blockActions?: boolean;
+  retainContent?: boolean;
+  requires?: readonly HaComponentGroup[];
+}>();
+const emit = defineEmits<{ back: [] }>();
+const { hass, available, i18n, backDestination } = useRecipeScreenUi();
+const backLabel = computed(() => {
+  const destination = backDestination.value;
+  return destination
+    ? i18n.value.t(`ui.navigation.${destination}`)
+    : i18n.value.t("brew.actions.back");
+});
+const backName = computed(() => {
+  const destination = backDestination.value;
+  return destination ? i18n.value.t(`ui.navigation.back_to_${destination}`) : backLabel.value;
+});
+const host = useTemplateRef<HTMLElement>("host");
+const { state: components } = useHaComponents(
+  () => props.requires ?? [],
+  () => hass.value,
+  () => host.value,
+);
+const loading = computed(
+  () => components.value === "loading" || (components.value === "ready" && props.pending),
+);
+const initial = computed(
+  () =>
+    i18n.value.status === "initial" ||
+    components.value === "loading" ||
+    (components.value === "ready" && props.initialPending),
+);
+const showPending = useDelayedPending(
+  () => loading.value && !initial.value && !props.inlinePending,
+);
+</script>
+
+<template>
+  <ha-card
+    v-if="available || retainContent"
+    ref="host"
+    class="card"
+    :class="{
+      initial,
+      'fill-panel': fillPanel && !initial,
+      'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
+    }"
+    :aria-busy="initial || loading || i18n.status === 'switching'"
+  >
+    <div v-if="canBack && i18n.status !== 'initial'" class="navigation">
+      <ha-button
+        :accessibleLabel.prop="backName"
+        :disabled="backDisabled"
+        appearance="plain"
+        @click="emit('back')"
+      >
+        <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
+        {{ backLabel }}
+      </ha-button>
+      <h2 v-if="navigationTitle && !initial">{{ navigationTitle }}</h2>
+    </div>
+    <div v-if="title && !initial" class="heading">
+      <h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2>
+    </div>
+    <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
+      <slot />
+    </div>
+    <div v-if="initial || showPending" role="status" class="status loading">
+      <ha-spinner aria-hidden="true" />
+      {{
+        i18n.status === "initial"
+          ? hass?.localize?.("ui.common.loading")
+          : i18n.t("ui.states.loading")
+      }}
+    </div>
+    <ha-alert v-if="!initial && failure" alert-type="error" role="alert" class="status">
+      {{ failure.message ?? i18n.t("ui.catalog.request_failed") }}
+      <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
+    </ha-alert>
+    <ha-alert v-if="components === 'error'" alert-type="error" role="alert" class="status">
+      {{ i18n.t("ui.states.component_unavailable") }}
+    </ha-alert>
+    <slot v-if="!initial" name="after-status" />
+  </ha-card>
+</template>
+
+<style scoped>
+.card {
+  padding: var(--ha-space-4, 16px);
+  overflow-wrap: anywhere;
+}
+.fill-panel {
+  box-sizing: border-box;
+  min-block-size: calc(100dvh - var(--header-height, 56px));
+  display: flex;
+  flex-direction: column;
+}
+.fill-panel > .screen-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.initial {
+  box-sizing: border-box;
+  min-height: 80vh;
+  display: grid;
+  grid-template-areas: "screen";
+}
+.initial > .navigation {
+  grid-area: screen;
+  place-self: start;
+}
+.initial > .loading {
+  grid-area: screen;
+  place-self: center;
+}
+.heading {
+  margin-bottom: var(--ha-space-3, 12px);
+}
+.navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+}
+h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
+}
+.status {
+  margin-block: var(--ha-space-3, 12px);
+}
+code {
+  display: block;
+}
+.status ha-spinner {
+  vertical-align: middle;
+}
+</style>

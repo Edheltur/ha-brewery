@@ -1,0 +1,399 @@
+<script setup lang="ts">
+import {
+  computed,
+  onBeforeUpdate,
+  onScopeDispose,
+  onUpdated,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
+import { callBreweryWS } from "../../websocket/home-assistant";
+import {
+  hasFermentation,
+  resolveFermentation,
+  type FermentationData,
+  type TransferLink,
+} from "./fermentation-data";
+import HaDestination from "../../shared/ha/ha-destination.vue";
+import MoreActions from "../../shared/components/more-actions.vue";
+import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+
+const props = defineProps<{ batchId: string; link: TransferLink; data: FermentationData }>();
+const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
+const linked = computed(() => hasFermentation(props.link));
+const device = computed(() => resolveFermentation(props.data, props.link)?.device);
+type Action = "open" | "cancel" | "recover";
+type FlowState = Awaited<ReturnType<typeof requestStatus>>;
+const flow = ref<FlowState>();
+const status = computed(() => flow.value?.status);
+const pending = ref<Action>();
+const online = ref(false);
+const failed = ref(false);
+const readFailed = ref(false);
+const reading = ref(false);
+const busy = computed(() => reading.value || Boolean(pending.value));
+const blocked = computed(() => !online.value || busy.value || readFailed.value);
+const row = useTemplateRef<HTMLElement>("row");
+const primaryButton = useTemplateRef<HTMLElement>("primaryButton");
+let previousFocus: Element | null = null;
+const fallbackFocused = ref(false);
+
+onBeforeUpdate(() => {
+  const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const active = root?.activeElement ?? null;
+  previousFocus = row.value?.contains(active) ? active : null;
+});
+
+function focusTarget() {
+  const primary = primaryButton.value;
+  return primary?.getAttribute("aria-disabled") === "false"
+    ? primary
+    : row.value?.querySelector<HTMLElement>(".ha-destination:not([disabled])");
+}
+
+onUpdated(async () => {
+  const host = row.value;
+  if (!host) return;
+  const root = host.getRootNode() as Document | ShadowRoot;
+  const document = host.ownerDocument;
+  if (
+    previousFocus &&
+    (!root.activeElement || root.activeElement === document.body) &&
+    document.activeElement === document.body
+  ) {
+    host.focus({ preventScroll: true });
+    fallbackFocused.value = root.activeElement === host;
+  }
+
+  const target = focusTarget();
+  if (!target || !fallbackFocused.value || root.activeElement !== host) return;
+
+  const context = [props.batchId, props.link.id, hass.value?.user?.id];
+  await (target as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
+  if (
+    !fallbackFocused.value ||
+    !onlineContext.value ||
+    !host.isConnected ||
+    root.activeElement !== host ||
+    target !== focusTarget() ||
+    context[0] !== props.batchId ||
+    context[1] !== props.link.id ||
+    context[2] !== hass.value?.user?.id
+  )
+    return;
+
+  const control = target.shadowRoot?.querySelector<HTMLButtonElement>('button[part~="base"]');
+  (control ?? target).focus({ preventScroll: true });
+});
+const canReopen = ref(false);
+let readGeneration = 0;
+let actionGeneration = 0;
+
+function requestStatus(client: NonNullable<typeof hass.value>) {
+  return callBreweryWS(client, {
+    type: "brewery/brews/fermentation",
+    batch_id: props.batchId,
+    entry_id: props.link.id,
+    action: "status",
+  });
+}
+
+async function refresh() {
+  const client = hass.value;
+  const generation = ++readGeneration;
+  if (
+    !onlineContext.value ||
+    !client ||
+    !admin.value ||
+    !online.value ||
+    linked.value ||
+    !props.link.name ||
+    pending.value
+  )
+    return;
+  reading.value = true;
+  try {
+    const result = await requestStatus(client);
+    if (generation === readGeneration) {
+      flow.value = result;
+      readFailed.value = false;
+      if (result.status !== "unconfirmed") canReopen.value = false;
+    }
+  } catch {
+    if (generation === readGeneration) readFailed.value = true;
+  } finally {
+    if (generation === readGeneration) reading.value = false;
+  }
+}
+
+function invalidate() {
+  readGeneration++;
+  reading.value = false;
+}
+
+function disconnect() {
+  online.value = false;
+  actionGeneration++;
+  pending.value = undefined;
+  canReopen.value = false;
+  invalidate();
+}
+
+watch(
+  [() => hass.value?.user?.id, admin, () => props.batchId, () => props.link.id],
+  () => {
+    flow.value = undefined;
+    readFailed.value = false;
+    failed.value = false;
+    disconnect();
+    online.value = Boolean(hass.value && hass.value.connection?.connected !== false);
+    void refresh();
+  },
+  { flush: "sync" },
+);
+
+watch(
+  [() => hass.value?.connection, onlineContext],
+  ([connection, attached], _, onCleanup) => {
+    if (!attached) return;
+    const ready = () => {
+      online.value = true;
+      void refresh();
+    };
+    connection?.addEventListener("ready", ready);
+    connection?.addEventListener("disconnected", disconnect);
+    onCleanup(() => {
+      disconnect();
+      connection?.removeEventListener("ready", ready);
+      connection?.removeEventListener("disconnected", disconnect);
+    });
+    if (connection?.connected !== false) ready();
+  },
+  { immediate: true, flush: "sync" },
+);
+
+watch(
+  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name), onlineContext],
+  ([connection, authorized, saved, named, attached], _, onCleanup) => {
+    if (!attached || !connection || !authorized || saved || !named) return;
+    let disposed = false;
+    const stops: (() => Promise<void>)[] = [];
+    function track(subscription: Promise<() => Promise<void>>) {
+      void subscription
+        .then((stop) => {
+          if (disposed) void stop().catch(() => undefined);
+          else stops.push(stop);
+        })
+        .catch(() => undefined);
+    }
+    track(
+      connection.subscribeMessage<{ entry: { domain: string } }[]>(
+        (updates) => {
+          if (!disposed && updates.some(({ entry }) => entry.domain === "fermentation"))
+            void refresh();
+        },
+        { type: "config_entries/subscribe" },
+        { resubscribe: true },
+      ),
+    );
+    track(
+      connection.subscribeMessage<{ flow?: { handler: string }; type: string | null }[]>(
+        (updates) => {
+          if (
+            !disposed &&
+            updates.some(({ type, flow }) => type === "removed" || flow?.handler === "fermentation")
+          )
+            void refresh();
+        },
+        { type: "config_entries/flow/subscribe" },
+        { resubscribe: true },
+      ),
+    );
+    onCleanup(() => {
+      disposed = true;
+      for (const stop of stops) void stop().catch(() => undefined);
+    });
+  },
+  { immediate: true },
+);
+
+watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);
+onScopeDispose(invalidate);
+
+const feedback = computed(() => {
+  if (!online.value) return "offline";
+  if (pending.value) return "working";
+  if (reading.value) return "checking";
+  if (readFailed.value) return "status_failed";
+  if (failed.value) return "failed";
+  return undefined;
+});
+
+const primary = computed(() => {
+  switch (status.value) {
+    case "new":
+      return { action: "open", label: "create" } as const;
+    case "form":
+      return { action: "open", label: "continue" } as const;
+    case "entry_exists":
+    case "unconfirmed":
+      return { action: "recover", label: "recover" } as const;
+    default:
+      return undefined;
+  }
+});
+
+function selectMoreAction(value: string) {
+  if (value === "cancel" && status.value === "form") void act("cancel");
+  if (value === "open" && status.value === "unconfirmed" && canReopen.value) void act("open");
+}
+
+async function act(action: Action) {
+  const client = hass.value;
+  const origin = window.location.href;
+  if (!onlineContext.value || !client || blocked.value || !admin.value || linked.value) return;
+  const applicable =
+    action === "cancel"
+      ? status.value === "form"
+      : primary.value?.action === action ||
+        (action === "open" && status.value === "unconfirmed" && canReopen.value);
+  if (!applicable) return;
+
+  const generation = ++actionGeneration;
+  pending.value = action;
+  failed.value = false;
+  readGeneration++;
+  try {
+    const step =
+      flow.value?.status === "form" && action !== "recover"
+        ? flow.value
+        : await callBreweryWS(client, {
+            type: "brewery/brews/fermentation",
+            batch_id: props.batchId,
+            entry_id: props.link.id,
+            action,
+          });
+    if (generation !== actionGeneration) return;
+    if (step.status === "linked") return;
+    if (action === "recover" && step.status === "unconfirmed") {
+      canReopen.value = true;
+      return;
+    }
+    if (step.status !== "form" || !step.flow_id || !client.callApi) throw new Error();
+    const flowPath = `config/config_entries/flow/${encodeURIComponent(step.flow_id)}`;
+    await client.callApi(action === "cancel" ? "DELETE" : "GET", flowPath);
+    if (generation !== actionGeneration) return;
+    if (action === "cancel") canReopen.value = true;
+    if (action === "open" && window.location.href === origin) {
+      const search = new URLSearchParams(step.request_code ? { search: step.request_code } : {});
+      history.pushState(null, "", `/config/integrations/integration/fermentation?${search}`);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    }
+  } catch {
+    if (generation === actionGeneration) failed.value = true;
+  } finally {
+    if (generation === actionGeneration) {
+      pending.value = undefined;
+      void refresh();
+    }
+  }
+}
+</script>
+
+<template>
+  <div ref="row" class="fermentation-action" tabindex="-1" @blur.self="fallbackFocused = false">
+    <template v-if="linked || status === 'linked'">
+      <slot v-if="linked && $slots.linked" name="linked" />
+      <HaDestination
+        v-else-if="linked && admin && device"
+        :path="`/config/devices/device/${encodeURIComponent(device)}`"
+        icon="mdi:check"
+        success
+      >
+        {{ i18n.t("brew.fermentation.device") }}
+      </HaDestination>
+      <span v-else>
+        {{ i18n.t("brew.fermentation.created") }} · {{ i18n.t("brew.fermentation.no_data") }}
+      </span>
+    </template>
+    <template v-else-if="admin">
+      <span v-if="!link.name">{{ i18n.t("brew.fermentation.name_first") }}</span>
+      <template v-else>
+        <div v-if="primary || readFailed" class="flow-actions">
+          <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            ref="primaryButton"
+            appearance="plain"
+            :aria-disabled="readFailed ? !online || busy : blocked"
+            @click="readFailed ? online && !busy && refresh() : primary && act(primary.action)"
+          >
+            <ha-icon
+              slot="start"
+              :icon="readFailed || primary?.action === 'recover' ? 'mdi:refresh' : 'mdi:plus'"
+              aria-hidden="true"
+            />
+            {{
+              readFailed
+                ? i18n.t("ui.actions.retry")
+                : primary && i18n.t(`brew.fermentation.${primary.label}`)
+            }}
+          </ha-button>
+          <MoreActions
+            v-if="status === 'form' || (status === 'unconfirmed' && canReopen)"
+            :disabled="false"
+            @select="selectMoreAction"
+          >
+            <ha-dropdown-item v-if="status === 'form'" value="cancel" :disabled="blocked">
+              {{ i18n.t("brew.fermentation.cancel") }}
+            </ha-dropdown-item>
+            <ha-dropdown-item v-else value="open" :disabled="blocked">
+              {{ i18n.t("brew.fermentation.reopen") }}
+            </ha-dropdown-item>
+          </MoreActions>
+        </div>
+        <div class="flow-feedback" role="status">
+          <ha-spinner v-if="busy" aria-hidden="true" />
+          <span v-if="feedback">{{ i18n.t(`brew.fermentation.${feedback}`) }}</span>
+          <span v-else-if="status === 'form'">{{ i18n.t("brew.fermentation.next_step") }}</span>
+          <span v-else-if="status === 'entry_exists'">
+            {{ i18n.t("brew.fermentation.awaiting_link") }}
+          </span>
+          <span v-else-if="status === 'unconfirmed'">{{
+            i18n.t("brew.fermentation.unknown")
+          }}</span>
+          <span v-else-if="status === 'unavailable'">{{
+            i18n.t("brew.fermentation.unavailable")
+          }}</span>
+        </div>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.flow-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.flow-actions > ha-button {
+  justify-self: start;
+  min-inline-size: 0;
+}
+.flow-feedback {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ha-space-2, 8px);
+  overflow-wrap: anywhere;
+}
+.flow-feedback > ha-spinner {
+  flex: none;
+  align-self: center;
+  --ha-spinner-size: 1em;
+}
+.flow-actions > ha-button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+</style>
