@@ -103,7 +103,7 @@ const showPending = useDelayedPending(
 
 <style scoped>
 .card {
-  padding: 16px;
+  padding: var(--ha-space-4, 16px);
   overflow-wrap: anywhere;
 }
 .fill-panel {
@@ -132,7 +132,7 @@ const showPending = useDelayedPending(
   place-self: center;
 }
 .heading {
-  margin-bottom: 12px;
+  margin-bottom: var(--ha-space-3, 12px);
 }
 .navigation {
   display: flex;

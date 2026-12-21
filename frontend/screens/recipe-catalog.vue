@@ -487,14 +487,14 @@ function fermentationLine(batch: Batch) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 h2 {
   margin: 0;
   font-size: 1.25rem;
 }
 .catalog-region + .catalog-region {
-  margin-block-start: 16px;
+  margin-block-start: var(--ha-space-4, 16px);
 }
 .recipes,
 .batches {

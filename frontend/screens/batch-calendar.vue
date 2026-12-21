@@ -37,7 +37,7 @@ const formatted = computed(() => {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
   white-space: normal;
   overflow-wrap: anywhere;
 }

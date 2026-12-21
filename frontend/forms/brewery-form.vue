@@ -681,8 +681,8 @@ label {
 .stacked-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin-block-start: 16px;
-  padding-block-start: 12px;
+  margin-block-start: var(--ha-space-4, 16px);
+  padding-block-start: var(--ha-space-3, 12px);
   border-block-start: 1px solid var(--divider-color);
   overflow-wrap: anywhere;
 }
