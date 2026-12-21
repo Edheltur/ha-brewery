@@ -151,7 +151,8 @@ module.exports = {
     async open(page, url, language, dark) {
       const card = await openPicker(page, url, language, dark);
       await card.locator('ha-tab-group-tab[panel="functional"]').click();
-      await card.locator(".matrix").waitFor();
+      await card.locator(".matrix .cell:has(.star)").click();
+      await card.locator(".summary-description").waitFor();
       return {
         card,
         async check() {
@@ -242,11 +243,15 @@ module.exports = {
           assert.equal(await input.inputValue(), "13.987654321098764");
           if (await narrowLarge(card)) {
             const lastDigit = await visibleGeometry(input, { kind: "input" });
+            const unit = await visibleGeometry(card.locator(".target-heading > span"), {
+              kind: "text",
+              neighbors: ".target-heading > strong",
+            });
             const actions = [];
             for (const action of await card.locator(".picker > .actions > ha-button").all()) {
               actions.push(await visibleGeometry(action.getByRole("button")));
             }
-            return { lastDigit, actions };
+            return { lastDigit, unit, actions };
           }
         },
       };
@@ -283,7 +288,7 @@ module.exports = {
   },
   "spacing-catalog": {
     async open(page, url, language, dark) {
-      const card = await open(page, url, language, dark, {});
+      const card = await open(page, url, language, dark, { batch: "planned" });
       await card.locator(".batches .batch-calendar").waitFor();
       return { card };
     },
