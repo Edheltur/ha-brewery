@@ -187,6 +187,12 @@ if (params.has("spacingJournal")) {
     { schema: [numberField], data: { value: brix.value } },
   );
   density.density = { reason_key: "ui.density.temperature_outside_correction" };
+  const sample = fact({
+    id: "sample",
+    type: "sample",
+    refractometer: { instrument: "kegland_kl25072", value: brix },
+  });
+  sample.density = { sg: 1.056 };
   state.journal = [
     {
       stage: state.stage,
@@ -205,11 +211,7 @@ if (params.has("spacingJournal")) {
           metric: "volume",
           value: { volume: { value: 29.5, unit: "l" }, temperature: { value: 100, unit: "C" } },
         }),
-        fact({
-          id: "sample",
-          type: "sample",
-          refractometer: { instrument: "kegland_kl25072", value: brix },
-        }),
+        sample,
       ],
     },
   ];

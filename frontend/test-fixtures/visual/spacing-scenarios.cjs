@@ -40,7 +40,6 @@ async function within(element) {
 
 module.exports = {
   "water-tiles": {
-    useHaTokens: true,
     async open(page, url, language, dark) {
       const card = await openPicker(page, url, language, dark);
       await card.locator('ha-tab-group-tab[panel="functional"]').click();
@@ -66,7 +65,6 @@ module.exports = {
     },
   },
   "water-editor": {
-    useHaTokens: true,
     async open(page, url, language, dark) {
       const card = await openPicker(page, url, language, dark);
       await card.locator(".author-preview ha-button").press("Enter");
@@ -91,7 +89,6 @@ module.exports = {
     },
   },
   "water-planning": {
-    useHaTokens: true,
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, {
         batch: "planned",
@@ -106,7 +103,10 @@ module.exports = {
         .click();
       await page.waitForFunction(() => window.waterReplies.length === 1);
       await page.evaluate(() => window.waterReplies[0].resolve("first", 1.2));
-      await card.locator(".mineralization table").waitFor();
+      await card
+        .locator(".mineralization table")
+        .getByText(language === "ru" ? "1,2" : "1.2", { exact: true })
+        .waitFor();
       return { card, check: () => within(card.locator(".mineralization")) };
     },
     behavior: layout,
@@ -122,7 +122,6 @@ module.exports = {
     },
   },
   "kettle-volumes": {
-    useHaTokens: true,
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { brew: "" });
       await card.locator(".batches ha-list-item-button").click();
@@ -149,7 +148,6 @@ module.exports = {
     },
   },
   "measurement-journal": {
-    useHaTokens: true,
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { brew: "", spacingJournal: "" });
       await card.locator(".batches ha-list-item-button").click();

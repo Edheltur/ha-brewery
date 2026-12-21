@@ -1,4 +1,5 @@
 {
+  "useHaTokens": true,
   "exceptions": [
     {
       "path": "frontend/forms/brewery-form.vue",
