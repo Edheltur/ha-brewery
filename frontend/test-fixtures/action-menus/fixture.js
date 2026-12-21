@@ -158,7 +158,10 @@ function additionProjection(stage) {
 
 const spargeProgressScenario = params.has("spargeProgress");
 const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l });
-let state = snapshot("lautering");
+const measurementStates = params.has("measurements")
+  ? await fetch("./measurement-states.json").then((response) => response.json())
+  : undefined;
+let state = measurementStates?.boil ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
@@ -189,6 +192,10 @@ window.fixture = {
     return state.revision;
   },
   stages: activeStages.map(({ name }) => name),
+  setMeasurementStage(stage) {
+    state = measurementStates[stage];
+    publish(state);
+  },
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
@@ -472,6 +479,16 @@ const callWS = async (msg) => {
     case "brewery/batches/start":
       throw { code: "unauthorized" };
     case "brewery/brews/execute":
+      if (measurementStates) {
+        if (state === measurementStates.boil && msg.action === "measure_end_sample") {
+          state = measurementStates.sampleSaved;
+        } else if (state === measurementStates.cooling && msg.action === "observe_wort") {
+          state = measurementStates.coolingSaved;
+        } else {
+          throw Error(`Unexpected measurement command: ${msg.action} in ${state.stage}`);
+        }
+        return { outcome: "applied", state };
+      }
       if (spargeProgressScenario && msg.action === "add_sparge_water") {
         const accepted = {
           ...state,

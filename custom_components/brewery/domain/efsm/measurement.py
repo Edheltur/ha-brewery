@@ -106,10 +106,10 @@ class MeasurementHandler:
                 **parameters,
                 "default_temperature": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
             }
-        if parameters["metric"] in {"volume", "wort_observation"} and state.stage in {
-            "cooling",
-            "transfer",
-        }:
+        if (parameters["metric"] == "volume" and state.stage == "cooling") or (
+            parameters["metric"] in {"volume", "wort_observation"}
+            and state.stage == "transfer"
+        ):
             return {
                 **parameters,
                 "default_temperature": wort_temperature_default(

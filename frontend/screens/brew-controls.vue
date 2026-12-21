@@ -1111,18 +1111,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             {{ destinationTitle(action, draft.stage) }}
           </ha-radio-option>
         </ha-radio-group>
-        <label v-else class="measurement-destination">
-          {{ i18n.t("brew.measurement_actions.destination") }}
-          <select
-            :value="draft.action.name"
-            :disabled="disabledDraft"
-            @change="selectDestination(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="action in destinations" :key="action.name" :value="action.name">
-              {{ destinationTitle(action, draft.stage) }}
-            </option>
-          </select>
-        </label>
+        <select
+          v-else
+          class="measurement-destination"
+          :aria-label="i18n.t('brew.measurement_actions.destination')"
+          :value="draft.action.name"
+          :disabled="disabledDraft"
+          @change="selectDestination(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="action in destinations" :key="action.name" :value="action.name">
+            {{ destinationTitle(action, draft.stage) }}
+          </option>
+        </select>
       </template>
       <BrewFormContext retain-on-disconnect v-slot="{ hass }">
         <BreweryForm
@@ -1400,7 +1400,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.measurement-destination select {
+/* Keep the label referenced by the radio group's internal aria-labelledby. */
+ha-radio-group.measurement-destination::part(form-control-label) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+select.measurement-destination {
+  display: block;
+  width: 100%;
   max-width: 100%;
   min-height: 44px;
   font: inherit;

@@ -4886,9 +4886,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 (field["name"], field["required"])
                 for field in start_volume["form"]["schema"]
             ],
-            [("temperature", True), ("value", False)],
+            [("value", False), ("temperature", True)],
         )
-        volume_field = start_volume["form"]["schema"][1]
+        volume_field = start_volume["form"]["schema"][0]
         self.assertEqual(volume_field["label_key"], "brew.journal.fields.volume")
         self.assertEqual(start_volume["form"]["data"]["temperature"], 100)
         state = await execute("observe_wort", value=0, temperature=100)
@@ -4944,18 +4944,39 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         state = await execute("finish_boil")
         revision = state["revision"]
-        state = await execute("observe_wort", temperature=18)
+
+        def offered(state: dict, name: str) -> dict:
+            return next(
+                action for action in state["commands"] if action["name"] == name
+            )
+
+        self.assertEqual(offered(state, "observe_wort")["form"]["data"], {})
+        refused = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="observe_wort",
+            expected_revision=revision,
+            values={"value": 20},
+        )
+        self.assertEqual(refused["error"]["code"], "invalid_brew_input")
+        state = await execute("observe_wort", temperature=68)
         revision = state["revision"]
+        self.assertEqual(offered(state, "observe_wort")["form"]["data"], {})
+        reading = state["journal"][-1]["entries"][-1]
+        self.assertEqual(reading["entry"]["metric"], "temperature")
+        self.assertEqual(reading["entry"]["value"], {"value": 68, "unit": "C"})
+        self.assertEqual(reading["form"]["data"]["value"], 68)
         state = await execute("prepare_fermenter")
         revision = state["revision"]
         state = await execute("finish_cooling")
         revision = state["revision"]
-        transfer = next(
-            action
-            for action in state["commands"]
-            if action["name"] == "record_transfer"
+        self.assertEqual(
+            offered(state, "record_transfer")["form"]["data"]["temperature"], 68
         )
-        self.assertEqual(transfer["form"]["data"]["temperature"], 18)
+        self.assertEqual(
+            offered(state, "measure_residual")["form"]["data"]["temperature"], 68
+        )
         state = await execute("record_transfer", name="Main", volume=7, temperature=18)
         revision = state["revision"]
         self.assertGreater(state["transferred_l"], 7)
@@ -5356,7 +5377,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             for action in await historical("cooling", early_at)
             if action["name"] == "observe_wort"
         ]
-        self.assertEqual(measurement["form"]["data"]["temperature"], 18)
+        self.assertNotIn("temperature", measurement["form"]["data"])
 
         later = state["journal"][-1]["entries"][-1]["entry"]
         tied = (
