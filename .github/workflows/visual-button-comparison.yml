@@ -1,0 +1,176 @@
+name: Chromium button comparison
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/visual-comparison.yml'
+      - '.github/workflows/visual-button-comparison.yml'
+      - 'frontend/**'
+
+permissions:
+  contents: read
+
+jobs:
+  revisions:
+    name: Select button revisions
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.pair.outputs.enabled }}
+      base: ${{ steps.pair.outputs.base }}
+      head: ${{ steps.pair.outputs.head }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pair
+        env:
+          REQUESTED_BASE: ${{ github.event.pull_request.base.sha }}
+          REQUESTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REQUESTED_HEAD"
+          base=$(git merge-base "$REQUESTED_BASE" "$REQUESTED_HEAD")
+          plan=frontend/test-fixtures/action-menus/button-styles-plan.json
+          changes=$(git diff --name-only "$base" "$REQUESTED_HEAD" -- "$plan")
+          if [[ -z "$changes" ]]; then
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test -f "$plan"
+          printf 'enabled=true\nbase=%s\nhead=%s\n' "$base" "$REQUESTED_HEAD" >> "$GITHUB_OUTPUT"
+
+  parts:
+    name: Button profiles (${{ matrix.width }}, ${{ matrix.theme }})
+    needs: revisions
+    if: needs.revisions.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [320, 360, 760]
+        theme: [light, dark]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.revisions.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Set up the existing browser fixture
+        run: |
+          npm ci --ignore-scripts
+          python -m pip install 'home-assistant-frontend==20261028.4'
+          npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
+      - name: Compare button profiles
+        env:
+          BASE: ${{ needs.revisions.outputs.base }}
+          HEAD: ${{ needs.revisions.outputs.head }}
+          WIDTH: ${{ matrix.width }}
+          DARK: ${{ matrix.theme == 'dark' }}
+          BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
+        run: |
+          set -euo pipefail
+          export BREW_HA_FRONTEND BREW_CHROMIUM
+          BREW_CHROMIUM=$(command -v google-chrome)
+          BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
+          output=dist/button-comparison
+          mkdir -p "$output"
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          base=$BASE
+          head=$HEAD
+          button_base=$(mktemp -d)
+          git archive "$base" | tar -x -C "$button_base"
+          cmp package-lock.json "$button_base/package-lock.json"
+          ln -s "$PWD/node_modules" "$button_base/node_modules"
+          (cd "$button_base" && npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts)
+          npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts
+          fixture=frontend/test-fixtures/action-menus
+          python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
+            --card "$button_base/dist/card" --close-http-connections --port 4183 > "$output/button-base-server.log" 2>&1 &
+          base_server=$!
+          python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
+            --card dist/card --close-http-connections --port 4182 > "$output/button-head-server.log" 2>&1 &
+          head_server=$!
+          trap 'kill "$base_server" "$head_server" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4183/ >/dev/null
+          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4182/ >/dev/null
+          printf '{"base":"%s","head":"%s","haFrontend":"20261028.4","chromium":"%s"}\n' \
+            "$base" "$head" "$(google-chrome --product-version)" > "$output/button-revisions.json"
+          failed=0
+          for lang in ru en; do
+            for size in 28 14; do
+              BREW_BUTTON_PROFILE="$WIDTH,$lang,$size,$DARK" BREW_BUTTON_OUTPUT="$output/button-states" \
+                BREW_BUTTON_BASE_URL=http://127.0.0.1:4183/ BREW_ACTIONS_URL=http://127.0.0.1:4182/ \
+                node "$fixture/button-styles.cjs" | tee -a "$output/button-styles.jsonl" || failed=1
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: button-part-${{ matrix.width }}-${{ matrix.theme }}
+          path: dist/button-comparison
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    name: Verify button matrix coverage
+    needs: [revisions, parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all button jobs
+        env:
+          REVISIONS: ${{ needs.revisions.result }}
+          ENABLED: ${{ needs.revisions.outputs.enabled }}
+          PARTS: ${{ needs.parts.result }}
+        run: |
+          set -euo pipefail
+          test "$REVISIONS" = success
+          case "$ENABLED" in
+            true) test "$PARTS" = success ;;
+            false) test "$PARTS" = skipped ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@v6
+        if: needs.revisions.outputs.enabled == 'true'
+        with:
+          ref: ${{ needs.revisions.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: needs.revisions.outputs.enabled == 'true'
+        with:
+          node-version: '26'
+      - name: Test coverage validation
+        if: needs.revisions.outputs.enabled == 'true'
+        run: node --test frontend/test-fixtures/action-menus/button-matrix-check.cjs
+      - uses: actions/download-artifact@v8
+        if: needs.revisions.outputs.enabled == 'true'
+        with:
+          pattern: button-part-*
+          path: button-parts
+      - name: Verify and index the 768 screenshot pairs
+        if: needs.revisions.outputs.enabled == 'true'
+        env:
+          BASE: ${{ needs.revisions.outputs.base }}
+          HEAD: ${{ needs.revisions.outputs.head }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          node frontend/test-fixtures/action-menus/button-matrix.cjs button-parts "$BASE" "$HEAD" > button-matrix.json
+      - uses: actions/upload-artifact@v7
+        if: needs.revisions.outputs.enabled == 'true'
+        with:
+          name: button-matrix-report
+          path: button-matrix.json
+          if-no-files-found: error
+          retention-days: 7

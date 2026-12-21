@@ -62,7 +62,7 @@ function prefer(name: string, base: string, event: MouseEvent) {
           </span>
           <ha-button
             v-else
-            class="preference"
+            class="brewery-button-wrap preference"
             type="button"
             appearance="plain"
             :disabled.prop="disabled"
@@ -107,14 +107,10 @@ ha-button.preference {
   max-width: calc(100% - 20px - var(--ha-space-2, 8px));
 }
 ha-button::part(base) {
-  height: auto;
-  min-height: 44px;
   padding-inline: 0;
   justify-content: flex-start;
 }
 ha-button::part(label) {
   text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 </style>

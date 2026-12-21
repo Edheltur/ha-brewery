@@ -16,7 +16,7 @@ function open() {
     type="button"
     appearance="plain"
     :disabled.prop="!onlineContext"
-    class="ha-destination"
+    class="brewery-button-wrap brewery-button-wrap-roomy ha-destination"
     @click="open"
   >
     <ha-icon slot="start" :class="{ success }" :icon="icon" aria-hidden="true" />
@@ -29,17 +29,9 @@ function open() {
 ha-button {
   max-inline-size: 100%;
   min-inline-size: 0;
-  --ha-button-height: 44px;
-}
-ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
 }
 ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
   text-align: start;
-  line-height: 1.25;
 }
 .success {
   color: var(--success-color);

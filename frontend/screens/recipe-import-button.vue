@@ -8,7 +8,7 @@ const { i18n } = useRecipeScreenUi();
 
 <template>
   <ha-button
-    class="catalog-import-action"
+    class="catalog-import-action brewery-button-wrap"
     :appearance="primary ? 'filled' : 'plain'"
     :variant="primary ? 'brand' : undefined"
     :accessible-label="i18n.t('ui.catalog.import_recipe')"
@@ -22,10 +22,5 @@ const { i18n } = useRecipeScreenUi();
 <style scoped>
 ha-button {
   max-inline-size: 100%;
-  --ha-button-height: 44px;
-}
-ha-button::part(button) {
-  min-block-size: 44px;
-  white-space: normal;
 }
 </style>

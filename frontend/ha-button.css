@@ -1,0 +1,20 @@
+/* Opt in for controls whose labels must fit at narrow widths or large text sizes. */
+ha-button.brewery-button-wrap {
+  --ha-button-height: 44px;
+}
+
+ha-button:is(.brewery-button-wrap, .brewery-profile-button)::part(base) {
+  height: auto;
+}
+
+ha-button.brewery-button-wrap::part(base) {
+  min-height: var(--ha-button-height);
+}
+
+ha-button.brewery-button-wrap::part(label) {
+  overflow-wrap: anywhere;
+}
+
+ha-button.brewery-button-wrap-roomy::part(label) {
+  line-height: 1.25;
+}

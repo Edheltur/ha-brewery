@@ -89,6 +89,12 @@ jobs:
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
               ;;
           esac
+          button_plan=frontend/test-fixtures/action-menus/button-styles-plan.json
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$PLAN" && -f "$button_plan" ]] &&
+            [[ "$CHECK" == candidate || "$CHECK" == recipe ]] &&
+            ! git diff --quiet "$base" "$head" -- "$button_plan"; then
+            PLAN="$button_plan"
+          fi
           args=(--output "$output")
           IFS=, read -ra scenarios <<< "$SCENARIO"
           for scenario in "${scenarios[@]}"; do args+=(--scenario "$scenario"); done
