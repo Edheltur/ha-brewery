@@ -276,6 +276,7 @@ async function send() {
       v-for="(row, index) in rows"
       :key="index"
       class="row"
+      :class="{ excluded: !row.selected }"
       role="group"
       :aria-label="rowLabel(row)"
     >
@@ -341,6 +342,10 @@ ha-checkbox::part(label) {
 .aa {
   color: var(--secondary-text-color);
   font-size: 0.875em;
+}
+.excluded ha-checkbox > span,
+.excluded .aa {
+  color: var(--disabled-text-color);
 }
 .quantity {
   flex: 0 1 min(100%, max(16ch, var(--decimal-reading-width)));

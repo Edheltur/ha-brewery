@@ -5,6 +5,14 @@ const language = params.get("lang") || "en";
 document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
+const numericEditors = params.has("numericEditors");
+if (numericEditors) {
+  await Promise.all(
+    ["ha-input", "ha-checkbox", "ha-expansion-panel", "ha-tab-group"].map((tag) =>
+      customElements.whenDefined(tag),
+    ),
+  );
+}
 const brew = params.has("brew");
 const batchStatus = params.get("batch") ?? "active";
 const date = "2026-10-25T02:00:00Z";
@@ -14,6 +22,11 @@ const recipe = {
   beerjson: {
     name: "Dry stout",
     ingredients: {
+      ...(numericEditors && {
+        hop_additions: [
+          { name: "Cascade", amount: { value: 62.5, unit: "g" }, alpha_acid: { value: 5.7 } },
+        ],
+      }),
       fermentable_additions: [
         { name: "Pale malt", type: "grain", amount: { value: 3.8, unit: "kg" } },
       ],
@@ -518,7 +531,20 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/recipes/get":
-      return { recipe, revision: 1, water: { targets: { calcium: 55 }, author: [], catalog: [] } };
+      return {
+        recipe,
+        revision: 1,
+        water: {
+          targets: { calcium: 55 },
+          author: numericEditors
+            ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
+            : [],
+          catalog: [],
+        },
+      };
+    case "brewery/recipes/diagnose_water_targets":
+      return {};
+
     case "brewery/batches/export":
     case "brewery/recipes/export":
       return new Promise((resolve, reject) => {
@@ -537,6 +563,12 @@ el.layout = "panel";
 if (blockerScenario) {
   el.style.fontSize = "28px";
   el.style.setProperty("--ha-font-size-m", "28px");
+}
+if (numericEditors) {
+  const size = params.get("size");
+  el.style.fontSize = `${size}px`;
+  el.style.setProperty("--ha-font-size-m", `${size}px`);
+  el.style.setProperty("--disabled-text-color", params.has("dark") ? "#999" : "#767676");
 }
 el.preview = false;
 const client = {
