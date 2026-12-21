@@ -89,6 +89,14 @@ jobs:
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
               ;;
           esac
+          button_plan=frontend/test-fixtures/action-menus/button-styles-plan.json
+          button_styles=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$PLAN" && -f "$button_plan" ]] &&
+            [[ "$CHECK" == candidate || "$CHECK" == recipe ]] &&
+            ! git diff --quiet "$base" "$head" -- "$button_plan"; then
+            PLAN="$button_plan"
+            button_styles=true
+          fi
           args=(--output "$output")
           IFS=, read -ra scenarios <<< "$SCENARIO"
           for scenario in "${scenarios[@]}"; do args+=(--scenario "$scenario"); done
@@ -106,6 +114,26 @@ jobs:
               node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" || status=$?
               if [[ -n "${control_dir:-}" ]]; then
                 cp "$control_dir"/{plan,control}.json "$output/"
+              fi
+              if [[ "$status" == 0 && "$CHECK" == recipe && "$button_styles" == true ]]; then
+                button_base=$(mktemp -d)
+                git archive "$base" | tar -x -C "$button_base"
+                cmp package-lock.json "$button_base/package-lock.json"
+                ln -s "$PWD/node_modules" "$button_base/node_modules"
+                (cd "$button_base" && npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts)
+                npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts
+                fixture=frontend/test-fixtures/action-menus
+                python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
+                  --card "$button_base/dist/card" --port 4183 > "$output/button-base-server.log" 2>&1 &
+                base_server=$!
+                python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
+                  --card dist/card --port 4182 > "$output/button-head-server.log" 2>&1 &
+                head_server=$!
+                trap 'kill "$base_server" "$head_server" 2>/dev/null || true' EXIT
+                curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4183/ >/dev/null
+                curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4182/ >/dev/null
+                BREW_BUTTON_BASE_URL=http://127.0.0.1:4183/ BREW_ACTIONS_URL=http://127.0.0.1:4182/ \
+                  node "$fixture/button-styles.cjs" | tee "$output/button-styles.jsonl"
               fi
               exit "$status"
               ;;

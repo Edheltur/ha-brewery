@@ -256,7 +256,7 @@ async function plannedActions(page, origin, { width, lang, size, dark }) {
   await page.goto(`${origin}?${params}`);
   await card.locator(".batches ha-list-item-button").click();
   const start = await buttonGeometry(card.locator(".batch-actions > ha-button"));
-  const tasks = card.locator("ha-expansion-panel").filter({ has: card.locator("ul.tasks") });
+  const tasks = card.locator("ha-expansion-panel").filter({ has: page.locator("ul.tasks") });
   await tasks.getByRole("button").first().click();
   const add = tasks.locator(".actions > ha-button");
   const taskButton = await buttonGeometry(add);
