@@ -245,6 +245,7 @@ async function capture(context, url, scenario, variant, bindings, filename) {
       dpr: devicePixelRatio,
     }));
     assert.deepEqual(actual, { ...variant, zone: "Europe/Riga", dpr: 1 });
+    await page.mouse.move(0, 0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.evaluate(() => {
       window.scrollTo(0, 0);
@@ -492,7 +493,10 @@ async function main() {
     comparison: for (const name of names) {
       for (const width of [320, 360, 760]) {
         // Release Chromium's renderers and decoded HA assets between widths.
-        browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
+        browser = await chromium.launch({
+          executablePath: process.env.BREW_CHROMIUM,
+          args: ["--disable-gpu", "--disable-lcd-text"],
+        });
         report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
         const pixelPage = await browser.newPage();
         const contexts = {};
