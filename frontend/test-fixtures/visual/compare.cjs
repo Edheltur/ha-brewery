@@ -226,8 +226,8 @@ async function capture(context, url, scenario, variant, bindings, filename) {
       dpr: devicePixelRatio,
     }));
     assert.deepEqual(actual, { ...variant, zone: "Europe/Riga", dpr: 1 });
-    await page.evaluate(async () => {
-      await document.fonts.ready;
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await page.evaluate(() => {
       window.scrollTo(0, 0);
       document.body.tabIndex = -1;
       document.body.focus({ preventScroll: true });
@@ -235,7 +235,10 @@ async function capture(context, url, scenario, variant, bindings, filename) {
     let stable = 0;
     let previous;
     for (let frame = 0; frame < 60 && stable < 4; frame++) {
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.waitForFunction(async () => {
+        await new Promise(requestAnimationFrame);
+        return true;
+      });
       const next = await measure(page, scenario.targets);
       stable = JSON.stringify(next) === JSON.stringify(previous) ? stable + 1 : 0;
       previous = next;
