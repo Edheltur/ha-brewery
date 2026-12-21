@@ -1,0 +1,39 @@
+name: HA spacing visual acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/visual-ha-spacing.yml'
+      - 'frontend/test-fixtures/visual/brew-0201/**'
+      - 'frontend/test-fixtures/visual/spacing-scenarios.cjs'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Spacing (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: a
+            scenarios: recipe,sparge
+            plan: a
+          - name: water-profiles
+            scenarios: water-tiles,water-editor
+            plan: b
+          - name: water-planning
+            scenarios: water-planning,recipe
+            plan: b
+          - name: measurements
+            scenarios: measurement-journal,kettle-volumes
+            plan: b
+    uses: ./.github/workflows/visual-comparison.yml
+    with:
+      base: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
+      head: ${{ matrix.plan == 'a' && '24d4cbdeb240f779f81f91d178e00de99a6a93af' || github.event.pull_request.head.sha }}
+      runner: ${{ github.event.pull_request.head.sha }}
+      scenario: ${{ matrix.scenarios }}
+      plan: frontend/test-fixtures/visual/brew-0201/${{ matrix.plan }}.json
+      artifact: brew-0201-${{ matrix.name }}

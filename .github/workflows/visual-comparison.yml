@@ -20,6 +20,26 @@ on:
       plan:
         description: Optional repository-relative comparison plan
         default: ''
+  workflow_call:
+    inputs:
+      base:
+        type: string
+        required: true
+      head:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      scenario:
+        type: string
+        required: true
+      plan:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -32,11 +52,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","missing-assignment","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
+        check: ${{ fromJSON(github.event_name == 'pull_request' && !inputs.head && '["candidate","recipe","self","equivalent","missing-assignment","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.head }}
+          ref: ${{ inputs.runner || inputs.head || github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -54,17 +74,18 @@ jobs:
       - name: Compare two revisions
         timeout-minutes: 20
         env:
-          REQUESTED_BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
-          REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.head }}
+          REQUESTED_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+          REQUESTED_HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
           SCENARIO: ${{ inputs.scenario || 'sparge' }}
           PLAN: ${{ inputs.plan }}
           CHECK: ${{ matrix.check }}
+          FIXED_PAIR: ${{ inputs.head != '' }}
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: |
           set -euo pipefail
           [[ "$REQUESTED_BASE" =~ ^[a-f0-9]{40}$ && "$REQUESTED_HEAD" =~ ^[a-f0-9]{40}$ ]]
           base="$REQUESTED_BASE"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$FIXED_PAIR" != true ]]; then
             base=$(git merge-base "$REQUESTED_BASE" "$REQUESTED_HEAD")
           fi
           export BREW_HA_FRONTEND BREW_CHROMIUM
@@ -113,6 +134,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: chromium-visual-comparison-${{ matrix.check }}
+          name: ${{ inputs.artifact || format('chromium-visual-comparison-{0}', matrix.check) }}
           path: dist/visual-comparison
           retention-days: 7
