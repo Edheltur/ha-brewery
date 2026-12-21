@@ -201,6 +201,7 @@ async function send(submitted: typeof rows.value) {
     </ul>
     <div class="actions">
       <ha-button
+        class="brewery-button-wrap"
         v-if="hasNew"
         type="button"
         appearance="plain"
@@ -211,6 +212,7 @@ async function send(submitted: typeof rows.value) {
         {{ i18n.t("tasks.actions.add_preparation", { count: newSelection.length }) }}
       </ha-button>
       <ha-button
+        class="brewery-button-wrap"
         v-if="failed"
         type="button"
         appearance="plain"
@@ -221,6 +223,7 @@ async function send(submitted: typeof rows.value) {
         {{ i18n.t("tasks.actions.retry_failed", { count: retrySelection.length }) }}
       </ha-button>
       <ha-button
+        class="brewery-button-wrap"
         v-if="stale"
         type="button"
         appearance="plain"
@@ -260,8 +263,7 @@ async function send(submitted: typeof rows.value) {
 .tasks ha-checkbox::part(base) {
   min-height: 44px;
 }
-.tasks ha-checkbox::part(label),
-.actions > ha-button::part(label) {
+.tasks ha-checkbox::part(label) {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -298,10 +300,5 @@ async function send(submitted: typeof rows.value) {
 }
 .actions > ha-button {
   max-inline-size: 100%;
-  --ha-button-height: 44px;
-}
-.actions > ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
 }
 </style>

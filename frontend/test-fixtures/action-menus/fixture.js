@@ -5,6 +5,7 @@ const language = params.get("lang") || "en";
 document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
+const buttonStyles = params.has("buttonStyles");
 const numericEditors = params.has("numericEditors");
 if (numericEditors) {
   await Promise.all(
@@ -204,7 +205,7 @@ window.fixture = {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
   },
-  setAdditions(stage, pitched = false) {
+  setAdditions(stage, pitched = false, linkedDevice = false) {
     const next = snapshot(stage);
     next.additions = additionProjection(stage);
     for (const command of next.commands) {
@@ -228,6 +229,13 @@ window.fixture = {
                 id: "transfer-1",
                 occurred_at: date,
                 yeast_index: pitched ? 0 : null,
+                ...(buttonStyles && {
+                  name: "Fermenter",
+                  ...(linkedDevice && {
+                    fermentation_batch_id: "fixture-fermentation",
+                    fermentation_device_id: "fixture-device",
+                  }),
+                }),
                 ...(pitched && { yeast_occurred_at: afterStart(420) }),
               },
               ...(pitched && { yeast_name: "US-05" }),
@@ -445,7 +453,9 @@ const callWS = async (msg) => {
   calls.push(msg);
   switch (msg.type) {
     case "brewery/recipes/list":
-      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
+      return brew || (buttonStyles && params.has("empty"))
+        ? []
+        : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
     case "brewery/batches/list":
       return brew || params.has("batch")
         ? [
@@ -551,6 +561,13 @@ const callWS = async (msg) => {
             data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
           start_form: { schema: [], data: {} },
+          ...(buttonStyles && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            preparation_tasks: [
+              { kind: "collect_ro_water", recipe_name: "Dry stout", water_l: 26.125 },
+            ],
+          }),
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",
@@ -590,6 +607,16 @@ const callWS = async (msg) => {
     }
     case "brewery/batches/preview_grain":
       return { options: [], grain: { has_grain: false } };
+    case "brewery/batches/send_preparation":
+      if (!buttonStyles) throw Error(msg.type);
+      return new Promise((resolve) => {
+        window.acceptPreparation = () =>
+          resolve({
+            entity_id: "todo.brewery",
+            added: msg.selected,
+            failed: [],
+          });
+      });
     case "brewery/batches/start":
       throw { code: "unauthorized" };
     case "brewery/brews/execute":
@@ -667,12 +694,23 @@ const callWS = async (msg) => {
         revision: 1,
         water: {
           targets: { calcium: 55 },
-          author: numericEditors
-            ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
-            : [],
+          author:
+            numericEditors || buttonStyles
+              ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
+              : [],
           catalog: [],
         },
       };
+    case "brewery/recipes/set_water_targets":
+      if (!buttonStyles) throw Error(msg.type);
+      return new Promise((resolve) => {
+        window.acceptWaterTargets = () =>
+          resolve({
+            recipe,
+            revision: 2,
+            water: { targets: msg.values, author: [], catalog: [] },
+          });
+      });
     case "brewery/recipes/diagnose_water_targets":
       return {};
 
@@ -682,6 +720,24 @@ const callWS = async (msg) => {
         window.refuse = () => reject({ code: "unauthorized" });
         window.accept = () => resolve({ name: "Dry stout", document: "{}" });
       });
+    case "brewery/brews/fermentation":
+      if (buttonStyles && msg.action === "status") return { status: "new" };
+      throw Error(msg.type);
+    case "fermentation/batches":
+      if (buttonStyles) {
+        return {
+          batches: [
+            {
+              id: "fixture-fermentation",
+              device: "fixture-device",
+              start: null,
+              end: null,
+              roles: {},
+            },
+          ],
+        };
+      }
+      throw Error(msg.type);
     case "config/entity_registry/list":
       return [];
     default:
@@ -695,7 +751,11 @@ if (blockerScenario) {
   el.style.fontSize = "28px";
   el.style.setProperty("--ha-font-size-m", "28px");
 }
-if (numericEditors) {
+if (buttonStyles) {
+  el.style.setProperty("--wa-focus-ring", "2px solid currentColor");
+  el.style.setProperty("--wa-focus-ring-offset", "2px");
+}
+if (numericEditors || buttonStyles) {
   const size = params.get("size");
   el.style.fontSize = `${size}px`;
   el.style.setProperty("--ha-font-size-m", `${size}px`);

@@ -40,6 +40,7 @@ watch(
     <div class="content">
       <slot />
       <ha-button
+        class="brewery-button-wrap brewery-button-wrap-roomy"
         ref="actionButton"
         appearance="plain"
         type="button"
@@ -77,16 +78,6 @@ ha-expansion-panel {
 ha-button {
   justify-self: start;
   max-inline-size: 100%;
-  --ha-button-height: 44px;
-}
-ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
-}
-ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
 }
 .status {
   position: absolute;

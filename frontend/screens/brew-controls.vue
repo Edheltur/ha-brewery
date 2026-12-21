@@ -1280,6 +1280,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             >{{ reason.text }}</ContextMessage
           >
           <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
             appearance="filled"
             variant="brand"
             v-describe="
@@ -1383,16 +1384,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .transition ha-button {
   width: 100%;
-  --ha-button-height: 44px;
-}
-.transition ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
-}
-.transition ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
 }
 .measurement-destination {
   display: grid;

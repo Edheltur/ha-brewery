@@ -322,6 +322,7 @@ async function act(action: Action) {
       <template v-else>
         <div v-if="primary || readFailed" class="flow-actions">
           <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
             ref="primaryButton"
             appearance="plain"
             :aria-disabled="readFailed ? !online || busy : blocked"
@@ -379,16 +380,6 @@ async function act(action: Action) {
 .flow-actions > ha-button {
   justify-self: start;
   min-inline-size: 0;
-  --ha-button-height: 44px;
-}
-.flow-actions > ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
-}
-.flow-actions > ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
 }
 .flow-feedback {
   display: flex;
