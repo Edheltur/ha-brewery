@@ -58,3 +58,13 @@ AST Vue и PostCSS проверяет затронутые объявления 
 
 Workflow **Chromium visual comparison** запускается для PR с изменённой оснасткой. Для других ревизий используйте ручной запуск с двумя SHA, сценарием и при необходимости путём к плану в HEAD. Артефакт загружается и при неуспешном сравнении.
 В PR оснастки два дополнительных прогона проверяют эквивалентную подстановку через алиасы и локальную смену цвета. Скрипт `positive-control.cjs` создаёт временные Git-объекты с помощью отдельного индекса. Рабочее дерево, ветка и дифф PR сохраняются.
+
+Повтор эквивалентной подстановки из той же ревизии оснастки.
+
+```sh
+base=$(git rev-parse HEAD)
+control_dir=$(mktemp -d)
+head=$(node frontend/test-fixtures/visual/positive-control.cjs equivalent "$base" "$control_dir")
+node frontend/test-fixtures/visual/compare.cjs "$base" "$head" --scenario recipe \
+  --plan "$control_dir/plan.json" --output "$control_dir/report"
+```
