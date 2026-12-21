@@ -1,3 +1,4 @@
+import "./ha-button.css";
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./brewery-card.vue";
 import { createCardNavigation } from "./card-navigation";

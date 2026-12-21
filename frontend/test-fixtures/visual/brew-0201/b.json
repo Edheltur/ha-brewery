@@ -3,14 +3,14 @@
   "exceptions": [
     {
       "path": "frontend/forms/brewery-form.vue",
-      "line": 750,
+      "line": 747,
       "property": "column-gap",
       "value": "var(--field-gap)",
       "reason": "Unchanged grouped form gap (0.75rem) and responsive width calculation; not the decimal input's local field gap."
     },
     {
       "path": "frontend/forms/brewery-form.vue",
-      "line": 760,
+      "line": 757,
       "property": "flex",
       "value": "1 1 clamp(0px, (var(--row-min-width) - 100%) * 1000, 100%)",
       "reason": "Unchanged grouped form gap (0.75rem) and responsive width calculation; not the decimal input's local field gap."
@@ -129,7 +129,7 @@
     },
     {
       "path": "frontend/screens/water-profile-picker.vue",
-      "line": 625,
+      "line": 638,
       "property": "padding-block-start",
       "value": "calc(var(--star-size) + var(--ha-space-1, 4px))",
       "reason": "The local 0.8em star size reserves room for the badge; the separate HA space token controls the clearance."

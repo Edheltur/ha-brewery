@@ -411,6 +411,7 @@ function photo(name: string) {
               </div>
             </dl>
             <ha-button
+              class="brewery-profile-button"
               type="button"
               appearance="outlined"
               :disabled.prop="disabled"
@@ -503,14 +504,27 @@ function photo(name: string) {
     <div class="actions">
       <div v-if="tab !== 'custom' && firstError" class="save-reason">
         <span role="status">{{ i18n.t("water.messages.fix_concentrations_to_save") }}</span>
-        <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="fixInput">
+        <ha-button
+          class="brewery-profile-button"
+          type="button"
+          appearance="plain"
+          :disabled.prop="disabled"
+          @click="fixInput"
+        >
           {{ i18n.t("water.actions.fix_concentrations") }}
         </ha-button>
       </div>
-      <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="emit('cancel')">
+      <ha-button
+        class="brewery-profile-button"
+        type="button"
+        appearance="plain"
+        :disabled.prop="disabled"
+        @click="emit('cancel')"
+      >
         {{ i18n.t("ui.actions.cancel") }}
       </ha-button>
       <ha-button
+        class="brewery-profile-button"
         type="button"
         appearance="filled"
         @click="save"
@@ -530,9 +544,8 @@ function photo(name: string) {
   display: grid;
   gap: var(--ha-space-2, 8px);
 }
-.picker ha-button::part(button) {
-  /* Keep wrapped labels inside the actual HA button at larger text scales. */
-  block-size: auto;
+
+.brewery-profile-button::part(base) {
   min-block-size: 40px;
   padding-block: 4px;
 }

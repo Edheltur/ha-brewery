@@ -22,7 +22,7 @@ if (process.argv[2] === "matrix") {
 }
 
 const { prepareMechanical, finishMechanical } = require("../mechanical-plan.cjs");
-const [directory, runner, base, aHead] = process.argv.slice(2);
+const [directory, runner, aBase, aHead, bBase] = process.argv.slice(2);
 const variants = [320, 360, 760].flatMap((width) =>
   ["ru", "en"].flatMap((language) =>
     [false, true].flatMap((dark) => [14, 28].map((size) => ({ width, language, dark, size }))),
@@ -43,6 +43,7 @@ assert.deepEqual(
 for (const part of matrix) {
   const folder = path.join(directory, "brew-0201-" + part.name);
   const report = JSON.parse(fs.readFileSync(path.join(folder, "report.json")));
+  const base = part.plan === "a" ? aBase : bBase;
   const head = part.plan === "a" ? aHead : runner;
   assert.equal(report.base, base);
   assert.equal(report.head, head);
@@ -111,7 +112,7 @@ assert.ok(containerWitness, "Missing a B pair with the container rule active");
 const registry = Object.fromEntries(
   reconstruction.replacements.map(({ token, definition }) => [token, definition]),
 );
-const canonical = prepareMechanical(a, Object.keys(a.scenarios), base, aHead, registry);
+const canonical = prepareMechanical(a, Object.keys(a.scenarios), aBase, aHead, registry);
 assert.deepEqual(canonical.reconstruction, reconstruction);
 const proof = finishMechanical(canonical, variants, aPairs, []);
 assert.equal(
@@ -122,4 +123,4 @@ assert.equal(
     incomplete: proof.coverage.filter(({ expected, passed }) => expected !== passed),
   }),
 );
-console.log(JSON.stringify({ runner, base, aHead, ...counts, proof }, null, 2));
+console.log(JSON.stringify({ runner, aBase, aHead, bBase, ...counts, proof }, null, 2));

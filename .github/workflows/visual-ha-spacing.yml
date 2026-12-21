@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  SPACING_BASE: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
+  SPACING_A_BASE: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
   SPACING_A: 547b6605bd48936e31412fbc262ef857b62f7339
 
 jobs:
@@ -19,15 +19,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
-      base: ${{ env.SPACING_BASE }}
+      a_base: ${{ env.SPACING_A_BASE }}
+      b_base: ${{ steps.matrix.outputs.b_base }}
       a: ${{ env.SPACING_A }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - id: matrix
+        env:
+          B_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          git merge-base --is-ancestor 6132b8476239bccbae54506a23d20a1ebb1146b3 "$B_BASE"
+          git merge-base --is-ancestor "$B_BASE" HEAD
+          printf 'b_base=%s\n' "$B_BASE" >> "$GITHUB_OUTPUT"
           matrix=$(node frontend/test-fixtures/visual/brew-0201/package.cjs matrix)
           printf 'value=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   compare:
@@ -38,7 +45,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/visual-comparison.yml
     with:
-      base: ${{ needs.plan.outputs.base }}
+      base: ${{ matrix.plan == 'a' && needs.plan.outputs.a_base || needs.plan.outputs.b_base }}
       head: ${{ matrix.plan == 'a' && needs.plan.outputs.a || github.event.pull_request.head.sha }}
       runner: ${{ github.event.pull_request.head.sha }}
       scenario: ${{ matrix.scenarios }}
@@ -72,11 +79,12 @@ jobs:
           path: spacing-evidence
       - name: Verify the complete A and B packages
         env:
+          B_BASE: ${{ needs.plan.outputs.b_base }}
           RUNNER_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -o pipefail
           node frontend/test-fixtures/visual/brew-0201/package.cjs spacing-evidence \
-            "$RUNNER_SHA" "$SPACING_BASE" "$SPACING_A" | tee spacing-package.json
+            "$RUNNER_SHA" "$SPACING_A_BASE" "$SPACING_A" "$B_BASE" | tee spacing-package.json
       - uses: actions/upload-artifact@v7
         with:
           name: spacing-package-report

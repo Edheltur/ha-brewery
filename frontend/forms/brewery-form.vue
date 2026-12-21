@@ -616,6 +616,9 @@ function confirm() {
       >
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
+          :class="{
+            'brewery-button-wrap brewery-button-wrap-roomy': stackedActions && !nativeActions,
+          }"
           v-if="action === 'confirm' && validDefinition"
           :type="nativeActions ? 'submit' : 'button'"
           class="confirm"
@@ -627,6 +630,9 @@ function confirm() {
         </component>
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
+          :class="{
+            'brewery-button-wrap brewery-button-wrap-roomy': stackedActions && !nativeActions,
+          }"
           v-else-if="action === 'cancel'"
           type="button"
           appearance="plain"
@@ -685,15 +691,6 @@ label {
   padding-block-start: var(--ha-space-3, 12px);
   border-block-start: 1px solid var(--divider-color);
   overflow-wrap: anywhere;
-}
-.stacked-actions > ha-button::part(base) {
-  height: auto;
-  min-height: 44px;
-}
-.stacked-actions > ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
 }
 input,
 button {

@@ -32,6 +32,7 @@ const description = computed(() =>
   <div class="command" :class="{ 'sparge-command': sparge }">
     <div :class="{ 'sparge-portion': temperature }">
       <ha-button
+        class="brewery-button-wrap brewery-button-wrap-roomy"
         v-if="admin"
         :id="id"
         v-describe="description"
@@ -97,11 +98,8 @@ const description = computed(() =>
 }
 ha-button {
   width: 100%;
-  --ha-button-height: 44px;
 }
 ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
   justify-content: flex-start;
   text-align: start;
 }
@@ -118,9 +116,6 @@ ha-button::part(base) {
 }
 ha-button::part(label) {
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
 }
 .command-label,
 .command-detail {

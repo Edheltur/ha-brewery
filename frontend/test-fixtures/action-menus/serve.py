@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +53,7 @@ def main():
     )
     parser.add_argument("--port", type=int, default=4182)
     parser.add_argument("--numeric-rows", action="store_true")
+    parser.add_argument("--close-http-connections", action="store_true")
     parser.add_argument("--measurement-states", type=Path)
     parser.add_argument("--card", type=Path, help="Override the built card directory")
     args = parser.parse_args()
@@ -78,6 +80,22 @@ def main():
             (root / "measurement-states.json").symlink_to(
                 args.measurement_states.resolve(strict=True)
             )
+        focus_tokens = (
+            "ha-color-neutral-60",
+            "ha-color-focus",
+            "wa-focus-ring-color",
+            "wa-focus-ring-style",
+            "wa-focus-ring-width",
+            "wa-focus-ring-offset",
+            "wa-focus-ring",
+        )
+        declarations = []
+        for token in focus_tokens:
+            values = set(re.findall(rf"(?<![\w-])--{token}:([^;}}]+)", source))
+            if len(values) != 1:
+                raise ValueError(f"Expected one HA declaration for --{token}: {values}")
+            declarations.append(f"--{token}:{values.pop()};")
+        (root / "ha-focus.css").write_text("html{" + "".join(declarations) + "}")
         runtime = source.replace("o(54361);", "export const load=o;")
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
@@ -99,7 +117,9 @@ def main():
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port),
             partial(
-                ComparisonHandler if args.card else SimpleHTTPRequestHandler,
+                ComparisonHandler
+                if args.card and not args.close_http_connections
+                else SimpleHTTPRequestHandler,
                 directory=root,
             ),
         ) as server:

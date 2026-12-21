@@ -1984,6 +1984,7 @@ watch(
                 </ContextMessage>
               </div>
               <ha-button
+                class="brewery-button-wrap brewery-button-wrap-roomy"
                 v-if="batchState === 'completed'"
                 appearance="filled"
                 variant="brand"
@@ -1993,6 +1994,7 @@ watch(
                 {{ i18n.t("brew.report.title") }}
               </ha-button>
               <ha-button
+                class="brewery-button-wrap brewery-button-wrap-roomy"
                 v-else-if="batchState === 'active'"
                 appearance="filled"
                 variant="brand"
@@ -2002,6 +2004,7 @@ watch(
                 {{ i18n.t("brew.actions.open") }}
               </ha-button>
               <ha-button
+                class="brewery-button-wrap brewery-button-wrap-roomy"
                 v-else-if="batchState === 'planned' && batch.start_form && hass?.user?.is_admin"
                 type="button"
                 appearance="filled"
@@ -2269,6 +2272,7 @@ watch(
                           {{ i18n.t("ui.planning.remove_salts_on_save") }}
                         </ContextMessage>
                         <ha-button
+                          class="brewery-button-wrap"
                           type="button"
                           appearance="plain"
                           :disabled.prop="pending || reloadRequired"
@@ -2316,6 +2320,7 @@ watch(
                           }}
                         </ContextMessage>
                         <ha-button
+                          class="brewery-button-wrap"
                           v-if="mineralizationFailure && canPreviewMineralization"
                           type="button"
                           appearance="outlined"
@@ -2350,6 +2355,7 @@ watch(
                         />
                       </template>
                       <ha-button
+                        class="brewery-button-wrap"
                         v-if="hasTargets && !mineralization"
                         ref="mineralizationTrigger"
                         type="button"
@@ -2666,18 +2672,6 @@ watch(
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
 }
-.batch-actions > ha-button {
-  --ha-button-height: 44px;
-}
-.batch-actions > ha-button::part(base) {
-  height: auto;
-  min-height: var(--ha-button-height);
-}
-.batch-actions > ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
-}
 
 .planning-group {
   grid-column: 1 / -1;
@@ -2751,14 +2745,6 @@ watch(
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;
-}
-.mineralization ha-button::part(base) {
-  height: auto;
-  min-height: 44px;
-}
-.mineralization ha-button::part(label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .historical-date,
