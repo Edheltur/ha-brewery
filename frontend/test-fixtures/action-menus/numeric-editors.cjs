@@ -4,7 +4,7 @@ const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 const url = process.env.BREW_ACTIONS_URL || "http://127.0.0.1:4182/";
 const near = (a, b, description) => assert.ok(Math.abs(a - b) <= 1, `${description}: ${a} vs ${b}`);
 
-async function geometry(grid, description, size) {
+async function geometry(grid, description, size, columns) {
   const rows = await grid.evaluate(async (grid) => {
     await document.fonts.ready;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -87,6 +87,26 @@ async function geometry(grid, description, size) {
       `Visible height: ${field}`,
     );
     near(base.top, heading.bottom, `Join: ${field}`);
+  }
+  if (columns) {
+    for (const [index, { heading, base }] of rows.entries()) {
+      const rowStart = rows[index - (index % columns)];
+      const columnStart = rows[index % columns];
+      near(heading.width, rows[0].heading.width, `Heading width: ${description}`);
+      near(base.width, rows[0].base.width, `Base width: ${description}`);
+      near(base.height, rows[0].base.height, `Base height: ${description}`);
+      near(heading.left, base.left, `Left edge: ${description}`);
+      near(heading.right, base.right, `Right edge: ${description}`);
+      near(heading.left, columnStart.heading.left, `Column alignment: ${description}`);
+      near(heading.top, rowStart.heading.top, `Neighbor heading alignment: ${description}`);
+      near(base.top, rowStart.base.top, `Neighbor base alignment: ${description}`);
+      if (index % columns) {
+        assert.ok(heading.left > rows[index - 1].heading.right, description);
+      }
+      if (index >= columns) {
+        assert.ok(heading.top > rows[index - columns].base.bottom, description);
+      }
+    }
   }
   return rows.some(({ fragments }) => fragments.length > 1);
 }
@@ -173,6 +193,87 @@ async function scenario(page, lang, size, dark) {
   return wrappedBefore || wrappedAfter;
 }
 
+async function resizeColumns(page) {
+  await page.goto(`${url}?numericEditors&lang=ru&size=28`);
+  const card = page.locator("brewery-card");
+  await card.locator(".recipes .recipe-row").click();
+  await card.locator("ha-expansion-panel").first().getByRole("button").first().click();
+  const grid = card.locator(".concentrations");
+  const calcium = grid.locator("ha-input input").first();
+  const proposal = card.locator(".author-preview ha-button");
+  await proposal.press("Enter");
+  await proposal.waitFor({ state: "hidden" });
+  assert.equal(await calcium.inputValue(), "13.987654321098764");
+  await calcium.focus();
+  await calcium.evaluate((input) => input.setSelectionRange(2, 8, "backward"));
+  const original = await calcium.elementHandle();
+
+  for (const [width, columns] of [
+    [760, 2],
+    [320, 1],
+    [760, 2],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    // Sample at frame boundaries until both visible contours and their shared
+    // measurements stop changing after the resize.
+    await grid.evaluate(async (grid, columns) => {
+      let previous;
+      let stable = 0;
+      for (let frame = 0; frame < 60; frame++) {
+        await new Promise(requestAnimationFrame);
+        const style = getComputedStyle(grid);
+        const tracks = style.gridTemplateColumns.split(" ");
+        const bounds = [...grid.querySelectorAll(".decimal")].flatMap((field) => {
+          const base = field
+            .querySelector("ha-input")
+            .shadowRoot.querySelector("wa-input")
+            .shadowRoot.querySelector('[part~="base"]');
+          return [
+            field.querySelector(".heading").getBoundingClientRect(),
+            base.getBoundingClientRect(),
+          ];
+        });
+        const current = JSON.stringify([
+          tracks,
+          style.getPropertyValue("--ion-reading-width"),
+          style.getPropertyValue("--decimal-heading-label-height"),
+          bounds,
+        ]);
+        stable = tracks.length === columns && current === previous ? stable + 1 : 0;
+        if (stable === 3) return;
+        previous = current;
+      }
+      throw Error(`Ion grid did not settle with ${columns} columns`);
+    }, columns);
+
+    const description = `${width} px / ${columns} columns`;
+    await geometry(grid, description, 28, columns);
+    assert.deepEqual(
+      await calcium.evaluate(
+        (input, original) => ({
+          same: input === original,
+          focused: input.matches(":focus"),
+          start: input.selectionStart,
+          end: input.selectionEnd,
+          direction: input.selectionDirection,
+          value: input.value,
+        }),
+        original,
+      ),
+      {
+        same: true,
+        focused: true,
+        start: 2,
+        end: 8,
+        direction: "backward",
+        value: "13.987654321098764",
+      },
+      description,
+    );
+  }
+  console.log("PASS 760 → 320 → 760 px, 2 → 1 → 2 columns");
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.BREW_CHROMIUM,
@@ -191,6 +292,10 @@ async function scenario(page, lang, size, dark) {
       await page.close();
     }
     assert.ok(sawWrap, "The matrix must exercise a wrapped ion label");
+    const page = await browser.newPage({ viewport: { width: 760, height: 900 } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", console.error);
+    await resizeColumns(page);
   } finally {
     await browser.close();
   }
