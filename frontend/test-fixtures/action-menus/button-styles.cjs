@@ -779,6 +779,15 @@ async function compareImages(page, before, after, profile) {
 
 (async () => {
   const errors = [];
+  // Keep the import evidence even when its text-fit expectation fails.
+  const importErrors = [];
+  const check = (probe) => {
+    try {
+      probe();
+    } catch (error) {
+      importErrors.push(error.message);
+    }
+  };
   for (const width of [320, 360, 760])
     for (const lang of ["ru", "en"])
       for (const size of [28, 14])
@@ -808,7 +817,7 @@ async function compareImages(page, before, after, profile) {
           const growth = before ? compare(before, after, profile) : 0;
           console.log(JSON.stringify({ ...profile, growth, states: images.length }));
         }
-  assert.deepEqual(errors, []);
+  assert.deepEqual([...errors, ...importErrors], []);
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;
