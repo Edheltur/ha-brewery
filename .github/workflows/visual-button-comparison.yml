@@ -150,7 +150,7 @@ jobs:
           node-version: '26'
       - name: Test coverage validation
         if: needs.revisions.outputs.enabled == 'true'
-        run: node --test frontend/test-fixtures/action-menus/button-matrix.test.cjs
+        run: node --test frontend/test-fixtures/action-menus/button-matrix-check.cjs
       - uses: actions/download-artifact@v8
         if: needs.revisions.outputs.enabled == 'true'
         with:
