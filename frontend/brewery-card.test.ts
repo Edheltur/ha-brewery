@@ -7386,7 +7386,11 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   await fixture.open();
   expect(fixture.root.textContent).toContain("80 °C");
   await fixture.click("Add 2 L");
-  await vi.waitFor(() => expect(fixture.root.querySelector("progress")?.value).toBe(1.947));
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe(
+      "1.947",
+    ),
+  );
   const progress = fixture.root.querySelector(".sparge-progress")!;
   expect(progress.querySelector(".sparge-total")?.textContent).toBe("1.95/ 6 L");
   expect(progress.querySelector("dd")?.textContent).toBe("4.05 L");

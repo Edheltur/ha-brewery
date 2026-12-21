@@ -54,6 +54,12 @@ const spargeVolumes = computed(() => {
     return display.value.spargeVolumes(progress.added_l, progress.planned_l, progress.remaining_l);
   return undefined;
 });
+const spargeFill = computed(() => {
+  const progress = props.state.sparge;
+  if (!progress || progress.planned_l <= 0) return undefined;
+  const value = Math.max(0, Math.min(progress.added_l, progress.planned_l));
+  return { value, max: progress.planned_l, fraction: value / progress.planned_l };
+});
 const emit = defineEmits<{ openReport: []; openJournal: [] }>();
 const id = useId();
 const commandRowId = (key: string) => `${id}-${key}`;
@@ -1006,12 +1012,17 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <strong>{{ spargeVolumes.actual }}</strong>
         <span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
       </p>
-      <progress
-        v-if="state.sparge.planned_l > 0"
+      <div
+        v-if="spargeFill"
+        :key="state.batch_id"
+        class="sparge-track"
+        role="progressbar"
         :aria-label="i18n.t('brew.fields.sparge_water_added')"
-        :max="state.sparge.planned_l"
-        :value="state.sparge.added_l"
-      />
+        :aria-valuemax="spargeFill.max"
+        :aria-valuenow="spargeFill.value"
+      >
+        <div class="sparge-fill" :style="{ transform: `scaleX(${spargeFill.fraction})` }"></div>
+      </div>
       <dl class="sparge-line">
         <dt class="sparge-secondary">{{ i18n.t("brew.fields.sparge_water_remaining") }}</dt>
         <dd class="sparge-end">{{ spargeVolumes.remaining }}</dd>
@@ -1436,8 +1447,24 @@ ha-button ha-spinner {
   margin-inline-start: auto;
   text-align: end;
 }
-.sparge-progress progress {
-  inline-size: 100%;
-  accent-color: var(--primary-color);
+.sparge-track {
+  block-size: 0.5rem;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: var(--divider-color);
+}
+.sparge-fill {
+  block-size: 100%;
+  background: var(--primary-color);
+  transform-origin: left center;
+  transition: transform 250ms ease-out;
+}
+.sparge-fill:dir(rtl) {
+  transform-origin: right center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sparge-fill {
+    transition: none;
+  }
 }
 </style>
