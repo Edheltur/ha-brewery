@@ -1,3 +1,4 @@
+const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const tokenize = require("postcss/lib/tokenize");
 const { Input, parse: parseCss } = require("postcss");
@@ -7,18 +8,19 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 }
 
-function declarations(path, source) {
+function declarations(path, source, locations = false) {
   if (source === null) return [];
-  let blocks = [{ content: source, offset: 0 }];
+  let blocks = [{ content: source, offset: 0, start: 0 }];
   if (path.endsWith(".vue")) {
     const { descriptor, errors } = parseVue(source, { filename: path });
     if (errors.length) throw Error(`${path}: ${errors.join(", ")}`);
     blocks = descriptor.styles.map((style) => ({
       content: style.content,
       offset: style.loc.start.line - 1,
+      start: style.loc.start.offset,
     }));
   }
-  return blocks.flatMap(({ content, offset }, block) => {
+  return blocks.flatMap(({ content, offset, start }, block) => {
     const result = [];
     parseCss(content, { from: path }).walkDecls((decl) => {
       const parents = [];
@@ -32,6 +34,10 @@ function declarations(path, source) {
         property: decl.prop,
         value: decl.value,
         important: !!decl.important,
+        ...(locations && {
+          start: start + decl.source.start.offset,
+          end: start + decl.source.end.offset,
+        }),
       });
     });
     return result;
@@ -207,34 +213,117 @@ function audit(base, head, exceptions = [], registry = {}) {
   return changed;
 }
 
-function mechanical(base, head, spec, registry) {
-  const definition = registry[spec.token];
-  const changed = git("diff", "--name-only", base, head)
-    .trim()
-    .split("\n")
+function computedProperties(property) {
+  if (property === "gap") return ["row-gap", "column-gap"];
+  if (property === "border-radius")
+    return ["top-left", "top-right", "bottom-right", "bottom-left"].map(
+      (corner) => `border-${corner}-radius`,
+    );
+  if (/^(margin|padding)$/.test(property))
+    return ["top", "right", "bottom", "left"].map((side) => `${property}-${side}`);
+  if (/^(margin|padding)-(inline|block)$/.test(property))
+    return [`${property}-start`, `${property}-end`];
+  return [property];
+}
+
+function mechanical(base, head, specs, registry) {
+  if (!Array.isArray(specs) || !specs.length)
+    return { eligible: false, replacements: [], reasons: ["Expected a list of replacements"] };
+  const changed = git("diff", "--name-only", "--no-renames", "-z", base, head)
+    .split("\0")
     .filter(
       (file) =>
+        file &&
         !file.includes("/test-fixtures/") &&
         !file.startsWith("docs/") &&
         !file.startsWith(".github/workflows/"),
     );
-  const old = git("show", `${base}:${spec.file}`);
-  const next = git("show", `${head}:${spec.file}`);
-  const literal = `${spec.property}: ${spec.value};`;
-  const replacement = `${spec.property}: var(${spec.token}, ${spec.value});`;
-  const sameStructure =
-    old.split(literal).length === 2 && old.replace(literal, replacement) === next;
+  const declared = [...new Set(specs.map((spec) => spec.file))];
+  const reasons = [];
+  if (JSON.stringify([...changed].sort()) !== JSON.stringify([...declared].sort()))
+    reasons.push("Changed files differ from the replacement list");
+  const replacements = [];
+  for (const file of declared.filter((name) => changed.includes(name))) {
+    if (!/\.(?:vue|css)$/.test(file)) {
+      reasons.push(`Unsupported source: ${file}`);
+      continue;
+    }
+    let old, next;
+    try {
+      old = git("show", `${base}:${file}`);
+      next = git("show", `${head}:${file}`);
+    } catch {
+      reasons.push(`Missing source in one revision: ${file}`);
+      continue;
+    }
+    const entries = declarations(file, old, true);
+    const styles = file.endsWith(".vue") ? parseVue(old, { filename: file }).descriptor.styles : [];
+    // The pinned Vite Vue plugin uses the root-relative filename plus source in production.
+    // A changed compiler convention fails closed when the browser lacks this scope.
+    const scopeId = (source) =>
+      "data-v-" + createHash("sha256").update(file).update(source).digest("hex").slice(0, 8);
+    const edits = new Map();
+    for (const spec of specs.filter((item) => item.file === file)) {
+      const { block, context = [], rule, property, occurrence = 1, value, token, selector } = spec;
+      const scope = JSON.stringify([block, ...context, rule]);
+      const matches = entries.filter(
+        (entry) => entry.scope === scope && entry.property === property,
+      );
+      const entry = matches[occurrence - 1];
+      const definition = registry[token];
+      if (
+        !entry ||
+        !Number.isInteger(occurrence) ||
+        (matches.length > 1 && spec.occurrence === undefined) ||
+        edits.has(entry.start) ||
+        entry.value !== value ||
+        definition?.value !== value ||
+        !role(property)?.test(token) ||
+        !/^\d+(?:\.\d+)?px$/.test(value) ||
+        typeof selector !== "string" ||
+        !selector.trim()
+      ) {
+        reasons.push(
+          `Invalid or duplicate declaration address: ${file} ${scope} ${property} #${occurrence}`,
+        );
+        continue;
+      }
+      const text = old.slice(entry.start, entry.end);
+      const prefix = /^[-\w]+\s*:\s*/.exec(text)?.[0];
+      if (!prefix || !text.slice(prefix.length).startsWith(value)) {
+        reasons.push(`Unsupported raw declaration: ${file}:${entry.line}`);
+        continue;
+      }
+      const from = entry.start + prefix.length;
+      const replacement = `var(${token}, ${value})`;
+      edits.set(entry.start, { from, end: from + value.length, replacement });
+      replacements.push({
+        ...spec,
+        context,
+        occurrence,
+        line: entry.line,
+        important: entry.important,
+        scopes: styles[block]?.scoped ? { before: scopeId(old), after: scopeId(next) } : null,
+        definition,
+        replacement,
+        computed: computedProperties(property),
+      });
+    }
+    let expected = old;
+    for (const { from, end, replacement } of [...edits.values()].sort((a, b) => b.from - a.from))
+      expected = expected.slice(0, from) + replacement + expected.slice(end);
+    if (expected !== next) reasons.push(`Unlisted or missing source delta: ${file}`);
+  }
+  const triples = replacements.flatMap(({ selector, computed, token }) =>
+    computed.map((property) => JSON.stringify([selector, property, token])),
+  );
+  if (new Set(triples).size !== triples.length)
+    reasons.push("Computed consumer evidence is reused across replacements");
   return {
-    ...spec,
-    definition,
     changed,
-    sameStructure,
-    eligible:
-      changed.length === 1 &&
-      changed[0] === spec.file &&
-      sameStructure &&
-      definition?.value === spec.value &&
-      !!role(spec.property)?.test(spec.token),
+    replacements,
+    reasons,
+    eligible: !reasons.length && replacements.length === specs.length,
   };
 }
 

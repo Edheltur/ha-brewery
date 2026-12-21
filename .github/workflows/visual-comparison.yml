@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -83,6 +83,7 @@ jobs:
               base="$head"
               control_dir=$(mktemp -d)
               head=$(node frontend/test-fixtures/visual/control.cjs "$CHECK" "$base" "$control_dir")
+              base=$(node -p 'require(process.argv[1]).base' "$control_dir/control.json")
               PLAN="$control_dir/plan.json"
               SCENARIO=$(node -p 'require(process.argv[1]).name' "$control_dir/control.json")
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
@@ -91,7 +92,7 @@ jobs:
           args=(--scenario "$SCENARIO" --output "$output")
           if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
           case "$CHECK" in
-            shift|missing|aliases|name|ws|neighbor)
+            shift|missing|aliases|name|ws|neighbor|wrong-binding)
               status=0
               node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" --fail-fast || status=$?
               mkdir -p "$output"

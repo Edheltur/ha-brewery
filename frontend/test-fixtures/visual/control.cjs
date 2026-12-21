@@ -5,31 +5,59 @@ const path = require("node:path");
 
 const [kind, base, directory] = process.argv.slice(2);
 assert.match(base, /^[0-9a-f]{40}$/);
-const controls = {
-  equivalent: {
-    file: "frontend/screens/recipe-screen.vue",
-    name: "recipe",
-    from: ".card {\n  padding: 16px;",
-    to: ".card {\n  padding: var(--ha-space-4, 16px);",
-    scenario: {
-      mechanical: {
-        file: "frontend/screens/recipe-screen.vue",
-        selector: "ha-card.card:has(> .screen-content)",
-        property: "padding",
-        token: "--ha-space-4",
-        value: "16px",
-      },
-      requireA: true,
-      requireBindings: true,
-      bindings: [
-        {
-          selector: "ha-card.card:has(> .screen-content)",
-          roles: {
-            padding: { token: "--ha-space-4", initial: "16px", changed: "11px" },
-          },
-        },
-      ],
+const recipeFile = "frontend/screens/recipe-screen.vue";
+const heading = "ha-card.card > .heading";
+const navigation = "ha-card.card > .navigation";
+const spacing = { token: "--ha-space-3", initial: "12px", changed: "15px" };
+const equivalent = {
+  file: recipeFile,
+  name: "recipe",
+  seed: [
+    { from: "gap: 4px 8px;", to: "gap: 12px;" },
+    { from: ".status {\n  margin-block: 12px;", to: ".status {\n  margin-bottom: 12px;" },
+  ],
+  edits: [
+    {
+      from: ".heading {\n  margin-bottom: 12px;",
+      to: ".heading {\n  margin-bottom: var(--ha-space-3, 12px);",
     },
+    { from: "gap: 12px;", to: "gap: var(--ha-space-3, 12px);" },
+  ],
+  scenario: {
+    mechanical: [
+      {
+        file: recipeFile,
+        block: 0,
+        rule: ".heading",
+        selector: heading,
+        property: "margin-bottom",
+        token: spacing.token,
+        value: "12px",
+      },
+      {
+        file: recipeFile,
+        block: 0,
+        rule: ".navigation",
+        selector: navigation,
+        property: "gap",
+        token: spacing.token,
+        value: "12px",
+      },
+    ],
+    requireA: true,
+    requireBindings: true,
+    bindings: [
+      { selector: heading, roles: { "margin-bottom": spacing } },
+      { selector: navigation, roles: { "row-gap": spacing, "column-gap": spacing } },
+    ],
+  },
+};
+const controls = {
+  equivalent,
+  "wrong-binding": {
+    ...equivalent,
+    scenario: { ...equivalent.scenario, bindings: equivalent.scenario.bindings.slice(1) },
+    expected: { pair: "Level A evidence is incomplete; evaluate as B/C", wrongBinding: true },
   },
   allowed: {
     file: "frontend/screens/brew-controls.vue",
@@ -114,31 +142,36 @@ Object.assign(controls, {
   },
 });
 assert.ok(Object.hasOwn(controls, kind), "Unknown comparison control");
-const { file, name, from, to, scenario, expected } = controls[kind];
+const { file, name, from, to, seed, edits = [{ from, to }], scenario, expected } = controls[kind];
 const env = { ...process.env, GIT_INDEX_FILE: path.join(path.resolve(directory), "index") };
 const git = (args, input) => execFileSync("git", args, { env, input, encoding: "utf8" }).trimEnd();
-const source = git(["show", `${base}:${file}`]);
-assert.equal(
-  source.split(from).length,
-  2,
-  "Positive control must match exactly one declaration block",
-);
-const blob = git(["hash-object", "-w", "--stdin"], source.replace(from, to) + "\n");
-git(["read-tree", base]);
-git(["update-index", "--cacheinfo", `100644,${blob},${file}`]);
-const tree = git(["write-tree"]);
-const commit = git([
-  "-c",
-  "user.name=Chromium fixture",
-  "-c",
-  "user.email=fixture@example.invalid",
-  "commit-tree",
-  tree,
-  "-p",
-  base,
-  "-m",
-  `Temporary positive control: ${kind}`,
-]);
+
+function mutate(parent, mutations, label) {
+  let source = git(["show", `${parent}:${file}`]);
+  for (const { from, to } of mutations) {
+    assert.equal(source.split(from).length, 2, "Control must match exactly one declaration block");
+    source = source.replace(from, to);
+  }
+  const blob = git(["hash-object", "-w", "--stdin"], source + "\n");
+  git(["read-tree", parent]);
+  git(["update-index", "--cacheinfo", `100644,${blob},${file}`]);
+  const tree = git(["write-tree"]);
+  return git([
+    "-c",
+    "user.name=Chromium fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit-tree",
+    tree,
+    "-p",
+    parent,
+    "-m",
+    `Temporary control: ${kind} ${label}`,
+  ]);
+}
+
+const controlBase = seed ? mutate(base, seed, "base") : base;
+const commit = mutate(controlBase, edits, "candidate");
 fs.writeFileSync(
   path.join(directory, "plan.json"),
   JSON.stringify({ scenarios: { [name]: scenario } }),
@@ -149,10 +182,11 @@ fs.writeFileSync(
     {
       kind,
       name,
-      base,
+      target: base,
+      base: controlBase,
       head: commit,
       expected,
-      mutation: { file, from, to },
+      mutation: { file, seed, edits },
     },
     null,
     2,

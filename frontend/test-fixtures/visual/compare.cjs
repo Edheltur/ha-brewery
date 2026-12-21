@@ -6,6 +6,7 @@ const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 const { audit, git, mechanical } = require("./semantics.cjs");
+const { observeMechanical } = require("./mechanical-browser.cjs");
 const { buildEvidence, observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
 const scenarios = require("./scenarios.cjs");
 
@@ -188,39 +189,78 @@ function overlaps(geometry, peers) {
 }
 
 async function probe(card, bindings) {
+  const entries = bindings.flatMap(({ selector, roles }) =>
+    Object.entries(roles).map(([property, values]) => ({ selector, property, ...values })),
+  );
+  if (!entries.length) return [];
+  const tokens = new Map();
+  for (const { token, initial, changed } of entries) {
+    assert.notEqual(changed, initial, "Token probe must change the value");
+    if (tokens.has(token)) assert.deepEqual(tokens.get(token), { initial, changed });
+    else tokens.set(token, { initial, changed });
+  }
+  assert.equal(
+    new Set(entries.map(({ selector, property }) => JSON.stringify([selector, property]))).size,
+    entries.length,
+  );
+  const read = () =>
+    Promise.all(
+      entries.map(({ selector, property, token }) =>
+        card.locator(selector).evaluate(
+          (node, names) => {
+            const css = getComputedStyle(node);
+            return {
+              value: css.getPropertyValue(names.property),
+              token: css.getPropertyValue(names.token).trim(),
+            };
+          },
+          { property, token },
+        ),
+      ),
+    );
+  const set = (token, value) =>
+    card.evaluate((node, [name, next]) => node.style.setProperty(name, next), [token, value]);
+  const original = await card.evaluate((node) => node.getAttribute("style"));
   const results = [];
-  for (const { selector, roles } of bindings) {
-    const consumer = card.locator(selector);
-    const entries = Object.entries(roles);
-    const read = () =>
-      consumer.evaluate(
-        (node, properties) =>
-          properties.map((name) => getComputedStyle(node).getPropertyValue(name)),
-        entries.map(([name]) => name),
+  try {
+    const unmodified = await read();
+    for (const [token, { initial }] of tokens) await set(token, initial);
+    const initial = await read();
+    for (const [token, values] of tokens) {
+      await set(token, values.changed);
+      const measured = await read();
+      const expected = entries.map((entry) =>
+        entry.token === token
+          ? (entry.changedComputed ?? entry.changed)
+          : (entry.initialComputed ?? entry.initial),
       );
-    const set = (token, value) =>
-      card.evaluate((node, [name, next]) => node.style.setProperty(name, next), [token, value]);
-    const original = await card.evaluate((node) => node.getAttribute("style"));
-    try {
-      for (const [, { token, initial }] of entries) await set(token, initial);
-      const initial = await read();
-      assert.deepEqual(
-        initial,
-        entries.map(([, item]) => item.initialComputed ?? item.initial),
+      const actual = measured.map((entry) => entry.value);
+      const triples = entries.map((entry, index) => ({
+        selector: entry.selector,
+        property: entry.property,
+        token: entry.token,
+        unmodified: unmodified[index],
+        initial: initial[index],
+        after: measured[index],
+        expectedInitial: entry.initialComputed ?? entry.initial,
+        expectedToken: entry.token === token ? values.changed : entry.initial,
+        expected: expected[index],
+      }));
+      const passed = triples.every(
+        (entry, index) =>
+          entry.initial.token === entries[index].initial &&
+          entry.initial.value === entry.expectedInitial &&
+          entry.after.token === entry.expectedToken &&
+          entry.after.value === entry.expected,
       );
-      for (const [index, [, { token, changed, changedComputed }]] of entries.entries()) {
-        await set(token, changed);
-        const actual = await read();
-        const expected = initial.with(index, changedComputed ?? changed);
-        results.push({ selector, token, expected, actual });
-        await set(token, entries[index][1].initial);
-      }
-    } finally {
-      await card.evaluate((node, style) => {
-        if (style === null) node.removeAttribute("style");
-        else node.setAttribute("style", style);
-      }, original);
+      results.push({ token, expected, actual, triples, passed });
+      await set(token, values.initial);
     }
+  } finally {
+    await card.evaluate((node, style) => {
+      if (style === null) node.removeAttribute("style");
+      else node.setAttribute("style", style);
+    }, original);
   }
   return results;
 }
@@ -235,6 +275,7 @@ async function capture(
   filename,
   changes,
   assessment,
+  candidate,
 ) {
   const { width, language, dark, size } = variant;
   const page = await context.newPage();
@@ -305,29 +346,7 @@ async function capture(
       "Geometry changed during screenshot",
     );
     const accessibility = await card.ariaSnapshot();
-    const consumerDOM =
-      assessment &&
-      (await card.locator(assessment.selector).evaluate((node) => {
-        const structure = (element) => [
-          element.localName,
-          element.getAttribute("role"),
-          Array.from(element.children, structure),
-          element.shadowRoot ? Array.from(element.shadowRoot.children, structure) : null,
-        ];
-        return structure(node);
-      }));
-    const mechanicalValue =
-      assessment &&
-      (await card.locator(assessment.selector).evaluate((node, spec) => {
-        const css = getComputedStyle(node);
-        return {
-          tokenAtRoot: getComputedStyle(document.documentElement)
-            .getPropertyValue(spec.token)
-            .trim(),
-          tokenAtConsumer: css.getPropertyValue(spec.token).trim(),
-          property: css.getPropertyValue(spec.property),
-        };
-      }, assessment));
+    const mechanicalValue = await observeMechanical(card, assessment, candidate);
     let expectedScreenshot;
     if (changes.length) {
       const restorers = [];
@@ -385,7 +404,6 @@ async function capture(
       tokens,
       behavior,
       mechanicalValue,
-      consumerDOM,
       http: await received(),
     };
   } catch (error) {
@@ -492,6 +510,7 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
         path.join(directory, screenshots[index]),
         index ? [] : changes,
         assessment,
+        index === 1,
       );
       results.push({ status: "fulfilled", value });
     } catch (reason) {
@@ -552,19 +571,54 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
     );
     verify(effect, 0, "Pixels differ from the declared effect");
   }
-  const levelA =
-    assessment &&
-    assessment.eligible &&
-    isDeepStrictEqual(before.consumerDOM, after.consumerDOM) &&
-    [before, after].every(({ mechanicalValue }) =>
-      Object.values(mechanicalValue).every((value) => value === assessment.value),
-    ) &&
-    after.tokens.some(
-      ({ token, selector, actual, expected }) =>
-        token === assessment.token &&
-        selector === assessment.selector &&
-        isDeepStrictEqual(actual, expected),
+  const replacementEvidence = assessment?.replacements.map((spec, index) => {
+    const old = before.mechanicalValue[index];
+    const current = after.mechanicalValue[index];
+    const valid = [old, current].every(
+      (item) =>
+        item &&
+        !item.error &&
+        item.rootValue === spec.value &&
+        item.consumerValue === spec.value &&
+        spec.computed.every(
+          (property) =>
+            item.computed[property] === spec.value &&
+            item.ruleProbe.actual[property] === item.ruleProbe.expected,
+        ),
     );
+    const bindings = spec.computed.map((property) =>
+      after.tokens
+        .find(
+          (probe) =>
+            probe.passed &&
+            probe.token === spec.token &&
+            probe.triples.some(
+              (triple) =>
+                triple.selector === spec.selector &&
+                triple.property === property &&
+                triple.token === spec.token &&
+                triple.unmodified.token === spec.value &&
+                triple.unmodified.value === spec.value &&
+                triple.initial.token === spec.value &&
+                triple.after.value !== triple.initial.value,
+            ),
+        )
+        ?.triples.find(
+          (triple) =>
+            triple.selector === spec.selector &&
+            triple.property === property &&
+            triple.token === spec.token,
+        ),
+    );
+    return {
+      spec,
+      before: old,
+      after: current,
+      bindings,
+      passed: valid && isDeepStrictEqual(old.dom, current.dom) && bindings.every(Boolean),
+    };
+  });
+  const levelA = assessment?.eligible && replacementEvidence.every((entry) => entry.passed);
   if (options.requireA && !levelA) failures.push("Level A evidence is incomplete; evaluate as B/C");
   if (options.requireBindings && !(options.bindings?.length && after.tokens.length))
     failures.push("Required token binding is missing");
@@ -619,7 +673,7 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
     }
   }
   for (const token of after.tokens)
-    verify(token.actual, token.expected, `Token probe failed: ${token.token}`);
+    verify(token.passed, true, `Token probe failed: ${token.token}`);
   const summary = ({ screenshot: _screenshot, expectedScreenshot: _expectedScreenshot, ...rest }) =>
     rest;
   if (failures.length)
@@ -635,8 +689,7 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
     assessment: assessment && {
       ...assessment,
       level: levelA ? "A" : "B",
-      before: before.mechanicalValue,
-      after: after.mechanicalValue,
+      evidence: replacementEvidence,
     },
     effect,
     focusLimitations,

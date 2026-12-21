@@ -13,7 +13,8 @@ try {
   assert.equal(report.base, control.base);
   assert.equal(report.head, control.head);
   assert.ok(report.completed);
-  assert.equal(control.base, target);
+  assert.equal(control.target, target);
+  assert.equal(report.fixture.runner, target);
   assert.equal(report.builds.length, 2);
   assert.equal(verdict.exitStatus, 1);
   assert.ok(report.stoppedEarly && pair);
@@ -53,6 +54,17 @@ try {
       assert.equal(pair.after.geometry.track.box[0] - pair.before.geometry.track.box[0], 1);
     if (expected.command)
       assert.ok(pair.after.behavior.calls.some(({ type }) => type === expected.command));
+    if (expected.wrongBinding) {
+      assert.equal(pair.assessment.eligible, true);
+      assert.equal(pair.assessment.level, "B");
+      assert.deepEqual(
+        pair.assessment.evidence.map(({ passed }) => passed),
+        [false, true],
+      );
+      assert.equal(pair.after.tokens.length, 1);
+      assert.ok(pair.after.tokens[0].passed);
+      assert.equal(pair.pixels.total, 0);
+    }
     if (control.kind === "neighbor") {
       assert.ok(pair.effect > 0 && pair.pixels.outside > 0);
       assert.ok(fs.existsSync(path.join(output, pair.directory, "effect-difference.png")));
