@@ -331,10 +331,10 @@ defineExpose({ pending });
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 8px;
+    gap: var(--ha-space-2, 8px);
+    padding: var(--ha-space-2, 8px);
     border: 1px dashed var(--divider-color);
-    border-radius: 8px;
+    border-radius: var(--ha-border-radius-md, 8px);
   }
 
   .drop-hint {
@@ -347,7 +347,7 @@ defineExpose({ pending });
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  column-gap: 4px;
+  column-gap: var(--ha-space-1, 4px);
 }
 
 .selected-file ha-icon-button {
@@ -367,6 +367,6 @@ defineExpose({ pending });
 }
 
 ha-radio-group {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
 }
 </style>

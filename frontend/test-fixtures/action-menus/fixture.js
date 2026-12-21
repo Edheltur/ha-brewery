@@ -168,10 +168,61 @@ const measurementStates = params.has("measurements")
   : undefined;
 let state = measurementStates?.boil ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
+if (params.has("spacingJournal")) {
+  const common = { stage: state.stage, occurred_at: date };
+  const brix = { value: 13.987654321098764, unit: "brix" };
+  const fact = (entry, form = { schema: [], data: {} }) => ({
+    entry: { ...common, ...entry },
+    can_delete: true,
+    form,
+  });
+  const density = fact(
+    {
+      id: "legacy-density",
+      type: "measurement",
+      metric: "density",
+      instrument: "kegland_kl25072",
+      value: brix,
+      temperature: { value: 29, unit: "C" },
+    },
+    { schema: [numberField], data: { value: brix.value } },
+  );
+  density.density = { reason_key: "ui.density.temperature_outside_correction" };
+  const sample = fact({
+    id: "sample",
+    type: "sample",
+    refractometer: { instrument: "kegland_kl25072", value: brix },
+  });
+  sample.density = { sg: 1.056 };
+  state.journal = [
+    {
+      stage: state.stage,
+      entered_at: date,
+      entries: [
+        density,
+        fact({
+          id: "legacy-ph",
+          type: "measurement",
+          metric: "ph",
+          value: { value: 5.43, unit: "pH" },
+        }),
+        fact({
+          id: "volume",
+          type: "measurement",
+          metric: "volume",
+          value: { volume: { value: 29.5, unit: "l" }, temperature: { value: 100, unit: "C" } },
+        }),
+        sample,
+      ],
+    },
+  ];
+}
+
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
 let startProjection = {};
 let failBatchRead = false;
+let failRecipeRead = false;
 let failBrewSubscription = false;
 const blockerScenario = params.has("blockers");
 window.fixture = {
@@ -185,6 +236,10 @@ window.fixture = {
     connection.connected = false;
     connection.dispatchEvent(new Event("disconnected"));
     connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  },
+  refuseRecipeRefresh() {
+    failRecipeRead = true;
     connection.dispatchEvent(new Event("ready"));
   },
   setAdmin(is_admin) {
@@ -263,6 +318,18 @@ window.fixture = {
     if (scenario === "mashWater") {
       next.stage_program = { mash_water: { value: 40, unit: "l" } };
       if (stage === "mashing") next.stage_program.mash_water_source = "plan";
+    }
+    if (scenario === "spacingProgram") {
+      next.stage_program = {
+        mash_water: { value: 21, unit: "l" },
+        mash_water_source: "plan",
+        mash: {
+          seconds: 3600,
+          rests: [
+            { name: "Saccharification", seconds: 3600, temperature: { value: 66, unit: "C" } },
+          ],
+        },
+      };
     }
     for (const command of next.commands) {
       switch (command.name) {
@@ -416,7 +483,11 @@ function waterBatch() {
     original_water_volumes: { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
     edit_form: {
-      data: { ...liters, scale_recipe: false },
+      data: {
+        ...liters,
+        scale_recipe: false,
+        ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
+      },
       schema: [
         ...Object.keys(liters).map((field) => ({
           name: field,
@@ -424,7 +495,23 @@ function waterBatch() {
           required: true,
           selector: { number: { mode: "box", step: "any" } },
         })),
-        { name: "scale_recipe", label_key: "ui.planning.scale_recipe", selector: { boolean: {} } },
+        ...(!params.has("spacingNoScale")
+          ? [
+              {
+                name: "scale_recipe",
+                label_key: "ui.planning.scale_recipe",
+                selector: { boolean: {} },
+              },
+            ]
+          : []),
+        ...(params.has("spacingPh")
+          ? ["lower", "upper"].map((side) => ({
+              name: "mash_ph_" + side,
+              label_key: "ui.planning.active_mash_ph_target",
+              ...(side === "lower" && { helper_key: "ui.planning.volume_input_needed" }),
+              selector: { number: { mode: "box", step: "any" } },
+            }))
+          : []),
       ],
     },
   };
@@ -473,6 +560,29 @@ const callWS = async (msg) => {
             },
           ]
         : [];
+    case "brewery/batches/create_form":
+      if (!params.has("spacingCreation")) throw new Error("Unexpected batch creation form");
+      return {
+        form: {
+          schema: [
+            { name: "planned_at", label_key: "brew.fields.planned_at", selector: { datetime: {} } },
+            {
+              ...volumeField,
+              name: "mash_water_volume",
+              required: true,
+              selector: {
+                number: { mode: "box", min: 0.1, step: "any", unit_of_measurement: "l" },
+              },
+            },
+          ],
+          data: { planned_at: "2026-10-25T02:00:00" },
+        },
+        recipe_name: recipe.beerjson.name,
+        recipe_heading: { id: recipe.id, name: recipe.beerjson.name, revision: 1, glass: "pint" },
+        batch_size: { value: 20, unit: "l" },
+        recipe_revision: 1,
+        water_targets: {},
+      };
     case "brewery/batches/preview_scaling":
       return new Promise((resolve) => {
         scalingReplies.push(() => {
@@ -571,7 +681,28 @@ const callWS = async (msg) => {
             ],
             data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
-          start_form: { schema: [], data: {} },
+          start_form: {
+            schema: params.has("spacingStart")
+              ? [
+                  {
+                    name: "instruments",
+                    label_key: "ui.planning.instruments",
+                    selector: {
+                      select: {
+                        multiple: true,
+                        options: [
+                          {
+                            value: "hydrometer_sg_20c",
+                            label_key: "instruments.hydrometer_sg_20c.title",
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ]
+              : [],
+            data: {},
+          },
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",
@@ -704,6 +835,7 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/recipes/get":
+      if (failRecipeRead) throw { code: "unauthorized" };
       return {
         recipe,
         revision: 1,
@@ -712,9 +844,53 @@ const callWS = async (msg) => {
           author: numericEditors
             ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
             : [],
-          catalog: [],
+          catalog: params.has("spacingProfiles")
+            ? [
+                {
+                  name: "pale_hoppy",
+                  kind: "functional",
+                  styles: [],
+                  values: { sulfate: 150, chloride: 50, calcium: 80 },
+                  matches_style: true,
+                },
+                {
+                  name: "dark_malty",
+                  kind: "functional",
+                  styles: [],
+                  values: { sulfate: 50, chloride: 100, calcium: 65 },
+                  matches_style: false,
+                },
+                {
+                  name: "west_coast_ipa",
+                  kind: "functional",
+                  styles: [],
+                  values: {
+                    calcium: 109,
+                    magnesium: 10,
+                    sodium: 11,
+                    chloride: 59,
+                    sulfate: 236,
+                    bicarbonate: 10,
+                  },
+                  matches_style: false,
+                },
+                {
+                  name: "pilsen",
+                  kind: "historical",
+                  styles: [],
+                  values: { sulfate: 5, chloride: 5, calcium: 7 },
+                  matches_style: false,
+                },
+              ]
+            : [],
         },
       };
+    case "brewery/recipes/preview":
+      if (!params.has("spacingImport")) throw new Error("Unexpected recipe preview");
+      return [
+        { position: 0, name: "One" },
+        { position: 1, name: "Two" },
+      ];
     case "brewery/recipes/diagnose_water_targets":
       return {};
 

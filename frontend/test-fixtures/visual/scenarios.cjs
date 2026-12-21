@@ -176,6 +176,7 @@ async function recipe(page, url, language, dark) {
 }
 
 module.exports = {
+  ...require("./spacing-scenarios.cjs"),
   recipe: {
     open: recipe,
     async behavior(page, { action }) {

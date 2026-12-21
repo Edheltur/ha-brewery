@@ -162,17 +162,17 @@ function confirm() {
 <style scoped>
 .instruments {
   min-inline-size: 0;
-  margin: 0 0 12px;
+  margin: 0 0 var(--ha-space-3, 12px);
   padding: 0;
   border: 0;
 }
 legend {
   padding: 0;
-  margin-block-end: 4px;
+  margin-block-end: var(--ha-space-1, 4px);
   font-weight: 500;
 }
 ha-expansion-panel {
   display: block;
-  margin-block-end: 4px;
+  margin-block-end: var(--ha-space-1, 4px);
 }
 </style>

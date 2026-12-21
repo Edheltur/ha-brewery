@@ -5,6 +5,8 @@ const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
 const url = process.env.BREW_ACTIONS_URL || "http://127.0.0.1:4182/";
 const baseUrl = process.env.BREW_BUTTON_BASE_URL;
+const preserve = process.argv.includes("--preserve");
+if (preserve) assert.ok(baseUrl && process.env.BREW_BUTTON_PROFILE);
 
 const captures = new WeakMap();
 const output = process.env.BREW_BUTTON_OUTPUT || "dist/button-styles";
@@ -801,7 +803,7 @@ async function compareImages(page, before, after, profile) {
           const beforeImages = [],
             afterImages = [];
           const before =
-            baseUrl && (await collect(baseUrl, profile, errors, true, beforeImages, check));
+            baseUrl && (await collect(baseUrl, profile, errors, !preserve, beforeImages, check));
           const after = await collect(url, profile, errors, false, afterImages, check);
           const images = before
             ? await inBrowser(
@@ -814,7 +816,8 @@ async function compareImages(page, before, after, profile) {
             images.every(({ unexpectedPixels }) => unexpectedPixels === 0),
             JSON.stringify(images.filter(({ unexpectedPixels }) => unexpectedPixels)),
           );
-          const growth = before ? compare(before, after, profile) : 0;
+          if (preserve) assert.deepEqual(after, before);
+          const growth = before && !preserve ? compare(before, after, profile) : 0;
           console.log(JSON.stringify({ ...profile, growth, states: images.length }));
         }
   assert.deepEqual([...errors, ...importErrors], []);

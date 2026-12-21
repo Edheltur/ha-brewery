@@ -293,7 +293,7 @@ async function capture(
   try {
     const state = await scenario.open(page, url, language, dark);
     const { card } = state;
-    if (assessment) {
+    if (assessment || plan.useHaTokens) {
       await page.evaluate(
         (tokens) => {
           for (const sheet of document.styleSheets) {

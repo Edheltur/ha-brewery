@@ -320,15 +320,15 @@ async function send() {
 
 <style scoped>
 ha-expansion-panel {
-  margin-block: 16px;
+  margin-block: var(--ha-space-4, 16px);
 }
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   overflow-wrap: anywhere;
-  gap: 4px 8px;
-  margin-block: 4px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-1, 4px);
 }
 ha-checkbox {
   flex: 1 1 19ch;

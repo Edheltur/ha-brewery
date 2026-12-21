@@ -216,8 +216,8 @@ let restored = false;
 .decimal {
   position: relative;
   min-inline-size: 0;
-  --field-padding: 8px;
-  --field-gap: 8px;
+  --field-padding: var(--ha-space-2, 8px);
+  --field-gap: var(--ha-space-2, 8px);
   --field-border: var(--ha-color-border-neutral-quiet, var(--divider-color));
   --field-background: var(--card-background-color);
   --field-radius: var(--ha-border-radius-md, 8px);
@@ -282,7 +282,7 @@ let restored = false;
   border-bottom: 0;
   border-end-start-radius: 0;
   border-end-end-radius: 0;
-  padding-block-start: 4px;
+  padding-block-start: var(--ha-space-1, 4px);
   overflow-wrap: anywhere;
 }
 .heading span:first-child {
@@ -294,7 +294,7 @@ let restored = false;
 .helper {
   display: block;
   color: var(--secondary-text-color);
-  margin-block-start: 4px;
+  margin-block-start: var(--ha-space-1, 4px);
 }
 ha-input {
   display: block;

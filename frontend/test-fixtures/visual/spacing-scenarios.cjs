@@ -1,0 +1,716 @@
+const assert = require("node:assert/strict");
+
+async function open(page, url, language, dark, params) {
+  const query = new URLSearchParams({ lang: language, visualEvidence: "", ...params });
+  if (dark) query.set("dark", "");
+  await page.goto(new URL("?" + query, url).href);
+  return page.locator("brewery-card");
+}
+
+async function openPicker(page, url, language, dark) {
+  const card = await open(page, url, language, dark, { numericEditors: "", spacingProfiles: "" });
+  await card.locator(".recipes .recipe-row").click();
+  const panel = card.locator("ha-expansion-panel").first();
+  await panel.getByRole("button").first().click();
+  await card.locator(".concentrations").waitFor();
+  await panel.evaluate(async (element) => {
+    const animations = [...element.shadowRoot.querySelectorAll("*")].flatMap((node) =>
+      node.getAnimations(),
+    );
+    await Promise.allSettled(animations.map((animation) => animation.finished));
+  });
+  return card;
+}
+
+async function openBrew(page, url, language, dark, params = {}) {
+  const card = await open(page, url, language, dark, { brew: "", ...params });
+  await card.locator(".batches ha-list-item-button").click();
+  await card.getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true }).click();
+  await card.locator(".brew-controls").waitFor();
+  return card;
+}
+
+async function openWaterPlanning(page, url, language, dark, params = {}) {
+  const card = await open(page, url, language, dark, {
+    batch: "planned",
+    waterPlanning: "target",
+    ...params,
+  });
+  await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
+  await card
+    .getByText(language === "ru" ? "Изменить водоподготовку" : "Edit water preparation", {
+      exact: true,
+    })
+    .click();
+  return card;
+}
+
+async function layout(page, { card, check }) {
+  return { geometryChecks: await check?.(card) };
+}
+
+const target = (selector, ...properties) => ({ selector, properties });
+const screen = target("ha-card.card", "padding");
+const density = '.entry:has([data-code="ui.density.temperature_outside_correction"])';
+const acidity =
+  '.entry:has(.instrument-detail):not(:has([data-code="ui.density.temperature_outside_correction"]))';
+const volume = ".entry:has(.facts > .measurement-detail)";
+
+async function within(element) {
+  assert.ok(
+    await element.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+    "Unexpected horizontal overflow",
+  );
+}
+
+// Scroll the real control into view, then intersect its painted content with
+// every clipping ancestor, including hosts of shadow roots and slotted content.
+async function visibleGeometry(locator, options = {}) {
+  await locator.scrollIntoViewIfNeeded();
+  const evidence = await locator.evaluate((node, { kind, neighbors }) => {
+    const rect = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+    const ranges = () => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects(), rect);
+    };
+    const host = (element) =>
+      element.assignedSlot || element.parentElement || element.getRootNode().host;
+    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const clip = { ...viewport };
+    for (let ancestor = host(node); ancestor; ancestor = host(ancestor)) {
+      const css = getComputedStyle(ancestor);
+      const box = ancestor.getBoundingClientRect();
+      if (css.overflowX !== "visible") {
+        clip.left = Math.max(clip.left, box.left + ancestor.clientLeft);
+        clip.right = Math.min(clip.right, box.left + ancestor.clientLeft + ancestor.clientWidth);
+      }
+      if (css.overflowY !== "visible") {
+        clip.top = Math.max(clip.top, box.top + ancestor.clientTop);
+        clip.bottom = Math.min(clip.bottom, box.top + ancestor.clientTop + ancestor.clientHeight);
+      }
+    }
+    const box = rect(node.getBoundingClientRect());
+    let painted = kind === "text" ? ranges() : [box];
+    if (kind === "input") {
+      const css = getComputedStyle(node);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const metrics = canvas.measureText(node.value.at(-1));
+      const total = canvas.measureText(node.value).width;
+      const left = box.left + node.clientLeft + parseFloat(css.paddingLeft);
+      const contentWidth =
+        node.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      const endAligned =
+        css.textAlign === "right" || (css.textAlign === "end" && css.direction === "ltr");
+      const right = left + (endAligned ? Math.max(total, contentWidth) : total) - node.scrollLeft;
+      const y = (box.top + box.bottom + metrics.actualBoundingBoxAscent) / 2;
+      painted = [
+        {
+          left: right - metrics.width,
+          right,
+          top: y - metrics.actualBoundingBoxAscent,
+          bottom: y + metrics.actualBoundingBoxDescent,
+        },
+      ];
+      clip.left = Math.max(clip.left, left);
+      clip.right = Math.min(
+        clip.right,
+        box.left + node.clientLeft + node.clientWidth - parseFloat(css.paddingRight),
+      );
+    }
+    const actionHost = node.getRootNode().host;
+    const actions = actionHost?.closest(".picker > .actions");
+    const adjacentActions = actions
+      ? [...actions.querySelectorAll("ha-button")].filter((other) => other !== actionHost)
+      : [];
+    const peers = [
+      ...adjacentActions,
+      ...(neighbors ? Array.from(node.getRootNode().querySelectorAll(neighbors)) : []),
+    ]
+      .filter((element) => element !== node && !element.contains(node))
+      .map((element) => rect(element.getBoundingClientRect()));
+    return {
+      box,
+      clip,
+      painted,
+      peers,
+      visible: node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+    };
+  }, options);
+  const { painted, clip, peers } = evidence;
+  assert.ok(evidence.visible && painted.length, "Target is not painted");
+  for (const part of painted) {
+    assert.ok(part.right > part.left && part.bottom > part.top, "Empty painted rectangle");
+    assert.ok(
+      part.left >= clip.left - 1 &&
+        part.right <= clip.right + 1 &&
+        part.top >= clip.top - 1 &&
+        part.bottom <= clip.bottom + 1,
+      "Clipped target " + JSON.stringify(evidence),
+    );
+    assert.ok(
+      peers.every(
+        (peer) =>
+          Math.min(peer.right, part.right) - Math.max(peer.left, part.left) <= 1 ||
+          Math.min(peer.bottom, part.bottom) - Math.max(peer.top, part.top) <= 1,
+      ),
+      "Target intersects a neighbor",
+    );
+  }
+  return evidence;
+}
+
+async function narrowLarge(card) {
+  return card.evaluate(
+    (node) =>
+      node.getBoundingClientRect().width <= 360 &&
+      parseFloat(getComputedStyle(node).fontSize) === 28,
+  );
+}
+
+module.exports = {
+  "water-tiles": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator('ha-tab-group-tab[panel="functional"]').click();
+      await card.locator(".matrix .cell:has(.star)").click();
+      await card.locator(".summary-description").waitFor();
+      return {
+        card,
+        async check() {
+          const matrix = card.locator(".matrix");
+          await within(matrix);
+          const columns = await matrix.evaluate(
+            (node) => getComputedStyle(node).gridTemplateColumns,
+          );
+          assert.equal(columns.split(" ").length, 4);
+          const cell = matrix.locator(".cell:has(.star)");
+          return cell.evaluate(
+            (node, root) => {
+              const star = node.querySelector(".star");
+              const icon = node.querySelector("ha-icon");
+              const rect = (element) => {
+                const { left, top, right, bottom } = element.getBoundingClientRect();
+                return { left, top, right, bottom };
+              };
+              const read = () => ({
+                tile: rect(node),
+                star: rect(star),
+                icon: rect(icon),
+                starFont: getComputedStyle(star).fontSize,
+                radius: getComputedStyle(node).borderTopLeftRadius,
+                paddingStart: parseFloat(getComputedStyle(node).paddingBlockStart),
+                paddingEnd: parseFloat(getComputedStyle(node).paddingBlockEnd),
+              });
+              const token = "--ha-space-1";
+              const old = root.getAttribute("style");
+              const before = read();
+              try {
+                root.style.setProperty(token, "7px");
+                const after = read();
+                const { tile, star: badge, icon: glyph } = after;
+                if (
+                  badge.left < tile.left ||
+                  badge.right > tile.right ||
+                  badge.top < tile.top ||
+                  badge.bottom > tile.bottom ||
+                  badge.bottom > glyph.top ||
+                  before.starFont !== after.starFont ||
+                  before.radius !== after.radius ||
+                  Math.abs(
+                    after.paddingStart -
+                      before.paddingStart -
+                      (after.paddingEnd - before.paddingEnd),
+                  ) > 0.02 ||
+                  Math.abs(after.paddingStart - parseFloat(after.starFont) - after.paddingEnd) >
+                    0.02
+                ) {
+                  throw new Error(
+                    "Star clearance or size changed " + JSON.stringify({ before, after }),
+                  );
+                }
+                return { before, after };
+              } finally {
+                if (old === null) root.removeAttribute("style");
+                else root.setAttribute("style", old);
+              }
+            },
+            await card.elementHandle(),
+          );
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      screen,
+      matrix: target(".matrix", "grid-template-columns", "row-gap", "column-gap"),
+      tiles: target(".matrix .tile:first-of-type", "border-radius", "padding-inline-end"),
+      picker: target(".picker", "margin-block-start", "margin-block-end"),
+    },
+  },
+  "water-editor": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator(".author-preview ha-button").press("Enter");
+      await card.locator(".author-preview ha-button").waitFor({ state: "hidden" });
+      await card
+        .locator(".diagnosis")
+        .getByText(language === "ru" ? "В допусках" : "Within tolerance", { exact: true })
+        .waitFor();
+      return {
+        card,
+        async check() {
+          await within(card.locator(".concentrations"));
+          const input = card.locator(".concentrations ha-input input").first();
+          assert.equal(await input.inputValue(), "13.987654321098764");
+          if (await narrowLarge(card)) {
+            const lastDigit = await visibleGeometry(input, { kind: "input" });
+            const unit = await visibleGeometry(card.locator(".target-heading > span"), {
+              kind: "text",
+              neighbors: ".target-heading > strong",
+            });
+            const actions = [];
+            for (const action of await card.locator(".picker > .actions > ha-button").all()) {
+              actions.push(await visibleGeometry(action.getByRole("button")));
+            }
+            return { lastDigit, unit, actions };
+          }
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      screen,
+      grid: target(".concentrations", "grid-template-columns", "row-gap", "column-gap"),
+      firstField: target(".concentrations .decimal:first-child", "--field-gap", "--field-padding"),
+      actions: target(".picker > .actions", "row-gap", "column-gap"),
+    },
+  },
+  "spacing-author-preview": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator(".author-preview > ha-button").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      preview: target(".author-preview", "row-gap", "column-gap"),
+    },
+  },
+  "water-history": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator('ha-tab-group-tab[panel="historical"]').click();
+      await card.locator(".thumbnail img").scrollIntoViewIfNeeded();
+      await card.locator(".thumbnail img").evaluate((image) => image.decode());
+      return {
+        card,
+        async check() {
+          await within(card.locator(".cities"));
+          return visibleGeometry(card.locator(".thumbnail"), { neighbors: ".city-copy" });
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      screen,
+      thumbnail: target(".thumbnail", "border-radius", "overflow"),
+      neighbor: target(".city-copy", "row-gap"),
+    },
+    peers: [["thumbnail", "neighbor"]],
+  },
+  "spacing-catalog": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { batch: "planned" });
+      await card.locator(".batches .batch-calendar").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "spacing-batch-overview": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { batch: "planned" });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator(".batch-actions").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "spacing-start": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        blockers: "",
+        spacingStart: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      await card
+        .getByRole("button", {
+          name: language === "ru" ? "Начать варку" : "Start brew",
+          exact: true,
+        })
+        .click();
+      await card.locator("fieldset.instruments > ha-expansion-panel").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "import-selected": {
+    async open(page, url, language, dark) {
+      const { card } = await module.exports["import-frame"].open(page, url, language, dark);
+      await card.locator("input[type=file]").setInputFiles({
+        name: "brew.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("{}"),
+      });
+      await card.locator("ha-radio-group").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      selected: target(".selected-file", "column-gap"),
+      recipes: target("ha-radio-group", "margin-block-start", "margin-block-end"),
+    },
+  },
+  "spacing-shopping": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { numericEditors: "" });
+      await card.locator(".recipes .recipe-row").click();
+      const panel = card.locator("ha-expansion-panel:has(> .row)");
+      await panel.getByRole("button").first().click();
+      await panel.locator(".row").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      panel: target("ha-expansion-panel:has(> .row)", "margin-block-start", "margin-block-end"),
+    },
+  },
+  "import-frame": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { spacingImport: "" });
+      await card.locator(".catalog-import-action").first().getByRole("button").click();
+      await card.locator(".drop-target").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      frame: target(".drop-target", "border-radius", "padding", "row-gap", "column-gap"),
+    },
+  },
+  "water-planning": {
+    async open(page, url, language, dark) {
+      const card = await openWaterPlanning(page, url, language, dark);
+      await page.waitForFunction(() => window.waterReplies.length === 1);
+      await page.evaluate(() => window.waterReplies[0].resolve("first", 1.2));
+      await card
+        .locator(".mineralization table")
+        .getByText(language === "ru" ? "1,2" : "1.2", { exact: true })
+        .waitFor();
+      return { card, check: () => within(card.locator(".mineralization")) };
+    },
+    behavior: layout,
+    targets: {
+      editor: target(".mineralization", "row-gap", "column-gap"),
+      actions: target(
+        "#batch-panel-technology form > .actions",
+        "row-gap",
+        "column-gap",
+        "margin-block-start",
+        "padding-block-start",
+      ),
+    },
+  },
+  "kettle-volumes": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { brew: "" });
+      await card.locator(".batches ha-list-item-button").click();
+      await card
+        .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
+        .click();
+      await card.locator(".brew-controls").waitFor();
+      await page.evaluate(() => window.fixture.setActionDetails("boil"));
+      const kettle = card.locator(".kettle");
+      await kettle.waitFor();
+      return {
+        card,
+        async check() {
+          await within(kettle);
+          const volume = await kettle.locator("dd").nth(2).textContent();
+          assert.match(volume, /25/);
+          assert.equal(await kettle.evaluate((node) => getComputedStyle(node).rowGap), "6px");
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      kettle: target(".kettle", "grid-template-columns", "row-gap", "column-gap"),
+    },
+  },
+  "spacing-creation": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { spacingCreation: "" });
+      await card.locator(".recipes .recipe-row").click();
+      await card
+        .getByRole("button", {
+          name: language === "ru" ? "Запланировать партию" : "Plan a batch",
+          exact: true,
+        })
+        .click();
+      await card.locator(".creation-heading").waitFor();
+      await card.locator("form .confirm").getByRole("button").click();
+      await card.locator('[data-form-field="mash_water_volume"] .helper').waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "spacing-no-scale": {
+    async open(page, url, language, dark) {
+      const card = await openWaterPlanning(page, url, language, dark, { spacingNoScale: "" });
+      await card.locator(".scale-unavailable").waitFor();
+      await page.waitForFunction(() => window.waterReplies.length === 1);
+      await page.evaluate(() => window.waterReplies[0].resolve("first", 1.2));
+      await card.locator(".mineralization .water-warning").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { scale: target(".scale-unavailable", "gap") },
+  },
+  "spacing-mash-ph": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        waterPlanning: "target",
+        spacingPh: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-technology").click();
+      await card
+        .getByText(language === "ru" ? "Изменить целевой pH" : "Edit mash pH target", {
+          exact: true,
+        })
+        .click();
+      await card.locator('[data-form-row="mash_ph_lower"] .row-help').waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      row: target('[data-form-row="mash_ph_lower"]', "column-gap"),
+      field: target('[data-form-field="mash_ph_lower"]', "margin-bottom"),
+      neighbor: target('[data-form-field="mash_ph_upper"]', "margin-bottom"),
+    },
+    peers: [["field", "neighbor"]],
+  },
+  "spacing-preparation": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setStage("preparation"));
+      await card.locator(".operation:not(.compact)").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      operation: target(".operations > .operation:first-child", "row-gap", "column-gap", "padding"),
+    },
+  },
+  "spacing-additions": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setAdditions("boil"));
+      await card.locator(".additions .operation.compact").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      operation: target(".additions > .operation.compact:first-child", "padding", "gap"),
+      next: target(".additions > .operation.compact:nth-of-type(2)", "padding"),
+    },
+    peers: [["operation", "next"]],
+  },
+  "spacing-current-measurements": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark, { spacingJournal: "" });
+      await card.locator(".measurements > li:first-child").waitFor();
+      return {
+        card,
+        async check() {
+          const detail = card.locator(".measurements > li:first-child .measurement-detail");
+          return detail.evaluate(
+            (node, root) => {
+              const readings = node.querySelector(".readings");
+              const property = "--ha-space-3";
+              const old = root.getAttribute("style");
+              const read = () => {
+                const css = getComputedStyle(readings);
+                return { columns: css.gridTemplateColumns, gap: css.columnGap };
+              };
+              const before = read();
+              const style = getComputedStyle(node);
+              const applicable = parseFloat(style.width) >= 34 * parseFloat(style.fontSize);
+              try {
+                root.style.setProperty(property, "15px");
+                const after = read();
+                // A source-literal base keeps 12px. A tokenized active rule follows the probe.
+                const rootNode = node.getRootNode();
+                const tokenized = [...rootNode.styleSheets, ...rootNode.adoptedStyleSheets].some(
+                  (sheet) =>
+                    [...sheet.cssRules].some(
+                      (rule) =>
+                        rule.conditionText?.includes("34em") &&
+                        [...rule.cssRules].some(
+                          (child) =>
+                            child.selectorText &&
+                            readings.matches(child.selectorText) &&
+                            child.style.columnGap.includes(property),
+                        ),
+                    ),
+                );
+                if (
+                  before.gap !== (applicable ? "12px" : "normal") ||
+                  after.gap !== (applicable ? (tokenized ? "15px" : "12px") : "normal")
+                ) {
+                  throw new Error(JSON.stringify({ applicable, tokenized, before, after }));
+                }
+                return { applicable, tokenized, before, after };
+              } finally {
+                if (old === null) root.removeAttribute("style");
+                else root.setAttribute("style", old);
+              }
+            },
+            await card.elementHandle(),
+          );
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      first: target(".measurements > li:first-child", "padding-block-start"),
+      second: target(".measurements > li:nth-child(2)", "padding-block-start"),
+      header: target(".measurements > li:first-child header", "row-gap", "column-gap"),
+      readings: target(".measurements > li:first-child .readings", "column-gap"),
+    },
+    peers: [["first", "second"]],
+  },
+  "spacing-measurement-form": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setActionDetails("boil"));
+      const button = card.getByRole("button", {
+        name: language === "ru" ? "Измерить сусло" : "Measure wort",
+        exact: true,
+      });
+      await button.waitFor();
+      await page.waitForFunction(
+        () => customElements.get("ha-radio-group") && customElements.get("ha-radio-option"),
+      );
+      await button.click();
+      await card.locator("ha-radio-group.measurement-destination").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { destinations: target(".measurement-destination", "gap") },
+  },
+  "spacing-program": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setActionDetails("mashing", "spacingProgram"));
+      await card.locator(".brew-controls > h4").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      program: target(".brew-controls > dl", "row-gap", "column-gap"),
+      rests: target(".brew-controls > table", "width"),
+    },
+    peers: [["program", "rests"]],
+  },
+  "spacing-recipe-error": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark);
+      await card.locator(".recipes .recipe-row").click();
+      await card.locator(".planning-actions").waitFor();
+      await page.evaluate(() => window.fixture.refuseRecipeRefresh());
+      await card.locator("ha-card.card > .status[role=alert]").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { alert: target("ha-card.card > .status[role=alert]", "margin-block-start") },
+  },
+  "spacing-profile-invalid": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator(".concentrations ha-input input").first().fill("invalid");
+      await card.locator('ha-tab-group-tab[panel="functional"]').click();
+      await card.locator(".save-reason").waitFor();
+      return { card, check: () => within(card.locator(".save-reason")) };
+    },
+    behavior: layout,
+    targets: {
+      reason: target(".save-reason", "row-gap", "column-gap"),
+      actions: target(".picker > .actions", "row-gap", "column-gap"),
+    },
+  },
+  "measurement-journal": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { brew: "", spacingJournal: "" });
+      await card.locator(".batches ha-list-item-button").click();
+      await card
+        .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
+        .click();
+      const menu = card.locator(".brew-controls ha-dropdown");
+      await menu.locator('ha-icon-button[slot="trigger"]').getByRole("button").press("Enter");
+      await menu
+        .getByText(language === "ru" ? "Открыть журнал" : "Open log", { exact: true })
+        .click();
+      await card.locator(".entry .reading-amount").first().waitFor();
+      return {
+        card,
+        async check() {
+          const row = card.locator(density);
+          const amount = row.locator(".reading-amount");
+          const expected = language === "ru" ? "13,987654321098764 °Bx" : "13.987654321098764 °Bx";
+          assert.equal((await amount.textContent()).replaceAll("\u00a0", " "), expected);
+          assert.equal(
+            (await amount.locator("span:last-child").textContent()).replaceAll("\u00a0", " "),
+            "4 °Bx",
+          );
+          await within(row);
+          await within(
+            card.locator(acidity).filter({ hasText: language === "ru" ? "5,43" : "5.43" }),
+          );
+          await within(
+            card.locator(volume).filter({ hasText: language === "ru" ? "29,5" : "29.5" }),
+          );
+          const suffix = await amount.locator("span:last-child").boundingBox();
+          const edit = await row.locator("ha-icon-button").boundingBox();
+          assert.ok(suffix.y >= edit.y + edit.height - 1, "The reading overlaps editing");
+          if (await narrowLarge(card)) {
+            return {
+              suffix: await visibleGeometry(amount.locator("span:last-child"), {
+                kind: "text",
+                neighbors: ".entry-content ha-icon-button, " + acidity + ", " + volume,
+              }),
+              edit: await visibleGeometry(row.locator("ha-icon-button").getByRole("button"), {
+                neighbors: ".entry .reading-amount",
+              }),
+            };
+          }
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      density: target(density, "row-gap", "column-gap"),
+      amount: target(density + " .reading-amount", "white-space", "overflow-wrap"),
+      acidity: target(acidity + " .results", "row-gap", "column-gap"),
+      volume: target(volume + " .results", "row-gap", "column-gap"),
+      sample: target(".sample-results", "row-gap", "column-gap"),
+    },
+  },
+};

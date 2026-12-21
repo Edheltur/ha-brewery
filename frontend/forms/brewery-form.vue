@@ -648,7 +648,7 @@ function confirm() {
 
 <style scoped>
 .field {
-  margin-bottom: 16px;
+  margin-bottom: var(--ha-space-4, 16px);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -664,7 +664,7 @@ function confirm() {
 }
 label {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: var(--ha-space-1, 4px);
 }
 .visually-hidden {
   position: absolute;
@@ -679,7 +679,7 @@ label {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .actions {
   justify-content: flex-end;
@@ -687,8 +687,8 @@ label {
 .stacked-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin-block-start: 16px;
-  padding-block-start: 12px;
+  margin-block-start: var(--ha-space-4, 16px);
+  padding-block-start: var(--ha-space-3, 12px);
   border-block-start: 1px solid var(--divider-color);
   overflow-wrap: anywhere;
 }
@@ -763,7 +763,7 @@ form {
 }
 .row-help {
   color: var(--secondary-text-color);
-  margin-block-end: 8px;
+  margin-block-end: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 .row-intro,

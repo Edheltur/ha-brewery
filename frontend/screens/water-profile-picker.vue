@@ -542,7 +542,7 @@ function photo(name: string) {
 .cities,
 .special {
   display: grid;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 
 .brewery-profile-button::part(base) {
@@ -551,7 +551,7 @@ function photo(name: string) {
 }
 
 .picker {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
   container-type: inline-size;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -560,7 +560,7 @@ function photo(name: string) {
 }
 .matrix {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
   align-items: center;
 }
@@ -579,7 +579,7 @@ function photo(name: string) {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 .target-heading span {
@@ -593,17 +593,17 @@ function photo(name: string) {
     auto-fit,
     minmax(min(100%, max(11em, 42%, var(--ion-reading-width))), 1fr)
   );
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .tile {
   box-sizing: border-box;
   background: var(--secondary-background-color);
   color: var(--primary-text-color);
   border: 2px solid var(--divider-color);
-  border-radius: 8px;
+  border-radius: var(--ha-border-radius-md, 8px);
   min-height: 44px;
   min-width: 0;
-  padding: 4px 6px;
+  padding: var(--ha-space-1, 4px) 6px;
   font: inherit;
   overflow-wrap: anywhere;
 }
@@ -634,8 +634,8 @@ function photo(name: string) {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
-  padding: 4px;
-  padding-block-start: calc(var(--star-size) + 4px);
+  padding: var(--ha-space-1, 4px);
+  padding-block-start: calc(var(--star-size) + var(--ha-space-1, 4px));
 }
 .cell ha-icon {
   --mdc-icon-size: 19px;
@@ -677,11 +677,11 @@ function photo(name: string) {
   color: white;
 }
 .special {
-  margin-block-start: 8px;
+  margin-block-start: var(--ha-space-2, 8px);
 }
 .city {
   grid-template-columns: min(25%, 80px) minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .city-copy {
   display: grid;
@@ -690,7 +690,7 @@ function photo(name: string) {
 .thumbnail {
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--ha-border-radius-sm, 4px);
   background: var(--divider-color);
 }
 .thumbnail img {
@@ -700,9 +700,9 @@ function photo(name: string) {
   object-fit: cover;
 }
 .profile-summary {
-  margin-block-start: 8px;
+  margin-block-start: var(--ha-space-2, 8px);
   border-block-start: 1px solid var(--divider-color);
-  padding-block-start: 8px;
+  padding-block-start: var(--ha-space-2, 8px);
 }
 .summary-title,
 .summary-description {
@@ -719,17 +719,17 @@ function photo(name: string) {
 }
 .summary-description {
   min-block-size: 2lh;
-  margin-block: 4px;
+  margin-block: var(--ha-space-1, 4px);
 }
 .summary-description p {
   align-self: start;
   margin: 0;
 }
 dl {
-  margin: 4px 0;
+  margin: var(--ha-space-1, 4px) 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-  gap: 4px 12px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
 }
 dd {
   margin: 0;
@@ -740,7 +740,7 @@ dd {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .reading {
   justify-content: space-between;
@@ -749,12 +749,12 @@ dd {
 .author-preview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   overflow-wrap: anywhere;
 }
 .author {
   border-block-end: 1px solid var(--divider-color);
-  padding-block-end: 8px;
+  padding-block-end: var(--ha-space-2, 8px);
   overflow-anchor: none;
 }
 .save-reason {
@@ -763,14 +763,14 @@ dd {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .diagnosis {
   min-block-size: 3em;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .diagnosis ha-expansion-panel[expanded] {
   flex-basis: 100%;
