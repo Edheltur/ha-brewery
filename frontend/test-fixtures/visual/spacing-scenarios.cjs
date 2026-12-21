@@ -290,6 +290,36 @@ module.exports = {
     behavior: layout,
     targets: { screen },
   },
+  "spacing-batch-overview": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { batch: "planned" });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator(".batch-actions").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "spacing-start": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        blockers: "",
+        spacingStart: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      await card
+        .getByRole("button", {
+          name: language === "ru" ? "Начать варку" : "Start brew",
+          exact: true,
+        })
+        .click();
+      await card.locator("fieldset.instruments > ha-expansion-panel").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
   "import-selected": {
     async open(page, url, language, dark) {
       const { card } = await module.exports["import-frame"].open(page, url, language, dark);

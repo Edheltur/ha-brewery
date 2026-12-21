@@ -236,16 +236,6 @@
               "token": "--ha-space-2",
               "initial": "8px",
               "changed": "11px"
-            },
-            "margin-block-start": {
-              "token": "--ha-space-4",
-              "initial": "16px",
-              "changed": "19px"
-            },
-            "padding-block-start": {
-              "token": "--ha-space-3",
-              "initial": "12px",
-              "changed": "15px"
             }
           }
         }

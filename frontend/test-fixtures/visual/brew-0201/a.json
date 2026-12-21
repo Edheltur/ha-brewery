@@ -2,6 +2,28 @@
   "requireA": true,
   "mechanical": [
     {
+      "id": "04",
+      "file": "frontend/forms/brewery-form.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".stacked-actions",
+      "property": "margin-block-start",
+      "value": "16px",
+      "token": "--ha-space-4",
+      "selector": "#batch-panel-technology form > .stacked-actions"
+    },
+    {
+      "id": "05",
+      "file": "frontend/forms/brewery-form.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".stacked-actions",
+      "property": "padding-block-start",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": "#batch-panel-technology form > .stacked-actions"
+    },
+    {
       "id": "12",
       "file": "frontend/screens/batch-calendar.vue",
       "block": 0,
@@ -11,6 +33,72 @@
       "value": "8px",
       "token": "--ha-space-2",
       "selector": ".batches .batch-calendar"
+    },
+    {
+      "id": "15",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".batch-tabs",
+      "property": "margin-block",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": ".batch-tabs"
+    },
+    {
+      "id": "16",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".batch-actions",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".batch-actions"
+    },
+    {
+      "id": "17",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".batch-actions",
+      "property": "margin-block",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": ".batch-actions"
+    },
+    {
+      "id": "19",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".editor-heading",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".mineralization .editor-heading"
+    },
+    {
+      "id": "23",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".mineralization",
+      "property": "margin-block-start",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": ".mineralization"
+    },
+    {
+      "id": "24",
+      "file": "frontend/screens/batch-planning.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".mineralization h4",
+      "property": "margin-block",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".mineralization h4"
     },
     {
       "id": "27",
@@ -134,6 +222,28 @@
       "selector": "ha-expansion-panel > .row:first-of-type"
     },
     {
+      "id": "65",
+      "file": "frontend/screens/start-brew-form.vue",
+      "block": 0,
+      "context": [],
+      "rule": "legend",
+      "property": "margin-block-end",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": "fieldset.instruments legend"
+    },
+    {
+      "id": "66",
+      "file": "frontend/screens/start-brew-form.vue",
+      "block": 0,
+      "context": [],
+      "rule": "ha-expansion-panel",
+      "property": "margin-block-end",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": "fieldset.instruments > ha-expansion-panel:first-of-type"
+    },
+    {
       "id": "69",
       "file": "frontend/screens/water-profile-picker.vue",
       "block": 0,
@@ -245,6 +355,66 @@
     }
   ],
   "scenarios": {
+    "water-planning": {
+      "mechanicalIds": ["04", "05", "19", "23", "24"],
+      "bindings": [
+        {
+          "selector": "#batch-panel-technology form > .stacked-actions",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            },
+            "padding-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        },
+        {
+          "selector": ".mineralization .editor-heading",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".mineralization",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        },
+        {
+          "selector": ".mineralization h4",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    },
     "spacing-catalog": {
       "mechanicalIds": ["12", "47", "48"],
       "bindings": [
@@ -285,6 +455,51 @@
               "token": "--ha-space-4",
               "initial": "16px",
               "changed": "19px"
+            }
+          }
+        }
+      ]
+    },
+    "spacing-batch-overview": {
+      "mechanicalIds": ["15", "16", "17"],
+      "bindings": [
+        {
+          "selector": ".batch-tabs",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        },
+        {
+          "selector": ".batch-actions",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
             }
           }
         }
@@ -431,6 +646,31 @@
               "initial": "4px",
               "changed": "7px"
             },
+            "margin-block-end": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        }
+      ]
+    },
+    "spacing-start": {
+      "mechanicalIds": ["65", "66"],
+      "bindings": [
+        {
+          "selector": "fieldset.instruments legend",
+          "roles": {
+            "margin-block-end": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        },
+        {
+          "selector": "fieldset.instruments > ha-expansion-panel:first-of-type",
+          "roles": {
             "margin-block-end": {
               "token": "--ha-space-1",
               "initial": "4px",

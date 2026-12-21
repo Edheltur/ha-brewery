@@ -600,7 +600,28 @@ const callWS = async (msg) => {
             ],
             data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
-          start_form: { schema: [], data: {} },
+          start_form: {
+            schema: params.has("spacingStart")
+              ? [
+                  {
+                    name: "instruments",
+                    label_key: "ui.planning.instruments",
+                    selector: {
+                      select: {
+                        multiple: true,
+                        options: [
+                          {
+                            value: "hydrometer_sg_20c",
+                            label_key: "instruments.hydrometer_sg_20c.title",
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ]
+              : [],
+            data: {},
+          },
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",

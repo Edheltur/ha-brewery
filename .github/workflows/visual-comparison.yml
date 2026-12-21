@@ -40,6 +40,9 @@ on:
       artifact:
         type: string
         required: true
+      compare_minutes:
+        type: number
+        default: 20
 
 permissions:
   contents: read
@@ -48,7 +51,7 @@ jobs:
   compare:
     name: Compare (${{ matrix.check }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.compare_minutes > 20 && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +75,7 @@ jobs:
           python -m pip install 'home-assistant-frontend==20261028.4'
           npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
       - name: Compare two revisions
-        timeout-minutes: 20
+        timeout-minutes: ${{ inputs.compare_minutes || 20 }}
         env:
           REQUESTED_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
           REQUESTED_HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
