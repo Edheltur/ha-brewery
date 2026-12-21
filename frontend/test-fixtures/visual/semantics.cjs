@@ -314,11 +314,6 @@ function mechanical(base, head, specs, registry) {
       expected = expected.slice(0, from) + replacement + expected.slice(end);
     if (expected !== next) reasons.push(`Unlisted or missing source delta: ${file}`);
   }
-  const triples = replacements.flatMap(({ selector, computed, token }) =>
-    computed.map((property) => JSON.stringify([selector, property, token])),
-  );
-  if (new Set(triples).size !== triples.length)
-    reasons.push("Computed consumer evidence is reused across replacements");
   return {
     changed,
     replacements,

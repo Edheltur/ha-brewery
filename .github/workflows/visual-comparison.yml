@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","missing-assignment","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -85,14 +85,16 @@ jobs:
               head=$(node frontend/test-fixtures/visual/control.cjs "$CHECK" "$base" "$control_dir")
               base=$(node -p 'require(process.argv[1]).base' "$control_dir/control.json")
               PLAN="$control_dir/plan.json"
-              SCENARIO=$(node -p 'require(process.argv[1]).name' "$control_dir/control.json")
+              SCENARIO=$(node -p 'require(process.argv[1]).names.join(",")' "$control_dir/control.json")
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
               ;;
           esac
-          args=(--scenario "$SCENARIO" --output "$output")
+          args=(--output "$output")
+          IFS=, read -ra scenarios <<< "$SCENARIO"
+          for scenario in "${scenarios[@]}"; do args+=(--scenario "$scenario"); done
           if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
           case "$CHECK" in
-            shift|missing|aliases|name|ws|neighbor|wrong-binding)
+            shift|missing|aliases|name|ws|neighbor|wrong-binding|missing-assignment)
               status=0
               node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" --fail-fast || status=$?
               mkdir -p "$output"

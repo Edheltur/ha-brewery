@@ -4,6 +4,11 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { audit, git, mechanical } = require("./semantics.cjs");
+const {
+  prepareMechanical,
+  scenarioMechanical,
+  finishMechanical,
+} = require("./mechanical-plan.cjs");
 
 test("audits nested references, real tokens, removed cross-file aliases and cascade order", () => {
   const parent = process.cwd();
@@ -113,8 +118,58 @@ test("mechanical A accounts for every source delta and leaves duplicate literals
     assert.ok(
       !mechanical(base, head, [...specs, { ...specs[0], rule: ".duplicate" }], registry).eligible,
     );
+    const plan = {
+      mechanical: specs.map((spec, index) => ({ ...spec, id: String(index) })),
+      scenarios: { recipe: { mechanicalIds: ["0"] }, sparge: { mechanicalIds: ["1"] } },
+    };
+    const names = ["recipe", "sparge"];
+    const pkg = prepareMechanical(plan, names, base, head, registry);
+    assert.deepEqual(
+      scenarioMechanical(pkg, "recipe").replacements.map(({ id }) => id),
+      ["0"],
+    );
+    const variants = [{ width: 320 }, { width: 360 }];
+    const pairs = names.flatMap((scenario, index) =>
+      variants.map((variant) => ({
+        scenario,
+        variant,
+        failures: [],
+        assessment: { evidence: [{ spec: { id: String(index) }, passed: true }] },
+      })),
+    );
+    assert.equal(finishMechanical(pkg, variants, pairs, []).level, "A");
+    assert.equal(finishMechanical(pkg, variants, pairs.slice(0, -1), []).level, "B/C");
+    for (const bad of [
+      prepareMechanical(plan, ["recipe"], base, head, registry),
+      prepareMechanical(
+        { ...plan, scenarios: { ...plan.scenarios, sparge: { mechanicalIds: ["unknown"] } } },
+        names,
+        base,
+        head,
+        registry,
+      ),
+      prepareMechanical(
+        {
+          ...plan,
+          scenarios: {
+            ...plan.scenarios,
+            sparge: { ...plan.scenarios.sparge, change: { property: "color" } },
+          },
+        },
+        names,
+        base,
+        head,
+        registry,
+      ),
+    ])
+      assert.equal(finishMechanical(bad, variants, pairs, []).level, "B/C");
     const extra = snapshot(updated.replace(".duplicate {", ".another {"));
     assert.ok(!mechanical(base, extra, specs, registry).eligible);
+    assert.equal(
+      finishMechanical(prepareMechanical(plan, names, base, extra, registry), variants, pairs, [])
+        .level,
+      "B/C",
+    );
     const changedDom = snapshot(updated.replace("<p />", "<div />"));
     assert.ok(!mechanical(base, changedDom, specs, registry).eligible);
   } finally {

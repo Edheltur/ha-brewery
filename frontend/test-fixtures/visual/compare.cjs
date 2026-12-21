@@ -5,7 +5,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
-const { audit, git, mechanical } = require("./semantics.cjs");
+const { audit, git } = require("./semantics.cjs");
+const {
+  prepareMechanical,
+  scenarioMechanical,
+  finishMechanical,
+} = require("./mechanical-plan.cjs");
 const { observeMechanical } = require("./mechanical-browser.cjs");
 const { buildEvidence, observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
 const scenarios = require("./scenarios.cjs");
@@ -481,11 +486,12 @@ function selected(value, variant) {
 
 let ha;
 let fixtureInputs;
+let packageA;
 async function compare(context, pixelPage, urls, builds, name, variant) {
   const scenario = scenarios[name];
   const options = plan.scenarios?.[name] ?? {};
   const changes = options.changes ?? (options.change ? [options.change] : []);
-  const assessment = options.mechanical && mechanical(base, head, options.mechanical, ha.registry);
+  const assessment = scenarioMechanical(packageA, name);
   const nameParts = [
     name,
     variant.width,
@@ -619,7 +625,8 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
     };
   });
   const levelA = assessment?.eligible && replacementEvidence.every((entry) => entry.passed);
-  if (options.requireA && !levelA) failures.push("Level A evidence is incomplete; evaluate as B/C");
+  if (plan.requireA && assessment && !levelA)
+    failures.push("Level A evidence is incomplete; evaluate as B/C");
   if (options.requireBindings && !(options.bindings?.length && after.tokens.length))
     failures.push("Required token binding is missing");
 
@@ -688,6 +695,7 @@ async function compare(context, pixelPage, urls, builds, name, variant) {
     changes,
     assessment: assessment && {
       ...assessment,
+      scope: "scenario",
       level: levelA ? "A" : "B",
       evidence: replacementEvidence,
     },
@@ -716,6 +724,13 @@ async function main() {
     );
     ha = haTokens(process.env.BREW_HA_FRONTEND);
     report.ha = { file: ha.file, sha256: ha.sha256 };
+    assert.ok(
+      Object.values(plan.scenarios ?? {}).every(
+        (options) => options.mechanical === undefined && options.requireA === undefined,
+      ),
+      "Declare mechanical replacements and requireA at the plan level",
+    );
+    packageA = prepareMechanical(plan, names, base, head, ha.registry);
     const fixtureFiles = {
       "fixture.js": "../action-menus/fixture.js",
       "index.html": "../action-menus/index.html",
@@ -803,6 +818,10 @@ async function main() {
       report.failures.push("Missing screenshot pairs");
     if (report.pairs.some((pair) => pair.failures.length))
       report.failures.push("Pair comparisons failed");
+    if (packageA)
+      report.mechanical = finishMechanical(packageA, variants, report.pairs, report.failures);
+    if (plan.requireA && report.mechanical?.level !== "A")
+      report.failures.push("Level A package evidence is incomplete; evaluate as B/C");
     report.completed = true;
     writeReport();
     console.log(

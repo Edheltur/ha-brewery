@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const [kind, base, directory] = process.argv.slice(2);
 assert.match(base, /^[0-9a-f]{40}$/);
+const sparge = "frontend/screens/brew-controls.vue";
 const recipeFile = "frontend/screens/recipe-screen.vue";
 const heading = "ha-card.card > .heading";
 const navigation = "ha-card.card > .navigation";
@@ -23,9 +24,10 @@ const equivalent = {
     },
     { from: "gap: 12px;", to: "gap: var(--ha-space-3, 12px);" },
   ],
-  scenario: {
+  plan: {
     mechanical: [
       {
+        id: "recipe-heading",
         file: recipeFile,
         block: 0,
         rule: ".heading",
@@ -35,6 +37,7 @@ const equivalent = {
         value: "12px",
       },
       {
+        id: "recipe-navigation",
         file: recipeFile,
         block: 0,
         rule: ".navigation",
@@ -45,18 +48,72 @@ const equivalent = {
       },
     ],
     requireA: true,
-    requireBindings: true,
-    bindings: [
-      { selector: heading, roles: { "margin-bottom": spacing } },
-      { selector: navigation, roles: { "row-gap": spacing, "column-gap": spacing } },
+    scenarios: {
+      recipe: {
+        mechanicalIds: ["recipe-heading", "recipe-navigation"],
+        requireBindings: true,
+        bindings: [
+          { selector: heading, roles: { "margin-bottom": spacing } },
+          { selector: navigation, roles: { "row-gap": spacing, "column-gap": spacing } },
+        ],
+      },
+    },
+  },
+};
+const stageGap = { token: "--ha-space-2", initial: "8px", changed: "11px" };
+const packageControl = {
+  ...equivalent,
+  names: ["recipe", "sparge"],
+  edits: [
+    ...equivalent.edits,
+    {
+      file: sparge,
+      from: "align-items: baseline;\n  gap: 8px;\n}\n.stage h3",
+      to: "align-items: baseline;\n  gap: var(--ha-space-2, 8px);\n}\n.stage h3",
+    },
+  ],
+  plan: {
+    ...equivalent.plan,
+    mechanical: [
+      ...equivalent.plan.mechanical,
+      {
+        id: "sparge-stage",
+        file: sparge,
+        block: 0,
+        rule: ".stage",
+        selector: ".stage",
+        property: "gap",
+        token: stageGap.token,
+        value: "8px",
+      },
     ],
+    scenarios: {
+      ...equivalent.plan.scenarios,
+      sparge: {
+        mechanicalIds: ["sparge-stage"],
+        bindings: [{ selector: ".stage", roles: { "row-gap": stageGap, "column-gap": stageGap } }],
+      },
+    },
   },
 };
 const controls = {
-  equivalent,
+  equivalent: packageControl,
+  "missing-assignment": {
+    ...packageControl,
+    plan: { ...packageControl.plan, scenarios: equivalent.plan.scenarios },
+    expected: { unassigned: "sparge-stage" },
+  },
   "wrong-binding": {
     ...equivalent,
-    scenario: { ...equivalent.scenario, bindings: equivalent.scenario.bindings.slice(1) },
+    plan: {
+      ...equivalent.plan,
+      scenarios: {
+        recipe: {
+          ...equivalent.plan.scenarios.recipe,
+          bindings: equivalent.plan.scenarios.recipe.bindings.slice(1),
+        },
+      },
+    },
     expected: { pair: "Level A evidence is incomplete; evaluate as B/C", wrongBinding: true },
   },
   allowed: {
@@ -75,7 +132,6 @@ const controls = {
     },
   },
 };
-const sparge = "frontend/screens/brew-controls.vue";
 const track = ".sparge-track {";
 const radius = "border-radius: 0.25rem;";
 const readout = controls.allowed.to;
@@ -142,19 +198,38 @@ Object.assign(controls, {
   },
 });
 assert.ok(Object.hasOwn(controls, kind), "Unknown comparison control");
-const { file, name, from, to, seed, edits = [{ from, to }], scenario, expected } = controls[kind];
+const {
+  file,
+  name,
+  names = [name],
+  from,
+  to,
+  seed,
+  edits = [{ from, to }],
+  scenario,
+  plan = { scenarios: { [name]: scenario } },
+  expected,
+} = controls[kind];
 const env = { ...process.env, GIT_INDEX_FILE: path.join(path.resolve(directory), "index") };
 const git = (args, input) => execFileSync("git", args, { env, input, encoding: "utf8" }).trimEnd();
 
+// The omitted-assignment control changes only the plan, so it reuses both commit identities.
+const mutationKind = kind === "missing-assignment" ? "equivalent" : kind;
+const date = git(["show", "-s", "--format=%cI", base]);
+Object.assign(env, { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+
 function mutate(parent, mutations, label) {
-  let source = git(["show", `${parent}:${file}`]);
-  for (const { from, to } of mutations) {
+  const sources = new Map();
+  for (const { file: target = file, from, to } of mutations) {
+    const source = sources.get(target) ?? git(["show", `${parent}:${target}`]);
     assert.equal(source.split(from).length, 2, "Control must match exactly one declaration block");
-    source = source.replace(from, to);
+    sources.set(target, source.replace(from, to));
   }
-  const blob = git(["hash-object", "-w", "--stdin"], source + "\n");
   git(["read-tree", parent]);
-  git(["update-index", "--cacheinfo", `100644,${blob},${file}`]);
+  for (const [target, source] of sources) {
+    const blob = git(["hash-object", "-w", "--stdin"], source + "\n");
+    git(["update-index", "--cacheinfo", `100644,${blob},${target}`]);
+  }
   const tree = git(["write-tree"]);
   return git([
     "-c",
@@ -166,22 +241,20 @@ function mutate(parent, mutations, label) {
     "-p",
     parent,
     "-m",
-    `Temporary control: ${kind} ${label}`,
+    `Temporary control: ${mutationKind} ${label}`,
   ]);
 }
 
 const controlBase = seed ? mutate(base, seed, "base") : base;
 const commit = mutate(controlBase, edits, "candidate");
-fs.writeFileSync(
-  path.join(directory, "plan.json"),
-  JSON.stringify({ scenarios: { [name]: scenario } }),
-);
+fs.writeFileSync(path.join(directory, "plan.json"), JSON.stringify(plan));
 fs.writeFileSync(
   path.join(directory, "control.json"),
   JSON.stringify(
     {
       kind,
       name,
+      names,
       target: base,
       base: controlBase,
       head: commit,
