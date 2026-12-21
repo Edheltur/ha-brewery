@@ -109,6 +109,7 @@ async function spargeBehavior(page, { card, add, progress }) {
       target,
       focusLost: !target.visible || target.tag === "body" || target.role === "none",
       progress: await progress.ariaSnapshot(),
+      value: await read(),
       command: await add.ariaSnapshot(),
       busy: await card.locator(".sparge-command ha-button").first().getAttribute("aria-busy"),
       alert: await card.locator('ha-alert[alert-type="error"]').count(),

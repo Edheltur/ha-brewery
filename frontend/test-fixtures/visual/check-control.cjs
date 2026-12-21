@@ -48,6 +48,9 @@ try {
           report.semantics.some((result) => result.property === property && result.reasons.length),
         );
     }
+    if (["aliases", "name", "ws"].includes(control.kind)) assert.equal(pair.pixels.total, 0);
+    if (control.kind === "shift")
+      assert.equal(pair.after.geometry.track.box[0] - pair.before.geometry.track.box[0], 1);
     if (expected.command)
       assert.ok(pair.after.behavior.calls.some(({ type }) => type === expected.command));
     if (control.kind === "neighbor") {

@@ -77,7 +77,7 @@ jobs:
             recipe) SCENARIO=recipe ;;
             self)
               base="$head"
-              node --test frontend/test-fixtures/visual/semantics.test.cjs
+              node --test frontend/test-fixtures/visual/semantics-check.cjs
               ;;
             *)
               base="$head"

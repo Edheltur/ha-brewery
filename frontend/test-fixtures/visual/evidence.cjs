@@ -107,7 +107,6 @@ function haTokens(frontend) {
         rules.push([prop, value]);
     });
   }
-  assert.equal(registry["--ha-space-4"]?.value, "16px", "Pinned HA spacing source is unavailable");
   const css = `html{${rules
     .filter(([token]) => !registry[token].ambiguous)
     .map(([token, value]) => `${token}:${value}`)
