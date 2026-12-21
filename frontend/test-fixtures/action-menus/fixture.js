@@ -143,7 +143,10 @@ function additionProjection(stage) {
   }
 }
 
+const spargeProgressScenario = params.has("spargeProgress");
+const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l });
 let state = snapshot("lautering");
+if (spargeProgressScenario) state.sparge = sparge(2);
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
 let startProjection = {};
@@ -319,6 +322,10 @@ window.fixture = {
   message(key) {
     return key.split(".").reduce((value, part) => value[part], locale);
   },
+  publishSparge(added) {
+    state = { ...state, revision: state.revision + 1, sparge: sparge(added) };
+    publish(state);
+  },
   setLastSpargePortion() {
     state = { ...snapshot("lautering", true), revision: state.revision + 1 };
     publish(state);
@@ -452,6 +459,20 @@ const callWS = async (msg) => {
     case "brewery/batches/start":
       throw { code: "unauthorized" };
     case "brewery/brews/execute":
+      if (spargeProgressScenario && msg.action === "add_sparge_water") {
+        const accepted = {
+          ...state,
+          revision: state.revision + 1,
+          sparge: sparge(state.sparge.added_l + 2),
+        };
+        return new Promise((resolve, reject) => {
+          window.fixture.refuse = () => reject({ code: "unauthorized" });
+          window.fixture.settle = () => {
+            if (accepted.revision > state.revision) state = accepted;
+            resolve({ outcome: "applied", state: accepted });
+          };
+        });
+      }
       if (blockerScenario && msg.action === "finish_brew") {
         return {
           outcome: "confirmation_required",
