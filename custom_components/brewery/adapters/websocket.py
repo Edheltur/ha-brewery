@@ -1010,7 +1010,7 @@ def _command_schemas() -> dict[str, VolDictType]:
 
     def validate_calculation(value: object) -> object:
         if not calculation.is_valid(value):
-            raise probatio.Invalid("Expected either doses_g_l or preferred_forms")
+            raise probatio.Invalid("Expected a list of preferred salt forms")
         return value
 
     def schema_validator(

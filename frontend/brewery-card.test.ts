@@ -4142,12 +4142,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const button = (label: string) =>
     [
       ...root.querySelectorAll<HTMLElement>(
-        "button, ha-button, ha-dropdown-item, ha-tab-group-tab",
+        "button, ha-button, ha-icon-button, ha-dropdown-item, ha-tab-group-tab",
       ),
-    ].find((element) => element.textContent?.trim() === label);
+    ].find((element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label);
   const click = async (label: string) => {
     await vi.waitFor(() => {
-      expect(button(label)).toBeDefined();
+      expect(button(label), label).toBeDefined();
       expect(button(label)).not.toMatchObject({ disabled: true });
     });
     const action = button(label)!;
@@ -4179,14 +4179,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const checkMineralization = (variant: "2.5" | "3.5" | "refreshed") => {
     const tables = root.querySelectorAll("#batch-panel-technology table");
-    expect(tables).toHaveLength(1);
+    expect(tables.length).toBeGreaterThan(0);
+    const table = tables[tables.length - 1]!;
     expect(
-      Array.from(tables[0]!.querySelectorAll("thead th"), (cell) =>
+      Array.from(table.querySelectorAll("thead th"), (cell) =>
         (cell.firstElementChild ?? cell).textContent?.trim(),
       ),
     ).toEqual(["Salt", "Mash", "Sparge"]);
     expect(
-      Array.from(tables[0]!.querySelectorAll("tbody tr"), (row) =>
+      Array.from(table.querySelectorAll("tbody tr"), (row) =>
         Array.from(row.children, (cell) => (cell.lastElementChild ?? cell).textContent?.trim()),
       ),
     ).toEqual([
@@ -4196,7 +4197,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         { "2.5": "0.18", "3.5": "0.25", refreshed: "0.26" }[variant],
       ],
     ]);
-    const profiles = Array.from(root.querySelectorAll(".ions"));
+    const profiles = Array.from(root.querySelectorAll(".ions")).slice(variant === "3.5" ? -1 : -2);
     const mash = ["19", "—", "—", "34", "0", "—"];
     expect(profiles.map((profile) => profile.previousElementSibling?.textContent?.trim())).toEqual(
       variant === "3.5" ? ["Mash and sparge"] : ["Mash water", "Sparge water"],
@@ -4221,17 +4222,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const calculateAndAccept = async (action: string, rejected = false) => {
     await click(action);
-    await click("Set up mineralization");
-    await click("By dosage");
-    enter("calcium_chloride_dihydrate", "0,07");
-    await click("Calculate composition");
     await vi.waitFor(() => checkMineralization(rejected ? "2.5" : "refreshed"));
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
       expect(root.querySelector(".water-warning")).toBeNull();
       expect((button("Save water preparation") as HTMLButtonElement).disabled).toBe(true);
-      await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("3.5"));
     }
     const requests = (type: string) =>
@@ -4245,12 +4241,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         expect(root.textContent).toContain("The water plan is out of date.");
         expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       });
-      expect(button("Calculate composition")).toHaveProperty("disabled", true);
       rereadAfterWaterRejection.resolve();
-      // Preview becomes available only once the error handler finishes rereading the batch.
-      await vi.waitFor(() =>
-        expect(button("Calculate composition")).toHaveProperty("disabled", false),
-      );
       expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       expect(root.querySelector("#batch-panel-technology table")).toBeNull();
       expect(root.querySelector(".ions")).toBeNull();
@@ -4258,10 +4249,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(input("mash_water_volume").value).toBe("18.5");
       expect(input("sparge_water_volume").value).toBe("0");
       expect(input("sparge_water_reserve_volume").value).toBe("3,5");
-      expect(input(salt).value).toBe("0,07");
       expect(button("Save water preparation")).toHaveProperty("disabled", true);
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
-      await click("Calculate composition");
       await vi.waitFor(() => checkMineralization("refreshed"));
       expect(root.querySelector(".ions")?.closest("ha-expansion-panel")).toHaveProperty(
         "expanded",
@@ -4341,8 +4330,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Add water preparation");
   expect(input("sparge_water_volume").value).toBe("0");
   expect(input("sparge_water_reserve_volume").value).toBe("");
-  await confirm();
-  expect(input("sparge_water_reserve_volume").getAttribute("aria-invalid")).toBe("true");
+  expect(button("Save water preparation")).toHaveProperty("disabled", true);
   await click("Discard changes");
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
 
@@ -4360,6 +4348,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.querySelector("form")).toBe(savedEditor);
   expect(input("sparge_water_reserve_volume").value).toBe("2,5");
   expect(callWS.mock.calls).toHaveLength(callsBeforeTabs);
+  await click("Cancel mineralization editing");
   await confirm();
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
@@ -4409,7 +4398,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     sparge_water_reserve_volume: 3.5,
     mineralization: {
       confirmation: freshQuote.confirmation,
-      calculation: { doses_g_l: { calcium_chloride_dihydrate: 0.07 } },
+      calculation: { preferred_forms: expect.arrayContaining([salt]) },
     },
   });
 
@@ -12853,6 +12842,8 @@ function planningReviewFixture(
     batchRevision: 10,
     basis: { mash: 23, sparge: originalSparge } as { mash: number | null; sparge: number | null },
     scaleAvailable: true,
+    waterTargets: undefined as { sulfate: number } | undefined,
+    legacySalts: false,
     readFails: false,
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
@@ -12905,9 +12896,23 @@ function planningReviewFixture(
         return {
           batch: {
             id: batchId,
-            brew: { planned_at: planned_at + "Z" },
+            brew: {
+              planned_at: planned_at + "Z",
+              ...(state.legacySalts && { recipe_id: "stout" }),
+            },
             recipe_scale: state.savedScale,
+            ...(state.legacySalts
+              ? {
+                  water_plan: {
+                    salt_additions: {
+                      calcium_chloride_dihydrate: { mash: { value: 1.15, unit: "g" } },
+                    },
+                  },
+                }
+              : {}),
           },
+          water_targets: state.waterTargets,
+          water_plan_status: state.legacySalts ? "accepted" : undefined,
           effective_recipe: stout.recipe,
           recipe_revision: state.revision,
           revision: state.batchRevision,
@@ -12925,6 +12930,7 @@ function planningReviewFixture(
         };
       }
       case "brewery/batches/preview_draft_water_plan": {
+        request.id = waterPreviews.length + 1;
         const preview = Promise.withResolvers<unknown>();
         waterPreviews.push(preview);
         return preview.promise;
@@ -13309,69 +13315,106 @@ it("compares restored raw water input with the latest confirmed plan", async () 
   ]);
 });
 
-it("discards only the mineralization draft and rejects a preview from before reconnect", async () => {
-  const plan = planningReviewFixture("water-cancel", "water-cancel");
+it("accepts only the latest automatic water preview after a failure and retry", async () => {
+  const plan = planningReviewFixture("water-race", "water-race");
+  plan.state.waterTargets = { sulfate: 50 };
   await plan.open();
   const reserve = 'input[id$="-sparge_water_reserve_volume"]';
-  await vi.waitFor(() => expect(plan.input(reserve)).toBeTruthy());
-  plan.button("Set up mineralization")!.click();
-  const dose = 'input[id$="-calcium_chloride_anhydrous"]';
-  await vi.waitFor(() => expect(plan.input(dose)).toBeTruthy());
-  expect(plan.root().querySelector(".water-dirty")).toBeNull();
-  plan.enter(dose, "0.075");
-  await vi.waitFor(() => expect(plan.root().querySelector(".water-dirty")).not.toBeNull());
-  plan.enter(dose, "");
-  await vi.waitFor(() => expect(plan.root().querySelector(".water-dirty")).toBeNull());
-  plan.button("Cancel mineralization editing")!.click();
-  await vi.waitFor(() => expect(plan.button("Set up mineralization")).toBeTruthy());
-  plan.scaling(true);
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
-  plan.previews[0]!.resolve({
-    recipe_revision: 1,
-    recipe_scale: 1,
-    volumes: { mash: 23, sparge: 15 },
+  const reply = (confirmation: string, value: number) => ({
+    confirmation,
+    doses_g_l: {},
+    mash: {
+      masses_g: { calcium_chloride_dihydrate: value },
+      concentrations_mg_l: { sulfate: 0 },
+      deviations_mg_l: { sulfate: -50 },
+    },
+    sparge: null,
   });
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
   plan.enter(reserve, "4.125");
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
-  plan.previews[1]!.resolve({
-    recipe_revision: 1,
-    recipe_scale: 1,
-    volumes: { mash: 23, sparge: 15 },
-  });
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
-  plan.button("Set up mineralization")!.click();
-  await vi.waitFor(() => expect(plan.button("Calculate composition")).toBeTruthy());
-  plan.button("Calculate composition")!.click();
-  const close = () => plan.button("Cancel mineralization editing");
-  await vi.waitFor(() => {
-    expect(close()?.localName).toBe("ha-icon-button");
-    expect(close()).toHaveProperty("disabled", true);
-    expect(plan.waterPreviews).toHaveLength(1);
-  });
-  plan.reconnect();
-  plan.waterPreviews[0]!.resolve({ confirmation: "obsolete", doses_g_l: {} });
-  await vi.waitFor(() => expect(close()).toHaveProperty("disabled", false));
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(2));
+  plan.waterPreviews[1]!.reject(new Error("Preview unavailable"));
+  await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
   expect(plan.confirm().disabled).toBe(true);
-  close()!.click();
+  expect(plan.writes()).toHaveLength(0);
+  plan.button("Retry")!.click();
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(3));
+  plan.waterPreviews[2]!.resolve(reply("current", 1.24));
+  await vi.waitFor(() => {
+    expect(plan.root().textContent).toContain("Outside tolerance");
+    expect(plan.root().querySelector(".mineralization table")?.textContent).toContain("1.24");
+    expect(plan.confirm().disabled).toBe(false);
+  });
+  plan.waterPreviews[0]!.resolve(reply("obsolete", 9.99));
+  await nextTick();
+  expect(plan.root().querySelector(".mineralization table")?.textContent).toContain("1.24");
+  expect(plan.writes()).toHaveLength(0);
+  plan.confirm().click();
+  plan.confirm().click();
+  await vi.waitFor(() =>
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        type: "brewery/batches/set_water_volumes",
+        sparge_water_reserve_volume: 4.125,
+        mineralization: {
+          calculation: { preferred_forms: expect.any(Array) },
+          confirmation: "current",
+        },
+      }),
+    ]),
+  );
+});
+
+it("discards a preview on reconnect and keeps volume edits on local cancellation", async () => {
+  const plan = planningReviewFixture("water-cancel", "water-cancel");
+  plan.state.waterTargets = { sulfate: 50 };
+  await plan.open();
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+  const reserve = 'input[id$="-sparge_water_reserve_volume"]';
+  plan.enter(reserve, "4.125");
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(2));
+  plan.reconnect();
+  plan.waterPreviews[1]!.resolve({ confirmation: "obsolete", doses_g_l: {} });
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(3));
+  expect(plan.confirm().disabled).toBe(true);
+  plan.button("Cancel mineralization editing")!.click();
   await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
   expect(plan.input(reserve).value).toBe("4.125");
-  expect(
-    Array.from(plan.root().querySelectorAll<HTMLElement & { name: string }>("ha-selector")).find(
-      (field) => field.name === "scale_recipe",
-    ),
-  ).toHaveProperty("value", true);
   expect(plan.writes()).toHaveLength(0);
-  plan.button("Set up mineralization")!.click();
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(true));
-  expect(plan.waterPreviews).toHaveLength(1);
   plan.button("Discard changes")!.click();
   await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
   expect(plan.writes()).toHaveLength(0);
-  plan.button("Add water preparation")!.click();
-  await vi.waitFor(() => expect(plan.input(reserve).value).toBe("2"));
-  expect(plan.root().querySelector(".water-dirty")).toBeNull();
 });
+
+it.each(["unchanged", "cancelled", "removed"])(
+  "saves legacy salt additions without a target only according to explicit removal (%s)",
+  async (action) => {
+    const plan = planningReviewFixture(`legacy-${action}`, `legacy-${action}`);
+    plan.state.legacySalts = true;
+    await plan.open(true, "Edit water preparation");
+    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    expect(plan.root().textContent).toContain("Calcium chloride dihydrate");
+    expect(plan.waterPreviews).toHaveLength(0);
+    if (action !== "unchanged") {
+      plan.button("Remove salt additions")!.click();
+      await vi.waitFor(() => expect(plan.root().textContent).toContain("Saving will remove"));
+      if (action === "cancelled") {
+        plan.button("Cancel")!.click();
+        await vi.waitFor(() => expect(plan.button("Remove salt additions")).toBeTruthy());
+      }
+    }
+    expect(plan.writes()).toHaveLength(0);
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    expect(plan.writes()[0]).toMatchObject({
+      mash_water_volume: 23,
+      sparge_water_volume: 15,
+      sparge_water_reserve_volume: 2,
+    });
+    if (action === "removed") expect(plan.writes()[0]?.mineralization).toBeNull();
+    else expect(plan.writes()[0]).not.toHaveProperty("mineralization");
+  },
+);
 
 it.each(["correction", "restore"] as const)(
   "keeps an incompatible sparge input through card replacement until explicit %s",

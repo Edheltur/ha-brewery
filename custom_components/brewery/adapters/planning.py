@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 
 from ..documents.batch_planning import (
     BatchPlanning,
-    DirectWaterCalculation,
     InverseWaterCalculation,
     WaterPlanAcceptance,
     default_mash_ph_target,
@@ -42,9 +41,6 @@ from .instruments import instrument_field
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..documents.batch_planning import (
-        WaterCalculation,
-    )
     from ..documents.batch_planning import (
         WaterPlanPreview as MineralizationPreview,
     )
@@ -350,11 +346,7 @@ def _number(value: object) -> float:
     return number
 
 
-def _calculation(value: dict[str, Any]) -> WaterCalculation:
-    if "doses_g_l" in value:
-        return DirectWaterCalculation(
-            {name: _number(dose) for name, dose in value["doses_g_l"].items()}
-        )
+def _calculation(value: dict[str, Any]) -> InverseWaterCalculation:
     return InverseWaterCalculation(value["preferred_forms"])
 
 
