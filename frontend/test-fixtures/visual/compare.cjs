@@ -8,6 +8,8 @@ const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 const { audit, git } = require("./semantics.cjs");
 const scenarios = require("./scenarios.cjs");
 
+const dpr = 2;
+
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -244,7 +246,7 @@ async function capture(context, url, scenario, variant, bindings, filename) {
       size: parseFloat(getComputedStyle(node).fontSize),
       dpr: devicePixelRatio,
     }));
-    assert.deepEqual(actual, { ...variant, zone: "Europe/Riga", dpr: 1 });
+    assert.deepEqual(actual, { ...variant, zone: "Europe/Riga", dpr });
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.evaluate(() => {
@@ -422,7 +424,9 @@ async function compare(context, pixelPage, urls, name, variant) {
   }
   const boxes = changes.flatMap(({ target, region = target }) => {
     assert.ok(Object.hasOwn(geometry, region), "Unknown scope of allowed pixel changes");
-    return [before.geometry[region].box, geometry[region].box];
+    return [before.geometry[region].box, geometry[region].box].map((box) =>
+      box.map((value) => value * dpr),
+    );
   });
   const difference = await pixels(pixelPage, before.screenshot, after.screenshot, boxes);
   fs.writeFileSync(path.join(directory, "difference.png"), Buffer.from(difference.png, "base64"));
@@ -502,7 +506,7 @@ async function main() {
         const contexts = {};
         for (const locale of ["ru", "en"]) {
           const context = await browser.newContext({
-            deviceScaleFactor: 1,
+            deviceScaleFactor: dpr,
             locale,
             timezoneId: "Europe/Riga",
           });
