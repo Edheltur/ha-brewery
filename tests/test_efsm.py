@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 
 from custom_components.brewery.domain.efsm import (
+    ActionAvailability,
     AvailableAction,
     AvailableTransition,
     CommandUnavailable,
@@ -89,14 +90,18 @@ class TestProcessExecutor(TestCase):
         self.state = self.executor.initial_state(START)
 
     def test_preview_and_internal_command(self) -> None:
-        commands = self.executor.available_commands(self.state, 1, observed_at=LATER)
+        commands = self.executor.inspect_commands(self.state, 1, observed_at=LATER)
         self.assertEqual(
             commands,
             (
-                AvailableAction(
+                ActionAvailability(
                     "add_sparge_water",
-                    "portioned_addition",
-                    {"litres": 1, "portion": {"value": 2, "unit": "l"}},
+                    "available",
+                    AvailableAction(
+                        "add_sparge_water",
+                        "portioned_addition",
+                        {"litres": 1, "portion": {"value": 2, "unit": "l"}},
+                    ),
                 ),
                 AvailableTransition("finish", "completed", ("add_sparge_water",)),
                 AvailableTransition("cancel", "cancelled"),
@@ -110,15 +115,8 @@ class TestProcessExecutor(TestCase):
         self.assertEqual(self.handler.executions, [("add_sparge_water", 1, LATER)])
 
     def test_rechecks_availability(self) -> None:
-        self.assertNotIn(
-            "add_sparge_water",
-            [
-                command.name
-                for command in self.executor.available_commands(
-                    self.state, 0, observed_at=LATER
-                )
-            ],
-        )
+        commands = self.executor.inspect_commands(self.state, 0, observed_at=LATER)
+        self.assertEqual(commands[0], ActionAvailability("add_sparge_water", "blocked"))
         for name in ("add_sparge_water", "unknown"):
             with self.subTest(name=name), self.assertRaises(CommandUnavailable):
                 self.executor.execute(self.state, 0, name, 1, occurred_at=LATER)
@@ -152,7 +150,7 @@ class TestProcessExecutor(TestCase):
             Execution(StageState("transfer", LATER)),
         )
         restored = StageState("completed", LATER)
-        self.assertEqual(first.available_commands(restored, 2, observed_at=LATER), ())
+        self.assertEqual(first.inspect_commands(restored, 2, observed_at=LATER), ())
         with self.assertRaises(CommandUnavailable):
             first.execute(restored, 2, "cancel", None, occurred_at=LATER)
         self.assertEqual(self.handler.executions, [])
@@ -192,9 +190,7 @@ class TestProcessExecutor(TestCase):
                 self.subTest(facts=facts),
                 self.assertRaisesRegex(InvalidProcess, "boolean fact"),
             ):
-                executor.available_commands(
-                    self.state, 1, observed_at=LATER, facts=facts
-                )
+                executor.inspect_commands(self.state, 1, observed_at=LATER, facts=facts)
             with self.assertRaises(InvalidProcess):
                 executor.execute(
                     self.state, 1, "add_sparge_water", 1, occurred_at=LATER, facts=facts
@@ -220,15 +216,21 @@ class TestProcessExecutor(TestCase):
                 )
 
     def test_preview_parameters_do_not_alias_snapshot(self) -> None:
-        action, *_ = self.executor.available_commands(self.state, 10, observed_at=LATER)
-        self.assertIsInstance(action, AvailableAction)
+        offer, *_ = self.executor.inspect_commands(self.state, 10, observed_at=LATER)
+        assert isinstance(offer, ActionAvailability)
+        assert offer.command is not None
+        action = offer.command
         portion = action.parameters["portion"]
         portion["value"] = 9
 
-        next_action, *_ = self.executor.available_commands(
+        next_offer, *_ = self.executor.inspect_commands(
             self.state, 10, observed_at=LATER
         )
-        self.assertEqual(next_action.parameters["portion"], {"value": 2, "unit": "l"})
+        assert isinstance(next_offer, ActionAvailability)
+        assert next_offer.command is not None
+        self.assertEqual(
+            next_offer.command.parameters["portion"], {"value": 2, "unit": "l"}
+        )
         self.assertEqual(
             self.executor.execute(self.state, 10, action.name, 2, occurred_at=LATER),
             Execution(self.state, 8),
@@ -244,7 +246,7 @@ class TestProcessExecutor(TestCase):
         self.assertEqual(
             [
                 command.name
-                for command in executor.available_commands(
+                for command in executor.inspect_commands(
                     self.state, 2, observed_at=LATER
                 )
             ],
@@ -257,7 +259,7 @@ class TestProcessExecutor(TestCase):
         cancelled = executor.execute(self.state, 2, "cancel", None, occurred_at=LATER)
         self.assertEqual(cancelled, Execution(StageState("cancelled", LATER)))
         self.assertEqual(
-            executor.available_commands(cancelled.state, 2, observed_at=LATER), ()
+            executor.inspect_commands(cancelled.state, 2, observed_at=LATER), ()
         )
         self.assertEqual(self.handler.executions, [("add_sparge_water", 2, LATER)])
 
@@ -312,6 +314,6 @@ class TestProcessExecutor(TestCase):
     def test_unknown_current_stage(self) -> None:
         state = StageState("missing", START)
         with self.assertRaisesRegex(InvalidProcess, "Unknown current stage"):
-            self.executor.available_commands(state, 2, observed_at=LATER)
+            self.executor.inspect_commands(state, 2, observed_at=LATER)
         with self.assertRaisesRegex(InvalidProcess, "Unknown current stage"):
             self.executor.execute(state, 2, "finish", None, occurred_at=LATER)

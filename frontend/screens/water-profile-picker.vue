@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId, watch } from "vue";
+import "../ha-tabs.css";
+import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
+import DecimalInput from "../forms/decimal-input.vue";
 import { parseDecimal } from "../forms/form-values";
 import { createQuantityFormatter } from "../quantity-format";
 import { recipeCatalog } from "../recipe-catalog-api";
@@ -9,7 +11,7 @@ import { useRecipeScreenUi } from "./recipe-screen-ui";
 import { recognizeProfile, sameTargets, type Targets } from "./water-profile-selection";
 
 type Water = NonNullable<RecipeResult["water"]>;
-const props = defineProps<{ water: Water; disabled: boolean }>();
+const props = defineProps<{ water: Water; disabled: boolean; saveDisabled?: boolean }>();
 const emit = defineEmits<{ save: [targets?: Targets]; cancel: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = useId();
@@ -35,11 +37,17 @@ const initialTab =
   recognized?.kind ?? (Object.keys(props.water.targets).length ? "custom" : "functional");
 const tab = ref<Tab>(initialTab);
 const selected = ref(recognized?.name ?? (initialTab === "custom" ? "custom" : undefined));
-const targets = shallowRef<Targets>(props.water.targets);
-const draftSelected = ref(selected.value === "custom");
-const selectedTargetsInvalid = ref(false);
-const draft = shallowRef<Partial<Record<(typeof ions)[number], string>>>();
+type Ion = (typeof ions)[number];
+const ionReadingWidths = ref<Partial<Record<Ion, number>>>({});
+const ionReadingWidth = computed(() => Math.max(0, ...Object.values(ionReadingWidths.value)));
+const ionLabelHeights = ref<Partial<Record<Ion, number>>>({});
+const ionLabelHeight = computed(() => Math.max(0, ...Object.values(ionLabelHeights.value)));
+const draft = shallowRef<Partial<Record<Ion, string>>>({});
+const appliedAuthorIndex = ref<number>();
 const authorIndex = ref(0);
+const author = computed(() => props.water.author[authorIndex.value]);
+const form = useTemplateRef<HTMLFormElement>("form");
+const focusError = ref<Ion>();
 const format = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -79,74 +87,127 @@ function copyToDraft(values: Targets) {
 
 function openTab(next: Tab) {
   tab.value = next;
-  if (next === "custom" && !draft.value) copyToDraft(targets.value);
+  focusError.value = undefined;
 }
-openTab(initialTab);
+copyToDraft(props.water.targets);
 
-function changeTab(event: KeyboardEvent) {
-  const index = tabs.indexOf(tab.value);
-  const next = {
-    ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length],
-    ArrowRight: tabs[(index + 1) % tabs.length],
-    Home: tabs[0],
-    End: tabs[tabs.length - 1],
-  }[event.key];
-  if (!next || props.disabled) return;
-  event.preventDefault();
-  openTab(next);
-  (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[id="${id}-${next}"]`)?.focus();
+function selectTab(name: string) {
+  const next = tabs.find((entry) => entry === name);
+  if (!props.disabled && next && next !== tab.value) openTab(next);
 }
 
 function choose(entry: Entry) {
   if (selected.value === entry.name) return;
   selected.value = entry.name;
-  draftSelected.value = false;
-  targets.value = entry.values;
-  selectedTargetsInvalid.value = false;
+  appliedAuthorIndex.value = undefined;
+  copyToDraft(entry.values);
 }
 
 const custom = computed(() => {
   const values: Targets = {};
-  const invalid = new Set<(typeof ions)[number]>();
+  const invalid = new Map<Ion, "number_invalid" | "number_min">();
   for (const ion of ions) {
-    const raw = draft.value?.[ion]?.trim();
+    const raw = draft.value[ion]?.trim();
     if (!raw) continue;
     const value = parseDecimal(raw);
-    if (value === undefined || value < 0) invalid.add(ion);
+    if (value === undefined) invalid.set(ion, "number_invalid");
+    else if (value < 0) invalid.set(ion, "number_min");
     else values[ion] = value;
   }
   return { values, invalid };
 });
 
-function edit(ion: (typeof ions)[number], event: Event) {
-  const raw = (event.target as HTMLInputElement).value;
-  if (raw === (draft.value?.[ion] ?? "")) return;
-  draft.value = { ...draft.value, [ion]: raw };
-  chooseCustom();
-}
-
-function chooseCustom() {
-  selected.value = "custom";
-  draftSelected.value = true;
-  targets.value = custom.value.values;
-  selectedTargetsInvalid.value = !customReady.value;
-}
-
-function copyAuthor() {
-  copyToDraft(props.water.author[authorIndex.value].values);
-  draftSelected.value = false;
-}
-
+const targets = computed(() => custom.value.values);
 const customReady = computed(
-  () => !custom.value.invalid.size && Object.keys(custom.value.values).length > 0,
+  () => !custom.value.invalid.size && Object.keys(targets.value).length > 0,
 );
+const firstError = computed(() => {
+  if (selected.value !== "custom" || customReady.value) return undefined;
+  return ions.find((ion) => custom.value.invalid.has(ion)) ?? ions[0];
+});
+function inputError(ion: Ion) {
+  const { t } = i18n.value;
+  const error = custom.value.invalid.get(ion);
+  if (error === "number_invalid") return t("ui.form.number_invalid");
+  if (error === "number_min")
+    return t("ui.form.number_min", { min: `0 ${t("water.fields.concentration_unit")}` });
+  if (firstError.value === ion) return t("water.messages.insufficient");
+}
+const showAuthorPreview = computed(
+  () =>
+    author.value &&
+    (appliedAuthorIndex.value !== authorIndex.value ||
+      custom.value.invalid.size > 0 ||
+      !sameTargets(targets.value, author.value.values)),
+);
+const authorOptions = computed(() =>
+  props.water.author.map(({ name }, index, entries) => {
+    const matches = entries.filter((entry) => entry.name === name);
+    const ordinal = matches.indexOf(entries[index]) + 1;
+    return { value: index, label: matches.length > 1 ? `${name} (${ordinal})` : name };
+  }),
+);
+
+async function edit(ion: Ion, raw: string) {
+  if (raw === (draft.value[ion] ?? "")) return;
+  const wasPreviewVisible = showAuthorPreview.value;
+  draft.value = { ...draft.value, [ion]: raw };
+  selected.value = "custom";
+  if (!wasPreviewVisible && showAuthorPreview.value) {
+    await nextTick();
+    // Inserting the proposal above the fields can move the input below the keyboard.
+    // Keep the mounted control and its caret, scrolling only if it left the viewport.
+    const focused = form.value?.querySelector(".decimal:focus-within");
+    const viewport = window.visualViewport;
+    const rect = focused?.getBoundingClientRect();
+    const top = viewport?.offsetTop ?? 0;
+    if (rect && (rect.top < top || rect.bottom > top + (viewport?.height ?? innerHeight))) {
+      focused?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+}
+
+function inspectAuthor(event: CustomEvent<{ value?: number }>) {
+  const { value } = event.detail;
+  if (!props.disabled && value !== undefined && props.water.author[value]) {
+    authorIndex.value = value;
+  }
+}
+
+async function useAuthor(event: MouseEvent) {
+  if (props.disabled || !author.value) return;
+  copyToDraft(author.value.values);
+  selected.value = "custom";
+  appliedAuthorIndex.value = authorIndex.value;
+
+  const button = event.currentTarget as HTMLElement;
+  const root = button.getRootNode() as Document | ShadowRoot;
+  if (event.detail !== 0 || showAuthorPreview.value || root.activeElement !== button) return;
+
+  // Move keyboard focus before Vue removes the button. The active tab stays mounted.
+  const customTab = root.getElementById(`${id}-custom`);
+  if (!customTab) return;
+  customTab.focus({ preventScroll: true });
+  await nextTick();
+  if (root.activeElement === customTab)
+    customTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function fixInput() {
+  openTab("custom");
+  focusError.value = firstError.value;
+}
+
 const diagnosis = shallowRef<Targets>();
 const status = ref<"insufficient" | "checking" | "reachable" | "unreachable" | "unavailable">(
   "insufficient",
 );
 watch(
   [
-    () => (tab.value === "custom" && customReady.value ? custom.value.values : undefined),
+    () =>
+      tab.value === "custom" && selected.value === "custom" && customReady.value
+        ? targets.value
+        : undefined,
     () => hass.value?.callWS,
   ],
   ([values], _, onCleanup) => {
@@ -177,7 +238,7 @@ watch(
 );
 
 function save() {
-  if (props.disabled || selectedTargetsInvalid.value) return;
+  if (props.disabled || props.saveDisabled || firstError.value) return;
   const values = targets.value;
   emit("save", sameTargets(values, props.water.targets) ? undefined : values);
 }
@@ -194,28 +255,25 @@ function photo(name: string) {
 </script>
 
 <template>
-  <form class="picker" :lang="hass?.language" @submit.prevent>
-    <div
-      class="tabs"
-      role="tablist"
+  <form ref="form" class="picker" :lang="hass?.language" @submit.prevent>
+    <ha-tab-group
+      role="group"
       :aria-label="i18n.t('water.profiles.select')"
-      @keydown="changeTab"
+      :active="tab"
+      :inert="disabled"
+      @wa-tab-show="selectTab($event.detail.name)"
     >
-      <button
+      <ha-tab-group-tab
         v-for="name in tabs"
         :id="`${id}-${name}`"
         :key="name"
-        type="button"
-        role="tab"
-        :disabled="disabled"
-        :tabindex="tab === name ? 0 : -1"
-        :aria-selected="tab === name"
+        slot="nav"
+        :panel="name"
         :aria-controls="`${id}-panel`"
-        @click="openTab(name)"
       >
         {{ i18n.t(`water.profiles.${name}`) }}
-      </button>
-    </div>
+      </ha-tab-group-tab>
+    </ha-tab-group>
 
     <div :id="`${id}-panel`" role="tabpanel" :aria-labelledby="`${id}-${tab}`">
       <span :id="`${id}-recommended`" class="visually-hidden">{{
@@ -332,38 +390,64 @@ function photo(name: string) {
       </div>
 
       <div v-else class="custom">
-        <div v-if="water.author.length" class="author">
-          <label :for="`${id}-author`">{{ i18n.t("water.profiles.author") }}</label>
-          <select :id="`${id}-author`" v-model="authorIndex" :disabled="disabled">
-            <option v-for="(entry, index) in water.author" :key="index" :value="index">
-              {{ entry.name }}
-            </option>
-          </select>
-          <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="copyAuthor">
-            {{ i18n.t("water.actions.copy_profile") }}
-          </ha-button>
+        <section v-if="author" class="author">
+          <ha-select
+            v-if="water.author.length > 1"
+            :label="i18n.t('water.profiles.author')"
+            :options.prop="authorOptions"
+            :value.prop="authorIndex"
+            :disabled.prop="disabled"
+            @selected="inspectAuthor"
+          />
+          <template v-else>
+            <strong>{{ i18n.t("water.profiles.author") }}</strong>
+            <span>{{ author.name }}</span>
+          </template>
+          <div v-if="showAuthorPreview" class="author-preview">
+            <dl aria-live="polite">
+              <div v-for="ion in ions" :key="ion" class="reading">
+                <dt>{{ ionScales[ion].symbol }}</dt>
+                <dd>{{ quantity(author.values[ion], true) }}</dd>
+              </div>
+            </dl>
+            <ha-button
+              type="button"
+              appearance="outlined"
+              :disabled.prop="disabled"
+              @click="useAuthor"
+            >
+              {{ i18n.t("water.actions.use_profile") }}
+            </ha-button>
+          </div>
+        </section>
+        <div class="target-heading">
+          <strong>{{ i18n.t("water.profiles.target_composition") }}</strong>
+          <span :id="`${id}-unit`">{{ i18n.t("water.fields.concentration_unit") }}</span>
         </div>
-        <div class="concentrations">
-          <label v-for="ion in ions" :key="ion">
-            <span>{{ i18n.t(`water.concentration_labels.${ion}`) }}</span>
-            <span class="reading">
-              <input
-                type="text"
-                inputmode="decimal"
-                :value="draft?.[ion] ?? ''"
-                :disabled="disabled"
-                :aria-invalid="custom.invalid.has(ion)"
-                :aria-describedby="`${id}-unit`"
-                @input="edit(ion, $event)"
-              />
-              <span aria-hidden="true">{{ i18n.t("water.fields.concentration_unit") }}</span>
-            </span>
-          </label>
+        <div
+          class="concentrations"
+          :style="{
+            '--ion-reading-width': `${ionReadingWidth}px`,
+            '--decimal-heading-label-height': `${ionLabelHeight}px`,
+          }"
+        >
+          <DecimalInput
+            v-for="ion in ions"
+            :key="ion"
+            :field-id="`${id}-${ion}`"
+            stack-label
+            :label="i18n.t(`water.concentration_labels.${ion}`)"
+            :value="draft[ion] ?? ''"
+            :disabled="disabled"
+            :error="inputError(ion)"
+            :restore-focus="focusError === ion"
+            :described-by="`${id}-unit`"
+            @input="edit(ion, $event)"
+            @reading-width="ionReadingWidths[ion] = $event"
+            @label-height="ionLabelHeights[ion] = $event"
+          />
         </div>
-        <span :id="`${id}-unit`" class="visually-hidden">{{
-          i18n.t("water.fields.concentration_unit")
-        }}</span>
-        <div class="diagnosis">
+        <div v-if="selected === 'custom' || !selected" class="diagnosis">
           <span role="status">{{ i18n.t(`water.messages.${status}`) }}</span>
           <ha-expansion-panel
             v-if="diagnosis && status === 'unreachable'"
@@ -378,18 +462,6 @@ function photo(name: string) {
             </ul>
           </ha-expansion-panel>
         </div>
-        <span v-if="draftSelected" role="status">{{
-          i18n.t("water.messages.custom_selected")
-        }}</span>
-        <ha-button
-          v-else
-          type="button"
-          appearance="plain"
-          :disabled.prop="disabled || !customReady"
-          @click="chooseCustom"
-        >
-          {{ i18n.t("water.actions.apply_profile") }}
-        </ha-button>
       </div>
 
       <section v-if="tab !== 'custom'" class="profile-summary" aria-live="polite">
@@ -409,7 +481,7 @@ function photo(name: string) {
             </strong>
           </template>
         </div>
-        <div v-if="tab === 'functional'" class="summary-description">
+        <div v-if="tab === 'functional' && selectedProfile" class="summary-description">
           <p
             v-for="entry in functional"
             :key="entry.name"
@@ -429,6 +501,12 @@ function photo(name: string) {
     </div>
 
     <div class="actions">
+      <div v-if="tab !== 'custom' && firstError" class="save-reason">
+        <span role="status">{{ i18n.t("water.messages.fix_concentrations_to_save") }}</span>
+        <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="fixInput">
+          {{ i18n.t("water.actions.fix_concentrations") }}
+        </ha-button>
+      </div>
       <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="emit('cancel')">
         {{ i18n.t("ui.actions.cancel") }}
       </ha-button>
@@ -436,7 +514,7 @@ function photo(name: string) {
         type="button"
         appearance="filled"
         @click="save"
-        :disabled.prop="disabled || selectedTargetsInvalid"
+        :disabled.prop="disabled || saveDisabled || Boolean(firstError)"
       >
         {{ i18n.t("ui.actions.save") }}
       </ha-button>
@@ -448,8 +526,7 @@ function photo(name: string) {
 .picker,
 .custom,
 .cities,
-.special,
-.concentrations {
+.special {
   display: grid;
   gap: 8px;
 }
@@ -463,22 +540,14 @@ function photo(name: string) {
 .picker {
   margin-block: 12px;
   container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
 }
-.tabs,
+.custom {
+  grid-template-columns: minmax(0, 1fr);
+}
 .matrix {
   display: grid;
   gap: 4px;
-  align-items: stretch;
-}
-.tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-@container (width < 13.5rem) {
-  .tabs {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.matrix {
   grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
   align-items: center;
 }
@@ -490,16 +559,29 @@ function photo(name: string) {
   hyphens: auto;
   overflow-wrap: anywhere;
 }
-.special,
-.concentrations {
+.special {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
 }
-.concentrations {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7.5rem, 42%)), 1fr));
+.target-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
 }
-button,
-select,
-input:not([type="radio"]),
+.target-heading span {
+  color: var(--secondary-text-color);
+}
+.concentrations {
+  /* The probe and the HA input need the same size, even if HA resets the inner font. */
+  --decimal-value-font-size: var(--ha-font-size-m, 1rem);
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(11em, 42%, var(--ion-reading-width))), 1fr)
+  );
+  gap: 8px;
+}
 .tile {
   box-sizing: border-box;
   background: var(--secondary-background-color);
@@ -512,7 +594,6 @@ input:not([type="radio"]),
   font: inherit;
   overflow-wrap: anywhere;
 }
-button[aria-selected="true"],
 .tile:has(input:checked) {
   border-color: var(--primary-color);
 }
@@ -530,8 +611,7 @@ button[aria-selected="true"],
   outline: 2px solid var(--primary-color);
   outline-offset: 1px;
 }
-.tile:has(input:disabled),
-button:disabled {
+.tile:has(input:disabled) {
   color: var(--disabled-text-color);
   cursor: default;
 }
@@ -643,8 +723,7 @@ dd {
   overflow-wrap: anywhere;
 }
 .reading,
-.actions,
-.author {
+.actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -653,15 +732,25 @@ dd {
 .reading {
   justify-content: space-between;
 }
-.reading input {
-  flex: 1;
-  width: 60%;
+.author,
+.author-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
-input[aria-invalid="true"] {
-  border-color: var(--error-color);
+.author {
+  border-block-end: 1px solid var(--divider-color);
+  padding-block-end: 8px;
+  overflow-anchor: none;
 }
-select {
-  max-inline-size: 100%;
+.save-reason {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
 }
 .diagnosis {
   min-block-size: 3em;

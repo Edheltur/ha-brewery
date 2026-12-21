@@ -4,10 +4,16 @@ import type { CatalogEvent, Commands } from "../websocket/models.jsonschema";
 import type { CatalogFailure } from "./recipe-screen-ui";
 
 type Catalog = CatalogEvent["catalogs"][number];
-type Load = { phase: "idle" | "loading" } | { phase: "failed"; failure: CatalogFailure };
 
 function catalogList<Result>(list: (client: HomeAssistant) => Promise<Result>, empty: Result) {
-  return { list, rows: shallowRef(empty), load: shallowRef<Load>({ phase: "idle" }) };
+  return {
+    list,
+    read: shallowRef(false),
+    rows: shallowRef(empty),
+    timeZone: shallowRef<string>(),
+    loading: shallowRef(false),
+    failure: shallowRef<CatalogFailure>(),
+  };
 }
 
 export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Ref<boolean>) {
@@ -19,112 +25,137 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
     (client) => callBreweryWS(client, { type: "brewery/batches/list" }),
     [],
   );
-  let refresh = () => {};
+  const lists = { recipes, batches };
+  const connected = shallowRef(false);
+  const starting = shallowRef(false);
+  const subscriptionFailure = shallowRef<CatalogFailure>();
+  let closing: Promise<void> | undefined;
+  let retry = (_catalog?: Catalog) => {};
 
   watch(
     [active, () => hass.value?.connection, () => Boolean(hass.value)],
     ([visible, connection, available], _, onCleanup) => {
       if (!visible || !available) return;
 
-      let session: { ready: boolean; close?: () => Promise<void> } | undefined;
-      let invalidate: (catalogs: Catalog[]) => void;
-      const all: Catalog[] = ["recipes", "batches"];
+      let session: { ready: boolean; subscription?: Promise<() => Promise<void>> } | undefined;
+      let readers: Record<Catalog, () => Promise<void>> | undefined;
 
       function stop() {
         const previous = session;
         session = undefined;
-        if (previous?.close) void previous.close().catch(() => undefined);
+        readers = undefined;
+        starting.value = recipes.loading.value = batches.loading.value = false;
+        if (!previous?.subscription) return;
+        const closed = previous.subscription.then((close) => close()).catch(() => undefined);
+        if (!connection?.connected) return;
+        const pending = Promise.all([closing, closed]).then(() => {
+          if (closing === pending) closing = undefined;
+        });
+        closing = pending;
       }
 
       async function start() {
-        stop();
-        const current = { ready: false, close: undefined as (() => Promise<void>) | undefined };
+        const current: NonNullable<typeof session> = { ready: false };
         session = current;
-        recipes.load.value = { phase: "loading" };
-        batches.load.value = { phase: "loading" };
+        starting.value = true;
+        // Hold both error results until the shared subscription retry finishes.
+        let recovering = Boolean(subscriptionFailure.value);
+        const failures: Partial<Record<Catalog, CatalogFailure | undefined>> = {};
+        function setFailure(key: Catalog, failure: CatalogFailure | undefined) {
+          if (recovering) failures[key] = failure;
+          else lists[key].failure.value = failure;
+        }
 
-        function reader<Result>(catalog: ReturnType<typeof catalogList<Result>>) {
+        function reader<Result>(key: Catalog, catalog: ReturnType<typeof catalogList<Result>>) {
           let dirty = false;
           let running = false;
           return async () => {
             dirty = true;
             if (running) return;
             running = true;
-            catalog.load.value = { phase: "loading" };
+            catalog.loading.value = true;
             while (dirty && session === current) {
               dirty = false;
               const client = hass.value!;
               try {
                 const rows = await catalog.list(client);
                 if (session === current && !dirty) {
+                  catalog.timeZone.value = client.config?.time_zone ?? "UTC";
                   catalog.rows.value = rows;
-                  catalog.load.value = { phase: "idle" };
+                  catalog.read.value = true;
+                  setFailure(key, undefined);
                 }
               } catch (error) {
                 if (session !== current || dirty) continue;
                 const failure = await breweryWsError(client, error);
-                if (session === current && !dirty)
-                  catalog.load.value = { phase: "failed", failure };
+                if (session === current && !dirty) setFailure(key, failure);
               }
             }
+            if (session === current) catalog.loading.value = false;
             running = false;
           };
         }
 
-        const readers = { recipes: reader(recipes), batches: reader(batches) };
-        invalidate = (catalogs) => {
-          if (current.ready && session === current)
-            for (const catalog of catalogs) void readers[catalog]();
+        const currentReaders = {
+          recipes: reader("recipes", recipes),
+          batches: reader("batches", batches),
         };
-
         if (connection) {
-          // The server registers the listener before acknowledging. The first
-          // reads cover every invalidation delivered before the acknowledgement.
-          const receive = (event: CatalogEvent) => {
-            if (session === current) invalidate(event.catalogs);
-          };
           try {
-            const close = await connection.subscribeMessage(
-              receive,
+            if (closing) await closing;
+            if (session !== current) return;
+            current.subscription = connection.subscribeMessage(
+              (event: CatalogEvent) => {
+                if (session === current && current.ready) {
+                  for (const catalog of event.catalogs) void currentReaders[catalog]();
+                }
+              },
               { type: "brewery/catalog/subscribe" },
               { resubscribe: false },
             );
-            if (session !== current) {
-              void close().catch(() => undefined);
-              return;
-            }
-            current.close = close;
+            await current.subscription;
+            if (session !== current) return;
           } catch (error) {
             if (session !== current) return;
             const failure = await breweryWsError(hass.value, error);
             if (session === current) {
               stop();
-              failed(failure);
+              subscriptionFailure.value = failure;
             }
             return;
           }
         }
+        // The first reads cover invalidations delivered before acknowledgement.
         current.ready = true;
-        invalidate(all);
+        readers = currentReaders;
+        if (!subscriptionFailure.value) starting.value = false;
+        await Promise.all([currentReaders.recipes(), currentReaders.batches()]);
+        if (session === current) {
+          if (recovering) {
+            recovering = false;
+            recipes.failure.value = failures.recipes;
+            batches.failure.value = failures.batches;
+          }
+          subscriptionFailure.value = undefined;
+          starting.value = false;
+        }
       }
 
-      function failed(failure: CatalogFailure) {
-        recipes.load.value = { phase: "failed", failure };
-        batches.load.value = { phase: "failed", failure };
-      }
-
-      function disconnected() {
-        stop();
-        failed({});
-      }
-
-      refresh = () => {
-        if (session?.ready) invalidate(all);
-        else if (!session && (!connection || connection.connected)) void start();
+      retry = (catalog) => {
+        if (!connected.value || starting.value) return;
+        if (!session) void start();
+        else if (catalog && !lists[catalog].loading.value && lists[catalog].failure.value)
+          void readers?.[catalog]();
       };
 
       function ready() {
+        connected.value = true;
         if (!session) void start();
+      }
+
+      function disconnected() {
+        connected.value = false;
+        stop();
       }
 
       connection?.addEventListener("ready", ready);
@@ -133,7 +164,8 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
         connection?.removeEventListener("ready", ready);
         connection?.removeEventListener("disconnected", disconnected);
         stop();
-        refresh = () => {};
+        connected.value = false;
+        retry = () => {};
       });
       if (!connection || connection.connected) ready();
       else disconnected();
@@ -141,5 +173,12 @@ export function useCatalogLists(hass: Ref<HomeAssistant | undefined>, active: Re
     { flush: "sync" },
   );
 
-  return { recipes, batches, refresh: () => refresh() };
+  return {
+    recipes,
+    batches,
+    connected,
+    starting,
+    subscriptionFailure,
+    retry: (catalog?: Catalog) => retry(catalog),
+  };
 }

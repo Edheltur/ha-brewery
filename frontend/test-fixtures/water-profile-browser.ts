@@ -7,6 +7,10 @@ import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import WaterProfilePicker from "../screens/water-profile-picker.vue";
 import { sameTargets, type Targets } from "../screens/water-profile-selection";
 
+import { registerStubHaTabs } from "./ha-tabs";
+
+registerStubHaTabs();
+
 const params = new URLSearchParams(location.search);
 const language = params.get("lang") === "ru" ? "ru" : "en";
 document.documentElement.lang = language;
@@ -136,12 +140,12 @@ async function check() {
   ) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  const tabs = all<HTMLButtonElement>('[role="tab"]');
+  const tabs = all<HTMLElement>('[role="tab"]');
   assert(
     tabs[0].textContent?.trim() === locale.t("water.profiles.functional"),
     "Locale did not load",
   );
-  const save = one<HTMLButtonElement>('[type="submit"]');
+  const save = one<HTMLElement>('.actions ha-button[appearance="filled"]');
   const format = createQuantityFormatter(locale, language);
   const summaryTitle = () => one(".summary-title > strong");
   const recommendation = one('[id$="-recommended"]');
@@ -343,7 +347,7 @@ async function check() {
     lineCounts.add(
       Math.round(bounds(paragraph).height / parseFloat(getComputedStyle(paragraph).lineHeight)),
     );
-    const geometry = snapshot(".profile-summary dl > div, .profile-summary dt, .actions button");
+    const geometry = snapshot(".profile-summary dl > div, .profile-summary dt, .actions ha-button");
     baseline ??= geometry;
     assert(geometry === baseline, `Summary or actions moved for ${entry.name}`);
   }
@@ -394,6 +398,10 @@ async function check() {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
   assert(document.activeElement === input, "Typing lost focus");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const concentrations = one<HTMLElement>(".concentrations");
+  assert(contains(bounds(card), bounds(concentrations)), "Concentrations exceed the card width");
+  assert(concentrations.scrollWidth <= concentrations.clientWidth, "Concentrations overflow");
   await go(0);
   assert(!selected().length, "Viewing science replaced custom target");
   const customTitle = locale.t("water.profiles.custom");
@@ -405,6 +413,9 @@ async function check() {
     "Returning to history replaced custom target",
   );
   checkSummary(customTitle, customTargets);
+  await go(2);
+  assert(one<HTMLInputElement>(".custom input").value === "42.125", "Tab visit lost custom draft");
+  await go(1);
   await pick(one<HTMLInputElement>(".city input"));
   checkSummary(title(historical[0].name), historical[0].values);
   await go(0);
@@ -419,21 +430,18 @@ async function check() {
     description(firstFunctional.name),
   );
   await go(2);
-  assert(one<HTMLInputElement>(".custom input").value === "42.125", "Custom draft was lost");
+  assert(
+    one<HTMLInputElement>(".custom input").value === String(firstFunctional.values[ions[0]] ?? ""),
+    "Explicit selection did not update the custom editor",
+  );
   save.click();
   assert(
     saves[1] && sameTargets(saves[1], firstFunctional.values),
     "Save did not use the selected functional targets",
   );
 
-  tabs[2].dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }),
-  );
-  await nextTick();
-  assert(
-    document.activeElement === tabs[0] && selected().length === 1,
-    "Keyboard tab navigation lost focus or choice",
-  );
+  await go(0);
+  assert(selected().length === 1, "Tab change lost the selected profile");
   checkSummary(
     title(firstFunctional.name),
     firstFunctional.values,

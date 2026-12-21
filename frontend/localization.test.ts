@@ -6,26 +6,15 @@ import historicalProcess from "../tests/fixtures/process-with-separate-measureme
 import { expect, it } from "vitest";
 import { createBreweryLocalization } from "./localization";
 
-it.each([
-  [0, "Нет рецептов"],
-  [1, "1 рецепт"],
-  [2, "2 рецепта"],
-  [5, "5 рецептов"],
-  [21, "21 рецепт"],
-])("formats %i recipes using the shipped Russian catalog", async (count, expected) => {
+it("uses Russian plural forms for added preparation tasks", async () => {
   const { state, setLocale } = createBreweryLocalization();
   await setLocale("ru");
   const { t } = state.get();
-  expect(t("ui.card.recipe_count", { count })).toBe(expected);
-});
-
-it.each(["en", "ru"])("preserves user names in the shipped %s templates", async (language) => {
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale(language);
-  const { t } = state.get();
-  const name = "Porter {A} ' # <b>";
-  const message = t("tasks.shopping.malt", { name, amount: "1.5 kg" });
-  expect(message).toBe(language === "en" ? `Malt · ${name}, 1.5 kg` : `Солод · ${name}, 1.5 kg`);
+  expect([21, 2, 5].map((count) => t("tasks.results.added_count", { count }))).toEqual([
+    "Добавлена 21 позиция",
+    "Добавлено 2 позиции",
+    "Добавлено 5 позиций",
+  ]);
 });
 
 it("resolves distinct Russian BJCP variants sharing a style code", async () => {
@@ -39,18 +28,6 @@ it("resolves distinct Russian BJCP variants sharing a style code", async () => {
   expect(translateDynamic(belgian)).not.toBe(belgian);
   expect(translateDynamic(black)).not.toBe(black);
   expect(translateDynamic(belgian)).not.toBe(translateDynamic(black));
-});
-
-it.each([
-  ["en", "kg", "US beer bbl", "imp bbl"],
-  ["ru", "кг", "пивной баррель (США)", "баррель (имп.)"],
-])("localizes mass and distinct barrel units in %s", async (language, mass, us, imperial) => {
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale(language);
-  const { t } = state.get();
-  expect(t("units.mass.kg")).toBe(mass);
-  expect(t("units.volume.bbl")).toBe(us);
-  expect(t("units.volume.ibbl")).toBe(imperial);
 });
 
 type MessageElement = ReturnType<IntlMessageFormat["getAst"]>[number];

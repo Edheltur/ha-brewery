@@ -15,11 +15,12 @@ import {
   type FermentationData,
   type TransferLink,
 } from "./fermentation-data";
+import HaDestination from "./ha-destination.vue";
 import MoreActions from "./more-actions.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{ batchId: string; link: TransferLink; data: FermentationData }>();
-const { hass, admin, i18n } = useRecipeScreenUi();
+const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
 type Action = "open" | "cancel" | "recover";
@@ -36,6 +37,7 @@ const blocked = computed(() => !online.value || busy.value || readFailed.value);
 const row = useTemplateRef<HTMLElement>("row");
 const primaryButton = useTemplateRef<HTMLElement>("primaryButton");
 let previousFocus: Element | null = null;
+const fallbackFocused = ref(false);
 
 onBeforeUpdate(() => {
   const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
@@ -43,20 +45,46 @@ onBeforeUpdate(() => {
   previousFocus = row.value?.contains(active) ? active : null;
 });
 
-onUpdated(() => {
-  const root = row.value?.getRootNode() as Document | ShadowRoot | undefined;
-  const active = root?.activeElement;
-  const document = row.value?.ownerDocument;
+function focusTarget() {
+  const primary = primaryButton.value;
+  return primary?.getAttribute("aria-disabled") === "false"
+    ? primary
+    : row.value?.querySelector<HTMLElement>(".ha-destination:not([disabled])");
+}
+
+onUpdated(async () => {
+  const host = row.value;
+  if (!host) return;
+  const root = host.getRootNode() as Document | ShadowRoot;
+  const document = host.ownerDocument;
   if (
-    !previousFocus ||
-    (active && active !== document?.body) ||
-    (document?.activeElement && document.activeElement !== document.body)
+    previousFocus &&
+    (!root.activeElement || root.activeElement === document.body) &&
+    document.activeElement === document.body
+  ) {
+    host.focus({ preventScroll: true });
+    fallbackFocused.value = root.activeElement === host;
+  }
+
+  const target = focusTarget();
+  if (!target || !fallbackFocused.value || root.activeElement !== host) return;
+
+  const context = [props.batchId, props.link.id, hass.value?.user?.id];
+  await (target as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
+  if (
+    !fallbackFocused.value ||
+    !onlineContext.value ||
+    !host.isConnected ||
+    root.activeElement !== host ||
+    target !== focusTarget() ||
+    context[0] !== props.batchId ||
+    context[1] !== props.link.id ||
+    context[2] !== hass.value?.user?.id
   )
     return;
-  const target = primaryButton.value;
-  (target?.getAttribute("aria-disabled") === "false" ? target : row.value)?.focus({
-    preventScroll: true,
-  });
+
+  const control = target.shadowRoot?.querySelector<HTMLButtonElement>('button[part~="base"]');
+  (control ?? target).focus({ preventScroll: true });
 });
 const canReopen = ref(false);
 let readGeneration = 0;
@@ -74,7 +102,15 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 async function refresh() {
   const client = hass.value;
   const generation = ++readGeneration;
-  if (!client || !admin.value || !online.value || linked.value || !props.link.name || pending.value)
+  if (
+    !onlineContext.value ||
+    !client ||
+    !admin.value ||
+    !online.value ||
+    linked.value ||
+    !props.link.name ||
+    pending.value
+  )
     return;
   reading.value = true;
   try {
@@ -118,8 +154,9 @@ watch(
 );
 
 watch(
-  () => hass.value?.connection,
-  (connection, _, onCleanup) => {
+  [() => hass.value?.connection, onlineContext],
+  ([connection, attached], _, onCleanup) => {
+    if (!attached) return;
     const ready = () => {
       online.value = true;
       void refresh();
@@ -137,9 +174,9 @@ watch(
 );
 
 watch(
-  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name)],
-  ([connection, authorized, saved, named], _, onCleanup) => {
-    if (!connection || !authorized || saved || !named) return;
+  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name), onlineContext],
+  ([connection, authorized, saved, named, attached], _, onCleanup) => {
+    if (!attached || !connection || !authorized || saved || !named) return;
     let disposed = false;
     const stops: (() => Promise<void>)[] = [];
     function track(subscription: Promise<() => Promise<void>>) {
@@ -215,7 +252,7 @@ function selectMoreAction(value: string) {
 async function act(action: Action) {
   const client = hass.value;
   const origin = window.location.href;
-  if (!client || blocked.value || !admin.value || linked.value) return;
+  if (!onlineContext.value || !client || blocked.value || !admin.value || linked.value) return;
   const applicable =
     action === "cancel"
       ? status.value === "form"
@@ -265,14 +302,17 @@ async function act(action: Action) {
 </script>
 
 <template>
-  <div ref="row" class="fermentation-action" tabindex="-1">
+  <div ref="row" class="fermentation-action" tabindex="-1" @blur.self="fallbackFocused = false">
     <template v-if="linked || status === 'linked'">
       <slot v-if="linked && $slots.linked" name="linked" />
-      <a
-        v-else-if="admin && device"
-        :href="`/config/devices/device/${encodeURIComponent(device)}`"
-        >{{ i18n.t("brew.fermentation.created") }}</a
+      <HaDestination
+        v-else-if="linked && admin && device"
+        :path="`/config/devices/device/${encodeURIComponent(device)}`"
+        icon="mdi:check"
+        success
       >
+        {{ i18n.t("brew.fermentation.device") }}
+      </HaDestination>
       <span v-else>
         {{ i18n.t("brew.fermentation.created") }} · {{ i18n.t("brew.fermentation.no_data") }}
       </span>
@@ -287,6 +327,11 @@ async function act(action: Action) {
             :aria-disabled="readFailed ? !online || busy : blocked"
             @click="readFailed ? online && !busy && refresh() : primary && act(primary.action)"
           >
+            <ha-icon
+              slot="start"
+              :icon="readFailed || primary?.action === 'recover' ? 'mdi:refresh' : 'mdi:plus'"
+              aria-hidden="true"
+            />
             {{
               readFailed
                 ? i18n.t("ui.actions.retry")

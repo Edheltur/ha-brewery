@@ -23,14 +23,20 @@ it.each([
       hydrometer: {
         instrument: "as3_0_25",
         value: { value: 2.1234, unit: "brix" },
-        temperature: { value: 22, unit: "C" },
+        temperature: { value: 22.125, unit: "C" },
       },
       ph: { instrument: "ph818", value: { value: 5.004, unit: "pH" } },
     } as const;
     const { hydrometer, ph, ...base } = entry;
     const warning = "ui.density.outside_recommended_temperature";
     const row = shallowRef<JournalEntry>({
-      ...fact(entry),
+      ...fact({
+        ...entry,
+        refractometer: {
+          instrument: "refractometer_brix_atc_32",
+          value: { value: 13.2, unit: "brix" },
+        },
+      }),
       density: { sg: 1.0068, warning_key: warning },
     });
     const app = createApp(() => h(BrewMeasurementDetail, { row: row.value, display }));
@@ -49,9 +55,14 @@ it.each([
     expect(text(".readings-heading")).toEqual([labels[2]]);
     expect(text(".sample-results strong")).toEqual([`1${radix}7 °P`, `5${radix}00 pH`]);
     expect(text(".sample-results dd > span")).toEqual([`1${radix}007 SG`]);
-    expect(readings()).toEqual([`2${radix}1234 % · 22 °C`, `5${radix}004 pH`]);
+    expect(readings()).toEqual([
+      `2${radix}1234 % · 22${radix}125 °C`,
+      `13${radix}2 °Bx`,
+      `5${radix}004 pH`,
+    ]);
 
-    expect(text("small")).toEqual([localization.state.get().t(warning)]);
+    expect(root.querySelectorAll(`[data-code="${warning}"]`)).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(localization.state.get().t(warning));
 
     row.value = {
       ...fact({ ...base, hydrometer: { ...hydrometer, value: { value: 0, unit: "brix" } } }),
@@ -61,7 +72,7 @@ it.each([
     expect(summaryLabels()).toEqual([labels[0]]);
     expect(text(".sample-results strong")).toEqual(["0 °P"]);
     expect(text(".sample-results dd > span")).toEqual([`1${radix}000 SG`]);
-    expect(readings()).toEqual(["0 % · 22 °C"]);
+    expect(readings()).toEqual([`0 % · 22${radix}125 °C`]);
 
     row.value = fact({ ...base, ph });
     await nextTick();
@@ -72,8 +83,10 @@ it.each([
     row.value = { ...fact({ ...base, hydrometer }), density: { reason_key: reason } };
     await nextTick();
     expect(summaryLabels()).toEqual([]);
-    expect(readings()).toEqual([`2${radix}1234 % · 22 °C`]);
-    expect(text("small")).toEqual([localization.state.get().t(reason)]);
+    expect(readings()).toEqual([`2${radix}1234 % · 22${radix}125 °C`]);
+    expect(root.querySelectorAll(`[data-code="${reason}"]`)).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(localization.state.get().t(reason));
+    expect(text(".warning")).toHaveLength(2);
 
     row.value = fact({
       ...base,
@@ -88,10 +101,30 @@ it.each([
       },
     });
     await nextTick();
-    expect(text(".sample-amount")).toEqual([
+    expect(text(".reading-amount")).toEqual([
       `1${radix}0524811234567892 SG`,
       `0${radix}${"0".repeat(39)}1 °Bx`,
     ]);
-    expect(text(".sample-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
+    expect(text(".reading-amount > :last-child")).toEqual(["2 SG", "1 °Bx"]);
+
+    const joint = row.value;
+    row.value = { ...joint, density: { sg: 1.0142, warning_key: warning } };
+    await nextTick();
+    expect(text(".sample-results dd > span")).toEqual([`1${radix}014 SG`]);
+    expect(text(".warning")).toHaveLength(1);
+    expect(text(".warning .accessible")[0]).toContain(
+      localization.state.get().translateDynamic("instruments.stevenson_reeves_s1500.title"),
+    );
+
+    for (const code of [
+      "ui.density.reading_outside_table",
+      "ui.density.invalid_corrected_density",
+    ]) {
+      row.value = { ...joint, density: { reason_key: code, warning_key: warning } };
+      await nextTick();
+      expect(root.querySelectorAll("[data-code]")).toHaveLength(2);
+      expect(root.querySelectorAll(`[data-code="${code}"]`)).toHaveLength(1);
+      expect(text(".sample-results strong")).toEqual([]);
+    }
   },
 );

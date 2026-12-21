@@ -6,6 +6,8 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../localization";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
+import BatchCalendar from "./batch-calendar.vue";
+import { batchDate, isTerminalStage } from "./batch-calendar";
 import { journalDisplay } from "./brew-display";
 import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "./recipe-screen.vue";
@@ -19,21 +21,29 @@ import ReportMetrology from "./report/report-metrology.vue";
 import ReportSummary from "./report/report-summary.vue";
 import ReportTiming from "./report/report-timing.vue";
 import ReportVolumes from "./report/report-volumes.vue";
-import { useBrewReport } from "./use-brew-report";
+import { useDelayedPending } from "./use-delayed-pending";
+import { useBrewReport, type ReportSnapshot } from "./use-brew-report";
 
 const props = defineProps<{
   batchId: string;
   recipeName?: string;
   canBack: boolean;
+  initialSnapshot?: ReportSnapshot;
   canOpenBatch: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
-const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(hass, props.batchId);
+const { hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
+const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
+  hass,
+  props.batchId,
+  onlineContext,
+  props.initialSnapshot,
+);
+const updating = useDelayedPending(() => Boolean(snapshot.value && loading.value));
 const readError = computed(
   () =>
     failure.value ??
-    (!loading.value && (!snapshot.value || !live.value || mismatch.value)
+    (!loading.value && (mismatch.value || (!snapshot.value && !live.value))
       ? {
           message: i18n.value.t(
             mismatch.value ? "brew.report.revision_mismatch" : "brew.messages.disconnected",
@@ -53,6 +63,21 @@ const display = computed(() =>
     ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
     : undefined,
 );
+const calendar = computed(() => {
+  if (!snapshot.value || !display.value) return undefined;
+  const { state, report } = snapshot.value;
+  const stage = display.value.stage(report.stage);
+  return {
+    date: batchDate({
+      status: report.stage,
+      started_at: state.started_at,
+      ended_at: state.stage_started_at,
+    }),
+    status: isTerminalStage(report.stage)
+      ? stage
+      : `${stage} · ${i18n.value.t("brew.report.partial")}`,
+  };
+});
 const transfers = computed(
   () =>
     snapshot.value?.state.journal.flatMap(({ entries }) =>
@@ -113,7 +138,8 @@ const duration = computed(() => {
   <RecipeScreen
     :title="i18n.t('brew.report.title')"
     :can-back="canBack"
-    :back-label="i18n.t('brew.actions.back')"
+    :initial-pending="loading && !snapshot"
+    :scroll-ready="Boolean(snapshot)"
     :pending="loading && !snapshot"
     :failure="snapshot ? undefined : readError"
     :retain-content="Boolean(snapshot)"
@@ -126,21 +152,18 @@ const duration = computed(() => {
         <div v-if="styleName">
           {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
         </div>
-        <div>
-          <time :datetime="snapshot.state.started_at">{{
-            display.time(snapshot.state.started_at)
-          }}</time>
-        </div>
-        <div>
-          {{ display.stage(snapshot.report.stage) }}
-          <template v-if="!['completed', 'cancelled'].includes(snapshot.report.stage)">
-            · {{ i18n.t("brew.report.partial") }}
-          </template>
-        </div>
+        <BatchCalendar
+          v-if="calendar"
+          :date="calendar.date"
+          :status="calendar.status"
+          :unavailable="i18n.t('ui.states.no_data')"
+          :hass="hass"
+          :time-zone="snapshot.state.time_zone"
+        />
         <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>
-          <span v-if="loading">{{ i18n.t("brew.report.snapshot_updating") }}</span>
+          <span v-if="updating">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span v-else-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
         </div>
         <ha-alert v-if="recipeFailure && !recipe" alert-type="error" role="status">
@@ -241,7 +264,7 @@ const duration = computed(() => {
   gap: 0.35rem 0.65rem;
   margin-block: 0.55rem;
 }
-.report :deep(dd:not(.sample dd)) {
+.report :deep(dd:not(.sample dd, .pair-values dd)) {
   margin: 0;
   text-align: end;
   font-variant-numeric: tabular-nums;

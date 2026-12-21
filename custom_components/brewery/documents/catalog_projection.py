@@ -1,30 +1,30 @@
 """Build and validate compact SQLite projections for the catalog."""
 
+from functools import cache
 from typing import TYPE_CHECKING, Literal, NotRequired, cast
 
-from jsonschema import FormatChecker  # type: ignore[import-untyped]
+from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[import-untyped]
 from typing_extensions import TypedDict
 
-from ..domain.efsm.journal import restore_stage  # noqa: TID252
+from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
 from ..domain.efsm.transfer import transfers  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
-from .schema_loader import is_document_name
+from .schema_loader import DocumentLoader, is_document_name
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
     from ..models.generated.batch import Batch  # noqa: TID252
     from ..models.generated.recipe import Recipe  # noqa: TID252
+    from ..models.generated.recipe_summary import RecipeStyleSummary, RecipeSummary  # noqa: TID252
 
 type TerminalStage = Literal["completed", "cancelled"]
 _TERMINAL = frozenset({"completed", "cancelled"})
 _DATES = FormatChecker(formats=("date-time",))
 
 
-class RecipeSummary(TypedDict, closed=True):
-    """Original recipe labels stored in the projection."""
-
-    name: str
-    style: NotRequired[str]
+@cache
+def _recipe_summary_validator() -> Draft202012Validator:
+    return DocumentLoader().recipe_summary_validator()
 
 
 class PlannedSummary(TypedDict, closed=True):
@@ -54,6 +54,7 @@ class StartedSummary(TypedDict, closed=True):
     started_at: str
     stage: str
     recipe_name: str
+    ended_at: NotRequired[str]
     transfers: NotRequired[list[TransferSummary]]
 
 
@@ -61,11 +62,26 @@ type BatchSummary = PlannedSummary | StartedSummary
 
 
 def recipe_summary(recipe: Recipe) -> RecipeSummary:
-    """Extract the original catalog labels."""
+    """Project the original recipe labels and amounts."""
     beerjson = recipe["beerjson"]
     result: RecipeSummary = {"name": beerjson["name"]}
     if "style" in beerjson:
-        result["style"] = beerjson["style"]["name"]
+        style = beerjson["style"]
+        identity: RecipeStyleSummary = {
+            "name": style["name"],
+            "style_guide": style["style_guide"],
+        }
+        if "category_number" in style:
+            identity["category_number"] = style["category_number"]
+        if "style_letter" in style:
+            identity["style_letter"] = style["style_letter"]
+        result["style"] = identity
+    if "alcohol_by_volume" in beerjson:
+        result["alcohol_by_volume"] = beerjson["alcohol_by_volume"]
+    if "ibu_estimate" in beerjson:
+        result["ibu"] = beerjson["ibu_estimate"]["value"]
+    if "color_estimate" in beerjson:
+        result["color_estimate"] = beerjson["color_estimate"]
     return result
 
 
@@ -78,7 +94,7 @@ def batch_summary(batch: Batch) -> BatchSummary:
             "planned_at": brew["planned_at"],
             "status": "planned",
         }
-    stage = restore_stage(brew).stage
+    stage, entered_at = restored_stage_fact(brew)
     result: StartedSummary = {
         "recipe_id": brew["recipe"]["id"],
         "planned_at": brew["planned_at"],
@@ -87,6 +103,8 @@ def batch_summary(batch: Batch) -> BatchSummary:
         "status": _started_status(stage),
         "stage": stage,
     }
+    if stage in _TERMINAL:
+        result["ended_at"] = entered_at
     if rows := transfers(brew):
         keys = {
             "id",
@@ -113,13 +131,8 @@ def recipe_summaries(store: DocumentStore) -> dict[str, tuple[int, RecipeSummary
     """Read recipe projections in catalog order."""
     recipes = {}
     for recipe_id, revision, summary in store.list_summaries("recipe"):
-        match summary:
-            case {"name": str(), **optional} if not optional:
-                pass
-            case {"name": str(), "style": str(), **extra} if not extra:
-                pass
-            case _:
-                raise StorageFormatError(f"Invalid recipe summary for {recipe_id!r}")
+        if not _recipe_summary_validator().is_valid(summary):
+            raise StorageFormatError(f"Invalid recipe summary for {recipe_id!r}")
         recipes[recipe_id] = revision, cast("RecipeSummary", summary)
     return recipes
 
@@ -173,7 +186,8 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
         } if (
             recipe_id
             and is_document_name(stage)
-            and extra.keys() <= {"transfers"}
+            and extra.keys() <= {"transfers", "ended_at"}
+            and _valid_end(status, extra)
             and _valid_transfers(extra.get("transfers", []))
             and status == _started_status(stage)
             and _DATES.conforms(planned, "date-time")
@@ -182,6 +196,13 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
             return cast("StartedSummary", summary)
         case _:
             raise StorageFormatError(f"Invalid batch summary for {batch_id!r}")
+
+
+def _valid_end(status: str, extra: dict[object, object]) -> bool:
+    if status not in _TERMINAL:
+        return "ended_at" not in extra
+    ended = extra.get("ended_at")
+    return isinstance(ended, str) and _DATES.conforms(ended, "date-time")
 
 
 def _valid_transfers(rows: object) -> bool:

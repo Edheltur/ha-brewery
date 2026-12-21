@@ -144,7 +144,11 @@ def density_form(
                     "value": profile["name"],
                     "field": {
                         "name": "temperature",
-                        "label_key": "brew.journal.fields.temperature",
+                        "label_key": (
+                            "brew.sample.hydrometer_temperature"
+                            if profile["principle"] == "hydrometer"
+                            else "brew.sample.refractometer_temperature"
+                        ),
                         "required": True,
                         "selector": {"number": _temperature_selector(profile)},
                     },
@@ -157,41 +161,16 @@ def density_form(
         return {
             "schema": [field["alternatives"][0]["field"] for field in dependent_fields],
             "data": {},
+            "rows": [["value", "temperature"]],
         }
     schema: list[FormSchemaField] = [instrument_field(choices), *dependent_fields]
     data: FormValues = {} if selected is None else {"instrument": selected}
     return {
         "schema": schema,
         "data": data,
+        "rows": [["value", "temperature"]],
         "resets": [{"field": "instrument", "targets": ["value", "temperature"]}],
     }
-
-
-@dataclass(frozen=True, slots=True)
-class PairedDensityAction:
-    """A second reading form bound to an existing observation."""
-
-    paired_with: str
-    form: FormDefinition
-    label_key: str = "ui.density.measure_with_another_instrument"
-
-
-def paired_density_action(
-    profiles: Iterable[InstrumentProfile],
-    *,
-    source_id: str,
-    pair_sources: Mapping[str, list[str]],
-) -> PairedDensityAction | None:
-    """Build the optional action from the measurement offer for this entry."""
-    names = pair_sources.get(source_id)
-    if not names:
-        return None
-    return PairedDensityAction(
-        source_id,
-        density_form(
-            (profile for profile in profiles if profile["name"] in names), selected=None
-        ),
-    )
 
 
 def reason_key(reason: DensityUnavailable) -> str:
@@ -258,7 +237,7 @@ def sample_form(
                 fields[temperature].append(
                     {
                         "name": temperature,
-                        "label_key": "brew.journal.fields.temperature",
+                        "label_key": "brew.sample.hydrometer_temperature",
                         "selector": {"number": _temperature_selector(profile)},
                     }
                 )

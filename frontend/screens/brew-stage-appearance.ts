@@ -6,7 +6,7 @@ export const brewStageAppearance = new Map([
   ["mash_water_heating", { icon: "mdi:thermometer-water", light: "#006D80", dark: "#66C9E1" }],
   ["mashing", { icon: "mdi:barley", light: "#8C6335", dark: "#C29B72" }],
   ["lautering", { icon: "mdi:filter-outline", light: "#607B20", dark: "#A8C85C" }],
-  ["pre_boil", boil],
+  ["pre_boil", { icon: boil.icon, light: "#934A34", dark: "#B96C51" }],
   ["boil", boil],
   ["cooling", { icon: "mdi:snowflake", light: "#3B51A9", dark: "#7186DE" }],
   ["transfer", { icon: "mdi:transfer", light: "#8956AA", dark: "#D5A1E9" }],

@@ -11,7 +11,7 @@ import { boilTimeline } from "./report-timeline";
 
 const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
-const { i18n, text, value, checkpointText } = useReportFormat();
+const { i18n, text, value, checkpointText, timeAxis } = useReportFormat();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const color = computed(() =>
   dark.value ? stageAppearance("boil")?.dark : stageAppearance("boil")?.light,
@@ -47,8 +47,8 @@ function powerDetails(x: number) {
   if (!record) return undefined;
   return [
     display.value.duration(x),
-    display.value.time(record.occurred_at),
-    value(record.power_w, text("units.power.W")),
+    display.value.eventTime(record.occurred_at),
+    value(record.power_w, "W"),
     lidLabel(record.lid_open),
   ].join("\n");
 }
@@ -79,13 +79,13 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
       <p class="hint">{{ i18n.t("brew.report.boil_settings_note") }}</p>
       <dl v-if="timeline.records.length === 1">
         <dt>{{ i18n.t("brew.journal.fields.power_w") }}</dt>
-        <dd>{{ value(timeline.records[0].power_w, text("units.power.W")) }}</dd>
+        <dd>{{ value(timeline.records[0].power_w, "W") }}</dd>
         <dt>{{ i18n.t("brew.journal.fields.lid_open") }}</dt>
         <dd>{{ lidLabel(timeline.records[0].lid_open) }}</dd>
         <dt>{{ i18n.t("brew.report.measurement_time") }}</dt>
         <dd>
           {{ display.duration(timeline.records[0].x) }} ·
-          {{ display.time(timeline.records[0].occurred_at) }}
+          {{ display.eventTime(timeline.records[0].occurred_at) }}
         </dd>
       </dl>
       <template v-else>
@@ -97,9 +97,10 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
           :number-format="numberFormat"
           :dark="dark"
           :title="text('brew.journal.fields.power_w')"
-          :time-axis="true"
-          :x-label="text('brew.report.relative_time')"
+          :time-axis="timeAxis('stage')"
+          :x-label="text('brew.report.chart_time')"
           :y-label="text('units.power.W')"
+          :y-tick-unit="text('units.power.W')"
           :values-label="text('brew.report.chart_values')"
           :unavailable-label="text('ui.states.unavailable')"
           :x-min="0"
@@ -107,22 +108,34 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
           :show-values="false"
           :color="color"
         >
-          <template #plot-footer>
-            <template v-if="stage && stage.elapsed_seconds > 0">
+          <template #plot-footer="{ domain }">
+            <template v-if="domain && domain.max > domain.min && timeline.lid.length">
               <p>{{ i18n.t("brew.journal.fields.lid_open") }}</p>
-              <div class="lid-history" aria-hidden="true">
-                <span
-                  v-for="interval in timeline.lid"
-                  :key="interval.from"
-                  :class="lidClass(interval.open)"
-                  :style="{
-                    width: ((interval.to - interval.from) / stage.elapsed_seconds) * 100 + '%',
-                  }"
-                />
-              </div>
-              <div class="axis" aria-hidden="true">
-                <span>0</span>
-                <span>{{ display.duration(stage.elapsed_seconds) }}</span>
+              <div
+                aria-hidden="true"
+                :style="{
+                  marginLeft:
+                    ((timeline.lid[0].from - domain.min) / (domain.max - domain.min)) * 100 + '%',
+                  width:
+                    ((timeline.lid.at(-1)!.to - timeline.lid[0].from) / (domain.max - domain.min)) *
+                      100 +
+                    '%',
+                }"
+              >
+                <div class="lid-history">
+                  <span
+                    v-for="interval in timeline.lid"
+                    :key="interval.from"
+                    :class="lidClass(interval.open)"
+                    :style="{ flexGrow: interval.to - interval.from }"
+                  />
+                </div>
+                <div class="lid-endpoints">
+                  <span>{{
+                    timeline.lid[0].from === 0 ? 0 : display.duration(timeline.lid[0].from)
+                  }}</span>
+                  <span>{{ display.duration(timeline.lid.at(-1)!.to) }}</span>
+                </div>
               </div>
             </template>
           </template>
@@ -153,9 +166,9 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
                 <tr v-for="(record, index) in timeline.records" :key="index">
                   <td>
                     {{ display.duration(record.x) }}
-                    <div class="hint">{{ display.time(record.occurred_at) }}</div>
+                    <div class="hint">{{ display.eventTime(record.occurred_at) }}</div>
                   </td>
-                  <td>{{ value(record.power_w, text("units.power.W")) }}</td>
+                  <td>{{ value(record.power_w, "W") }}</td>
                   <td>{{ lidLabel(record.lid_open) }}</td>
                 </tr>
               </tbody>
@@ -171,7 +184,6 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
 .lid-history {
   display: flex;
   height: 0.8rem;
-  background: var(--divider-color);
 }
 .unknown {
   background: var(--divider-color);
@@ -182,15 +194,16 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
 .open {
   background: #359b80;
 }
-.axis,
+.lid-endpoints,
 .legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
   font-size: 0.875em;
 }
-.axis {
+.lid-endpoints {
   justify-content: space-between;
+  overflow-wrap: anywhere;
 }
 .legend i {
   display: inline-block;

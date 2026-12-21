@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { createQuantityFormatter } from "../quantity-format";
 import { callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
 import type { Commands } from "../websocket/models.jsonschema";
+import HaDestination from "./ha-destination.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 type Plan = Commands["brewery/batches/get"]["result"];
@@ -17,7 +18,7 @@ const props = defineProps<{
   disabled: boolean;
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 function newRow(task: Suggestion) {
   return { task, selected: true, outcome: "" as "" | "added" | "failed" | "unconfirmed" };
 }
@@ -37,38 +38,62 @@ function markUnconfirmed(row: (typeof rows.value)[number]) {
   row.selected = false;
 }
 let inFlight: typeof rows.value | undefined;
+const entityId = ref<string>();
+watch(
+  [() => props.batchId, () => hass.value?.user?.id],
+  () => {
+    inFlight = undefined;
+    entityId.value = undefined;
+    rows.value = props.suggestions.map(newRow);
+    stale.value = false;
+  },
+  { flush: "sync" },
+);
 watch(
   () => props.suggestions,
   (suggestions) => {
     const next = suggestions.map(
-      (task) => rows.value.find((row) => sameTask(row.task, task)) ?? newRow(task),
+      (task) =>
+        rows.value.find((row) => sameTask(row.task, task)) ??
+        inFlight?.find((row) => sameTask(row.task, task)) ??
+        newRow(task),
     );
     if (next.length !== rows.value.length || next.some((row, i) => row !== rows.value[i])) {
-      for (const row of inFlight ?? []) {
-        if (!next.includes(row)) continue;
-        markUnconfirmed(row);
-      }
       rows.value = next;
       stale.value = false;
     }
   },
   { flush: "sync" },
 );
-const entityId = ref<string>();
+const exactList = computed(() => {
+  const id = entityId.value;
+  const state = id && hass.value?.states?.[id];
+  return hass.value?.user?.is_admin && state && state.state !== "unavailable"
+    ? `/todo?${new URLSearchParams({ entity_id: id })}`
+    : undefined;
+});
 defineExpose({
   clearStale() {
     stale.value = false;
   },
 });
-const selected = computed(() =>
-  rows.value.filter(
-    ({ selected, outcome }) => selected && (outcome === "" || outcome === "failed"),
-  ),
+const newSelection = computed(() => rows.value.filter((row) => row.selected && !row.outcome));
+const retrySelection = computed(() =>
+  rows.value.filter((row) => row.selected && row.outcome === "failed"),
 );
 const added = computed(() => rows.value.filter(({ outcome }) => outcome === "added").length);
 const failed = computed(() => rows.value.some(({ outcome }) => outcome === "failed"));
 const unconfirmed = computed(() => rows.value.some(({ outcome }) => outcome === "unconfirmed"));
 const hasNew = computed(() => rows.value.some(({ outcome }) => outcome === ""));
+const blocked = computed(
+  () =>
+    !onlineContext.value ||
+    hass.value?.connection?.connected === false ||
+    !hass.value?.user?.is_admin ||
+    props.disabled ||
+    stale.value ||
+    sending.value,
+);
 const quantity = computed(() =>
   createQuantityFormatter(
     i18n.value,
@@ -85,31 +110,24 @@ function dueDate(date: string) {
 }
 
 function applyResult(result: Result, submitted: typeof rows.value) {
-  entityId.value = result.entity_id ?? entityId.value;
+  entityId.value = result.entity_id;
   for (const row of submitted) {
     if (result.added.includes(row.task.kind)) {
       row.outcome = "added";
       row.selected = false;
-    } else if (result.uncertain.includes(row.task.kind)) {
-      markUnconfirmed(row);
     } else if (result.failed.includes(row.task.kind)) {
       row.outcome = "failed";
+    } else {
+      markUnconfirmed(row);
     }
   }
 }
 
-async function send() {
+async function send(submitted: typeof rows.value) {
   const client = hass.value;
-  if (
-    !client?.user?.is_admin ||
-    sending.value ||
-    props.disabled ||
-    stale.value ||
-    !selected.value.length
-  )
-    return;
+  if (!client || blocked.value || !submitted.length) return;
 
-  const submitted = selected.value;
+  const { revision, recipeRevision } = props;
   const plan = rows.value;
   inFlight = submitted;
   sending.value = true;
@@ -118,20 +136,26 @@ async function send() {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/send_preparation",
       batch_id: props.batchId,
-      expected_revision: props.revision,
-      expected_recipe_revision: props.recipeRevision,
+      expected_revision: revision,
+      expected_recipe_revision: recipeRevision,
       selected: submitted.map(({ task }) => task.kind),
     });
-    if (rows.value === plan) applyResult(result, submitted);
+    if (inFlight !== submitted) return;
+    const matched = submitted.filter((row) => rows.value.includes(row));
+    if (matched.length) applyResult(result, matched);
   } catch (error) {
-    if (rows.value !== plan) return;
+    if (inFlight !== submitted) return;
     const code = wsErrorCode(error);
-    stale.value =
+    const rejected =
       code === "planning_conflict" ||
       code === "batch_not_found" ||
       code === "recipe_not_found" ||
       code === "batch_started";
-    if (!stale.value) submitted.forEach(markUnconfirmed);
+    if (rejected) {
+      if (rows.value === plan) stale.value = true;
+    } else {
+      submitted.filter((row) => rows.value.includes(row)).forEach(markUnconfirmed);
+    }
   } finally {
     inFlight = undefined;
     sending.value = false;
@@ -144,47 +168,57 @@ async function send() {
   <ha-expansion-panel :header="i18n.t('tasks.title') ?? ''">
     <ul class="tasks">
       <li v-for="row in rows" :key="row.task.kind">
-        <label>
-          <input
-            v-model="row.selected"
-            type="checkbox"
-            :disabled="
-              disabled ||
-              sending ||
-              stale ||
-              row.outcome === 'added' ||
-              row.outcome === 'unconfirmed'
-            "
+        <ha-checkbox
+          v-if="row.outcome !== 'added' && row.outcome !== 'unconfirmed'"
+          :checked.prop="row.selected"
+          :disabled.prop="blocked"
+          @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
+        >
+          {{ i18n.t(`tasks.preparation_labels.${row.task.kind}`) }}
+        </ha-checkbox>
+        <div v-else class="confirmed-row">
+          <ha-icon
+            v-if="row.outcome === 'added'"
+            class="success"
+            icon="mdi:check"
+            aria-hidden="true"
           />
-          {{ i18n.t(`tasks.preparation.${row.task.kind}`, { recipe_name: row.task.recipe_name }) }}
-        </label>
-        <div v-if="row.task.due_date">
-          {{ i18n.t("tasks.fields.due_date") }} ·
-          <time :datetime="row.task.due_date">{{ dueDate(row.task.due_date) }}</time>
+          <span>{{ i18n.t(`tasks.preparation_labels.${row.task.kind}`) }}</span>
         </div>
-        <div v-if="row.task.water_l !== undefined">
-          {{ quantity.quantity({ value: row.task.water_l, unit: "l" }, "waterPlan") }}
-        </div>
-        <div v-if="row.outcome">
-          {{ i18n.t(`tasks.results.${row.outcome}`) }}
+        <div class="task-details">
+          <span v-if="row.task.due_date">
+            {{ i18n.t("tasks.fields.due_date") }}
+            <time :datetime="row.task.due_date">{{ dueDate(row.task.due_date) }}</time>
+          </span>
+          <span v-if="row.task.water_l !== undefined">
+            {{ quantity.quantity({ value: row.task.water_l, unit: "l" }, "waterPlan") }}
+          </span>
+          <span v-if="row.outcome" :class="{ success: row.outcome === 'added' }">
+            {{ i18n.t(`tasks.results.${row.outcome}`) }}
+          </span>
         </div>
       </li>
     </ul>
     <div class="actions">
       <ha-button
-        v-if="hasNew || failed"
+        v-if="hasNew"
         type="button"
         appearance="plain"
-        :disabled.prop="disabled || sending || stale || !selected.length"
-        @click="send"
+        :disabled.prop="blocked || !newSelection.length"
+        @click="send(newSelection)"
       >
-        {{
-          i18n.t(
-            selected.some(({ outcome }) => !outcome) || !failed
-              ? "tasks.actions.add_preparation"
-              : "tasks.actions.retry_failed",
-          )
-        }}
+        <ha-icon slot="start" icon="mdi:plus" aria-hidden="true" />
+        {{ i18n.t("tasks.actions.add_preparation", { count: newSelection.length }) }}
+      </ha-button>
+      <ha-button
+        v-if="failed"
+        type="button"
+        appearance="plain"
+        :disabled.prop="blocked || !retrySelection.length"
+        @click="send(retrySelection)"
+      >
+        <ha-icon slot="start" icon="mdi:refresh" aria-hidden="true" />
+        {{ i18n.t("tasks.actions.retry_failed", { count: retrySelection.length }) }}
       </ha-button>
       <ha-button
         v-if="stale"
@@ -195,13 +229,16 @@ async function send() {
       >
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
-      <a v-if="entityId || unconfirmed" :href="entityId ? `/todo?entity_id=${entityId}` : '/todo'">
+      <HaDestination v-if="exactList" :path="exactList" icon="mdi:format-list-checks">
         {{ i18n.t("tasks.actions.open_preparation_list") }}
-      </a>
+      </HaDestination>
+      <HaDestination v-else-if="unconfirmed" path="/todo" icon="mdi:format-list-checks">
+        {{ i18n.t("tasks.actions.check_todo") }}
+      </HaDestination>
     </div>
     <p v-if="sending" role="status">{{ i18n.t("tasks.results.sending") }}</p>
-    <p v-if="added || failed || unconfirmed" role="status">
-      {{ i18n.t("tasks.results.added_count", { count: added }) }}
+    <p role="status" :class="{ 'visually-hidden': !failed && !unconfirmed }">
+      {{ added ? i18n.t("tasks.results.added_count", { count: added }) : "" }}
     </p>
     <p v-if="failed" role="alert">{{ i18n.t("tasks.results.partial_failure") }}</p>
     <p v-if="unconfirmed" role="alert">{{ i18n.t("tasks.results.check_unconfirmed") }}</p>
@@ -217,10 +254,54 @@ async function send() {
 .tasks li + li {
   margin-block-start: 0.75rem;
 }
+.tasks ha-checkbox {
+  display: block;
+}
+.tasks ha-checkbox::part(base) {
+  min-height: 44px;
+}
+.tasks ha-checkbox::part(label),
+.actions > ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.confirmed-row,
+.task-details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25em 0.5em;
+}
+.task-details {
+  color: var(--secondary-text-color);
+  font-size: 0.875em;
+}
+.task-details:empty {
+  display: none;
+}
+.success {
+  color: var(--success-color);
+}
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.25rem 0.5rem;
+}
+.actions > ha-button {
+  max-inline-size: 100%;
+  --ha-button-height: 44px;
+}
+.actions > ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
 }
 </style>

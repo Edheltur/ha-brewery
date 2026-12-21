@@ -1,6 +1,7 @@
 """Start and recover the optional fermentation integration's native flow."""
 
 # ruff: noqa: TID252
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, cast
 
 from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, UnknownStep
@@ -30,7 +31,11 @@ def _proposals(brew: StartedBrew, name: str) -> dict[str, object]:
     if selected := transfer_observation(brew):
         gravity, sample = selected
         if 0.8 <= gravity.sg <= 1.5:
-            result["initial_sg"] = gravity.sg
+            result["initial_sg"] = float(
+                Decimal(str(gravity.sg)).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+            )
         if sample and (optics := sample.get("refractometer")):
             reading = optics["value"]["value"]
             profile = density_profiles(brew["instruments"])[optics["instrument"]]

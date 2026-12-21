@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useTemplateRef, watch } from "vue";
+import type { BrewState } from "../websocket/models.jsonschema";
 import { callBreweryWS } from "../websocket/home-assistant";
 import { provideBrewClock } from "./brew-clock";
 import BrewControls from "./brew-controls.vue";
@@ -11,6 +12,7 @@ import { useBrewState, type BrewRequest } from "./use-brew-state";
 const props = defineProps<{
   batchId: string;
   journal: boolean;
+  initialState?: BrewState;
   recipeName?: string;
   canBack: boolean;
 }>();
@@ -19,11 +21,16 @@ const emit = defineEmits<{
   openJournal: [batchId: string];
   openReport: [reason: "manual" | "finished" | "alreadyCompleted"];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
-const { state, live, loading, failure, accept, refresh } = useBrewState(hass, props.batchId);
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const { state, live, loading, failure, accept, refresh } = useBrewState(
+  hass,
+  props.batchId,
+  onlineContext,
+  props.initialState,
+);
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
 const pending = computed(() => Boolean(editor.value?.blocked));
-defineExpose({ pending });
+defineExpose({ pending, state });
 let observedActiveBrew = false;
 watch(
   [() => state.value?.stage, live, pending],
@@ -69,10 +76,10 @@ async function mutate(request: BrewRequest) {
     "
     :can-back="canBack"
     :back-disabled="pending"
-    :back-label="
-      journal ? i18n.t('brew.actions.back') : (recipeName ?? i18n.t('brew.actions.back'))
-    "
-    :retain-content="!journal && state !== undefined"
+    :navigation-title="journal ? undefined : (recipeName ?? i18n.t('brew.title'))"
+    :retain-content="state !== undefined"
+    :initial-pending="loading && !state"
+    :scroll-ready="Boolean(state)"
     :pending="loading"
     :failure="failure"
     :requires="journal ? ['expansion', 'dialog'] : ['expansion', 'dialog', 'dropdown']"

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      margin: 0;
+      font: 16px sans-serif;
+      --ha-space-2: 8px;
+      --ha-space-4: 16px;
+      --ha-space-5: 20px;
+      --ha-font-size-m: 1em;
+      --wa-font-size-m: 1em;
+      --card-background-color: white;
+      --primary-text-color: #222;
+      --secondary-text-color: #555;
+      --divider-color: #bbb;
+      --error-color: #a22;
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        background: #171717;
+        --card-background-color: #222;
+        --primary-text-color: #f0f0f0;
+        --secondary-text-color: #bbb;
+        --divider-color: #777;
+        --error-color: #ff8a80;
+        color: var(--primary-text-color);
+      }
+    }
+    #shell {
+      box-sizing: border-box;
+      padding: 12px;
+    }
+  </style>
+  <div id="shell"></div>
+  <script type="module" src="./fixture.ts"></script>
+</html>

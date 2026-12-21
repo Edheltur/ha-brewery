@@ -22,6 +22,8 @@ _COMPONENTS = (
     86725,
     28731,
     81680,
+    58180,  # HA tabs in the recipe water panel
+    71286,
 )
 
 
@@ -32,6 +34,8 @@ def main():
         "frontend", type=Path, help="Installed hass_frontend package directory"
     )
     parser.add_argument("--port", type=int, default=4182)
+    parser.add_argument("--numeric-rows", action="store_true")
+    parser.add_argument("--measurement-states", type=Path)
     args = parser.parse_args()
     fixture = Path(__file__).resolve().parent
     repo = fixture.parents[2]
@@ -52,9 +56,19 @@ def main():
             "locales": repo / "custom_components/brewery/data/locales",
         }.items():
             (root / name).symlink_to(target)
+        if args.measurement_states:
+            (root / "measurement-states.json").symlink_to(
+                args.measurement_states.resolve(strict=True)
+            )
         runtime = source.replace("o(54361);", "export const load=o;")
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
+        )
+        # Load the real input, checkbox, generic/text/select selectors and radio controls.
+        components = (
+            (*_COMPONENTS, 41420, 14616, 7108, 15785, 66640, 59810, 29470)
+            if args.numeric_rows or args.measurement_states
+            else _COMPONENTS
         )
         (root / "modules.js").write_text(
             'import {load} from "./runtime.js";\n'
@@ -62,7 +76,7 @@ def main():
             'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name)))) {\n'
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
-            f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
+            f"for (const id of {json.dumps(components)}) load(id);\n"
         )
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port), partial(SimpleHTTPRequestHandler, directory=root)

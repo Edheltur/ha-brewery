@@ -3,6 +3,10 @@ import { atom, map, readonlyType } from "nanostores";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "./websocket/home-assistant";
 import type { Commands } from "./websocket/models.jsonschema";
 
+export const batchTabs = ["overview", "technology", "ingredients"] as const;
+export type BatchTab = (typeof batchTabs)[number];
+export type ScreenContext = { scroll?: number; tab?: BatchTab };
+
 type Planning = { name: "planning"; recipeId: string; batchId?: string; reportOnOpen?: boolean };
 type BrewScreen = {
   name: "brew" | "journal" | "report";
@@ -63,10 +67,16 @@ export type WriteMarker =
     };
 
 export function createCardNavigation(
-  restored?: Parameters<typeof createNavigation<Screen>>[1],
+  restored?: Parameters<typeof createNavigation<Screen, ScreenContext>>[1],
   interrupted: readonly WriteMarker[] = [],
 ) {
-  const navigation = createNavigation<Screen>({ name: "catalog" }, restored);
+  const navigation = createNavigation<Screen, ScreenContext>({ name: "catalog" }, restored);
+  let attached = true;
+  const confirmations: (() => void)[] = [];
+  function whenAttached(confirm: () => void) {
+    if (attached) confirm();
+    else confirmations.push(confirm);
+  }
   const writes = atom<readonly WriteMarker[]>(interrupted);
   const needsReview = atom<readonly WriteMarker[]>(interrupted);
 
@@ -138,9 +148,14 @@ export function createCardNavigation(
         state.set({ request: original, phase: "uncertain" });
         return;
       }
-      navigation.replace({ ...screen, batchId }, target.key);
-      markWrite(marker, false);
-      clear();
+      const confirmedWhileAttached = attached;
+      whenAttached(() => {
+        navigation.replace({ ...screen, batchId }, target.key, { tab: "technology", scroll: 0 });
+        markWrite(marker, false);
+        clear();
+      });
+      // Deferred confirmation clears the draft through the restored navigation lease.
+      return confirmedWhileAttached;
     }
     return {
       state: readonlyType(state),
@@ -160,6 +175,24 @@ export function createCardNavigation(
 
   return {
     ...navigation,
+    isPaused: () => !attached,
+    pause() {
+      attached = false;
+    },
+    resume() {
+      attached = true;
+      for (const confirm of confirmations.splice(0)) confirm();
+    },
+    setScroll(scroll: number) {
+      navigation.updateContext((context) =>
+        (context?.scroll ?? 0) === scroll ? context : { ...context, scroll },
+      );
+    },
+    setBatchTab(tab: BatchTab) {
+      const { screen } = navigation.state.get();
+      if (screen.name !== "planning" || !screen.batchId) return;
+      navigation.updateContext((context) => (context?.tab === tab ? context : { ...context, tab }));
+    },
     writes: readonlyType(writes),
     needsReview: readonlyType(needsReview),
     acknowledge,
@@ -180,8 +213,12 @@ export function createCardNavigation(
             if (importAttempts.get()[key] !== token) return;
             if (uncertain) needsReview.set([...needsReview.get(), marker]);
             else {
-              confirmed?.();
-              markWrite(marker, false);
+              whenAttached(() => {
+                importAttempts.setKey(key, undefined);
+                confirmed?.();
+                markWrite(marker, false);
+              });
+              return;
             }
             importAttempts.setKey(key, undefined);
           };
@@ -229,7 +266,7 @@ export function createCardNavigation(
             return;
           }
           recipeCreations.setKey(batchId, { phase: "created", id });
-          open();
+          whenAttached(open);
           markWrite(marker, false);
         },
       };

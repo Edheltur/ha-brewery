@@ -31,6 +31,7 @@ def mash_water_form(
         }
     return {
         "data": data,
+        "rows": [["volume", "temperature"]],
         "schema": [
             {
                 "name": "volume",

@@ -1,0 +1,20 @@
+ha-tab-group {
+  display: block;
+  min-inline-size: 0;
+}
+
+ha-tab-group-tab {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+ha-tab-group-tab::part(base) {
+  display: flex;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  justify-content: center;
+  padding: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}

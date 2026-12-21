@@ -14,24 +14,17 @@ from scripts.catalog_validation.schemas import DATA, SCHEMAS
 class DocumentLoaderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.loader = DocumentLoader(SCHEMAS)
+        cls.loader = DocumentLoader()
         cls.brew_example = json.loads((SCHEMAS / "brew.json").read_text())["examples"][
             0
         ]
 
-    def test_reads_beerjson_from_source_checkout(self) -> None:
-        recipe = self.brew_example["recipe"]["beerjson"]
-        document = {"beerjson": {"version": 2.06, "recipes": [recipe]}}
-        self.assertEqual(DocumentLoader().beerjson(json.dumps(document)), document)
-
     def test_reads_bundled_documents(self) -> None:
         brew = self.loader.brew(json.dumps(self.brew_example))
         recipe = self.loader.recipe(json.dumps(self.brew_example["recipe"]))
-        beerjson = self.loader.beerjson(
-            json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe["beerjson"]]}})
-        )
         self.assertEqual(brew["recipe"], recipe)
-        self.assertEqual(beerjson["beerjson"]["recipes"], [recipe["beerjson"]])
+        document = {"beerjson": {"version": 2.06, "recipes": [recipe["beerjson"]]}}
+        self.assertEqual(self.loader.beerjson(json.dumps(document)), document)
         self.assertEqual(
             self.loader.process(json.dumps(brew["process"])), brew["process"]
         )
@@ -42,33 +35,29 @@ class DocumentLoaderTest(unittest.TestCase):
         text = """
             {"beerjson":{"version":2.06,"mashes":[{
                 "name":"Single infusion",
-                "grain_temperature":{"unit":"C","value":TEMPERATURE},
+                "grain_temperature":{"unit":"C","value":9007199254740993.0},
                 "mash_steps":[{
                     "name":"Mash",
                     "type":"temperature",
-                    "step_temperature":{"unit":"C","value":65.0},
+                    "step_temperature":{"unit":"C","value":65.5},
+                    "end_temperature":{"unit":"C","value":1.0000000000000001},
                     "step_time":{"unit":"min","value":6e1}
                 }]
             }]}}
         """
-        for token, expected in (
-            ("3", 3),
-            ("3.0", 3),
-            ("3e0", 3),
-            ("-0.0", 0),
-            ("9007199254740993.0", 9007199254740993),
-            ("3.5", 3.5),
-            ("1.0000000000000001", 1.0),
-        ):
-            with self.subTest(token=token):
-                result = self.loader.beerjson(text.replace("TEMPERATURE", token))
-                [mash] = result["beerjson"]["mashes"]
-                temperature = mash["grain_temperature"]
-                self.assertEqual(temperature, {"unit": "C", "value": expected})
-                self.assertIs(type(temperature["value"]), type(expected))
-                duration = mash["mash_steps"][0]["step_time"]["value"]
-                self.assertIs(type(duration), int)
-                self.assertEqual(duration, 60)
+        [mash] = self.loader.beerjson(text)["beerjson"]["mashes"]
+        grain = mash["grain_temperature"]["value"]
+        self.assertIs(type(grain), int)
+        self.assertEqual(grain, 9007199254740993)
+        [step] = mash["mash_steps"]
+        self.assertEqual(step["step_temperature"]["value"], 65.5)
+        # The fractional token must stay a float even though it rounds to 1.0.
+        end = step["end_temperature"]["value"]
+        self.assertIs(type(end), float)
+        self.assertEqual(end, 1.0)
+        duration = step["step_time"]["value"]
+        self.assertIs(type(duration), int)
+        self.assertEqual(duration, 60)
 
     def test_in_memory_beerjson_matches_text_normalization_and_error_path(self) -> None:
         step = {

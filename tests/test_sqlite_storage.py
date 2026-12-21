@@ -39,7 +39,9 @@ class TestDocumentStore(TestCase):
             self.assertIsNone(store.read("batch", "missing"))
 
         with closing(sqlite3.connect(self.path)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (9,))
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone(), (11,)
+            )
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
         with open_document_store(self.path) as store:
@@ -330,17 +332,17 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 10")
+            connection.execute("PRAGMA user_version = 12")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 10"),
+            self.assertRaisesRegex(StorageFormatError, "version 12"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (10,)
+                connection.execute("PRAGMA user_version").fetchone(), (12,)
             )
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
@@ -363,15 +365,15 @@ class TestDocumentStore(TestCase):
             connection.execute(
                 """INSERT INTO documents (document_type, document_id, payload, summary, revision) VALUES ('batch', 'id', '{"brew":{"journal":[{"type":"transfer"}]}}', '{"status":"active"}', 7)"""
             )
-            connection.execute("PRAGMA user_version = 8")
+            connection.execute("PRAGMA user_version = 10")
         before = self.path.read_bytes()
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 8.*empty database"),
+            self.assertRaisesRegex(StorageFormatError, "version 10.*empty database"),
             open_document_store(self.path),
         ):
             self.fail("Opened the previous storage format")
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertFalse(self.path.with_suffix(".sqlite3.v8.bak").exists())
+        self.assertFalse(self.path.with_suffix(".sqlite3.v10.bak").exists())
 
     def test_rejects_unversioned_database_with_existing_table(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, expect, it, vi } from "vitest";
-import { createApp, h, nextTick } from "vue";
+import { createApp, h, nextTick, ref, shallowRef } from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import FermentationAction from "./fermentation-action.vue";
 import { provideRecipeScreenUi } from "./recipe-screen-ui";
@@ -118,3 +118,116 @@ it("keeps focused actions during status checks and only recovers a link explicit
   await settle(6, { status: "linked" });
   expect(document.activeElement).toBe(neighbor);
 });
+
+let destinationReady: Promise<void> | undefined;
+customElements.define(
+  "ha-button",
+  class extends HTMLElement {
+    updateComplete?: Promise<void>;
+    connectedCallback() {
+      if (!this.classList.contains("ha-destination")) return;
+      this.updateComplete = destinationReady!.then(() => {
+        const button = document.createElement("button");
+        button.setAttribute("part", "base");
+        this.attachShadow({ mode: "open" }).append(button);
+      });
+    }
+  },
+);
+
+it.each(["late device", "no rights", "outside focus"] as const)(
+  "restores linked fermentation focus with %s",
+  async (scenario) => {
+    const rendered = Promise.withResolvers<void>();
+    destinationReady = rendered.promise;
+    const callWS = vi.fn(async () => ({ status: "entry_exists" }));
+    const hass = shallowRef<HomeAssistant>({
+      language: "en",
+      user: { id: "brewer", is_admin: true },
+      callWS: callWS as HomeAssistant["callWS"],
+    });
+    const linked = ref(false);
+    const device = ref(false);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    const mount = document.createElement("div");
+    const neighbor = document.createElement("button");
+    root.append(mount, neighbor);
+    const app = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () =>
+          h(FermentationAction, {
+            batchId: "brew",
+            link: {
+              id: "transfer",
+              name: "Main",
+              fermentation_batch_id: "request",
+              ...(linked.value && { fermentation_entry_id: "entry" }),
+            },
+            data: {
+              states: undefined,
+              batches: device.value
+                ? [{ id: "request", device: "device", start: null, end: null, roles: {} }]
+                : [],
+            },
+          });
+      },
+    });
+    app.mount(mount);
+    dispose = () => {
+      app.unmount();
+      host.remove();
+    };
+
+    const primary = await vi.waitFor(() => {
+      const button = root.querySelector<HTMLElement>("ha-button");
+      expect(button?.textContent?.trim()).toBe("Recover link");
+      return button!;
+    });
+    primary.tabIndex = 0;
+    primary.focus();
+    expect(root.activeElement).toBe(primary);
+    const row = root.querySelector(".fermentation-action");
+    linked.value = true;
+    if (scenario !== "late device") device.value = true;
+    if (scenario === "no rights") {
+      hass.value = { ...hass.value, user: { id: "brewer", is_admin: false } };
+    }
+    await nextTick();
+    expect(root.activeElement).toBe(row);
+    if (scenario === "no rights") {
+      expect(root.querySelector(".ha-destination")).toBeNull();
+      return;
+    }
+    if (scenario === "late device") {
+      expect(root.querySelector(".ha-destination")).toBeNull();
+      device.value = true;
+    }
+    await nextTick();
+    const target = root.querySelector<HTMLElement>(".ha-destination")!;
+    expect(target).toBeTruthy();
+    if (scenario === "outside focus") neighbor.focus();
+    rendered.resolve();
+    await vi.waitFor(() => {
+      if (scenario === "outside focus") {
+        expect(target.shadowRoot?.querySelector("button")).toBeTruthy();
+        expect(root.activeElement).toBe(neighbor);
+      } else {
+        expect(root.activeElement).toBe(target);
+        expect(target.shadowRoot?.activeElement).toBe(target.shadowRoot?.querySelector("button"));
+      }
+    });
+    expect(callWS.mock.calls).toEqual([
+      [
+        {
+          type: "brewery/brews/fermentation",
+          batch_id: "brew",
+          entry_id: "transfer",
+          action: "status",
+        },
+      ],
+    ]);
+  },
+);

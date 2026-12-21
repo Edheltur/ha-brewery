@@ -196,9 +196,14 @@
       "required": ["stage", "entered_at", "duration_seconds", "entries"],
       "additionalProperties": false
     },
+    "MashWaterSource": {
+      "enum": ["plan", "recorded"],
+      "description": "Server-selected origin of the mash water volume normalized to 20 °C. Plan is an estimate based on the frozen batch plan, not a journal measurement. Absent for legacy projections or when no usable source is available."
+    },
     "BrewStageProgram": {
       "type": "object",
       "properties": {
+        "mash_water_source": {"$ref": "#/$defs/MashWaterSource"},
         "mash_water": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
         },
@@ -346,6 +351,7 @@
             }
           ]
         },
+        "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
         "number": {"type": "integer", "minimum": 1},
         "command": {"type": "string"},
         "phase": {"enum": ["mash", "boil", "cooling"]},
@@ -426,9 +432,10 @@
       "type": "object",
       "properties": {
         "mash_water_l": {"type": ["number", "null"]},
+        "mash_water_source": {"$ref": "#/$defs/MashWaterSource"},
         "sparge_water_l": {"type": ["number", "null"]},
         "boil_top_up_l": {"type": ["number", "null"]},
-        "total_water_l": {"type": ["number", "null"], "description": "Recorded mash, sparge and boil top-up water, in liters at 20 \u00b0C."},
+        "total_water_l": {"type": ["number", "null"], "description": "Mash water (recorded or estimated from the plan), recorded sparge and boil top-up water, in liters at 20 \u00b0C."},
         "boil_start_l": {"type": ["number", "null"]},
         "planned_boil_start_l": {"type": ["number", "null"]},
         "boil_start_delta_l": {"type": ["number", "null"]},
@@ -1494,9 +1501,13 @@
         "id": { "type": "string" },
         "revision": { "type": "integer", "minimum": 1 },
         "name": { "type": "string" },
-        "style": { "type": "string" }
+        "style": { "type": "string" },
+        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        "alcohol_by_volume": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType"},
+        "ibu": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/BitternessType"},
+        "color_estimate": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType"}
       },
-      "required": ["id", "revision", "name"],
+      "required": ["id", "revision", "name", "glass"],
       "additionalProperties": false
     },
     "TransferSummary": {
@@ -1524,9 +1535,13 @@
         "status": { "enum": ["planned", "active", "completed", "cancelled"] },
         "stage": { "type": "string" },
         "transfers": {"type": "array", "items": {"$ref": "#/$defs/TransferSummary"}},
-        "started_at": { "type": "string", "format": "date-time" }
+        "started_at": { "type": "string", "format": "date-time" },
+        "ended_at": { "type": "string", "format": "date-time" }
       },
       "required": ["batch_id", "revision", "recipe_id", "recipe_name", "planned_at", "status"],
+      "if": { "properties": { "status": { "enum": ["completed", "cancelled"] } } },
+      "then": { "required": ["ended_at"] },
+      "else": { "not": { "required": ["ended_at"] } },
       "additionalProperties": false
     },
     "RecipePreview": {
@@ -1677,6 +1692,7 @@
             "properties": {
               "index": { "type": "integer" },
               "name": { "type": "string" },
+              "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
               "mass": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType" }
             },
             "required": ["index", "name", "mass"],
@@ -1707,6 +1723,8 @@
       "properties": {
         "form": { "$ref": "forms.json#/$defs/FormDefinition" },
         "recipe_name": { "type": "string" },
+        "recipe_heading": { "$ref": "#/$defs/RecipeListEntry" },
+        "batch_size": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType" },
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "recipe_revision": { "type": "integer" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" }
@@ -1822,30 +1840,15 @@
     },
     "WaterCalculationRequest": {
       "title": "WaterCalculationRequest",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "doses_g_l": {
-              "type": "object",
-              "additionalProperties": { "type": "number" }
-            }
-          },
-          "required": ["doses_g_l"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "preferred_forms": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          },
-          "required": ["preferred_forms"],
-          "additionalProperties": false
+      "type": "object",
+      "properties": {
+        "preferred_forms": {
+          "type": "array",
+          "items": { "type": "string" }
         }
-      ]
+      },
+      "required": ["preferred_forms"],
+      "additionalProperties": false
     },
     "VesselMineralization": {
       "title": "VesselMineralization",

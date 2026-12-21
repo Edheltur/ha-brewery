@@ -9,7 +9,7 @@ REQUIRED_LOCALE_LANGUAGES = {"en", "ru"}
 # Earlier process snapshots can still be opened after upgrading.
 LEGACY_COMMANDS = {
     "preparation": {"weigh_grain", "condition_grain", "mill_grain", "start_mashing"},
-    "mashing": {"measure_ph"},
+    "mashing": {"confirm_mash_water", "measure_ph"},
     "cooling": {"measure_temperature", "measure_volume"},
     "boil": {
         "measure_pre_boil_sample",

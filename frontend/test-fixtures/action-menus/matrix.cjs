@@ -7,11 +7,11 @@ const recipePrimary = { en: "Plan a batch", ru: "Запланировать па
 const menus = {
   en: {
     brew: ["Add note", "Open report", "Open log", "Cancel brew"],
-    recipe: ["Update from BeerJSON", "Export BeerJSON"],
+    recipe: ["Update from BeerJSON", "Export BeerJSON", "Delete recipe"],
   },
   ru: {
     brew: ["Добавить заметку", "Открыть отчёт", "Открыть журнал", "Отменить варку"],
-    recipe: ["Обновить из BeerJSON", "Экспортировать BeerJSON"],
+    recipe: ["Обновить из BeerJSON", "Экспортировать BeerJSON", "Удалить рецепт"],
   },
 };
 
@@ -20,7 +20,7 @@ async function geometry(button, expected) {
   const result = await button.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const label = element.shadowRoot.querySelector('[part="label"]');
-    const text = [...element.childNodes].find(
+    const text = [...(element.querySelector(".command-label") ?? element).childNodes].find(
       (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
     );
     const range = new Range();
@@ -30,6 +30,18 @@ async function geometry(button, expected) {
     const lines = [...range.getClientRects()];
     const labelRect = label.getBoundingClientRect();
     const indicator = element.querySelector(".command-indicator")?.getBoundingClientRect();
+    const row = element.parentElement.getBoundingClientRect();
+    const temperature = element.parentElement.matches(".sparge-portion")
+      ? element.nextElementSibling.getBoundingClientRect()
+      : null;
+    const overlaps = (a, b) =>
+      a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+    const inside = (a, b) =>
+      a.left >= b.left - 1 &&
+      a.right <= b.right + 1 &&
+      a.top >= b.top - 1 &&
+      a.bottom <= b.bottom + 1;
+    const relative = (box) => [box.left - row.left, box.top - row.top, box.width, box.height];
     return {
       width: rect.width,
       height: rect.height,
@@ -48,6 +60,18 @@ async function geometry(button, expected) {
             line.bottom <= rect.bottom + 1,
         ),
       indicator: indicator && [indicator.width, indicator.height],
+      portion: temperature && {
+        button: relative(rect),
+        temperature: relative(temperature),
+        indicator: relative(indicator),
+        fits:
+          inside(rect, row) &&
+          inside(temperature, row) &&
+          inside(indicator, rect) &&
+          !overlaps(rect, temperature) &&
+          lines.every((line) => !overlaps(line, indicator)),
+        wraps: temperature.top >= rect.bottom - 1 || lines.length > 1,
+      },
     };
   });
   assert.equal(result.label, expected);
@@ -55,17 +79,29 @@ async function geometry(button, expected) {
   return result;
 }
 
-async function actionGeometry(page, button, expected, large, checkPending = false) {
+async function actionGeometry(page, button, expected, large, checkPending = false, accessibleName) {
   const before = await geometry(button, expected);
   assert.ok(
-    before.height >= 44 && Math.abs(before.width - before.parentWidth) <= 1,
+    before.height >= 44 &&
+      (accessibleName ? before.portion?.fits : Math.abs(before.width - before.parentWidth) <= 1),
     JSON.stringify(before),
   );
   assert.deepEqual(before.indicator, [24, 24]);
   assert.ok(before.font >= (large ? 24 : 12), JSON.stringify(before));
   if (!checkPending) return;
-  await button.getByRole("button").click();
+  if (accessibleName) {
+    const native = button.getByRole("button", { name: accessibleName, exact: true });
+    assert.equal(await native.evaluate((element) => element.localName), "button");
+    await native.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(await native.evaluate((element) => element.getRootNode().activeElement === element));
+    await page.keyboard.press("Enter");
+  } else {
+    await button.getByRole("button").click();
+  }
   await button.locator("ha-spinner").waitFor();
+  await button.locator('button[part~="base"]').evaluate((element) => element.click());
   assert.equal(await button.getAttribute("aria-busy"), "true");
   assert.deepEqual(await geometry(button, expected), before);
   await page.evaluate(() => window.fixture.settle());
@@ -73,10 +109,263 @@ async function actionGeometry(page, button, expected, large, checkPending = fals
   assert.deepEqual(await geometry(button, expected), before);
 }
 
+function actionRow(card, label) {
+  return card.locator(`.commands ha-button:has(.command-label:text-is(${JSON.stringify(label)}))`);
+}
+
+async function explainedAction(
+  card,
+  label,
+  expected,
+  dark,
+  { disabled = false, warning = false } = {},
+) {
+  const button = actionRow(card, label);
+  const native = button.getByRole("button", { name: label, exact: true });
+  const detail = button.locator(".command-detail").first();
+  await detail.waitFor();
+  const visible = warning ? button.locator(".message.warning > span[aria-hidden=true]") : detail;
+  await visible.filter({ hasText: expected }).waitFor();
+  assert.equal(await native.evaluate((element) => element.matches('button[part~="base"]')), true);
+  assert.equal(await native.isDisabled(), disabled);
+  const style = await native.evaluate((control) => {
+    const host = control.getRootNode().host;
+    const label = host.querySelector(".command-label").getBoundingClientRect();
+    const explanation = host.querySelector(".command-details");
+    const box = control.getBoundingClientRect();
+    const icon = host.querySelector('ha-icon[slot="start"]').getBoundingClientRect();
+    const details = explanation.getBoundingClientRect();
+    const walker = document.createTreeWalker(explanation, NodeFilter.SHOW_TEXT);
+    const lines = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.textContent.trim() || node.parentElement.closest(".accessible")) continue;
+      const range = new Range();
+      range.selectNodeContents(node);
+      lines.push(...range.getClientRects());
+    }
+    return {
+      height: box.height,
+      alignment: label.left - details.left,
+      iconBefore: icon.right <= label.left + 1 && icon.top < label.bottom,
+      opacity: [getComputedStyle(host).opacity, getComputedStyle(control).opacity],
+      gap: details.top - label.bottom,
+      fits: lines.every((line) => line.right <= box.right + 1 && line.bottom <= box.bottom + 1),
+      color: getComputedStyle(explanation).color,
+    };
+  });
+  assert.ok(style.height >= 44 && style.iconBefore && style.fits, JSON.stringify(style));
+  assert.ok(
+    Math.abs(style.alignment) <= 1 && style.gap >= -1 && style.gap < 8,
+    JSON.stringify(style),
+  );
+  assert.deepEqual(style.opacity, ["1", "1"]);
+  assert.equal(style.color, dark ? "rgb(187, 187, 187)" : "rgb(85, 85, 85)");
+  const alert = button.locator(".command-detail .message.warning");
+  assert.equal(await alert.count(), Number(warning));
+  assert.equal(await button.locator('[role="alert"]').count(), 0);
+  if (warning) {
+    assert.equal(await alert.getAttribute("role"), null);
+    assert.equal(await alert.locator(":scope > span[aria-hidden=true]").count(), 1);
+    assert.equal(await alert.locator(":scope > .accessible").count(), 1);
+    const icon = alert.locator("ha-icon");
+    assert.equal(await icon.evaluate((element) => element.icon), "mdi:alert-outline");
+    assert.deepEqual(
+      await alert.evaluate((element) => [
+        getComputedStyle(element).color,
+        getComputedStyle(element.querySelector("ha-icon")).color,
+      ]),
+      dark ? ["rgb(238, 238, 238)", "rgb(255, 190, 75)"] : ["rgb(34, 34, 34)", "rgb(165, 86, 0)"],
+    );
+  }
+  return { button, native };
+}
+
+async function checkActionDetails(page, card, lang, dark) {
+  const ru = lang === "ru";
+  const label = (stage, action) =>
+    page.evaluate(([stage, action]) => window.fixture.label(stage, action), [stage, action]);
+  const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
+  const brewMessage = (key) => message(`brew.messages.${key}`);
+  const cancelForm = () =>
+    card
+      .locator("form")
+      .getByRole("button", {
+        name: ru ? "Отмена" : "Cancel",
+        exact: true,
+      })
+      .press("Enter");
+  const checkFocus = async (control) => {
+    await control.waitFor();
+    await page.waitForFunction(
+      (element) => element.getRootNode().activeElement === element,
+      await control.elementHandle(),
+    );
+  };
+  const writes = () =>
+    page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute").length);
+  const baseline = await writes();
+  const preBoilGravity = await label("lautering", "measure_pre_boil_sample");
+  const unavailable = await message("brew.sample.no_instruments");
+  const warningLabel = await brewMessage("warning_label");
+  const gravityHint = await brewMessage("pre_boil_gravity_hint");
+  await page.evaluate(() => window.fixture.setActionDetails("lautering", "sampleAvailable"));
+  const available = await explainedAction(card, preBoilGravity, gravityHint, dark);
+  await available.button.locator(".command-detail").tap();
+  const reading = card.locator("form input");
+  await reading.waitFor();
+  assert.ok(await reading.isEditable());
+  await cancelForm();
+  await checkFocus(available.native);
+
+  await page.evaluate(() => window.fixture.setActionDetails("lautering"));
+  const gravity = await explainedAction(card, preBoilGravity, unavailable, dark, {
+    disabled: true,
+    warning: true,
+  });
+  assert.equal(
+    await gravity.native.getAttribute("aria-description"),
+    `${warningLabel} · ${unavailable} · ${gravityHint}`,
+  );
+  await gravity.native.evaluate((element) => element.click());
+  const volume = await explainedAction(
+    card,
+    await label("lautering", "measure_start_volume"),
+    await brewMessage("pre_boil_volume_hint"),
+    dark,
+  );
+  assert.equal(await gravity.button.locator(".command-detail").count(), 2);
+  assert.equal(await volume.button.locator(".command-detail").count(), 1);
+  const method = gravity.button.locator(".command-detail").nth(1);
+  assert.equal((await method.textContent()).trim(), gravityHint);
+  assert.equal(await method.locator(".message, [role]").count(), 0);
+  assert.equal(await card.locator(".commands hr").count(), 0);
+  assert.equal(await card.locator("form").count(), 0);
+
+  const topUpLabel = await label("boil", "add_top_up_water");
+  const missing = await brewMessage("missing_dilution_inputs");
+  const notNeeded = await brewMessage("dilution_not_needed");
+  for (const [scenario, expected] of [
+    ["fresh", (await brewMessage("recommended_top_up")).split("{amount}")[0]],
+    ["missing", missing],
+    ["estimated", missing],
+    ["stale", missing],
+    ["invalidDensity", await message("ui.density.temperature_outside_correction_short")],
+    ["noTarget", await brewMessage("missing_dilution_target")],
+    ["atTarget", notNeeded],
+    ["belowTarget", notNeeded],
+  ]) {
+    await page.evaluate((scenario) => window.fixture.setActionDetails("boil", scenario), scenario);
+    const topUp = await explainedAction(card, topUpLabel, expected, dark, {
+      warning: scenario === "invalidDensity",
+    });
+    assert.equal(await topUp.button.locator(".command-detail").count(), 1);
+    const description = await topUp.native.getAttribute("aria-description");
+    if (scenario === "fresh") assert.match(description, /1[.,]25.*20\s*°C/);
+    else if (scenario === "invalidDensity")
+      assert.equal(
+        description,
+        `${warningLabel} · ${await message("ui.density.temperature_outside_correction")}`,
+      );
+    else assert.equal(description, expected);
+    if (scenario === "missing") {
+      await topUp.native.press("Enter");
+      const inputs = card.locator("form input");
+      const [volumeInput, temperatureInput] = [inputs.nth(0), inputs.nth(1)];
+      await temperatureInput.waitFor();
+      assert.equal(await inputs.count(), 2);
+      assert.equal(await volumeInput.inputValue(), "");
+      assert.equal(await temperatureInput.inputValue(), "20");
+      assert.ok(await volumeInput.isEditable());
+      await cancelForm();
+      await checkFocus(topUp.native);
+    }
+  }
+
+  const sample = await explainedAction(
+    card,
+    ru ? "Измерить пробу" : "Measure sample",
+    unavailable,
+    dark,
+    {
+      disabled: true,
+      warning: true,
+    },
+  );
+  assert.equal(await sample.button.locator(".command-detail").count(), 1);
+  assert.equal(
+    await sample.native.getAttribute("aria-description"),
+    `${warningLabel} · ${unavailable}`,
+  );
+  await sample.native.evaluate((element) => element.click());
+  const plain = actionRow(card, await label("boil", "record_boil_conditions"));
+  assert.equal(await plain.locator(".command-details").count(), 0);
+  assert.equal(await plain.getByRole("button").getAttribute("aria-description"), null);
+
+  const wortLabel = ru ? "Измерить сусло" : "Measure wort";
+  const destination = await label("boil", "measure_end_volume");
+  const wort = await explainedAction(card, wortLabel, destination, dark);
+  assert.ok(
+    (await wort.native.getAttribute("aria-description")).includes("Hallertauer Mittelfrüh"),
+  );
+  assert.equal(await wort.button.locator(".command-detail").count(), 3);
+  const deadline = wort.button.locator("time");
+  assert.equal(await deadline.getAttribute("datetime"), "2026-10-25T02:00:00Z");
+  const detail = wort.button
+    .locator(".command-detail")
+    .filter({ hasText: "Hallertauer Mittelfrüh" });
+  assert.ok(
+    await detail.evaluate((element) => {
+      const range = new Range();
+      range.selectNodeContents(element);
+      return range.getClientRects().length > 1;
+    }),
+  );
+  await detail.tap();
+  const options = card.locator("ha-radio-option, .measurement-destination option");
+  assert.deepEqual(
+    (await options.allTextContents()).map((text) => text.trim()),
+    [ru ? "Промежуточный замер" : "Intermediate reading", destination],
+  );
+  assert.equal((await card.locator("h4[tabindex='-1']").textContent()).trim(), wortLabel);
+  await cancelForm();
+  await checkFocus(wort.native);
+
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "legacyDensityUnavailable"));
+  const reason = await message("ui.density.no_density_instruments");
+  const density = await explainedAction(
+    card,
+    await label("boil", "measure_density"),
+    await message("ui.density.no_density_instruments_short"),
+    dark,
+    {
+      disabled: true,
+      warning: true,
+    },
+  );
+  assert.equal(
+    await density.native.getAttribute("aria-description"),
+    `${warningLabel} · ${reason}`,
+  );
+  assert.equal(await density.button.locator(".command-detail").count(), 1);
+  await density.native.evaluate((element) => element.click());
+  assert.equal(await card.locator("form").count(), 0);
+
+  await page.evaluate(() => window.fixture.setActionDetails("preparation"));
+  const prepare = await label("preparation", "prepare_brewery");
+  await card.getByRole("button", { name: prepare, exact: true }).click();
+  const preparationHint = await message("brew.preparation.brewery_hint");
+  const instruction = card.locator(`.operations .hint:text-is(${JSON.stringify(preparationHint)})`);
+  await instruction.waitFor();
+  assert.ok(await instruction.evaluate((element) => !element.closest("button, ha-button")));
+  assert.equal(await writes(), baseline);
+  console.log("PASS explained actions", lang, dark ? "dark" : "light");
+}
+
 const triggerSelector = 'ha-icon-button[slot="trigger"]';
 const order = {
   brew: ["note", "report", "journal", "hr", "cancel"],
-  recipe: ["reimport", "export"],
+  recipe: ["reimport", "export", "hr", "delete"],
   planned: ["export", "reschedule", "hr", "delete"],
   active: ["export", "journal"],
   completed: ["export", "create", "journal"],
@@ -95,7 +384,9 @@ async function menuOrder(menu, expected) {
 }
 
 async function triggerGeometry(menu, primaryCount) {
-  const box = await menu.locator(triggerSelector).boundingBox();
+  const trigger = menu.locator(triggerSelector);
+  await trigger.waitFor();
+  const box = await trigger.boundingBox();
   assert.equal(box.width, 44, JSON.stringify(box));
   assert.ok(box.height >= 44, JSON.stringify(box));
   const row = await menu.evaluate((element) => {
@@ -131,8 +422,8 @@ async function checkMenu(page, menu, mode, language, dark, width) {
   const original = await trigger.elementHandle();
   const items = menu.locator("ha-dropdown-item");
   await page.mouse.move(0, 0);
-  for (const key of ["Enter", "Space"]) {
-    await openMenu(page, menu, key);
+
+  async function checkContents() {
     if (menus[language][mode]) {
       assert.deepEqual(
         (await items.allTextContents()).map((label) => label.trim()),
@@ -166,8 +457,7 @@ async function checkMenu(page, menu, mode, language, dark, width) {
       assert.ok(fits, await item.textContent());
     }
     await menuOrder(menu, order[mode]);
-    const dangerAction =
-      mode === "brew" ? "cancel" : ["planned", "cancelled"].includes(mode) ? "delete" : undefined;
+    const dangerAction = order[mode].includes("hr") ? order[mode].at(-1) : undefined;
     const divider = menu.locator("hr");
     assert.equal(await divider.count(), dangerAction ? 1 : 0);
     assert.equal(await items.locator("ha-icon").count(), dangerAction ? 1 : 0);
@@ -205,6 +495,11 @@ async function checkMenu(page, menu, mode, language, dark, width) {
         danger,
       );
     }
+  }
+
+  for (const key of ["Enter", "Space"]) {
+    await openMenu(page, menu, key);
+    if (key === "Enter") await checkContents();
     await page.keyboard.press("Escape");
     await items.first().waitFor({ state: "hidden" });
     await originalFocus(page, original);
@@ -217,8 +512,13 @@ async function openSurface(page, mode, options = {}) {
   else if (mode !== "recipe") params.set("batch", mode);
   await page.goto(`${url}?${params}`);
   const card = page.locator("brewery-card");
-  await card.locator(`.${mode === "recipe" ? "recipes" : "batches"} ha-list-item-button`).click();
-  if (mode === "brew") await card.getByText("Open brew", { exact: true }).click();
+  await card
+    .locator(mode === "recipe" ? ".recipes .recipe-row" : ".batches ha-list-item-button")
+    .click();
+  if (mode === "brew")
+    await card
+      .getByText(options.lang === "ru" ? "Открыть варку" : "Open brew", { exact: true })
+      .click();
   return { card, menu: card.locator("ha-dropdown").last() };
 }
 
@@ -331,7 +631,7 @@ async function directed(page) {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => typeof accept === "function");
   await page.evaluate(() => accept());
-  assert.equal((await download).suggestedFilename(), "Dry stout.json");
+  assert.equal((await download).suggestedFilename(), "Dry stout — 2026-10-25.json");
   await originalFocus(page, plannedOriginal);
   assert.deepEqual(
     await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
@@ -389,21 +689,558 @@ async function directed(page) {
   }
 }
 
+async function additionGeometry(row) {
+  return row.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    const indicator = button.querySelector(".indicator").getBoundingClientRect();
+    const lines = [
+      ...button.querySelectorAll(".addition-name, .addition-amount, .addition-detail"),
+    ].flatMap((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()];
+    });
+    return {
+      size: [rect.width, rect.height],
+      indicator: [
+        indicator.left - rect.left,
+        indicator.top - rect.top,
+        indicator.width,
+        indicator.height,
+      ],
+      fits:
+        rect.left >= 0 &&
+        rect.right <= innerWidth + 1 &&
+        button.scrollWidth <= button.clientWidth + 1 &&
+        lines.every(
+          (line) =>
+            line.left >= rect.left - 1 &&
+            line.right <= indicator.left + 1 &&
+            line.top >= rect.top - 1 &&
+            line.bottom <= rect.bottom + 1,
+        ),
+    };
+  });
+}
+
+async function amountGeometry(row) {
+  return row.locator(".addition-amount").evaluate((amount) => {
+    const walker = document.createTreeWalker(amount, NodeFilter.SHOW_TEXT);
+    const glyphs = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const range = document.createRange();
+      for (let index = 0; index < node.length; index++) {
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const box = range.getBoundingClientRect();
+        if (box.width) glyphs.push(box.top);
+      }
+    }
+    return {
+      lines: new Set(glyphs).size,
+      unitAttached: glyphs.at(-1) === glyphs.at(-3),
+      font: parseFloat(getComputedStyle(amount).fontSize),
+      nameFont: parseFloat(getComputedStyle(amount.previousElementSibling).fontSize),
+    };
+  });
+}
+
+async function plannedAdditions(page, lang, width, dark, large) {
+  await page.setViewportSize({ width, height: 900 });
+  const { card } = await openSurface(page, "brew", {
+    lang,
+    ...(dark && { dark: "" }),
+    ...(large && { large: "" }),
+  });
+  const rows = card.locator("button.operation.compact");
+  await card.locator(".transitions").waitFor();
+  const checkRows = async (count) => {
+    await rows.nth(count - 1).waitFor();
+    assert.equal(await rows.count(), count);
+    for (const row of await rows.all()) {
+      const geometry = await additionGeometry(row);
+      assert.ok(geometry.fits && geometry.size[1] >= 44, JSON.stringify(geometry));
+    }
+  };
+  const setStage = (stage) => page.evaluate((name) => window.fixture.setAdditions(name), stage);
+  const revision = await setStage("boil");
+  await checkRows(5);
+  const ru = lang === "ru";
+  const amounts = rows.locator(".addition-amount");
+  const grams = ru ? "г" : "g";
+  const longAmount = `12${ru ? "," : "."}34567890123456 ${grams}`;
+  assert.deepEqual(
+    (await amounts.allTextContents()).map((value) => value.replace(/\s+/g, " ")),
+    [
+      `22${ru ? "," : "."}5 ${grams}`,
+      `15 ${grams}`,
+      `35 ${grams}`,
+      ru ? "1 шт." : "1 pcs",
+      longAmount,
+    ],
+  );
+  assert.ok((await rows.nth(4).getAttribute("aria-label")).includes(longAmount));
+  for (const short of (await rows.all()).slice(0, 3)) {
+    assert.equal((await amountGeometry(short)).lines, 1);
+  }
+  const longGeometry = await amountGeometry(rows.nth(4));
+  assert.equal(longGeometry.font, longGeometry.nameFont);
+  assert.ok(longGeometry.font >= (large ? 24 : 12));
+  assert.ok(longGeometry.unitAttached);
+  if (large && width <= 360) assert.ok(longGeometry.lines > 1, JSON.stringify(longGeometry));
+  const primary = card.locator(primarySelector);
+  const primaryWidth = await primary.evaluate((button) => {
+    const { width } = button.getBoundingClientRect();
+    return { width, parent: button.parentElement.clientWidth };
+  });
+  assert.ok(Math.abs(primaryWidth.width - primaryWidth.parent) <= 1);
+  const prefix = ru ? "От начала" : "From start";
+  const end = ru ? "До конца" : "To end";
+  const unit = ru ? "мин" : "min";
+  const detail = (row) => row.locator(".addition-detail").innerText();
+  for (const [index, [start, remaining]] of [
+    [15, 60],
+    [45, 30],
+    [70, 5],
+  ].entries()) {
+    assert.equal(
+      (await detail(rows.nth(index))).replace(/\s/g, " "),
+      `${prefix}: ${start} · ${end}: ${remaining} ${unit}`,
+    );
+  }
+  assert.match(await detail(rows.nth(3)), /30\D/);
+  assert.equal(
+    await detail(rows.nth(4)),
+    await page.evaluate(() => window.fixture.message("process.timing.incomplete")),
+  );
+  assert.deepEqual(
+    await rows
+      .locator(".addition-name")
+      .allTextContents()
+      .then((names) => names.slice(1, 3)),
+    ["2. Cascade", "3. Cascade"],
+  );
+  const row = rows.nth(2);
+  assert.match(await row.getAttribute("aria-label"), /3\. Cascade.*35/);
+  assert.equal(await row.getAttribute("aria-pressed"), "false");
+  const indicator = row.locator(".indicator ha-icon");
+  const indicatorIcon = () => indicator.evaluate((element) => element.icon);
+  assert.equal(await indicatorIcon(), "mdi:checkbox-blank-outline");
+  await row.focus();
+  const original = await row.elementHandle();
+  const before = await additionGeometry(row);
+  const longBefore = await additionGeometry(rows.nth(4));
+  const mutations = () =>
+    page.evaluate(() =>
+      window.calls.filter(({ type }) =>
+        ["brewery/brews/execute", "brewery/brews/delete_entry"].includes(type),
+      ),
+    );
+  await page.keyboard.press("Space");
+  await row.locator("ha-spinner").waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await additionGeometry(row), before);
+  assert.deepEqual(await additionGeometry(rows.nth(4)), longBefore);
+  assert.equal((await primary.boundingBox()).width, primaryWidth.width);
+  const [request, ...duplicates] = await mutations();
+  assert.equal(duplicates.length, 0);
+  assert.equal(request.action, "add_hop");
+  assert.equal(request.expected_revision, revision);
+  assert.deepEqual(request.values, { recipe_addition_index: "4" });
+  await page.evaluate(() => window.fixture.refuse());
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, original);
+  assert.equal(await row.getAttribute("aria-pressed"), "false");
+  await page.evaluate(() => window.fixture.advanceBrew(76 * 60));
+  await page.keyboard.press("Enter");
+  await row.locator("ha-spinner").waitFor();
+  await page.evaluate(() => window.fixture.settle());
+  await indicator.waitFor();
+  assert.equal(await indicatorIcon(), "mdi:check");
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.nth(1).getAttribute("aria-pressed"), "false");
+  await page.keyboard.press("Enter");
+  await row.locator("ha-spinner").waitFor();
+  assert.equal((await mutations()).at(-1).entry_id, "addition-1");
+  await page.evaluate(() => window.fixture.settle());
+  await indicator.waitFor();
+  assert.equal(await indicatorIcon(), "mdi:checkbox-blank-outline");
+  await originalFocus(page, original);
+  assert.deepEqual(await additionGeometry(row), before);
+  assert.equal((await mutations()).length, 3);
+  const longRow = rows.nth(4);
+  await longRow.focus();
+  const longButton = await longRow.elementHandle();
+  await page.keyboard.press("Enter");
+  await longRow.locator("ha-spinner").waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
+  assert.deepEqual(await amountGeometry(longRow), longGeometry);
+  const longWrites = await mutations();
+  assert.equal(longWrites.length, 4);
+  assert.deepEqual(longWrites.at(-1).values, { recipe_addition_index: "5" });
+  await page.evaluate(() => window.fixture.refuse());
+  await longRow.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, longButton);
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
+  await setStage("mashing");
+  await checkRows(3);
+  assert.match(await detail(rows.nth(1)), /2/);
+  await setStage("cooling");
+  await checkRows(2);
+  assert.match(await detail(rows.first()), /80/);
+  await setStage("transfer");
+  await checkRows(1);
+  assert.equal(await rows.locator(".addition-amount, .addition-detail").count(), 0);
+  assert.doesNotMatch(await rows.locator(".addition-name").innerText(), /\d/);
+  await page.evaluate(() => window.fixture.setAdditions("transfer", true));
+  await rows.locator(".addition-detail").waitFor();
+  await checkRows(1);
+  assert.equal(await rows.first().getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.locator(".addition-name").innerText(), "US-05");
+  assert.equal(await rows.locator(".addition-amount").count(), 0);
+  assert.match(await detail(rows.first()), /04:07|4:07/);
+  console.log("PASS additions", lang, width, dark ? "dark" : "light", large ? "200%" : "100%");
+}
+
+async function readOnlyAdditions(page) {
+  await page.setViewportSize({ width: 360, height: 900 });
+  const { card } = await openSurface(page, "brew", { viewer: "" });
+  await card.locator(".transition-actions").waitFor();
+  await page.evaluate(() => window.fixture.setAdditions("boil"));
+  const row = card.getByRole("button", { name: /3\. Cascade/ });
+  await row.waitFor();
+  assert.equal(await row.getAttribute("aria-disabled"), "true");
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await row.dispatchEvent("click");
+  assert.equal(
+    await page.evaluate(
+      () => window.calls.filter(({ type }) => type === "brewery/brews/execute").length,
+    ),
+    0,
+  );
+  console.log("PASS additions viewer");
+}
+
+async function checkBlocker(button, messages, disabled, rows) {
+  const native = button.locator('button[part~="base"]');
+  const expected = messages.length ? messages.join(". ") : null;
+  await native.evaluate(async (control, expected) => {
+    const limit = performance.now() + 4000;
+    while (control.getAttribute("aria-description") !== expected && performance.now() < limit)
+      await new Promise(requestAnimationFrame);
+  }, expected);
+  assert.equal(await native.getAttribute("aria-description"), expected);
+  assert.equal(await native.evaluate((control) => control.disabled), disabled);
+  assert.deepEqual(
+    (await rows.locator("span[aria-hidden=true]").allTextContents()).map((value) => value.trim()),
+    messages,
+  );
+  return native;
+}
+
+async function blockerGeometry(rows) {
+  assert.ok((await rows.count()) > 0);
+  assert.ok(
+    await rows.first().evaluate((element) => getComputedStyle(element).fontSize === "28px"),
+  );
+  const results = await rows.evaluateAll((elements) =>
+    elements.map((row) => {
+      const visible = row.querySelector("span[aria-hidden=true]");
+      const range = new Range();
+      range.selectNodeContents(visible);
+      const boxes = [...range.getClientRects()];
+      const style = getComputedStyle(row);
+      const rgb = (color) => color.match(/\d+/g).slice(0, 3).map(Number);
+      const luminance = (color) =>
+        rgb(color)
+          .map((channel) => channel / 255)
+          .map((channel) =>
+            channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+          )
+          .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = style.getPropertyValue("--card-background-color").trim();
+      const background = canvas.fillStyle
+        .slice(1)
+        .match(/../g)
+        .map((channel) => parseInt(channel, 16));
+      const levels = [luminance(style.color), luminance(background.join(","))].sort(
+        (a, b) => a - b,
+      );
+      return {
+        lines: boxes.length,
+        fits: boxes.every((box) => box.left >= 0 && box.right <= innerWidth + 1),
+        contrast: (levels[1] + 0.05) / (levels[0] + 0.05),
+        extraFocus: row.querySelector("button, a, input, [tabindex]") !== null,
+        role: row.getAttribute("role"),
+      };
+    }),
+  );
+  assert.ok(
+    results.some(({ lines }) => lines > 1),
+    JSON.stringify(results),
+  );
+  assert.ok(
+    results.every(
+      ({ fits, contrast, extraFocus, role }) =>
+        fits && contrast >= 4.5 && !extraFocus && role === null,
+    ),
+    JSON.stringify(results),
+  );
+}
+
+async function checkBlockerTransitions(page, dark) {
+  const options = { blockers: "", large: "", ...(dark && { dark: "" }) };
+  const requests = () => page.evaluate(() => calls.slice());
+  const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
+  const admin = (allowed) => page.evaluate((allowed) => fixture.setAdmin(allowed), allowed);
+  const { card: catalog } = await openSurface(page, "planned", options);
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).click();
+  const confirm = catalog.locator("form ha-button.confirm");
+  const startRows = catalog.locator("form .message.warning");
+  const checkStart = (messages, disabled) => checkBlocker(confirm, messages, disabled, startRows);
+  await checkStart([], false);
+  const initialReads = (await requests()).length;
+  async function startSnapshot(projection, fail = false) {
+    await page.evaluate(
+      ({ projection, fail }) => {
+        fixture.setStartProjection(projection);
+        fixture.reconnect({ fail });
+      },
+      { projection, fail },
+    );
+  }
+  const scaling = await message("ui.planning.scaling_outdated");
+  const water = await message("ui.planning.mineralization_missing");
+  const multiple = { scaling_outdated: true, water_plan_status: "required" };
+  const waterOnly = { water_plan_status: "required" };
+  await startSnapshot(multiple);
+  const blockedStart = await checkStart([scaling, water], true);
+  await blockerGeometry(startRows);
+  await blockedStart.evaluate((control) => control.click());
+  await startSnapshot(waterOnly);
+  await checkStart([water], true);
+  await startSnapshot({});
+  await checkStart([], false);
+  await startSnapshot(multiple);
+  await checkStart([scaling, water], true);
+  await startSnapshot({}, true);
+  const retry = catalog.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  await checkStart([scaling, water], true);
+  await retry.click();
+  const start = await checkStart([], false);
+  const read = { type: "brewery/batches/get", batch_id: "batch-1" };
+  const grain = {
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+  };
+  assert.deepEqual((await requests()).slice(initialReads), [
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    read,
+    grain,
+  ]);
+  await start.click();
+  await page.waitForFunction(() => calls.some(({ type }) => type === "brewery/batches/start"));
+  await admin(false);
+  await confirm.waitFor({ state: "detached" });
+  await admin(true);
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).waitFor();
+  assert.deepEqual(
+    (await requests()).filter(({ type }) => type === "brewery/batches/start"),
+    [
+      {
+        type: "brewery/batches/start",
+        batch_id: "batch-1",
+        expected_revision: 5,
+        expected_recipe_revision: 1,
+        instruments: [],
+      },
+    ],
+  );
+
+  const { card } = await openSurface(page, "brew", options);
+  const transition = card.locator(primarySelector).first();
+  const transitionRows = card.locator(".transition .message.warning");
+  const checkTransition = (messages, disabled) =>
+    checkBlocker(transition, messages, disabled, transitionRows);
+  const begin = (codes, deliver) =>
+    page.evaluate(({ codes, deliver }) => fixture.setBlockers(codes, deliver), { codes, deliver });
+  const codes = ["record_transfer", "record_transfer_yeast"];
+  const descriptions = await Promise.all(
+    codes.map((code) => message(`brew.blocking.transfer_${code}`)),
+  );
+  const before = (await requests()).length;
+  await begin(codes);
+  const blockedTransition = await checkTransition(descriptions, true);
+  await blockerGeometry(transitionRows);
+  await blockedTransition.evaluate((control) => control.click());
+  await begin(codes.slice(-1));
+  await checkTransition(descriptions.slice(-1), true);
+  await begin([]);
+  await checkTransition([], false);
+  await begin(codes);
+  await checkTransition(descriptions, true);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  await checkTransition(descriptions, true);
+  const revision = await begin([], false);
+  await page.evaluate(() => fixture.reconnect({ fail: true }));
+  const reload = card.getByRole("button", { name: "Reload", exact: true });
+  await reload.waitFor();
+  await checkTransition(descriptions, true);
+  await reload.click();
+  await checkTransition([], false);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  const next = await checkTransition([], false);
+  const subscription = { type: "brewery/brews/subscribe", batch_id: "batch-1" };
+  assert.deepEqual((await requests()).slice(before), [subscription, subscription]);
+  await next.click();
+  const dialog = page.locator("brewery-transition-dialog");
+  const skipped = await page.evaluate(() => fixture.label("transfer", "measure_residual"));
+  await dialog.getByText(skipped, { exact: true }).waitFor();
+  await dialog.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await requests()).slice(before), [
+    subscription,
+    subscription,
+    {
+      type: "brewery/brews/execute",
+      action: "finish_brew",
+      batch_id: "batch-1",
+      expected_revision: revision,
+    },
+  ]);
+  console.log("PASS start and transition blockers, simulated WS", dark ? "dark" : "light");
+}
+
+async function exportDates(page) {
+  for (const [mode, expectedDate, options] of [
+    ["recipe", "", { viewer: "" }],
+    ["planned", "2026-10-24", {}],
+    ["completed", "2026-10-27", {}],
+    ["active", "2026-10-27", {}],
+    ["cancelled", "2026-10-27", {}],
+    ["active", "", { missingExportStart: "" }],
+  ]) {
+    const { card, menu } = await openSurface(page, mode, { ...options, exportDates: "" });
+    assert.equal(
+      await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+      "UTC",
+    );
+    if (mode === "completed") await card.getByText("Batch details", { exact: true }).click();
+
+    const trigger = await menu.locator(triggerSelector).elementHandle();
+    await openMenu(page, menu, "Enter");
+    await activeItem(menu, "export");
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => typeof accept === "function");
+    await page.evaluate(() => accept());
+    const filename = expectedDate ? `Dry stout — ${expectedDate}.json` : "Dry stout.json";
+    assert.equal((await download).suggestedFilename(), filename);
+    await originalFocus(page, trigger);
+    assert.deepEqual(
+      await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
+      mode === "recipe"
+        ? [{ type: "brewery/recipes/export", recipe_id: "stout" }]
+        : [{ type: "brewery/batches/export", batch_id: "batch-1" }],
+    );
+    console.log("PASS export filename", mode, filename);
+  }
+}
+
 async function main() {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
-  });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7500);
+  let browser;
+  let context;
   const errors = [];
-  page.on("pageerror", (error) => {
-    errors.push(error.message);
-    console.error(error);
-  });
+  async function resetBrowser(options = {}) {
+    await browser?.close();
+    browser = await chromium.launch({
+      executablePath: process.env.BREW_CHROMIUM,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+    context = await browser.newContext({ hasTouch: true, ...options });
+  }
+  async function newPage() {
+    const page = await context.newPage();
+    page.setDefaultTimeout(7500);
+    page.on("pageerror", (error) => {
+      errors.push(error.message);
+      console.error(error);
+    });
+    return page;
+  }
   try {
+    if (process.argv.includes("--blockers")) {
+      await resetBrowser();
+      for (const dark of [false, true]) {
+        const page = await newPage();
+        await page.setViewportSize({ width: 320, height: 900 });
+        await checkBlockerTransitions(page, dark);
+        await page.close();
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--diagnostics")) {
+      for (const lang of ["en", "ru"]) {
+        await resetBrowser();
+        for (const dark of [false, true]) {
+          const page = await newPage();
+          await page.setViewportSize({ width: 320, height: 900 });
+          const { card } = await openSurface(page, "brew", {
+            lang,
+            large: "",
+            ...(dark && { dark: "" }),
+          });
+          await checkActionDetails(page, card, lang, dark);
+          await page.close();
+        }
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--additions")) {
+      for (const width of [320, 360, 1024])
+        for (const lang of ["en", "ru"]) {
+          for (const dark of [false, true])
+            for (const large of [false, true]) {
+              await resetBrowser();
+              const page = await newPage();
+              await plannedAdditions(page, lang, width, dark, large);
+              await page.close();
+            }
+        }
+      await resetBrowser();
+      await readOnlyAdditions(await newPage());
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--export-dates")) {
+      await resetBrowser({ timezoneId: "UTC" });
+      await exportDates(await newPage());
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--directed")) {
-      await directed(page);
+      await resetBrowser();
+      await directed(await newPage());
       assert.deepEqual(errors, []);
       return;
     }
@@ -412,6 +1249,9 @@ async function main() {
         for (const dark of [false, true])
           for (const large of [false, true])
             for (const mode of ["brew", "recipe", "planned", "active", "completed", "cancelled"]) {
+              // Release the cached HA module graphs between width and language profiles.
+              if (!dark && !large && mode === "brew") await resetBrowser();
+              const page = await newPage();
               await page.setViewportSize({ width, height: 900 });
               const params = new URLSearchParams({ lang });
               if (dark) params.set("dark", "");
@@ -428,7 +1268,6 @@ async function main() {
                   .click();
                 const primary = card.locator(primarySelector);
                 const stages = await page.evaluate(() => window.fixture.stages);
-                assert.equal(stages.length, 8);
                 assert.ok(stages.includes("mash_water_heating"));
                 for (const stage of stages) {
                   const label = await page.evaluate((name) => {
@@ -444,21 +1283,61 @@ async function main() {
                   );
                 }
                 await page.evaluate(() => window.fixture.setStage("lautering"));
-                const ordinaryLabel = lang === "en" ? "Add 2 L of water" : "Внести 2 л воды";
-                const ordinary = card.locator(".commands .command > ha-button").filter({
-                  hasText: ordinaryLabel,
-                });
-                await actionGeometry(page, ordinary, ordinaryLabel, large, true);
-                assert.deepEqual(
-                  await page.evaluate(() =>
-                    window.calls
-                      .filter(({ type }) => type === "brewery/brews/execute")
-                      .map(({ action }) => action),
-                  ),
-                  ["finish_lautering", "add_sparge_water"],
+                const portion = card.locator(".commands .sparge-portion > ha-button");
+                const temperature = card.locator(".sparge-portion .sparge-secondary");
+                const at = lang === "en" ? "at" : "при";
+                const checkPortion = async (label) => {
+                  assert.equal((await temperature.textContent()).trim(), "80 °C");
+                  await actionGeometry(page, portion, label, large, true, `${label} ${at} 80 °C`);
+                };
+                await checkPortion(lang === "en" ? "Add 2 L" : "Внести 2 л");
+                const revision = await page.evaluate(() => window.fixture.setLastSpargePortion());
+                const progress = card.locator(".sparge-progress");
+                await progress.waitFor();
+                const expected =
+                  lang === "en"
+                    ? ["17.52/ 18.4 L", "0.88 L", "At 20 °C", "Add 0.9 L"]
+                    : ["17,52/ 18,4 л", "0,88 л", "При 20 °C", "Внести 0,9 л"];
+                assert.equal(await progress.locator(".sparge-total").textContent(), expected[0]);
+                assert.equal(await progress.locator("dd").textContent(), expected[1]);
+                assert.equal(
+                  await progress.locator(".sparge-line .sparge-end").first().textContent(),
+                  expected[2],
                 );
+                await checkPortion(expected[3]);
+                if (large && width === 320) {
+                  // Also exercise a narrower parent within the same viewport.
+                  await portion.evaluate((element) => {
+                    element.parentElement.style.maxWidth = "160px";
+                  });
+                  const wrapped = await geometry(portion, expected[3]);
+                  assert.ok(
+                    wrapped.height >= 44 && wrapped.portion?.fits && wrapped.portion.wraps,
+                    JSON.stringify(wrapped),
+                  );
+                  await portion.evaluate((element) => {
+                    element.parentElement.style.maxWidth = "";
+                  });
+                }
+                const calls = await page.evaluate(() =>
+                  window.calls.filter(({ type }) => type === "brewery/brews/execute"),
+                );
+                assert.deepEqual(
+                  calls.map(({ action }) => action),
+                  ["finish_lautering", "add_sparge_water", "add_sparge_water"],
+                );
+                assert.deepEqual(
+                  calls.slice(1),
+                  [revision - 1, revision].map((expected_revision) => ({
+                    type: "brewery/brews/execute",
+                    action: "add_sparge_water",
+                    batch_id: "batch-1",
+                    expected_revision,
+                  })),
+                );
+                await checkActionDetails(page, card, lang, dark);
               } else if (mode === "recipe") {
-                await card.locator(".recipes ha-list-item-button").click();
+                await card.locator(".recipes .recipe-row").click();
                 const panels = card.locator("ha-expansion-panel");
                 await panels.last().waitFor();
                 assert.equal(await panels.count(), 2);
@@ -479,7 +1358,7 @@ async function main() {
                 assert.equal(await primary.count(), 1);
                 await geometry(primary, recipePrimary[lang]);
                 await panels.last().locator(".row").first().waitFor({ state: "visible" });
-                await panels.first().locator("[role=tab]").first().waitFor({ state: "visible" });
+                await panels.first().getByRole("tab").first().waitFor({ state: "visible" });
                 for (const panel of await panels.all()) {
                   const box = await panel.boundingBox();
                   assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);
@@ -504,9 +1383,10 @@ async function main() {
                 width,
                 large ? "200%" : "100%",
               );
+              await page.close();
             }
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
 

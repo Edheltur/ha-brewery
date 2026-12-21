@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, shallowRef, useId } from "vue";
+import { vDescribe } from "../ha-button-description";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  shallowRef,
+  shallowReactive,
+  useId,
+  useTemplateRef,
+  watch,
+} from "vue";
 import type { HomeAssistant } from "../websocket/home-assistant";
 import {
   selectorGroup,
@@ -9,6 +19,8 @@ import {
 } from "../ha-components";
 import type { BreweryLocalization } from "../localization";
 import { quantityUnitLabel } from "../quantity-format";
+import { fieldErrorMessage } from "./error-message";
+import { formControl, vSelectorError } from "./field-control";
 import DecimalInput from "./decimal-input.vue";
 import {
   decimalFormatter,
@@ -26,11 +38,15 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   confirmDisabled?: boolean;
+  confirmDescription?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
+  stackedActions?: boolean;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
   restoreFocus?: string;
+  formatNumber?: (value: number) => string;
 }>();
 const emit = defineEmits<{
   confirm: [values: FormValues];
@@ -68,7 +84,7 @@ const decimal = computed(() =>
 function numberText(name: string) {
   if (Object.hasOwn(numericInput.value, name)) return numericInput.value[name];
   const value = draft.value[name];
-  return typeof value === "number" ? decimal.value(value) : "";
+  return typeof value === "number" ? (props.formatNumber ?? decimal.value)(value) : "";
 }
 
 const attempted = shallowRef(false);
@@ -80,7 +96,7 @@ type FormRow = {
   label?: string;
   helper?: string;
 } & (
-  | { control: "number"; unit?: string; inputMode?: "decimal" }
+  | { control: "number"; unit?: string; inputMode?: "decimal"; accessibleLabel?: string }
   | { control: "date"; type: "date" | "datetime-local" }
   | { control: "selector"; config: HaSelectorConfig; group: HaComponentGroup }
 );
@@ -115,7 +131,15 @@ const rows = computed<FormRow[]>((previous) =>
             label_key.startsWith("units.temperature."),
           ));
       const inputMode = temperature || (min ?? -1) >= 0 ? "decimal" : undefined;
-      return { ...row, control: "number", unit, inputMode };
+      const hydrometerTemperature = field.label_key === "brew.sample.hydrometer_temperature";
+      return {
+        ...row,
+        control: "number",
+        unit,
+        inputMode,
+        label: hydrometerTemperature ? t("brew.journal.fields.temperature") : label,
+        accessibleLabel: hydrometerTemperature ? label : undefined,
+      };
     }
     if ("date" in selector || "datetime" in selector) {
       return {
@@ -153,8 +177,34 @@ const layout = computed(() => {
     if (existing) existing.fields.push(row);
     else visibleGroups.set(key, { key, grouped: group !== undefined, fields: [row] });
   }
-  return [...visibleGroups.values()];
+  return [...visibleGroups.values()].flatMap((group) => {
+    // Older density forms include a temperature for optics as well.
+    if (
+      group.fields.some(({ field }) => field.label_key === "brew.sample.refractometer_temperature")
+    ) {
+      return group.fields.map((row) => ({
+        key: row.field.name,
+        grouped: false,
+        compact: false,
+        fields: [row],
+      }));
+    }
+    const compact =
+      group.grouped &&
+      group.fields.length === 2 &&
+      group.fields.some(({ control }) => control === "number") &&
+      group.fields.every((row) => row.control === "number" || row.field.name.endsWith("_unit"));
+    return [{ ...group, compact }];
+  });
 });
+const readingWidths = shallowReactive<Record<string, number>>({});
+const helperId = (row: FormRow) => `${id}-${row.field.name}-method`;
+const hasSharedHelper = (row: FormRow) => row.control !== "selector" && Boolean(row.helper);
+function describedBy(row: FormRow, group: FormRow[]) {
+  if (row.field.label_key === "brew.sample.hydrometer_temperature")
+    return group.filter(hasSharedHelper).map(helperId).join(" ") || undefined;
+  return row.helper ? helperId(row) : undefined;
+}
 const { state: components, stateOf } = useHaComponents(
   () => {
     const groups = rows.value.flatMap((row) => (row.control === "selector" ? [row.group] : []));
@@ -231,7 +281,11 @@ function setNumbers(values: Readonly<Record<string, number | undefined>>) {
   draftChanged();
 }
 
-defineExpose({ setNumbers, values: () => result.value.values });
+defineExpose({
+  setNumbers,
+  values: () => result.value.values,
+  hasNumberText: (name: string) => Boolean(numericInput.value[name]?.trim()),
+});
 
 function focusChanged(event: FocusEvent) {
   if (!props.initialDraft) return;
@@ -286,21 +340,127 @@ function dateChanged(row: FormRow, event: Event) {
   }
 }
 
+const form = useTemplateRef<HTMLFormElement>("form");
+const fieldErrors = computed(() => {
+  const messages = new Map<string, string>();
+  for (const row of rows.value) {
+    const { name, selector } = row.field;
+    const key = props.errors?.[name];
+    const code = attempted.value && result.value.errors[name];
+    const message = key
+      ? translateDynamic(key)
+      : code
+        ? fieldErrorMessage(
+            t,
+            decimal.value,
+            selector,
+            code,
+            row.control === "number" ? row.unit : undefined,
+          )
+        : undefined;
+    if (message) messages.set(name, message);
+  }
+  return messages;
+});
+
 function errorMessage(name: string) {
-  const code = attempted.value && result.value.errors[name];
-  const key = props.errors?.[name];
-  return key ? translateDynamic(key) : code ? t(`ui.form.${code}`) : undefined;
+  return fieldErrors.value.get(name);
+}
+
+function dateDescription(row: FormRow, grouped: boolean) {
+  const local = (!grouped && row.helper) || errorMessage(row.field.name);
+  return (
+    [grouped && row.helper && helperId(row), local && `${id}-${row.field.name}-help`]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
+
+const canConfirm = computed(
+  () => !props.pending && !props.confirmDisabled && validDefinition.value && ready.value,
+);
+let focusRequest: AbortController | undefined;
+
+function cancelErrorFocus() {
+  focusRequest?.abort();
+  focusRequest = undefined;
+}
+
+watch(
+  [
+    form,
+    canConfirm,
+    () => props.definition,
+    () => props.i18n,
+    decimal,
+    () => props.errors,
+    draft,
+    numericInput,
+  ],
+  cancelErrorFocus,
+  { flush: "sync" },
+);
+onScopeDispose(cancelErrorFocus);
+
+async function focusFirstError(element: HTMLFormElement, names: ReadonlySet<string>) {
+  const request = new AbortController();
+  focusRequest = request;
+  const { signal } = request;
+  const stop = () => request.abort();
+  const roots = new Set<EventTarget>([element.getRootNode(), element.ownerDocument]);
+  // Events within one shadow host may be retargeted out of the document's event path.
+  for (
+    let root = element.ownerDocument.activeElement?.shadowRoot;
+    root;
+    root = root.activeElement?.shadowRoot
+  )
+    roots.add(root);
+  for (const root of roots) {
+    for (const event of ["focusin", "focusout", "input"])
+      root.addEventListener(event, stop, { capture: true, signal });
+  }
+
+  try {
+    await nextTick();
+    for (const field of element.querySelectorAll<HTMLElement>("[data-form-field]")) {
+      if (signal.aborted) return;
+      const name = field.dataset.formField!;
+      if (!names.has(name)) continue;
+      const host = field.querySelector<HTMLElement>("[data-error-control]");
+      const control = host && (await formControl(host));
+      if (signal.aborted || !canConfirm.value || form.value !== element) return;
+      if (!control?.isConnected || !Object.hasOwn(result.value.errors, name)) continue;
+      stop();
+      control.focus({ preventScroll: true });
+      const scroll = { block: "nearest", inline: "nearest" } as const;
+      if (control.matches('[role="radio"]')) {
+        // A radio list can be taller than the viewport. Keep the error by its first choice.
+        field.querySelector(".selector-field .field-help")?.scrollIntoView?.(scroll);
+        control.scrollIntoView?.(scroll);
+      } else {
+        field.scrollIntoView?.(scroll);
+      }
+      return;
+    }
+  } finally {
+    stop();
+    if (focusRequest === request) focusRequest = undefined;
+  }
 }
 
 function confirm() {
-  if (props.pending || props.confirmDisabled || !validDefinition.value || !ready.value) return;
+  if (!canConfirm.value) return;
+  cancelErrorFocus();
   attempted.value = true;
-  if (!Object.keys(result.value.errors).length) emit("confirm", result.value.values);
+  const errors = Object.keys(result.value.errors);
+  if (!errors.length) emit("confirm", result.value.values);
+  else if (form.value) void focusFirstError(form.value, new Set(errors));
 }
 </script>
 
 <template>
   <form
+    ref="form"
     novalidate
     v-if="i18n.status !== 'initial'"
     :aria-busy="
@@ -322,12 +482,20 @@ function confirm() {
   >
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
-      <p v-if="errorMessage('base')" role="alert">{{ errorMessage("base") }}</p>
+      <p v-if="errors?.base" role="alert">{{ translateDynamic(errors.base) }}</p>
       <div
         v-for="group in layout"
         :key="group.key"
-        :class="group.grouped ? 'field-row' : 'ungrouped'"
-        :style="group.grouped ? { '--field-count': group.fields.length } : undefined"
+        :class="[group.grouped ? 'field-row' : 'ungrouped', { 'compact-row': group.compact }]"
+        v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
+        :style="
+          group.grouped
+            ? {
+                '--field-count': group.fields.length,
+                '--reading-width': `${group.compact ? Math.max(...group.fields.map(({ field }) => readingWidths[field.name] ?? 0)) : 0}px`,
+              }
+            : undefined
+        "
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">
           <slot name="before-field" :field-name="group.fields[0].field.name" />
@@ -335,8 +503,9 @@ function confirm() {
         <div
           v-for="row in group.fields"
           :key="`${row.field.name}:${row.revision}`"
+          v-bind="{ 'data-form-field': row.field.name }"
           :inert="pending ?? false"
-          class="field"
+          :class="['field', { 'number-field': row.control === 'number' }]"
         >
           <slot
             v-if="!group.grouped || row !== group.fields[0]"
@@ -345,18 +514,22 @@ function confirm() {
           />
           <DecimalInput
             v-if="row.control === 'number'"
+            focus-target
             :field-id="`${id}-${row.field.name}`"
             :draft-focus-name="initialDraft ? row.field.name : undefined"
             :restore-focus="restoreFocus === row.field.name"
             :value="numberText(row.field.name)"
             :label="row.label"
+            :accessible-label="row.accessibleLabel"
             :unit="row.unit"
-            :helper="row.helper"
+            :helper="group.grouped ? undefined : row.helper"
+            :described-by="group.grouped ? describedBy(row, group.fields) : undefined"
             :error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
             :signed="row.inputMode !== 'decimal'"
             @input="numberChanged(row, $event)"
+            @reading-width="group.compact && (readingWidths[row.field.name] = $event)"
           />
           <template v-else-if="row.control === 'date'">
             <label
@@ -368,88 +541,100 @@ function confirm() {
               <input
                 :id="`${id}-${row.field.name}`"
                 :value="draft[row.field.name] ?? ''"
+                v-bind="{ 'data-error-control': '' }"
                 :type="row.type"
                 :step="row.type === 'datetime-local' ? 1 : undefined"
                 :disabled="pending"
                 :aria-required="row.field.required"
                 :aria-invalid="Boolean(errorMessage(row.field.name))"
-                :aria-describedby="
-                  row.helper || errorMessage(row.field.name)
-                    ? `${id}-${row.field.name}-help`
-                    : undefined
-                "
+                :aria-describedby="dateDescription(row, group.grouped)"
                 @input="dateChanged(row, $event)"
               />
             </div>
           </template>
-          <ha-selector
-            v-else-if="stateOf('selector') === 'ready'"
-            :hass.prop="hass"
-            :name.prop="row.field.name"
-            :selector.prop="row.config"
-            :value.prop="draft[row.field.name]"
-            :label.prop="row.label"
-            :helper.prop="row.helper"
-            :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
-            :required.prop="row.field.required ?? false"
-            @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
-          />
+          <div v-else class="selector-field">
+            <ha-selector
+              v-if="stateOf('selector') === 'ready'"
+              v-selector-error="errorMessage(row.field.name)"
+              v-bind="{ 'data-error-control': '', 'data-error': errorMessage(row.field.name) }"
+              :hass.prop="hass"
+              :name.prop="row.field.name"
+              :selector.prop="row.config"
+              :value.prop="draft[row.field.name]"
+              :label.prop="row.label"
+              :helper.prop="row.helper"
+              :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
+              :required.prop="row.field.required ?? false"
+              @value-changed="stateOf(row.group) === 'ready' && selectorChanged(row, $event)"
+            />
+            <div v-if="errorMessage(row.field.name)" class="field-help">
+              <div class="error" role="alert">{{ errorMessage(row.field.name) }}</div>
+            </div>
+          </div>
           <div
             v-if="
-              (row.control === 'date' && row.helper) ||
-              (row.control !== 'number' && errorMessage(row.field.name))
+              row.control === 'date' &&
+              ((row.helper && !group.grouped) || errorMessage(row.field.name))
             "
             :id="`${id}-${row.field.name}-help`"
             class="field-help"
           >
-            <small v-if="row.control === 'date' && row.helper">{{ row.helper }}</small>
+            <small v-if="row.control === 'date' && row.helper && !group.grouped">{{
+              row.helper
+            }}</small>
             <div v-if="errorMessage(row.field.name)" class="error" role="alert">
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
           <slot name="after-field" :field-name="row.field.name" />
         </div>
+        <template v-if="group.grouped">
+          <small
+            v-for="row in group.fields.filter(hasSharedHelper)"
+            :id="helperId(row)"
+            :key="helperId(row)"
+            class="row-help"
+            >{{ row.helper }}</small
+          >
+        </template>
         <slot name="after-group" :field-name="group.key" />
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
       <slot name="before-actions" />
     </template>
-    <div class="actions" @focusin="fallbackFocused = nativeActions" @focusout="leaveActions">
-      <button
-        v-if="nativeActions"
-        type="button"
-        :disabled="validDefinition && pending"
-        @click="emit('cancel')"
+    <div
+      class="actions"
+      :class="{ 'stacked-actions': stackedActions }"
+      @focusin="fallbackFocused = nativeActions"
+      @focusout="leaveActions"
+    >
+      <slot name="action-note" />
+      <template
+        v-for="action in stackedActions ? ['confirm', 'cancel'] : ['cancel', 'confirm']"
+        :key="action"
       >
-        {{ t("ui.actions.cancel") }}
-      </button>
-      <button
-        v-if="nativeActions && validDefinition"
-        type="submit"
-        class="confirm"
-        :disabled="!ready || pending || confirmDisabled"
-      >
-        {{ confirmLabel ?? t("ui.actions.confirm") }}
-      </button>
-      <template v-if="!nativeActions">
-        <ha-button
+        <component
+          :is="nativeActions ? 'button' : 'ha-button'"
+          v-if="action === 'confirm' && validDefinition"
+          :type="nativeActions ? 'submit' : 'button'"
+          class="confirm"
+          v-describe="confirmDescription ?? ''"
+          :disabled.prop="!ready || pending || confirmDisabled"
+          @click="!nativeActions && confirm()"
+        >
+          {{ confirmLabel ?? t("ui.actions.confirm") }}
+        </component>
+        <component
+          :is="nativeActions ? 'button' : 'ha-button'"
+          v-else-if="action === 'cancel'"
           type="button"
           appearance="plain"
           :disabled.prop="validDefinition && pending"
           @click="emit('cancel')"
         >
-          {{ t("ui.actions.cancel") }}
-        </ha-button>
-        <ha-button
-          v-if="validDefinition"
-          type="button"
-          class="confirm"
-          :disabled.prop="!ready || pending || confirmDisabled"
-          @click="confirm"
-        >
-          {{ confirmLabel ?? t("ui.actions.confirm") }}
-        </ha-button>
+          {{ cancelLabel ?? t("ui.actions.cancel") }}
+        </component>
       </template>
     </div>
   </form>
@@ -460,6 +645,16 @@ function confirm() {
   margin-bottom: 16px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.selector-field {
+  display: flex;
+  flex-direction: column;
+}
+.selector-field > ha-selector[data-radio-error] + .field-help {
+  order: -1;
+}
+.number-field {
+  margin-bottom: 10px;
 }
 label {
   display: block;
@@ -482,6 +677,23 @@ label {
 }
 .actions {
   justify-content: flex-end;
+}
+.stacked-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block-start: 16px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--divider-color);
+  overflow-wrap: anywhere;
+}
+.stacked-actions > ha-button::part(base) {
+  height: auto;
+  min-height: 44px;
+}
+.stacked-actions > ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 input,
 button {
@@ -537,6 +749,9 @@ form {
   --field-min-width: 13rem;
   column-gap: var(--field-gap);
 }
+.field-row.compact-row {
+  --field-min-width: max(8em, var(--reading-width));
+}
 .field-row .field {
   /* Switch every field to a full line when the whole row cannot fit. */
   --row-min-width: calc(
@@ -546,7 +761,16 @@ form {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.row-intro {
+.compact-row .field {
+  flex: 1 1 min(100%, var(--field-min-width));
+}
+.row-help {
+  color: var(--secondary-text-color);
+  margin-block-end: 8px;
+  overflow-wrap: anywhere;
+}
+.row-intro,
+.row-help {
   flex: 0 0 100%;
   min-width: 0;
 }

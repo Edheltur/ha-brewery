@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMessage from "../context-message.vue";
 import { computed } from "vue";
 import type { JournalEntry, journalDisplay } from "./brew-display";
 
@@ -43,19 +44,35 @@ function readingParts(amount: string | undefined) {
       <div v-for="reading in detail.readings" :key="reading.key">
         <dt>{{ reading.instrument ?? "—" }}</dt>
         <dd>
-          <span v-if="isSample" class="sample-amount"
+          <span class="reading-amount"
             ><span v-for="(part, index) in readingParts(reading.amount)" :key="index">{{
               part
             }}</span></span
           >
-          <span v-else>{{ reading.amount }}</span>
           <span v-if="reading.temperature">
             {{ isSample ? " · " + reading.temperature : reading.temperature }}
           </span>
         </dd>
       </div>
     </dl>
-    <small v-for="(message, index) in detail.messages" :key="index">{{ message }}</small>
+    <ContextMessage
+      v-for="message in detail.messages"
+      :key="message.code"
+      :code="message.code"
+      severity="warning"
+      inline
+      quiet
+      :description="display.warningDescription(message.description)"
+      >{{ message.text }}</ContextMessage
+    >
+    <ContextMessage
+      v-if="detail.messages.length && !detail.sg && row.density && 'reason_key' in row.density"
+      severity="warning"
+      inline
+      quiet
+      :description="display.warningDescription(display.normalizedUnavailable)"
+      >{{ display.normalizedUnavailable }}</ContextMessage
+    >
   </div>
 </template>
 
@@ -98,6 +115,8 @@ function readingParts(amount: string | undefined) {
   }
 }
 .readings dd {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   display: flex;
   flex-wrap: wrap;
@@ -158,21 +177,18 @@ function readingParts(amount: string | undefined) {
   margin-inline-start: auto;
   column-gap: 0.25em;
 }
-.sample .readings dd {
-  min-width: 0;
-  max-width: 100%;
-}
-.sample .readings .sample-amount {
+.readings .reading-amount {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.sample .reading-amount {
   text-align: end;
 }
-.sample-amount > :last-child {
+.reading-amount > :last-child {
   white-space: nowrap;
 }
-dt,
-small {
+dt {
   overflow-wrap: anywhere;
 }
 </style>

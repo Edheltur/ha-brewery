@@ -130,9 +130,24 @@ def _project_volume_and_yeast(
     }:
         pair = cast("TemperedVolumeType", entry["value"])
     if pair is not None:
-        view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
-            REFERENCE_TEMPERATURE_C
-        )
+        try:
+            view["volume_at_20_c_l"] = TemperedVolume(pair).liters_at(
+                REFERENCE_TEMPERATURE_C
+            )
+        except ValueError:
+            if entry.get("metric") != "mash_water_volume":
+                raise
+            # HA's JSON encoder limits integer tokens to 64 bits. Keep the
+            # original reading available for correction as a finite number.
+            value = float(pair["volume"]["value"])
+            view["entry"] = {
+                **entry,
+                "value": {
+                    **pair,
+                    "volume": {**pair["volume"], "value": value},
+                },
+            }
+            cast("FormDefinition", view["form"])["data"]["value"] = value
 
 
 def project(
@@ -149,9 +164,7 @@ def project(
     context = build_brew_context(batch)
     commands = _commands(journal, batch, brew, stage, observed_at, plan, context)
     recipe = brew["recipe"]["beerjson"]
-    additions = addition_rows(
-        plan, stage.stage, recipe["boil"]["boil_time"] if "boil" in recipe else None
-    )
+    additions = addition_rows(brew, plan, stage.stage)
     program = stage_program(batch, brew, stage.stage, plan, context)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)

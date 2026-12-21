@@ -1,3 +1,4 @@
+import { createEventTimeFormatter } from "../date-time-format";
 import { visibleFields } from "../forms/form-values";
 import type { BreweryLocalization } from "../localization";
 import {
@@ -12,6 +13,23 @@ export type JournalStage = BrewState["journal"][number];
 export type JournalEntry = JournalStage["entries"][number];
 export type BrewCommand = BrewState["commands"][number];
 export type BrewAction = Extract<BrewCommand, { kind: "action" }>;
+
+export type BrewActionDetail = {
+  text?: string;
+  due?: { datetime: string; label: string };
+  diagnostic?: ReturnType<typeof densityDiagnostic>;
+};
+
+export function warningDescription(i18n: BreweryLocalization, message: string) {
+  return `${i18n.translateDynamic("brew.messages.warning_label")} · ${message}`;
+}
+
+export function densityDiagnostic(i18n: BreweryLocalization, code: string, instrument?: string) {
+  const full = i18n.translateDynamic(code) ?? code;
+  const short = i18n.translateOptional(`${code}_short`) ?? full;
+  const qualify = (message: string) => (instrument ? `${instrument} · ${message}` : message);
+  return { code, text: qualify(short), description: qualify(full) };
+}
 
 type Quantity = { value: number; unit: string };
 const secondsPerUnit = { sec: 1, min: 60, hr: 3600, day: 86400, week: 604800 };
@@ -53,13 +71,7 @@ export function brewDisplay(
 ) {
   const format = createQuantityFormatter(i18n, preferences.language, preferences.numberFormat);
   const localize = i18n.translateOptional;
-  const dateTime = new Intl.DateTimeFormat(preferences.language, {
-    timeZone: zone,
-    dateStyle: "short",
-    timeStyle: "medium",
-    hour12:
-      preferences.timeFormat === "12" ? true : preferences.timeFormat === "24" ? false : undefined,
-  });
+  const eventTime = createEventTimeFormatter(preferences.language, zone);
   const timeFormat = preferences.timeFormat;
   const plannedTime = new Intl.DateTimeFormat(preferences.language, {
     timeZone: zone,
@@ -84,60 +96,21 @@ export function brewDisplay(
 
   function quantity(
     value: unknown,
-    context: "source" | "ingredientDose" | "spargeRemainder" = "source",
+    context: Parameters<typeof format.quantity>[1] = "source",
     labelKey?: string,
   ) {
     if (!isQuantity(value)) return;
-    const unit = labelKey
-      ? quantityUnitLabel(i18n, value.unit, labelKey)
-      : value.unit === "C" || value.unit === "F"
-        ? i18n.t(`units.temperature.${value.unit}`)
-        : value.unit === "W"
-          ? i18n.t("units.power.W")
-          : undefined;
-    return unit
-      ? `${format.quantity({ value: value.value, unit: "1" }, context)} ${unit}`
-      : format.quantity({ value: value.value, unit: value.unit }, context);
+    if (!labelKey && !(context === "source" && value.unit === "pH")) {
+      return format.quantity(value, context);
+    }
+    const unit = labelKey ? quantityUnitLabel(i18n, value.unit, labelKey) : "pH";
+    return `${format.number(value.value, value.unit, context)} ${unit}`;
   }
-
-  const measurementFormats = new Map<string, Intl.NumberFormat>(
-    (
-      [
-        ["sg", 3, 3],
-        ["pH", 2, 2],
-        ["plato", 0, 1],
-        ["brix", 0, 1],
-        ["C", 0, 1],
-        ["F", 0, 1],
-        ["l", 0, 1],
-        ["ml", 0, 0],
-      ] as const
-    ).map(([unit, minimum, maximum]) => [
-      unit,
-      createRegionalNumberFormatter(preferences.language, preferences.numberFormat, {
-        minimumFractionDigits: minimum,
-        maximumFractionDigits: maximum,
-      }),
-    ]),
-  );
 
   function measurement(value: unknown) {
     if (value == null) return "—";
     if (!isQuantity(value) || !Number.isFinite(value.value)) return i18n.t("ui.states.unavailable");
-    const decimal = measurementFormats.get(value.unit === "ph" ? "pH" : value.unit);
-    if (!decimal) return quantity(value);
-    const label =
-      value.unit === "C" || value.unit === "F"
-        ? i18n.t(`units.temperature.${value.unit}`)
-        : value.unit.toLowerCase() === "ph"
-          ? ""
-          : quantityUnitLabel(i18n, value.unit);
-    const step = 10 ** -decimal.resolvedOptions().maximumFractionDigits!;
-    const text =
-      value.value !== 0 && Math.abs(value.value) < step / 2
-        ? `${value.value < 0 ? "> " : "< "}${decimal.format(Math.sign(value.value) * step)}`
-        : decimal.format(value.value);
-    return label ? `${text} ${label}` : text;
+    return quantity(value, "measurement");
   }
 
   function requiredLabel(key: string, fallback: string, values?: Record<string, string>) {
@@ -155,11 +128,22 @@ export function brewDisplay(
     );
   }
 
-  function temperedVolume(pair: TemperedVolume, context: "calculatedWater" | "measuredVolume") {
+  function temperedVolume(
+    pair: TemperedVolume,
+    context: "calculatedWater" | "measuredVolume" | "topUp",
+  ) {
     return i18n.t("brew.messages.volume_at_reference", {
       volume: format.quantity(pair.volume, context) ?? "",
-      temperature: quantity(pair.temperature) ?? "",
+      temperature: quantity(pair.temperature, "brewReport") ?? "",
     });
+  }
+
+  function spargeVolumes(added: number, planned: number, remaining: number) {
+    return {
+      actual: format.number(added, "l", "calculatedWater"),
+      planned: format.quantity({ value: planned, unit: "l" }, "calculatedWater"),
+      remaining: format.quantity({ value: remaining, unit: "l" }, "calculatedWater"),
+    };
   }
 
   function volumeAtReference(
@@ -316,14 +300,12 @@ export function brewDisplay(
     measurement,
     command,
     volumeAtReference,
+    spargeVolumes,
     temperedVolume,
     hint,
     timing,
     stage: (name: string) => requiredLabel(`process.stages.${name}.title`, name),
-    time: (value: string) =>
-      Number.isFinite(Date.parse(value))
-        ? dateTime.format(new Date(value))
-        : i18n.t("ui.states.unavailable"),
+    eventTime: (value: string) => eventTime(value) ?? "—",
     plannedTime: (value: string) =>
       Number.isFinite(Date.parse(value)) ? plannedTime.format(new Date(value)) : undefined,
     timer: (elapsed: number) =>
@@ -341,14 +323,6 @@ export function journalDisplay(
   zone: string,
 ) {
   const display = brewDisplay(i18n, preferences, zone);
-  const clock = new Intl.DateTimeFormat(preferences.language, {
-    timeZone: zone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  const clockTime = (instant: string) => clock.format(new Date(instant));
-
   function icon({ entry }: JournalEntry) {
     switch (entry.type) {
       case "transition":
@@ -392,20 +366,28 @@ export function journalDisplay(
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
     if (entry.type === "measurement")
       return [
-        t(`brew.measurements.${entry.metric}.title`),
+        i18n.translateOptional(`brew.fact_labels.${entry.metric}`) ??
+          t(`brew.measurements.${entry.metric}.title`),
         "checkpoint" in entry && entry.checkpoint
           ? t(`brew.checkpoints.${entry.checkpoint}.title`)
           : undefined,
       ]
         .filter(Boolean)
         .join(" · ");
-    if (entry.type === "sample")
-      return [
-        t("brew.journal.types.sample.title"),
-        entry.checkpoint ? t(`brew.checkpoints.${entry.checkpoint}.title`) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+    if (entry.type === "sample") {
+      const checkpoint =
+        entry.checkpoint &&
+        i18n.translateOptional(`brew.fact_labels.${entry.stage}_${entry.checkpoint}_sample`);
+      return (
+        checkpoint ??
+        [
+          t("brew.fact_labels.sample"),
+          entry.checkpoint ? t(`brew.checkpoints.${entry.checkpoint}.title`) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      );
+    }
     return t(`brew.journal.types.${entry.type}.title`);
   }
 
@@ -431,11 +413,30 @@ export function journalDisplay(
     return display.quantity(value, "source", labelKey);
   }
 
-  function densityMessages({ density }: JournalEntry) {
+  function densityMessages({ entry, density }: JournalEntry) {
+    const warning = density?.warning_key;
+    const reason = density && "reason_key" in density ? density.reason_key : undefined;
+    // The sample recommendation is for its hydrometer. If neither instrument
+    // normalizes, the server returns the first attempted instrument's reason.
+    const primary =
+      entry.type === "sample"
+        ? (entry.hydrometer ?? entry.refractometer)?.instrument
+        : "instrument" in entry
+          ? entry.instrument
+          : undefined;
+    const recommendation = entry.type === "sample" ? entry.hydrometer?.instrument : primary;
+    const message = (code: string, instrument?: string) =>
+      densityDiagnostic(
+        i18n,
+        code,
+        instrument && i18n.translateDynamic(`instruments.${instrument}.title`),
+      );
     return [
-      density?.warning_key,
-      density && "reason_key" in density ? density.reason_key : undefined,
-    ].flatMap((key) => (key ? [i18n.translateDynamic(key)] : []));
+      ...(warning && recommendation && warning !== reason
+        ? [message(warning, recommendation)]
+        : []),
+      ...(reason ? [message(reason, primary)] : []),
+    ];
   }
 
   function measurementDetail(row: JournalEntry) {
@@ -472,8 +473,8 @@ export function journalDisplay(
     let temperature: string | undefined;
     if (entry.type === "measurement") {
       if ("volume" in entry.value) {
-        amount = measurement(entry.value.volume);
-        temperature = measurement(entry.value.temperature);
+        amount = quantity(entry.value.volume, "sourceReading");
+        temperature = quantity(entry.value.temperature, "sourceReading");
       } else if (entry.metric === "density" || entry.metric === "ph") {
         readings.push({
           key: entry.metric,
@@ -485,7 +486,7 @@ export function journalDisplay(
           temperature: "temperature" in entry ? quantity(entry.temperature) : undefined,
         });
       } else {
-        amount = measurement(entry.value);
+        amount = quantity(entry.value, "sourceReading");
       }
     }
     return {
@@ -508,9 +509,8 @@ export function journalDisplay(
     const t = i18n.translateDynamic;
     const densityFacts = () => [
       includeNormalized && row.density && "sg" in row.density
-        ? quantity({ value: row.density.sg, unit: "sg" })
+        ? display.measurement({ value: row.density.sg, unit: "sg" })
         : undefined,
-      ...densityMessages(row),
     ];
     const volume = (v: { volume: unknown; temperature: unknown }) => [
       quantity(v.volume),
@@ -550,9 +550,7 @@ export function journalDisplay(
           compact ? undefined : entry.fermentation_device_id,
           row.yeast_name ??
             (entry.yeast_index === null ? t("brew.journal.fields.yeast_unpitched") : undefined),
-          entry.yeast_occurred_at
-            ? (compact ? clockTime : display.time)(entry.yeast_occurred_at)
-            : undefined,
+          entry.yeast_occurred_at ? display.eventTime(entry.yeast_occurred_at) : undefined,
         ];
       case "sparge_water_added":
       case "top_up_water_added":
@@ -566,7 +564,7 @@ export function journalDisplay(
         ];
       case "ingredient_added":
         return entry.ingredient_kind === "acid"
-          ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount)]
+          ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount, "liquidAcidDose")]
           : [
               row.ingredient?.name,
               quantity(
@@ -584,7 +582,7 @@ export function journalDisplay(
   }
 
   function description(row: JournalEntry) {
-    return [clockTime(row.entry.occurred_at), label(row), summary(row), row.entry.text]
+    return [display.eventTime(row.entry.occurred_at), label(row), summary(row), row.entry.text]
       .filter(Boolean)
       .join(" · ");
   }
@@ -595,13 +593,16 @@ export function journalDisplay(
     facts,
     sourceReading,
     measurementDetail,
+    densityMessages,
+    normalizedUnavailable:
+      i18n.translateDynamic("brew.messages.normalized_density_unavailable") ?? "",
+    warningDescription: (message: string) => warningDescription(i18n, message),
     sampleLabels: {
       density: i18n.t("brew.measurements.density.title"),
       acidity: i18n.t("brew.sample.result_acidity"),
       readings: i18n.t("brew.sample.result_readings"),
     },
     icon,
-    clockTime,
     summary,
     description,
   };

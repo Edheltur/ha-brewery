@@ -144,6 +144,11 @@ def project_water(
     additions: list[WaterAdditionType] = []
     selected: list[Ions] = []
     incomplete = False
+    unusable_mash_water = actual is not None and actual.mash_water_unusable
+    if unusable_mash_water:
+        notes.append(
+            "Recorded mash water volume unavailable at 20 °C. Original BeerJSON mash water amounts retained."
+        )
     for vessel, profile, volume in _vessel_profiles(
         recipe, targets, plan, profiles, actual, notes
     ):
@@ -166,9 +171,9 @@ def project_water(
         notes.append(
             "Prepared vessels have different profiles. The new recipe retains its original shared targets."
         )
-    elif selected:
+    elif selected and not unusable_mash_water:
         targets = selected[0]
-    if additions and not incomplete:
+    if additions and not incomplete and not unusable_mash_water:
         recipe["ingredients"]["water_additions"] = additions
         return targets, True
     return targets, False
@@ -207,9 +212,13 @@ def _vessel_profiles(
 ) -> Iterator[tuple[Vessel, Ions, float | None]]:
     calculated: CalculatedProfilesMgL = profiles if profiles is not None else {}
     for vessel in ("mash", "sparge"):
+        if vessel == "mash" and actual is not None and actual.mash_water_unusable:
+            continue
         planned = _planned_volume(plan, vessel)
         measured = None
-        if actual is not None:
+        if actual is not None and not (
+            vessel == "mash" and actual.mash_water_source == "plan"
+        ):
             measured = (
                 actual.mash_water_l if vessel == "mash" else actual.sparge_water_l
             )

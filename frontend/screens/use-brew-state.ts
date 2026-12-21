@@ -18,77 +18,104 @@ export type BrewRequest = {
   } & Commands[`brewery/brews/${Name}`]["request"];
 }[MutationName];
 
-export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: string) {
+export function useBrewState(
+  hass: Ref<HomeAssistant | undefined>,
+  batchId: string,
+  onlineContext: Ref<boolean>,
+  initial?: BrewState,
+) {
   const missingBatch = inject(missingBatchRoute, undefined);
-  const state = shallowRef<BrewState>();
+  const state = shallowRef(initial);
+  let first = initial;
   const live = ref(false);
   const loading = ref(true);
   const failure = shallowRef<Awaited<ReturnType<typeof breweryWsError>>>();
   const reload = ref(0);
   let generation = 0;
+  let closing: Promise<void> | undefined;
 
   function accept(snapshot: BrewState) {
-    if (snapshot.batch_id !== batchId) return;
+    if (snapshot.batch_id !== batchId) return false;
     const previous = state.value;
-    if (previous && snapshot.revision < previous.revision) return;
+    if (previous && snapshot.revision < previous.revision) return false;
     if (previous && snapshot.revision === previous.revision) {
-      if (relativeSeconds(previous.observed_at, snapshot.observed_at) < 0) return;
+      if (relativeSeconds(previous.observed_at, snapshot.observed_at) < 0) return false;
       if (
         snapshot.observed_at === previous.observed_at &&
         JSON.stringify(snapshot) === JSON.stringify(previous)
       )
-        return;
+        return true;
     }
     state.value = snapshot;
+    return true;
   }
 
   watch(
-    [() => hass.value?.connection, () => Boolean(hass.value), reload],
+    [() => hass.value?.connection, onlineContext, reload],
     ([connection, available], _, onCleanup) => {
       let disposed = false;
+      let subscription: Promise<() => Promise<void>> | undefined;
       let unsubscribe: (() => Promise<void>) | undefined;
+      let running = false;
 
       function stop() {
         generation++;
         live.value = false;
-        if (unsubscribe) void unsubscribe().catch(() => undefined);
+        running = false;
+        const previous = subscription;
+        subscription = undefined;
+        if (!previous) return;
+        const closed = (unsubscribe ? unsubscribe() : previous.then((close) => close())).catch(
+          () => undefined,
+        );
         unsubscribe = undefined;
+        if (!connection?.connected) return;
+        const pending = Promise.all([closing, closed]).then(() => {
+          if (closing === pending) closing = undefined;
+        });
+        closing = pending;
       }
 
       async function start() {
-        stop();
-        const epoch = generation;
+        if (running) return;
+        running = true;
+        const epoch = ++generation;
         const client = hass.value;
         if (!client || disposed) return;
         loading.value = true;
         failure.value = undefined;
         try {
+          const seed = first;
+          first = undefined;
           if (connection) {
-            const close = await connection.subscribeMessage<BrewState>(
+            if (closing) await closing;
+            if (epoch !== generation) return;
+            subscription = connection.subscribeMessage<BrewState>(
               (snapshot) => {
-                if (epoch !== generation || snapshot.batch_id !== batchId) return;
-                accept(snapshot);
+                if (epoch !== generation || !accept(snapshot)) return;
                 live.value = true;
                 loading.value = false;
               },
               { type: "brewery/brews/subscribe", batch_id: batchId },
               { resubscribe: false },
             );
-            if (epoch === generation) unsubscribe = close;
-            else void close().catch(() => undefined);
+            const stop = await subscription;
+            if (epoch === generation) unsubscribe = stop;
           } else {
-            const snapshot = await callBreweryWS(client, {
-              type: "brewery/brews/get",
-              batch_id: batchId,
-            });
+            const snapshot =
+              seed ??
+              (await callBreweryWS(client, {
+                type: "brewery/brews/get",
+                batch_id: batchId,
+              }));
             if (epoch !== generation) return;
-            accept(snapshot);
-            live.value = true;
+            live.value = accept(snapshot);
             loading.value = false;
           }
         } catch (error) {
           if (epoch !== generation) return;
-          if (!state.value && missingBatch) {
+          live.value = false;
+          if (missingBatch) {
             let code = wsErrorCode(error);
             // The brew endpoint reports both an unstarted batch and an absent batch this way.
             if (code === "brew_not_started") {
@@ -122,13 +149,16 @@ export function useBrewState(hass: Ref<HomeAssistant | undefined>, batchId: stri
         connection?.removeEventListener("disconnected", disconnected);
         stop();
       });
-      if (!available) return;
+      if (!available) {
+        loading.value = false;
+        return;
+      }
       connection?.addEventListener("ready", start);
       connection?.addEventListener("disconnected", disconnected);
       if (!connection || connection.connected) void start();
       else disconnected();
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
 
   return { state, live, loading, failure, accept, refresh: () => reload.value++ };

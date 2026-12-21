@@ -140,6 +140,7 @@ function mountBrew(initial = coolingState()) {
     }),
   });
   const callWS = vi.fn(async ({ type }: { type: string }): Promise<unknown> => {
+    if (type === "brewery/brews/get") return snapshot;
     if (type === "brewery/brews/report") return { ...fullReport(), revision: snapshot.revision };
     if (type === "brewery/batches/get") {
       return {
@@ -305,7 +306,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(editor.scrollTop).toBe(42);
 
   await view.click("Cancel");
-  await view.click("‹ Back");
+  await view.click("Brew");
   view.publish({ ...mashState(), revision: 2 });
   await settle();
   await view.click("Measure sample");
@@ -610,7 +611,7 @@ it.skipIf(baseline).each(["transfer", "completed"])(
   },
 );
 
-it("shows complete and partial samples as separate facts with their primary readings", async () => {
+it("keeps complete and partial samples in order and matches the journal densities", async () => {
   const initial = mashState();
   const first = {
     id: "sample-full",
@@ -678,41 +679,40 @@ it("shows complete and partial samples as separate facts with their primary read
   const samples = () => [...view.root.querySelectorAll(".measurements > li")];
   const clean = (node: Element | null | undefined) => node?.textContent?.replaceAll(" ", " ");
   await vi.waitFor(() => expect(samples()).toHaveLength(5));
-  const [full, unavailable, ph, water, small] = samples();
-  expect(clean(full!.querySelector(".results"))).toContain("12.5 °P");
-  expect(clean(full!.querySelector(".results"))).toContain("1.050 SG");
-  expect(clean(full!.querySelector(".results"))).toContain("5.30 pH");
-  expect(clean(full!.querySelector(".readings"))).toContain("12.54321 %");
-  expect(clean(full!.querySelector(".readings"))).toContain("22.125 °C");
-  expect(clean(full!.querySelector(".readings"))).toContain("13.2 °Bx");
-  expect(clean(full!.querySelector(".readings"))).toContain("5.30456 pH");
-  expect(unavailable!.querySelector("time")!.getAttribute("datetime")).toBe(second.occurred_at);
-  expect(unavailable!.querySelector(".results")).toBeNull();
-  expect(clean(unavailable!.querySelector(".readings"))).toContain("1.052481 SG");
-  expect(unavailable!.querySelector("small")?.textContent).toBeTruthy();
-  expect(clean(ph!.querySelector(".results strong"))).toBe("0.00 pH");
-  expect(ph!.querySelectorAll(".readings dt")).toHaveLength(1);
-  expect(clean(water!.querySelector(".density strong"))).toBe("0 °P");
-  expect(clean(water!.querySelector(".density span"))).toBe("1.000 SG");
-  expect(clean(small!.querySelector(".density strong"))).toBe("< 0.1 °P");
+  const rows = samples();
+  expect(rows.map((row) => row.querySelector("time")?.dateTime)).toEqual(
+    [first, second, third, zero, trace].map((entry) => entry.occurred_at),
+  );
+  expect(rows.map((row) => row.querySelectorAll(".readings dt").length)).toEqual([3, 1, 1, 1, 1]);
+  expect(clean(rows[2].querySelector(".results strong"))).toBe("0.00 pH");
+  const densities = rows.map((row) => clean(row.querySelector(".density strong")));
+  expect(densities).toEqual(["12.5 °P", undefined, undefined, "0 °P", "< 0.1 °P"]);
 
   await view.click("Open log");
   const journal = [...view.root.querySelectorAll(".entry .density strong")];
-  expect(journal.map(clean)).toEqual(["12.5 °P", "0 °P", "< 0.1 °P"]);
+  expect(journal.map(clean)).toEqual(densities.filter(Boolean));
+  const details = [...view.root.querySelectorAll(".entry > .sample-detail")];
+  expect(details).toHaveLength(5);
+  expect(details[0].querySelectorAll(".readings dt")).toHaveLength(3);
+  expect(details[1].querySelector("[data-code]")).toBeTruthy();
+  expect(details[2].querySelector(".density")).toBeNull();
+  expect(details.map((detail) => clean(detail.parentElement?.querySelector("time")))).toEqual(
+    Array(5).fill("08:30"),
+  );
 });
 
 it("keeps the saved pH status outside the sample form while the draft changes", async () => {
   const view = mountBrew(mashState());
-  await vi.waitFor(() => expect(view.root.textContent).toContain("Within target"));
+  await vi.waitFor(() => expect(view.root.textContent).toContain("Within range"));
   await view.click("Measure sample");
   const input = view.root.querySelector<HTMLInputElement>('form input[id$="-ph"]')!;
   input.focus();
   input.value = "6,117";
   input.dispatchEvent(new Event("input"));
   await settle();
-  expect(view.root.textContent).toContain("Within target");
-  expect(view.root.querySelector("form")?.textContent).not.toContain("Outside target");
-  expect(view.root.querySelector("form")?.textContent).not.toContain("Within target");
+  expect(view.root.textContent).toContain("Within range");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Out of range");
+  expect(view.root.querySelector("form")?.textContent).not.toContain("Within range");
   expect(document.activeElement).toBe(input);
 });
 
@@ -744,7 +744,7 @@ it.each(["correct_entry", "execute"] as const)(
           },
           {
             name: "hydrometer_temperature",
-            label_key: "brew.journal.fields.temperature",
+            label_key: "brew.sample.hydrometer_temperature",
             selector: { number: { mode: "box", step: "any" } },
           },
           {
@@ -789,7 +789,7 @@ it.each(["correct_entry", "execute"] as const)(
     const writes = () =>
       view.callWS.mock.calls.map(([r]) => r).filter((r) => r.type === `brewery/brews/${operation}`);
     expect(source.value).toBe(history ? "12.54321" : "");
-    expect(view.root.querySelector("form .helper")?.textContent).toContain("meniscus");
+    expect(view.root.querySelector("form .row-help")?.textContent).toContain("meniscus");
     edit(source, "12,543219");
     edit(temperature, "");
     view.callWS.mockRejectedValueOnce({
@@ -806,7 +806,7 @@ it.each(["correct_entry", "execute"] as const)(
     expect(view.root.querySelector("form [role=alert]")?.textContent).toContain(
       "sample temperature",
     );
-    expect(view.root.querySelector("form .helper")?.textContent).toContain("meniscus");
+    expect(view.root.querySelector("form .row-help")?.textContent).toContain("meniscus");
     expect(source.value).toBe("12,543219");
     if (history) expect(find("occurred_at").value).toBe("2026-12-14T08:30:07");
     expect(writes()).toHaveLength(1);

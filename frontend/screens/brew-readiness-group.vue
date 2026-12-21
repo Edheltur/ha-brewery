@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, useTemplateRef, watch } from "vue";
-import BrewOperationRow from "./brew-operation-row.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -18,13 +17,14 @@ const action = computed(() =>
   ),
 );
 const group = useTemplateRef<HTMLElementTagNameMap["ha-expansion-panel"]>("group");
+const actionButton = useTemplateRef<HTMLElement>("actionButton");
 watch(
   () => props.checked,
   (checked) => {
     if (checked && group.value?.expanded) {
       const panel = group.value;
       const root = panel.getRootNode() as Document | ShadowRoot;
-      const returnFocus = root.activeElement === panel.querySelector(".operation");
+      const returnFocus = root.activeElement === actionButton.value;
       panel.expanded = false;
       if (returnFocus) panel.shadowRoot?.querySelector<HTMLElement>('[part="summary"]')?.focus();
     }
@@ -34,22 +34,25 @@ watch(
 
 <template>
   <ha-expansion-panel ref="group" :header="label">
-    <ha-icon
-      slot="leading-icon"
-      :icon="checked ? 'mdi:check-circle-outline' : 'mdi:circle-outline'"
-      aria-hidden="true"
-    />
+    <span slot="leading-icon" class="readiness-icon" aria-hidden="true">
+      <ha-icon v-if="checked" icon="mdi:check" />
+    </span>
     <div class="content">
       <slot />
-      <BrewOperationRow
-        :label="`${action} · ${label}`"
-        :pressed="checked"
-        :pending="pending"
-        :disabled="disabled"
-        :status="status"
-        @toggle="$emit('toggle')"
-        >{{ action }}</BrewOperationRow
+      <ha-button
+        ref="actionButton"
+        appearance="plain"
+        type="button"
+        :accessible-label="`${action} · ${label}`"
+        :disabled.prop="disabled && !pending"
+        :loading.prop="pending"
+        :aria-disabled="disabled"
+        :aria-busy="pending"
+        @click="!disabled && $emit('toggle')"
       >
+        {{ action }}
+      </ha-button>
+      <span class="status" role="status">{{ pending ? status : "" }}</span>
     </div>
   </ha-expansion-panel>
 </template>
@@ -64,12 +67,32 @@ ha-expansion-panel {
   --expansion-panel-content-padding: 0;
   border-block-end: 1px solid var(--divider-color);
 }
-.content :deep(.operation) {
-  border-color: transparent;
-  padding-inline: 0.25rem;
-  overflow-wrap: anywhere;
+.readiness-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  color: var(--success-color, #388e3c);
 }
-.content :deep(.operation[aria-busy="true"]) {
-  border-color: var(--primary-color);
+ha-button {
+  justify-self: start;
+  max-inline-size: 100%;
+  --ha-button-height: 44px;
+}
+ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
+}
+ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 </style>

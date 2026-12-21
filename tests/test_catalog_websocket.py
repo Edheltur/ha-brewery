@@ -27,10 +27,15 @@ from homeassistant.util import slugify
 from custom_components import brewery
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.batch_planning import (
+    BatchPlanning,
+    DirectWaterCalculation,
+)
 from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
     recipe_summary,
 )
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
@@ -95,16 +100,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})
 
     @staticmethod
-    def _recipe_entry(result: dict) -> dict:
+    def _recipe_entry(result: dict, glass: str = "pint") -> dict:
         recipe = result["recipe"]
         beerjson = recipe["beerjson"]
         entry = {
             "id": recipe["id"],
             "revision": result["revision"],
             "name": beerjson["name"],
+            "glass": glass,
         }
         if "style" in beerjson:
             entry["style"] = beerjson["style"]["name"]
+        for key in ("alcohol_by_volume", "color_estimate"):
+            if key in beerjson:
+                entry[key] = beerjson[key]
+        if "ibu_estimate" in beerjson:
+            entry["ibu"] = beerjson["ibu_estimate"]["value"]
         return entry
 
     async def test_preview_import_and_read_after_restart(self) -> None:
@@ -441,8 +452,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(by_name["pale_hoppy"]["kind"], "functional")
         self.assertEqual(by_name["pilsen"]["kind"], "historical")
 
-    async def test_invalid_field_does_not_create_document(self) -> None:
-        bad = {**self.original, "batch_size": {"value": 4.5, "unit": "invalid"}}
+    async def test_invalid_unselected_recipe_prevents_import(self) -> None:
+        bad = {**self.original, "batch_size": {"value": 20, "unit": "kg"}}
         document = self._document(self.original, bad)
         preview = await self._command("preview", document=document)
         imported = await self._command("import", document=document, position=0)
@@ -523,7 +534,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         stale = await self._command("reimport", **fields)
         self.assertEqual(stale["error"]["code"], "revision_conflict")
         self.assertEqual(
-            (await self._command("list"))["result"], [self._recipe_entry(result)]
+            (await self._command("list"))["result"],
+            [self._recipe_entry(result, "pilsner")],
         )
 
     async def test_registered_commands_validate_request_fields(self) -> None:
@@ -850,15 +862,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     {
                         **self.original["ingredients"]["fermentable_additions"][0],
                         "name": name,
+                        "color": {"value": color, "unit": "Lovi"},
                         "type": "grain",
                         "grain_group": group,
                         "amount": {"value": mass, "unit": unit},
                     }
-                    for name, group, mass, unit in (
-                        ("Whole malt", "base", 4, "kg"),
-                        ("Flaked oats", "flaked", 0.5, "kg"),
-                        ("Crushed malt", "base", 0.5, "kg"),
-                        ("Volume-based grain", "base", 1, "l"),
+                    for name, group, mass, unit, color in (
+                        ("Malt", "base", 4, "kg", 2),
+                        ("Flaked oats", "flaked", 0.5, "kg", 3),
+                        ("Malt", "base", 0.5, "kg", 80),
+                        ("Volume-based grain", "base", 1, "l", 5),
                     )
                 ],
             },
@@ -876,7 +889,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             await self._batch_command("preview_grain", **fields, milling_indices=[0])
         )["result"]
         self.assertEqual([option["index"] for option in result["options"]], [0, 2])
+        self.assertEqual(
+            [option["color"]["value"] for option in result["options"]], [2, 80]
+        )
         grain = result["grain"]
+        self.assertEqual(
+            [item["color"]["value"] for item in grain["items"]], [2, 3, 80]
+        )
         self.assertEqual(grain["total_mass"], {"value": 2.5, "unit": "kg"})
         self.assertEqual(grain["milling_mass"], {"value": 2, "unit": "kg"})
         self.assertEqual(
@@ -949,6 +968,102 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "start", **(basis | {"expected_revision": corrected["revision"]})
         )
         self.assertIn("started_at", started["result"]["batch"]["brew"])
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        self.assertEqual(
+            [
+                item["color"]["value"]
+                for item in state["stage_program"]["grain"]["items"]
+            ],
+            [2, 3, 80],
+        )
+
+    async def test_creation_form_projects_one_recipe_revision_with_raw_water_proposals(
+        self,
+    ) -> None:
+        temperature = {"value": 67, "unit": "C"}
+        for infusion, sparge in ((-1, 15), (0, 15), (20, 15), (20, -1), (20, 0)):
+            with self.subTest(infusion=infusion, sparge=sparge):
+                recipe = {
+                    **self.original,
+                    "name": f"Proposal {infusion}/{sparge}",
+                    "mash": {
+                        "name": "Mash",
+                        "grain_temperature": temperature,
+                        "mash_steps": [
+                            {
+                                "name": kind,
+                                "type": kind,
+                                "step_temperature": temperature,
+                                "step_time": {"value": 10, "unit": "min"},
+                                "amount": {"value": amount, "unit": "l"},
+                            }
+                            for kind, amount in (
+                                ("infusion", infusion),
+                                ("sparge", sparge),
+                            )
+                        ],
+                    },
+                }
+                imported = (
+                    await self._command(
+                        "import", document=self._document(recipe), position=0
+                    )
+                )["result"]
+                recipe_id = imported["recipe"]["id"]
+                form = (await self._batch_command("create_form", recipe_id=recipe_id))[
+                    "result"
+                ]
+                rows = (await self._command("list"))["result"]
+                heading = next(row for row in rows if row["id"] == recipe_id)
+                self.assertEqual(form["recipe_heading"], heading)
+                self.assertEqual(form["batch_size"], recipe["batch_size"])
+                self.assertEqual(form["recipe_revision"], heading["revision"])
+                proposal = form["form"]["data"]
+                self.assertEqual(
+                    tuple(
+                        proposal[key]
+                        for key in (
+                            "mash_water_volume",
+                            "sparge_water_volume",
+                            "sparge_water_reserve_volume",
+                        )
+                    ),
+                    (infusion, sparge, 2),
+                )
+                prepared = {
+                    "mash_water_volume": infusion if infusion >= 0 else 21,
+                    "sparge_water_volume": sparge if sparge >= 0 else 15,
+                    "sparge_water_reserve_volume": proposal[
+                        "sparge_water_reserve_volume"
+                    ],
+                }
+                created = (
+                    await self._batch_command(
+                        "create",
+                        recipe_id=recipe_id,
+                        expected_recipe_revision=form["recipe_revision"],
+                        planned_at="2026-12-19T10:00:00Z",
+                        grain_conditioning=2,
+                        use_prechiller=False,
+                        **prepared,
+                    )
+                )["result"]["batch"]
+                for key, amount in prepared.items():
+                    self.assertEqual(
+                        created["water_plan"][key]["volume"]["value"], amount
+                    )
+                self.assertEqual(
+                    created["clarifications"]["mash_ph_target"],
+                    {"lower": 5.2, "upper": 5.6},
+                )
+                self.assertEqual(
+                    created["clarifications"]["grain_conditioning"]["value"], 2
+                )
+                self.assertNotIn("milling_indices", created["clarifications"])
+                self.assertNotIn("chiller_type", created["clarifications"])
+                self.assertFalse(created["clarifications"]["use_prechiller"])
 
     async def test_scaling_preview_is_read_only_and_mutations_recheck_basis(
         self,
@@ -957,6 +1072,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         original = {
             **self.original,
             "batch_size": {"value": 28, "unit": "l"},
+            "style": {
+                "name": "Blonde Ale",
+                "category": "Beer",
+                "type": "beer",
+                "style_guide": "BJCP 2021",
+            },
             "mash": {
                 "name": "Mash",
                 "grain_temperature": temperature,
@@ -968,7 +1089,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                         "step_time": {"value": 10, "unit": "min"},
                         "amount": {"value": value, "unit": "l"},
                     }
-                    for kind, value in (("infusion", 23), ("sparge", 15))
+                    for kind, value in (("infusion", 19), ("sparge", 15))
                 ],
             },
         }
@@ -977,27 +1098,46 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         recipe_id = recipe["recipe"]["id"]
         self.client = self._connect(admin=False)
+        compact = (
+            await self._batch_command(
+                "preview_scaling",
+                recipe_id=recipe_id,
+                enabled=True,
+                anchor="mash",
+                volume=15.2,
+                reserve=2,
+            )
+        )["result"]
+        self.assertAlmostEqual(compact["volumes"]["sparge"], 12)
+        self.assertAlmostEqual(compact["recipe_scale"], 0.8)
         response = await self._batch_command(
             "preview_scaling",
             recipe_id=recipe_id,
             enabled=True,
-            anchor="sparge",
-            volume=7.5,
+            anchor="mash",
+            volume=16,
             reserve=2,
         )
         preview = response["result"]
-        self.assertEqual(preview["volumes"], {"mash": 11.5, "sparge": 7.5})
-        self.assertEqual(preview["recipe_scale"], 0.5)
-        self.assertEqual(preview["preparation_l"], 21)
+        scale = 16 / 19
+        sparge = 15 * scale
+        self.assertEqual(preview["volumes"], {"mash": 16, "sparge": sparge})
+        self.assertEqual(preview["recipe_scale"], scale)
+        self.assertEqual(preview["preparation_l"], 16 + sparge + 2)
+        original_malt = original["ingredients"]["fermentable_additions"][0]["amount"]
+        preview_malt = preview["effective"]["beerjson"]["ingredients"][
+            "fermentable_additions"
+        ][0]["amount"]
+        self.assertEqual(preview_malt["value"], original_malt["value"] * scale)
         self.assertEqual((await self._batch_command("list"))["result"], [])
         fields = {
             "recipe_id": recipe_id,
             "planned_at": "2026-12-10T12:15:00Z",
-            "mash_water_volume": 11.5,
-            "sparge_water_volume": 7.5,
+            "mash_water_volume": 16,
+            "sparge_water_volume": sparge,
             "sparge_water_reserve_volume": 2,
             "expected_recipe_revision": preview["recipe_revision"],
-            "recipe_scale": 0.5,
+            "recipe_scale": scale,
         }
         denied = await self._batch_command("create", **fields)
         self.assertEqual(denied["error"]["code"], "unauthorized")
@@ -1010,14 +1150,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         batch_id = created["batch"]["id"]
         current = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(current["effective_recipe"], preview["effective"])
+        self.assertEqual(current["edit_form"]["data"]["sparge_water_volume"], sparge)
         self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
         self.assertFalse(current["scaling_outdated"])
+        style = {"edition": 2021, "code": "18A", "name": "Blonde Ale"}
+        self.assertEqual(current["bjcp_style"], style)
         exported = (await self._batch_command("export", batch_id=batch_id))["result"]
         [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
-        self.assertEqual(beerjson["batch_size"], {"value": 14, "unit": "l"})
+        self.assertEqual(beerjson["batch_size"], {"value": 28 * scale, "unit": "l"})
 
         manual = {
-            "mash_water_volume": 23,
+            "mash_water_volume": 19,
             "sparge_water_volume": 15,
             "sparge_water_reserve_volume": 2,
         }
@@ -1033,7 +1176,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 reserve=2,
             )
         )["result"]
-        self.assertEqual(restored["volumes"], {"mash": 23, "sparge": 15})
+        self.assertEqual(restored["volumes"], {"mash": 19, "sparge": 15})
         reset = (
             await self._batch_command(
                 "set_water_volumes",
@@ -1063,6 +1206,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         self.assertTrue(outdated["scaling_outdated"])
         self.assertNotIn("effective_recipe", outdated)
+        self.assertEqual(outdated["bjcp_style"], style)
         blocked_export = await self._batch_command(
             "export", batch_id=another_scaled["batch"]["id"]
         )
@@ -1087,6 +1231,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         unchanged = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(unchanged["revision"], reset["revision"])
         self.assertEqual(unchanged["batch"], reset["batch"])
+        unknown_recipe = {
+            **original,
+            "style": {**original["style"], "name": "Unlisted ale"},
+        }
+        reimported = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(unknown_recipe),
+            position=0,
+            expected_revision=outdated["recipe_revision"],
+        )
+        self.assertTrue(reimported["success"], reimported)
+        unresolved = (
+            await self._batch_command("get", batch_id=another_scaled["batch"]["id"])
+        )["result"]
+        self.assertTrue(unresolved["scaling_outdated"])
+        self.assertNotIn("effective_recipe", unresolved)
+        self.assertNotIn("bjcp_style", unresolved)
 
     async def _create_batch_id(self, recipe_id: str, planned_at: str) -> str:
         result = await self._batch_command(
@@ -1325,6 +1487,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
             planned = json.loads(planned_json)
             active = json.loads(started_json)
+            ended = "2026-12-19T20:17:42.123456789+00:00"
+            cancelled = {**active, "status": "cancelled", "stage": "cancelled"}
             no_name = {
                 key: value for key, value in active.items() if key != "recipe_name"
             }
@@ -1341,6 +1505,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     started_id,
                     json.dumps({**active, "status": "cancelled", "stage": "completed"}),
                 ),
+                (planned_id, json.dumps({**planned, "ended_at": ended})),
+                (started_id, json.dumps({**active, "ended_at": ended})),
+                (started_id, json.dumps(cancelled)),
+                (started_id, json.dumps({**cancelled, "ended_at": ended[:-6]})),
                 (started_id, json.dumps(no_name)),
                 (started_id, json.dumps({**active, "stage": "not a stage"})),
             ):
@@ -1377,10 +1545,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 self.assertEqual(member["batch_id"], started_id)
             overwrite(started_id, "summary", started_json)
 
-            overwrite(recipe_id, "summary", '{"name":false}')
-            with patch.object(sqlite3, "connect", without_payload):
-                reply = await self._command("list")
-                self.assertEqual(reply["error"]["code"], "invalid_storage")
+            for invalid in (
+                {"name": False},
+                {
+                    "name": "Invalid color",
+                    "color_estimate": {"value": 0, "unit": "Lux"},
+                },
+                {"name": "Invalid IBU", "ibu": None},
+                {
+                    "name": "Invalid ABV",
+                    "alcohol_by_volume": {"value": True, "unit": "%"},
+                },
+                {"name": "Invalid style", "style": {"name": "Porter"}},
+            ):
+                with self.subTest(invalid=invalid):
+                    overwrite(recipe_id, "summary", json.dumps(invalid))
+                    with patch.object(sqlite3, "connect", without_payload):
+                        reply = await self._command("list")
+                        self.assertEqual(reply["error"]["code"], "invalid_storage")
             overwrite(recipe_id, "summary", recipe_json)
 
             overwrite(started_id, "payload", "{}")
@@ -1466,15 +1648,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         preserved = await self._batch_command("get", batch_id=started_id)
         self.assertEqual(preserved["result"]["batch"], started["result"]["batch"])
 
-    async def test_delete_cancelled_batch_rolls_back_then_removes_payload_and_summary(
-        self,
-    ) -> None:
-        await self._delete_cancelled_batch(confirmed=True)
-
-    async def test_delete_cancelled_batch_with_prepared_fermentation(self) -> None:
-        await self._delete_cancelled_batch(confirmed=False)
-
-    async def _delete_cancelled_batch(self, *, confirmed: bool) -> None:
+    async def _cancel_batch_with_fermentation(
+        self, *, confirmed: bool
+    ) -> tuple[dict, list]:
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]
         revision = started["revision"]
@@ -1540,7 +1716,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "batch_id": batch_id,
             "expected_revision": cancelled["result"]["state"]["revision"],
         }
-        original = (await self._batch_command("get", batch_id=batch_id))["result"]
         catalog = (await self._batch_command("list"))["result"]
         [transfer] = catalog[0]["transfers"]
         self.assertEqual(
@@ -1551,22 +1726,46 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "synthetic-entry" if confirmed else None,
         )
         self.assertEqual(catalog[0]["status"], "cancelled")
+        return target, catalog
+
+    async def _delete_cancelled_batch(self, target: dict) -> None:
+        config_entries = Mock()
+        with (
+            patch.object(self.hass, "config_entries", config_entries),
+            patch.object(
+                type(self.hass.services), "async_call", new_callable=AsyncMock
+            ) as call,
+        ):
+            deleted = await self._batch_command("delete", **target)
+        call.assert_not_called()
+        self.assertEqual(config_entries.mock_calls, [])
+        self.assertTrue(deleted["success"], deleted)
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        missing = await self._batch_command("get", batch_id=target["batch_id"])
+        self.assertEqual(missing["error"]["code"], "batch_not_found")
+
+    async def test_delete_cancelled_batch_with_prepared_fermentation(self) -> None:
+        target, _ = await self._cancel_batch_with_fermentation(confirmed=False)
+        await self._delete_cancelled_batch(target)
+
+    async def test_delete_cancelled_batch_rolls_back_then_removes_payload_and_summary(
+        self,
+    ) -> None:
+        target, catalog = await self._cancel_batch_with_fermentation(confirmed=True)
+        batch_id = target["batch_id"]
+        original = (await self._batch_command("get", batch_id=batch_id))["result"]
         recipes = (await self._command("list"))["result"]
 
         self.client = self._connect(admin=False)
-        self.assertEqual(
-            (await self._batch_command("delete", **target))["error"]["code"],
-            "unauthorized",
-        )
+        denied = await self._batch_command("delete", **target)
+        self.assertEqual(denied["error"]["code"], "unauthorized")
         self.client = self._connect(admin=True)
-        self.assertEqual(
-            (
-                await self._batch_command(
-                    "delete", batch_id=batch_id, expected_revision=started["revision"]
-                )
-            )["error"]["code"],
-            "planning_conflict",
+        stale = await self._batch_command(
+            "delete",
+            batch_id=batch_id,
+            expected_revision=target["expected_revision"] - 1,
         )
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
         admin, admin_replies = self.client, self.replies
         reader = self._connect(admin=False)
         reader_replies = self.replies
@@ -1589,25 +1788,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertTrue(reader_replies.empty())
 
-        config_entries = Mock()
-        with (
-            patch.object(self.hass, "config_entries", config_entries),
-            patch.object(
-                type(self.hass.services), "async_call", new_callable=AsyncMock
-            ) as call,
-        ):
-            deleted = await self._batch_command("delete", **target)
-        call.assert_not_called()
-        self.assertEqual(config_entries.mock_calls, [])
-        self.assertTrue(deleted["success"], deleted)
+        await self._delete_cancelled_batch(target)
         event = await receive()
         self.assertEqual(
             (event["type"], event["event"]), ("event", {"catalogs": ["batches"]})
-        )
-        self.assertEqual((await self._batch_command("list"))["result"], [])
-        self.assertEqual(
-            (await self._batch_command("get", batch_id=batch_id))["error"]["code"],
-            "batch_not_found",
         )
         self.assertEqual(
             (await self._batch_command("delete", **target))["error"]["code"],
@@ -1870,12 +2054,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "result"
         ]
         self.assertEqual(state["revision"], started["result"]["revision"])
-        [heating] = [
-            command
-            for command in state["commands"]
-            if command["name"] == "start_mash_water_heating"
-        ]
-        self.assertEqual(heating["blocking_actions"], list(_START_MASH[:3]))
         for action, values in [
             *((action, {}) for action in _START_MASH),
             ("measure_sample", {"ph": 5.9}),
@@ -1986,12 +2164,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "result"
         ]
         self.assertEqual(modern["revision"], result["result"]["revision"])
-        [heating] = [
-            command
-            for command in modern["commands"]
-            if command["name"] == "start_mash_water_heating"
-        ]
-        self.assertEqual(heating["blocking_actions"], list(_START_MASH[:3]))
         modern = await mash_without_sample(
             modern,
             result["result"]["batch"]["clarifications"]["mash_ph_target"],
@@ -2060,13 +2232,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self,
     ) -> None:
         recipe_id = await self._import_plannable_recipe()
-        recipe = {"recipe_id": recipe_id, "expected_recipe_revision": 1}
+        targets = await self._command(
+            "set_water_targets",
+            recipe_id=recipe_id,
+            expected_revision=1,
+            values={"chloride": 50},
+        )
+        recipe = {
+            "recipe_id": recipe_id,
+            "expected_recipe_revision": targets["result"]["revision"],
+        }
         volumes = {
             "mash_water_volume": 20,
             "sparge_water_volume": 5,
             "sparge_water_reserve_volume": 0,
         }
-        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        calculation = {"preferred_forms": ["calcium_chloride_dihydrate"]}
         preview = (
             await self._batch_command(
                 "preview_draft_water_plan", **recipe, **volumes, calculation=calculation
@@ -2154,7 +2335,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "start",
                 batch_id=batch_id,
                 expected_revision=4,
-                expected_recipe_revision=1,
+                expected_recipe_revision=recipe["expected_recipe_revision"],
             )
         )["result"]
         self.assertEqual(started["batch"]["water_plan"], plan)
@@ -2175,7 +2356,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "set_water_targets",
             recipe_id=recipe_id,
             expected_revision=1,
-            values={"sulfate": 50},
+            values={"sulfate": 50, "chloride": 34},
         )
         recipe_fields = {
             "recipe_id": recipe_id,
@@ -2188,19 +2369,26 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "sparge_water_reserve_volume": 2.1,
         }
         salt = "calcium_chloride_dihydrate"
-        direct = {"doses_g_l": {salt: 0.05}}
+        removed = await self._batch_command(
+            "preview_draft_water_plan",
+            **recipe_fields,
+            **volumes,
+            calculation={"doses_g_l": {salt: 0.05}},
+        )
+        self.assertEqual(removed["error"]["code"], "invalid_format")
+        initial = {"preferred_forms": [salt]}
         preview = (
             await self._batch_command(
                 "preview_draft_water_plan",
                 **recipe_fields,
                 **volumes,
-                calculation=direct,
+                calculation=initial,
             )
         )["result"]
         for vessel in ("mash", "sparge"):
             self.assertEqual(preview[vessel]["concentrations_mg_l"]["sulfate"], 0)
             self.assertEqual(preview[vessel]["deviations_mg_l"]["sulfate"], -50)
-        accepted = {"calculation": direct, "confirmation": preview["confirmation"]}
+        accepted = {"calculation": initial, "confirmation": preview["confirmation"]}
         stale = await self._batch_command(
             "create",
             **recipe_fields,
@@ -2228,7 +2416,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         batch_id = created["batch"]["id"]
         fields = {"batch_id": batch_id, "expected_revision": created["revision"]}
         volumes["sparge_water_reserve_volume"] = 0
-        inverse = {"preferred_forms": [salt]}
+        inverse = {"preferred_forms": []}
         replacement = (
             await self._batch_command(
                 "preview_draft_water_plan",
@@ -2239,7 +2427,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
         )["result"]
         self.assertIsNone(replacement["sparge"])
-        self.assertEqual(replacement["mash"]["deviations_mg_l"], {"sulfate": -50})
+        self.assertEqual(
+            replacement["mash"]["deviations_mg_l"], {"sulfate": -50, "chloride": -34}
+        )
         edit = (
             fields
             | volumes
@@ -2277,10 +2467,110 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual(started["result"]["batch"]["water_plan"], final_plan)
 
+    async def test_legacy_water_plan_without_targets_preserves_salts_until_cleared(
+        self,
+    ) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        volumes = {
+            "mash_water_volume": 23,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
+        salt = "calcium_chloride_dihydrate"
+        storage = self.hass.data[STORAGE]
+
+        async def seed_legacy_plan() -> dict:
+            created = (
+                await self._batch_command(
+                    "create",
+                    recipe_id=recipe_id,
+                    planned_at="2026-12-07T10:00:00Z",
+                    **volumes,
+                )
+            )["result"]
+            batch_id = created["batch"]["id"]
+
+            def seed(store: DocumentStore) -> None:
+                planning = BatchPlanning(store, DocumentLoader())
+                calculation = DirectWaterCalculation({salt: 0.05})
+                preview = planning.preview_water_plan(
+                    batch_id, calculation, expected_revision=created["revision"]
+                )
+                planning.accept_water_plan(
+                    batch_id,
+                    calculation,
+                    confirmation=preview.confirmation,
+                    expected_revision=created["revision"],
+                )
+
+            await storage.async_run(seed)
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        kept = await seed_legacy_plan()
+        batch_id = kept["batch"]["id"]
+        self.assertEqual(kept["water_plan_status"], "accepted")
+        plan = kept["batch"]["water_plan"]
+        self.assertEqual(plan["salt_additions"][salt]["mash"]["value"], 1.15)
+        saved = (
+            await self._batch_command(
+                "set_water_volumes",
+                batch_id=batch_id,
+                expected_revision=kept["revision"],
+                expected_recipe_revision=1,
+                **volumes,
+            )
+        )["result"]
+        self.assertEqual(saved["batch"]["water_plan"], plan)
+
+        async def export_notes(export_id: str) -> str:
+            result = (
+                await self._command("export", namespace="batches", batch_id=export_id)
+            )["result"]
+            return json.loads(result["document"])["beerjson"]["recipes"][0]["notes"]
+
+        self.assertIn(f"{salt}, 1.15 g", await export_notes(batch_id))
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=saved["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertEqual(started["result"]["batch"]["water_plan"], plan)
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        self.assertIn(
+            {"salt": salt, "vessel": "mash", "mass": {"value": 1.15, "unit": "g"}},
+            state["stage_program"]["salts"],
+        )
+
+        legacy = await seed_legacy_plan()
+        other_id = legacy["batch"]["id"]
+        cleared = (
+            await self._batch_command(
+                "set_water_volumes",
+                batch_id=other_id,
+                expected_revision=legacy["revision"],
+                expected_recipe_revision=1,
+                mineralization=None,
+                **volumes,
+            )
+        )["result"]
+        self.assertEqual(cleared["revision"], legacy["revision"] + 1)
+        for field in (
+            "salt_additions",
+            "salt_additions_basis",
+            "calculated_profiles_mg_l",
+        ):
+            self.assertNotIn(field, cleared["batch"]["water_plan"])
+        self.assertNotIn(salt, await export_notes(other_id))
+        self.assertIn(f"{salt}, 1.15 g", await export_notes(batch_id))
+
     async def _start_brew_for_ws(
         self,
         *,
         sparge: float = 0,
+        mash: float = 10.1,
         recipe_id: str | None = None,
         instruments: tuple[str, ...] = ("hydrometer_sg_20c",),
     ) -> dict[str, Any]:
@@ -2291,7 +2581,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "create",
                 recipe_id=recipe_id,
                 planned_at="2026-12-07T10:00:00Z",
-                mash_water_volume=10.1,
+                mash_water_volume=mash,
                 sparge_water_volume=sparge,
                 sparge_water_reserve_volume=2,
             )
@@ -2360,18 +2650,32 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.client = self._connect(admin=True)
         refused = await batch_command("create_recipe", name="Refined")
         self.assertEqual(refused["error"]["code"], "brew_not_completed")
-        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        calculation = {"preferred_forms": ["calcium_chloride_dihydrate"]}
+        volumes = {
+            "mash_water_volume": 10.1,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
         preview = (
             await batch_command(
-                "preview_water_plan", expected_revision=1, calculation=calculation
+                "preview_draft_water_plan",
+                recipe_id=recipe_id,
+                expected_recipe_revision=2,
+                expected_revision=1,
+                calculation=calculation,
+                **volumes,
             )
         )["result"]
         accepted = (
             await batch_command(
-                "accept_water_plan",
+                "set_water_volumes",
                 expected_revision=1,
-                calculation=calculation,
-                confirmation=preview["confirmation"],
+                expected_recipe_revision=2,
+                mineralization={
+                    "calculation": calculation,
+                    "confirmation": preview["confirmation"],
+                },
+                **volumes,
             )
         )["result"]
         accepted_export = await export("batches", batch_id=batch_id)
@@ -2684,6 +2988,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             start_volume["schema"][0]["label_key"], "brew.journal.fields.volume"
         )
+        self.assertEqual(start_volume["rows"], [["value", "temperature"]])
         for action in ("finish_lautering", "start_boil"):
             state = (await execute(action))["result"]["state"]
             revision = state["revision"]
@@ -2753,8 +3058,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertEqual(
                 failure["error"]["translation_placeholders"]["path"], expected_path
             )
-        self.assertEqual((await command("get"))["result"]["revision"], revision)
-        self.assertEqual(sample_entries((await command("get"))["result"]), [])
+        state = (await command("get"))["result"]
+        self.assertEqual(state["revision"], revision)
+        self.assertEqual(sample_entries(state), [])
 
         state = (await execute("measure_end_sample", {"ph": 5.3}))["result"]["state"]
         revision = state["revision"]
@@ -2774,10 +3080,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "correct_entry", **edit, values={"ph": 15, "refractometer": 12.6}
         )
         self.assertEqual(rejected["error"]["code"], "invalid_brew_input")
-        self.assertEqual((await command("get"))["result"]["revision"], revision)
-        self.assertEqual(
-            sample_entries((await command("get"))["result"])[-1]["entry"], original
-        )
+        state = (await command("get"))["result"]
+        self.assertEqual(state["revision"], revision)
+        self.assertEqual(sample_entries(state)[-1]["entry"], original)
         rejected = await command(
             "correct_entry",
             **edit,
@@ -2956,14 +3261,47 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 if action["name"] == "add_top_up_water"
             )
 
+        def top_up(state: dict) -> dict:
+            return next(
+                action
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        await record("observe_wort", value=20, temperature=20)
+        tiny = top_up(
+            await record(
+                "measure_sample",
+                **{**hydro, "hydrometer": 1.0501, "hydrometer_temperature": 20},
+            )
+        )
+        self.assertAlmostEqual(
+            tiny["parameters"]["top_up_below_step"]["volume"]["value"], 0.04
+        )
+        self.assertNotIn("recommended_top_up_volume", tiny["parameters"])
+        self.assertNotIn("volume", tiny["form"]["data"])
+
+        state = await record(
+            "measure_sample",
+            **{**hydro, "hydrometer": 1.05574, "hydrometer_temperature": 20},
+        )
+        proposal = top_up(state)
+        self.assertEqual(
+            proposal["parameters"]["recommended_top_up_volume"]["volume"]["value"], 2.3
+        )
+        self.assertEqual(proposal["form"]["data"], {"volume": 2.3, "temperature": 20})
         initial = kettle(state)["volume_l"]
-        diluted = await record("add_top_up_water", volume=2, temperature=20)
+        diluted = await record("add_top_up_water", **proposal["form"]["data"])
+        self.assertEqual(
+            diluted["journal"][-1]["entries"][-1]["entry"]["volume"]["volume"]["value"],
+            2.3,
+        )
         self.assertIsNone(recommendation(diluted))
         self.assertTrue(kettle(diluted)["density_stale"])
         self.assertTrue(kettle(diluted)["volume_estimated"])
-        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2)
+        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2.3)
         diluted_again = await record("add_top_up_water", volume=1, temperature=20)
-        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3.3)
         addition = diluted_again["journal"][-1]["entries"][-1]["entry"]
         corrected = await command(
             "correct_entry",
@@ -2979,7 +3317,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(corrected["success"], corrected)
         diluted_again = corrected["result"]["state"]
         revision = diluted_again["revision"]
-        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.5)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.8)
         self.assertIsNone((await command("report"))["result"]["volumes"]["boil_end_l"])
         temperature_only = await record("observe_wort", temperature=99)
         self.assertEqual(kettle(temperature_only), kettle(diluted_again))
@@ -3864,6 +4202,149 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await unchanged()
         reader.async_handle_close()
 
+    async def test_recipe_targets_and_style_identity_update_other_session_after_commit(
+        self,
+    ):
+        admin, admin_replies = self.client, self.replies
+        reader = self._connect(admin=False)
+        reader_replies = self.replies
+        reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
+        ack = await asyncio.wait_for(reader_replies.get(), 5)
+        self.assertTrue((ack if isinstance(ack, dict) else json.loads(ack))["success"])
+        self.client, self.replies = admin, admin_replies
+
+        async def changed():
+            event = await asyncio.wait_for(reader_replies.get(), 5)
+            if not isinstance(event, dict):
+                event = json.loads(event)
+            self.assertEqual(event["event"], {"catalogs": ["recipes"]})
+
+        def style(category, letter, name):
+            return {
+                "name": name,
+                "category": "Original category",
+                "style_guide": "bjcp 2021",
+                "category_number": category,
+                "style_letter": letter,
+                "type": "beer",
+            }
+
+        source = {
+            **self.original,
+            "style": style(21, "B", " specialty IPA: WHITE IPA "),
+            "alcohol_by_volume": {"value": 0, "unit": "%"},
+            "ibu_estimate": {
+                "method": "Tinseth",
+                "value": {"value": 0, "unit": "IBUs"},
+            },
+            "color_estimate": {"value": 8, "unit": "Lovi"},
+        }
+        reply = await self._command(
+            "import", document=self._document(source), position=0
+        )
+        self.assertTrue(reply["success"], reply)
+        recipe_id = reply["result"]["recipe"]["id"]
+        await changed()
+
+        async def listed():
+            self.client, self.replies = reader, reader_replies
+            try:
+                reply = await self._command("list")
+                self.assertTrue(reply["success"], reply)
+                [row] = reply["result"]
+                validator = load_validators()["websocket.json"]
+                validator.evolve(
+                    schema={**validator.schema, "$ref": "#/$defs/RecipeListEntry"}
+                ).validate(row)
+                return row
+            finally:
+                self.client, self.replies = admin, admin_replies
+
+        first = await listed()
+        self.assertEqual(first, self._recipe_entry(reply["result"], "weizen"))
+        path = self.hass.config.path(".storage", "brewery", "brewery.sqlite3")
+
+        def stored():
+            with closing(sqlite3.connect(path)) as connection:
+                payload, summary, revision = connection.execute(
+                    "SELECT payload, summary, revision FROM documents WHERE document_id = ?",
+                    (recipe_id,),
+                ).fetchone()
+            return json.loads(payload)["beerjson"], json.loads(summary), revision
+
+        payload, summary, revision = stored()
+        self.assertEqual(revision, 1)
+        self.assertEqual(
+            summary,
+            {
+                "name": source["name"],
+                "style": {
+                    k: v
+                    for k, v in source["style"].items()
+                    if k not in {"category", "type"}
+                },
+                "alcohol_by_volume": source["alcohol_by_volume"],
+                "ibu": source["ibu_estimate"]["value"],
+                "color_estimate": source["color_estimate"],
+            },
+        )
+        self.assertNotIn("glass", payload)
+        update = {
+            **source,
+            "alcohol_by_volume": {"value": 4.85, "unit": "%"},
+            "ibu_estimate": {
+                "method": "Tinseth",
+                "value": {"value": 22.4, "unit": "IBUs"},
+            },
+            "color_estimate": {"value": 10.1, "unit": "EBC"},
+        }
+        args = {
+            "recipe_id": recipe_id,
+            "position": 0,
+            "document": self._document(update),
+        }
+        with self._denied_sqlite_commit():
+            self.assertFalse(
+                (await self._command("reimport", **args, expected_revision=1))[
+                    "success"
+                ]
+            )
+        self.assertEqual(stored(), (payload, summary, revision))
+        self.assertEqual(await listed(), first)
+        self.assertTrue(reader_replies.empty())
+
+        changed_targets = await self._command("reimport", **args, expected_revision=1)
+        self.assertTrue(changed_targets["success"], changed_targets)
+        await changed()
+        self.assertEqual(
+            await listed(), self._recipe_entry(changed_targets["result"], "weizen")
+        )
+        conflict = await self._command("reimport", **args, expected_revision=1)
+        self.assertFalse(conflict["success"])
+        self.assertTrue(reader_replies.empty())
+
+        for number, letter, name, glass in (
+            (20, "C", source["style"]["name"], "snifter"),
+            (27, "A", "Historical Beer: Roggenbier", "weizen"),
+            (27, "A", "Historical Beer: Kellerbier", "stein"),
+            (27, "A", "Unresolved historical beer", "pint"),
+        ):
+            update["style"] = style(number, letter, name)
+            revision = stored()[2]
+            response = await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                position=0,
+                expected_revision=revision,
+                document=self._document(update),
+            )
+            self.assertTrue(response["success"], response)
+            await changed()
+            self.assertEqual(
+                await listed(), self._recipe_entry(response["result"], glass)
+            )
+        reader.async_handle_close()
+
     async def test_active_brew_subscription_tracks_committed_membership(self) -> None:
         async_register_command(self.hass, handle_unsubscribe_events)
         phone, phone_replies = self.client, self.replies
@@ -3912,6 +4393,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             return next(row for row in rows if row["batch_id"] == batch_id)
 
         initial = await projection(first_id)
+        self.assertNotIn("ended_at", initial)
         request = {
             "batch_id": first_id,
             "action": "cancel_brew",
@@ -3936,6 +4418,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         cancelled = await projection(first_id)
         self.assertEqual(cancelled["stage"], "cancelled")
         self.assertEqual(cancelled["status"], "cancelled")
+        cancelled_state = (
+            await self._command("get", namespace="brews", batch_id=first_id)
+        )["result"]
+        self.assertEqual(cancelled["ended_at"], cancelled_state["stage_started_at"])
         stale = await self._command("execute", namespace="brews", **request)
         self.assertTrue(stale["success"])
         self.assertEqual(stale["result"]["outcome"], "revision_conflict")
@@ -3990,6 +4476,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         terminal = await projection(second_id)
         self.assertEqual(terminal["stage"], "completed")
         self.assertEqual(terminal["status"], "completed")
+        self.assertEqual(terminal["ended_at"], state["stage_started_at"])
         self.assertEqual(terminal["revision"], revision + 1)
         self.assertEqual(await self.hass.data[STORAGE].async_run(active_brews), [])
 
@@ -4265,11 +4752,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 },
             ],
         )
-        self.assertFalse(
-            any(
-                action.get("action_type") == "measurement"
+        self.assertEqual(
+            [
+                action["name"]
                 for action in state["commands"]
-            )
+                if action.get("action_type") == "measurement"
+            ],
+            ["confirm_mash_water"],
         )
         revision = state["revision"]
         state = (await execute("start_mashing"))["result"]["state"]
@@ -4316,6 +4805,186 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 )
                 edit["expected_revision"] = state["revision"]
 
+    async def test_mash_water_source_through_core_and_sqlite(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False)
+
+    async def test_skip_mash_water_measurement_on_core(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False, skip=True)
+
+    async def test_legacy_mash_water_snapshot_in_current_sqlite(self) -> None:
+        await self._check_mash_water_snapshot(legacy=True)
+
+    async def _check_mash_water_snapshot(
+        self, *, legacy: bool, skip: bool = False
+    ) -> None:
+        started = await self._start_brew_for_ws(mash=40)
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+
+        if legacy:
+
+            def pin_old_process(store: DocumentStore) -> StoredDocument:
+                with store.transaction():
+                    stored = store.read("batch", batch_id)
+                    payload = stored.payload
+                    stages = {
+                        stage["name"]: stage
+                        for stage in payload["brew"]["process"]["stages"]
+                    }
+                    heating = stages["mash_water_heating"]["commands"]
+                    [action] = [
+                        item for item in heating if item["name"] == "confirm_mash_water"
+                    ]
+                    heating.remove(action)
+                    stages["mashing"]["commands"].insert(0, action)
+                    return store.update(
+                        "batch",
+                        batch_id,
+                        payload,
+                        summary=batch_summary(payload),
+                        expected_revision=stored.revision,
+                    )
+
+            revision = (
+                await self.hass.data[STORAGE].async_run(pin_old_process)
+            ).revision
+
+        async def command(name: str, **fields: object) -> dict:
+            response = await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        async def execute(name: str, **values: object) -> dict:
+            nonlocal revision
+            state = (
+                await command(
+                    "execute", action=name, expected_revision=revision, values=values
+                )
+            )["state"]
+            revision = state["revision"]
+            return state
+
+        async def check_report(liters: float | None, source: str | None) -> None:
+            report = await command("report")
+            self.assertEqual(report["volumes"]["mash_water_l"], liters)
+            if source is None:
+                self.assertNotIn("mash_water_source", report["volumes"])
+            else:
+                self.assertEqual(report["volumes"]["mash_water_source"], source)
+
+        for action in _START_MASH[:-1]:
+            heating = await execute(action)
+        clarify = "confirm_mash_water"
+        offers = [action for action in heating["commands"] if action["name"] == clarify]
+        if legacy:
+            self.assertEqual(offers, [])
+            state = await execute("start_mashing")
+            self.assertIn(clarify, {action["name"] for action in state["commands"]})
+            self.assertNotIn("mash_water_source", state["stage_program"])
+            await check_report(None, None)
+            await execute(clarify, volume=39, temperature=20)
+            await check_report(39, None)
+            return
+
+        [offer] = offers
+        self.assertEqual(offer["form"]["data"], {"volume": 40, "temperature": 20})
+        await check_report(None, None)
+        if skip:
+            state = await execute("start_mashing")
+            self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+            self.assertEqual(state["stage_program"]["mash_water"]["value"], 40)
+            self.assertFalse(
+                any(
+                    row["entry"].get("metric") == "mash_water_volume"
+                    for group in state["journal"]
+                    for row in group["entries"]
+                )
+            )
+            await check_report(40, "plan")
+            return
+        recorded = await execute(clarify, volume=39, temperature=20)
+        [fact] = [
+            row["entry"]
+            for row in recorded["journal"][-1]["entries"]
+            if row["entry"].get("metric") == "mash_water_volume"
+        ]
+        state = await execute("start_mashing")
+        self.assertNotIn(clarify, {action["name"] for action in state["commands"]})
+        self.assertEqual(state["stage_program"]["mash_water_source"], "recorded")
+        await check_report(39, "recorded")
+
+        def store_unusable_reading(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                payload = stored.payload
+                entry = next(
+                    item
+                    for item in payload["brew"]["journal"]
+                    if item["id"] == fact["id"]
+                )
+                entry["value"]["volume"] = {"value": 1e308, "unit": "gal"}
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        revision = (
+            await self.hass.data[STORAGE].async_run(store_unusable_reading)
+        ).revision
+        state = await command("get")
+        [row] = [
+            row
+            for group in state["journal"]
+            for row in group["entries"]
+            if row["entry"]["id"] == fact["id"]
+        ]
+        self.assertEqual(
+            row["entry"]["value"]["volume"], {"value": 1e308, "unit": "gal"}
+        )
+        self.assertNotIn("volume_at_20_c_l", row)
+        self.assertNotIn("mash_water_source", state["stage_program"])
+        await check_report(None, None)
+
+        for amount, temperature in ((40, 65), (0, 20)):
+            state = (
+                await command(
+                    "correct_entry",
+                    expected_revision=revision,
+                    entry_id=fact["id"],
+                    occurred_at=fact["occurred_at"],
+                    values={"value": amount, "temperature": temperature},
+                )
+            )["state"]
+            revision = state["revision"]
+            normalized = recalculate_volume_l(amount, temperature, 20)
+            self.assertAlmostEqual(
+                state["stage_program"]["mash_water"]["value"], normalized
+            )
+            await check_report(normalized, "recorded")
+
+        state = (
+            await command(
+                "delete_entry", expected_revision=revision, entry_id=fact["id"]
+            )
+        )["state"]
+        self.assertEqual(
+            state["stage_program"]["mash_water"], {"value": 40, "unit": "l"}
+        )
+        self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+        self.assertFalse(
+            any(
+                row["entry"].get("metric") == "mash_water_volume"
+                for group in state["journal"]
+                for row in group["entries"]
+            )
+        )
+        await check_report(40, "plan")
+
     async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]
@@ -4353,9 +5022,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 (field["name"], field["required"])
                 for field in start_volume["form"]["schema"]
             ],
-            [("temperature", True), ("value", False)],
+            [("value", False), ("temperature", True)],
         )
-        volume_field = start_volume["form"]["schema"][1]
+        volume_field = start_volume["form"]["schema"][0]
         self.assertEqual(volume_field["label_key"], "brew.journal.fields.volume")
         self.assertEqual(start_volume["form"]["data"]["temperature"], 100)
         state = await execute("observe_wort", value=0, temperature=100)
@@ -4411,18 +5080,39 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         state = await execute("finish_boil")
         revision = state["revision"]
-        state = await execute("observe_wort", temperature=18)
+
+        def offered(state: dict, name: str) -> dict:
+            return next(
+                action for action in state["commands"] if action["name"] == name
+            )
+
+        self.assertEqual(offered(state, "observe_wort")["form"]["data"], {})
+        refused = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="observe_wort",
+            expected_revision=revision,
+            values={"value": 20},
+        )
+        self.assertEqual(refused["error"]["code"], "invalid_brew_input")
+        state = await execute("observe_wort", temperature=68)
         revision = state["revision"]
+        self.assertEqual(offered(state, "observe_wort")["form"]["data"], {})
+        reading = state["journal"][-1]["entries"][-1]
+        self.assertEqual(reading["entry"]["metric"], "temperature")
+        self.assertEqual(reading["entry"]["value"], {"value": 68, "unit": "C"})
+        self.assertEqual(reading["form"]["data"]["value"], 68)
         state = await execute("prepare_fermenter")
         revision = state["revision"]
         state = await execute("finish_cooling")
         revision = state["revision"]
-        transfer = next(
-            action
-            for action in state["commands"]
-            if action["name"] == "record_transfer"
+        self.assertEqual(
+            offered(state, "record_transfer")["form"]["data"]["temperature"], 68
         )
-        self.assertEqual(transfer["form"]["data"]["temperature"], 18)
+        self.assertEqual(
+            offered(state, "measure_residual")["form"]["data"]["temperature"], 68
+        )
         state = await execute("record_transfer", name="Main", volume=7, temperature=18)
         revision = state["revision"]
         self.assertGreater(state["transferred_l"], 7)
@@ -4823,7 +5513,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             for action in await historical("cooling", early_at)
             if action["name"] == "observe_wort"
         ]
-        self.assertEqual(measurement["form"]["data"]["temperature"], 18)
+        self.assertNotIn("temperature", measurement["form"]["data"])
 
         later = state["journal"][-1]["entries"][-1]["entry"]
         tied = (
@@ -5041,6 +5731,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         second = state["journal"][-1]["entries"][-1]["entry"]
         self.assertIsNone(state["transferred_l"])
         self.assertIsNone(state["residual_l"])
+        edit_form = state["journal"][-1]["entries"][-1]["form"]
+        self.assertEqual(
+            edit_form["rows"],
+            [["volume", "volume_unit"], ["temperature", "temperature_unit"]],
+        )
+        self.assertEqual(edit_form["data"]["volume"], 6)
+        self.assertEqual(edit_form["data"]["volume_unit"], "l")
+        self.assertNotIn("temperature", edit_form["data"])
         self.assertIsNone(second["yeast_index"])
         self.assertNotIn("temperature", second)
         self.assertFalse((await request("finish_brew", confirm=True))["success"])

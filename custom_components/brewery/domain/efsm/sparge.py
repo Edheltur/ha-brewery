@@ -1,6 +1,7 @@
 """Track portions of sparge water against the pinned batch plan."""
 
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from math import fsum
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
 SPARGE_TEMPERATURE_C = 80
 _REMAINDER_TOLERANCE_L = 1e-9
+_PORTION_STEP_L = Decimal("0.01")
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,9 +114,19 @@ class SpargeWaterHandler:
         remaining_at_sparge = recalculate_volume_l(
             progress.remaining_l, REFERENCE_TEMPERATURE_C, SPARGE_TEMPERATURE_C
         )
+        last_portion = remaining_at_sparge <= portion
+        proposed = float(
+            Decimal(str(min(portion, remaining_at_sparge))).quantize(
+                _PORTION_STEP_L,
+                rounding=ROUND_CEILING if last_portion else ROUND_HALF_UP,
+            )
+        )
         return {
             "volume": with_temperature(
-                {"value": min(portion, remaining_at_sparge), "unit": "l"},
+                {
+                    "value": proposed if 0 < proposed <= portion else portion,
+                    "unit": "l",
+                },
                 SPARGE_TEMPERATURE_C,
             )
         }

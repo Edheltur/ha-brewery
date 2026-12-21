@@ -298,15 +298,28 @@
     "brew": {
       "type": "object",
       "properties": {
-        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 27},
+        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 30},
         "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness"], "maxProperties": 23, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
           "properties": {
+            "mash_water_plan": { "$ref": "#/$defs/message" },
+            "mash_water_recorded": { "$ref": "#/$defs/message" },
+            "mash_water_estimate": { "$ref": "#/$defs/message" },
             "recipe_unavailable": { "$ref": "#/$defs/message" },
             "evaporation_mismatch": { "$ref": "#/$defs/message" },
             "measurement_time": { "$ref": "#/$defs/message" },
-            "relative_time": { "$ref": "#/$defs/message" },
+            "time_axis": {
+              "type": "object",
+              "properties": {
+                "brew_minutes": { "$ref": "#/$defs/message" },
+                "brew_hours": { "$ref": "#/$defs/message" },
+                "stage_minutes": { "$ref": "#/$defs/message" },
+                "stage_hours": { "$ref": "#/$defs/message" }
+              },
+              "required": ["brew_minutes", "brew_hours", "stage_minutes", "stage_hours"],
+              "additionalProperties": false
+            },
             "consequence": { "$ref": "#/$defs/message" },
             "volume_indicators": { "$ref": "#/$defs/message" },
             "wort_volumes": { "$ref": "#/$defs/message" },
@@ -507,7 +520,7 @@
             "additionalProperties": false
           }
           },
-          "required": ["recipe_unavailable", "evaporation_mismatch", "measurement_time", "relative_time", "consequence", "volume_indicators", "wort_volumes", "water_use", "chronology", "extract_balance_title", "efficiency_short", "original_reading", "chart_time", "chart_values", "og_target", "seconds", "boil_settings_note", "negative_evaporation", "evaporation_rate_volume", "evaporation_rate_percent", "l_per_hour", "pct_per_hour", "c_per_min", "first_temperature", "last_temperature", "cooling_goal", "yes", "no", "title", "summary", "completeness", "completeness_summary", "timing", "volumes", "extract", "partial", "batch_details", "snapshot_updating", "snapshot_stale", "revision_mismatch", "metric", "plan", "actual", "delta", "point", "summary_volume", "transferred", "efficiency", "reference", "og_estimate_note", "efficiency_note", "efficiency_marker", "sufficient", "sufficient_partial", "total_duration", "finished_duration", "ended_at", "expand_all", "collapse_all", "in_progress", "total_water", "mash_water", "sparge_water", "top_up", "before_heating", "before_heating_readings", "before_heating_volume", "boil_start", "boil_end", "residual", "pre_boil_difference", "post_boil_difference", "evaporation", "water_yield", "specific_water", "mash_ratio", "transferred_pct", "water_loss", "specific_water_loss", "water_loss_note", "mash_efficiency", "kettle_efficiency", "extract_mass", "potential", "unrecovered_extract", "added_extract", "extract_balance", "extract_left_out", "specific_extract", "pp", "l_per_kg", "l_per_l", "kg_per_kg", "metrology", "points", "conclusions", "reasons", "subjects"],
+          "required": ["mash_water_plan", "mash_water_recorded", "mash_water_estimate", "recipe_unavailable", "evaporation_mismatch", "measurement_time", "time_axis", "consequence", "volume_indicators", "wort_volumes", "water_use", "chronology", "extract_balance_title", "efficiency_short", "original_reading", "chart_time", "chart_values", "og_target", "seconds", "boil_settings_note", "negative_evaporation", "evaporation_rate_volume", "evaporation_rate_percent", "l_per_hour", "pct_per_hour", "c_per_min", "first_temperature", "last_temperature", "cooling_goal", "yes", "no", "title", "summary", "completeness", "completeness_summary", "timing", "volumes", "extract", "partial", "batch_details", "snapshot_updating", "snapshot_stale", "revision_mismatch", "metric", "plan", "actual", "delta", "point", "summary_volume", "transferred", "efficiency", "reference", "og_estimate_note", "efficiency_note", "efficiency_marker", "sufficient", "sufficient_partial", "total_duration", "finished_duration", "ended_at", "expand_all", "collapse_all", "in_progress", "total_water", "mash_water", "sparge_water", "top_up", "before_heating", "before_heating_readings", "before_heating_volume", "boil_start", "boil_end", "residual", "pre_boil_difference", "post_boil_difference", "evaporation", "water_yield", "specific_water", "mash_ratio", "transferred_pct", "water_loss", "specific_water_loss", "water_loss_note", "mash_efficiency", "kettle_efficiency", "extract_mass", "potential", "unrecovered_extract", "added_extract", "extract_balance", "extract_left_out", "specific_extract", "pp", "l_per_kg", "l_per_l", "kg_per_kg", "metrology", "points", "conclusions", "reasons", "subjects"],
           "additionalProperties": false
         },
         "title": { "$ref": "#/$defs/message" },
@@ -534,6 +547,8 @@
           "required": ["sample", "wort", "add_transfer", "destination", "intermediate"],
           "additionalProperties": false
         },
+        "blocking": { "$ref": "#/$defs/message_map" },
+        "fact_labels": { "$ref": "#/$defs/message_map" },
         "checkpoints": {
           "description": "Граничные точки замера; отсутствие поля означает промежуточный замер.",
           "$ref": "#/$defs/title_map",
@@ -554,8 +569,8 @@
         },
         "sample": {
           "$ref": "#/$defs/message_map",
-          "required": ["hydrometer", "refractometer", "ph", "empty", "temperature_required", "no_instruments", "result_acidity", "result_readings"],
-          "maxProperties": 8
+          "required": ["hydrometer", "hydrometer_temperature", "refractometer", "refractometer_temperature", "ph", "empty", "temperature_required", "no_instruments", "result_acidity", "result_readings"],
+          "maxProperties": 10
         },
         "journal": {
           "type": "object",
@@ -652,16 +667,16 @@
         "actions": {
           "description": "Действия на экране варки.",
           "$ref": "#/$defs/message_map",
-          "required": ["start_brew", "open", "reload", "add_sparge_water", "back", "open_report", "open_journal"],
-          "maxProperties": 7
+          "required": ["start_brew", "open", "reload", "add_sparge_water", "add_sparge_portion", "other_sparge_portion", "back", "open_report", "open_journal"],
+          "maxProperties": 9
         },
         "messages": {
           "description": "Сообщения для описанных сценариев варки; не контракт кодов ошибок WebSocket.",
           "type": "object",
           "properties": {
-            "sparge_progress": {
+            "sparge_reference": {
               "$ref": "#/$defs/message",
-              "description": "Параметры actual, planned — отформатированные объёмы."
+              "description": "Параметр temperature — опорная температура прогресса промывки."
             },
             "recommended_top_up": {
               "$ref": "#/$defs/message",
@@ -673,7 +688,7 @@
             }
           },
           "required": [
-            "sparge_progress",
+            "sparge_reference",
             "pre_boil_gravity_hint",
             "pre_boil_volume_hint",
             "kettle_volume",
@@ -687,6 +702,8 @@
             "incomplete_timing",
             "missing_sparge_plan",
             "missing_dilution_inputs",
+            "missing_dilution_target",
+            "dilution_not_needed",
             "manual_volume_entry",
             "revision_conflict",
             "missing_fermentation",
@@ -696,9 +713,10 @@
             "mutation_uncertain",
             "cancel_question",
             "more_actions",
-            "transition_blocked"
+            "warning_label",
+            "normalized_density_unavailable"
           ],
-          "maxProperties": 24,
+          "maxProperties": 27,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
@@ -886,8 +904,8 @@
         "title": { "$ref": "#/$defs/message" },
         "profiles": {
           "$ref": "#/$defs/message_map",
-          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "deviations"],
-          "maxProperties": 16
+          "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "custom_composition", "target_composition", "not_set", "deviations"],
+          "maxProperties": 19
         },
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
@@ -935,8 +953,8 @@
           "description": "Применение профиля и принятие расчёта.",
           "$ref": "#/$defs/message_map",
           "required": [
-            "apply_profile",
-            "copy_profile",
+            "use_profile",
+            "fix_concentrations",
             "calculate",
             "calculate_dosages",
             "accept_salt_additions",
@@ -947,7 +965,7 @@
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
           "$ref": "#/$defs/message_map",
-          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style", "insufficient", "checking", "reachable", "unreachable", "unavailable", "custom_selected"],
+          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style", "insufficient", "checking", "reachable", "unreachable", "unavailable", "fix_concentrations_to_save"],
           "maxProperties": 10
         }
       },
@@ -969,6 +987,11 @@
           "required": ["freeze_prechiller_ice", "collect_ro_water"],
           "maxProperties": 2
         },
+        "preparation_labels": {
+          "$ref": "#/$defs/message_map",
+          "required": ["freeze_prechiller_ice", "collect_ro_water"],
+          "maxProperties": 2
+        },
         "shopping": {
           "description": "Позиции Shopping list, простые шаблоны для Python и ICU.",
           "type": "object",
@@ -984,12 +1007,13 @@
           "$ref": "#/$defs/message_map",
           "required": [
             "add_preparation",
+            "check_todo",
             "open_preparation_list",
             "add_shopping",
             "open_shopping_list",
             "retry_failed"
           ],
-          "maxProperties": 5
+          "maxProperties": 6
         },
         "fields": {
           "description": "Поля подготовки и покупок.",
@@ -1010,7 +1034,7 @@
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["list_title", "title", "preparation", "shopping", "actions", "fields", "results"],
+      "required": ["list_title", "title", "preparation", "preparation_labels", "shopping", "actions", "fields", "results"],
       "additionalProperties": false
     },
     "ui": {
@@ -1019,13 +1043,13 @@
       "properties": {
         "density": {
           "$ref": "#/$defs/message_map",
-          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "measure_with_another_instrument", "no_density_instruments"],
-          "maxProperties": 6
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "no_density_instruments", "outside_recommended_temperature_short", "temperature_outside_correction_short", "reading_outside_table_short", "invalid_corrected_density_short", "no_density_instruments_short"],
+          "maxProperties": 10
         },
         "form": {
           "$ref": "#/$defs/message_map",
-          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition"],
-          "maxProperties": 14
+          "required": ["required", "invalid", "range", "step", "pilsner_malt", "wheat_malt", "specific_gravity", "brix", "celsius", "vienna_malt", "munich_malt", "rye_malt", "oat_malt", "invalid_definition", "number_invalid", "number_range", "number_min", "number_max", "number_gt", "number_integer", "number_step"],
+          "maxProperties": 21
         },
         "shopping": {
           "$ref": "#/$defs/message_map",
@@ -1048,8 +1072,8 @@
         },
         "navigation": {
           "$ref": "#/$defs/message_map",
-          "required": ["interrupted_write", "verified", "import", "reimport", "create-batch", "create-recipe", "delete-batch", "delete-recipe"],
-          "maxProperties": 8
+          "required": ["interrupted_write", "verified", "import", "reimport", "create-batch", "create-recipe", "delete-batch", "delete-recipe", "catalog", "active_brews", "recipe", "planning", "brew", "report", "journal", "back_to_catalog", "back_to_active_brews", "back_to_recipe", "back_to_planning", "back_to_brew", "back_to_report", "back_to_journal", "back_to_import"],
+          "maxProperties": 23
         },
         "deletion": {
           "type": "object",
@@ -1106,6 +1130,7 @@
             "author_mash_ph": {"type": "string"},
             "author_mash_ph_start": {"type": "string"},
             "author_mash_ph_end": {"type": "string"},
+            "active_mash_ph_target": {"type": "string"},
             "latest_mash_ph": {"type": "string"},
             "mash_ph_within": {"type": "string"},
             "mash_ph_outside": {"type": "string"},
@@ -1123,6 +1148,7 @@
             "grain_mass_fraction": {"type": "string"},
             "grain_preview_outdated": {"type": "string"},
             "grain_preview_pending": {"type": "string"},
+            "grain_moistening": {"type": "string"},
             "grain_add_water": {"type": "string"},
             "grain_total_mass": {"type": "string"},
             "water_total": {"type": "string"},
@@ -1131,16 +1157,16 @@
             "batch_volume": {"type": "string"},
             "edit_mineralization": {"type": "string"},
             "cancel_mineralization": {"type": "string"},
-            "by_profile": {"type": "string"},
-            "by_doses": {"type": "string"},
+            "no_water_target": {"type": "string"},
+            "remove_salts": {"type": "string"},
+            "remove_salts_on_save": {"type": "string"},
+            "replace_salts_on_save": {"type": "string"},
             "available_salts_count": {"type": "string"},
             "mineralization_error": {"type": "string"},
-            "invalid_dose": {"type": "string"},
-            "dose_unit": {"type": "string"},
             "prefer_form": {"type": "string"},
+            "preferred_form": {"type": "string"},
             "prefer_salt": {"type": "string"},
             "preview_outdated": {"type": "string"},
-            "preview_mineralization": {"type": "string"},
             "water_details": {"type": "string"},
             "salt_doses": {"type": "string"},
             "salt": {"type": "string"},
@@ -1150,31 +1176,54 @@
             "concentrations_unavailable": {"type": "string"},
 
             "scale_recipe": {"type": "string"},
+            "scale_basis_unknown": {"type": "string"},
+            "scale_mash_unknown": {"type": "string"},
+            "scale_sparge_unknown": {"type": "string"},
+            "scale_basis_zero": {"type": "string"},
+            "scale_unavailable": {"type": "string"},
+            "save_water_preparation": {"type": "string"},
+            "cancel_water_changes": {"type": "string"},
+            "unsaved_water_changes": {"type": "string"},
             "restore_original_volumes": {"type": "string"},
             "scaling_error": {"type": "string"},
             "scaling_outdated": {"type": "string"},
             "scale_factor": {"type": "string"},
             "preparation_volume": {"type": "string"},
             "mash_ratio": {"type": "string"},
-            "original_recipe": {"type": "string"},
-            "effective_recipe": {"type": "string"},
+            "recipe_comparison": {"type": "string"},
             "create_uncertain": {"type": "string"},
+            "create_batch": {"type": "string"},
+            "volume_input_needed": {"type": "string"},
             "repeat_create": {"type": "string"},
             "ion": {"type": "string"},
             "actual_concentration": {"type": "string"},
             "title": {"type": "string"},
             "create": {"type": "string"},
+            "cooling_saved": {"type": "string"},
             "invalid_date": {"type": "string"},
             "conflict": {"type": "string"},
             "outdated": {"type": "string"},
             "unknown": {"type": "string"},
             "no_salts": {"type": "string"},
             "reschedule": {"type": "string"},
+            "add_water_preparation": {"type": "string"},
+            "mineralization_missing": {"type": "string"},
+            "mineralization_not_calculated": {"type": "string"},
             "edit_volumes": {"type": "string"},
             "start": {"type": "string"},
             "started": {"type": "string"},
             "instruments": {"type": "string"},
-            "instrument_labels": {"type": "string"},
+            "instrument_groups": {
+              "type": "object",
+              "properties": {
+                "hydrometer": {"type": "string"},
+                "refractometer": {"type": "string"},
+                "ph_meter": {"type": "string"},
+                "count": {"type": "string"}
+              },
+              "required": ["hydrometer", "refractometer", "ph_meter", "count"],
+              "additionalProperties": false
+            },
             "instruments_notice": {"type": "string"},
             "status": {
               "type": "object",
@@ -1210,6 +1259,7 @@
             "author_mash_ph",
             "author_mash_ph_start",
             "author_mash_ph_end",
+            "active_mash_ph_target",
             "latest_mash_ph",
             "mash_ph_within",
             "mash_ph_outside",
@@ -1226,6 +1276,7 @@
             "grain_mass_fraction",
             "grain_preview_outdated",
             "grain_preview_pending",
+            "grain_moistening",
             "grain_add_water",
             "grain_total_mass",
             "water_total",
@@ -1234,16 +1285,16 @@
             "batch_volume",
             "edit_mineralization",
             "cancel_mineralization",
-            "by_profile",
-            "by_doses",
+            "no_water_target",
+            "remove_salts",
+            "remove_salts_on_save",
+            "replace_salts_on_save",
             "available_salts_count",
             "mineralization_error",
-            "invalid_dose",
-            "dose_unit",
             "prefer_form",
+            "preferred_form",
             "prefer_salt",
             "preview_outdated",
-            "preview_mineralization",
             "water_details",
             "salt_doses",
             "salt",
@@ -1252,31 +1303,44 @@
             "both_vessels",
             "concentrations_unavailable",
             "scale_recipe",
+            "scale_basis_unknown",
+            "scale_mash_unknown",
+            "scale_sparge_unknown",
+            "scale_basis_zero",
+            "scale_unavailable",
+            "save_water_preparation",
+            "cancel_water_changes",
+            "unsaved_water_changes",
             "restore_original_volumes",
             "scaling_error",
             "scaling_outdated",
             "scale_factor",
             "preparation_volume",
             "mash_ratio",
-            "original_recipe",
-            "effective_recipe",
+            "recipe_comparison",
             "create_uncertain",
+            "create_batch",
+            "volume_input_needed",
             "repeat_create",
             "ion",
             "actual_concentration",
             "title",
             "create",
+            "cooling_saved",
             "invalid_date",
             "conflict",
             "outdated",
             "unknown",
             "no_salts",
             "reschedule",
+            "add_water_preparation",
+            "mineralization_missing",
+            "mineralization_not_calculated",
             "edit_volumes",
             "start",
             "started",
             "instruments",
-            "instrument_labels",
+            "instrument_groups",
             "instruments_notice",
             "status"
           ],
@@ -1293,15 +1357,26 @@
             "title": { "$ref": "#/$defs/message" },
             "batches": { "$ref": "#/$defs/message" },
             "batches_empty": { "$ref": "#/$defs/message" },
+            "batches_empty_description": { "$ref": "#/$defs/message" },
+            "recipes_empty": { "$ref": "#/$defs/message" },
+            "recipes_empty_description": { "$ref": "#/$defs/message" },
+            "subscription_failed": { "$ref": "#/$defs/message" },
+            "list_stale": { "$ref": "#/$defs/message" },
+            "color_unknown": { "$ref": "#/$defs/message" },
+            "color_value": { "$ref": "#/$defs/message" },
+            "color_unsupported": { "$ref": "#/$defs/message" },
             "batches_failed": { "$ref": "#/$defs/message" },
             "batch_completed": { "$ref": "#/$defs/message" },
             "batch_cancelled": { "$ref": "#/$defs/message" },
             "batch_planned": { "$ref": "#/$defs/message" },
-            "import_file": { "$ref": "#/$defs/message" },
+            "import_short": { "$ref": "#/$defs/message" },
             "import_recipe": { "$ref": "#/$defs/message" },
             "choose_recipe": { "$ref": "#/$defs/message" },
             "choose_file": { "$ref": "#/$defs/message" },
+            "remove_file": { "$ref": "#/$defs/message" },
+            "drop_file": { "$ref": "#/$defs/message" },
             "recipes": { "$ref": "#/$defs/message" },
+            "recipe_stale": { "$ref": "#/$defs/message" },
             "request_failed": { "$ref": "#/$defs/message" },
             "fermentables": { "$ref": "#/$defs/message" },
             "hops": { "$ref": "#/$defs/message" },
@@ -1313,7 +1388,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_file", "import_recipe", "choose_recipe", "choose_file", "recipes", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {
@@ -1322,12 +1397,13 @@
             "title": { "$ref": "#/$defs/message" },
             "current_brew_title": { "$ref": "#/$defs/message" },
             "no_active_brews": { "$ref": "#/$defs/message" },
+            "no_active_brews_description": { "$ref": "#/$defs/message" },
             "recipe_count": {
               "$ref": "#/$defs/message",
               "description": "Параметр count — количество рецептов; ICU plural."
             }
           },
-          "required": ["title", "current_brew_title", "no_active_brews", "recipe_count"],
+          "required": ["title", "current_brew_title", "no_active_brews", "no_active_brews_description", "recipe_count"],
           "additionalProperties": false
         },
         "actions": {

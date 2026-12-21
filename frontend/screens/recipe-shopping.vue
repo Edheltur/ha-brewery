@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import unitFactors from "../shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
@@ -11,6 +12,7 @@ import {
 } from "../quantity-format";
 import type { RecipeResult } from "../websocket/models.jsonschema";
 import { wsErrorCode } from "../websocket/home-assistant";
+import HaDestination from "./ha-destination.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
@@ -21,7 +23,7 @@ const props = defineProps<{
   stale?: boolean;
 }>();
 const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
+const { hass, onlineContext, i18n, formatting } = useRecipeScreenUi();
 const yeastTypes = new Set(["ale", "brett", "champagne", "kveik", "lager", "wheat", "wine"]);
 const unitFamilies: readonly Readonly<Record<string, number | undefined>>[] = [
   ...unitFactors,
@@ -35,10 +37,6 @@ const decimal = computed(() =>
     numberingSystem: "latn",
   }),
 );
-const checkboxReady = ref(Boolean(customElements.get("ha-checkbox")));
-if (!checkboxReady.value) {
-  void customElements.whenDefined("ha-checkbox").then(() => (checkboxReady.value = true));
-}
 
 function initialRows() {
   const ingredients = props.recipe.ingredients;
@@ -113,6 +111,16 @@ onScopeDispose(() => {
   if (submission) submission.sending = false;
 });
 const result = computed(() => draft.value?.result);
+const shoppingListPath = computed(() => {
+  const target = draft.value?.destination;
+  const client = hass.value;
+  if (!target || !client?.user || client.user.id !== target.userId) return undefined;
+  const state = client.states?.[target.entityId];
+  if (state && state.state !== "unavailable") {
+    return `/todo?${new URLSearchParams({ entity_id: target.entityId })}`;
+  }
+  return undefined;
+});
 const unconfirmed = computed(() => rows.value.some((row) => row.unconfirmed));
 const unavailable = ref(false);
 watch(
@@ -125,12 +133,26 @@ const selected = computed(() => rows.value.filter((row) => row.selected && !row.
 const quantities = computed(() =>
   selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
 );
-const canSend = computed(
+const invalidQuantities = computed(
   () =>
-    !props.stale &&
-    quantities.value.length > 0 &&
-    quantities.value.every(({ quantity }) => quantity !== undefined && quantity > 0),
+    new Map(
+      quantities.value
+        .filter(({ quantity }) => quantity === undefined || quantity <= 0)
+        .map(({ row, quantity }) => [row, quantity] as const),
+    ),
 );
+const canSend = computed(
+  () => !props.stale && quantities.value.length > 0 && invalidQuantities.value.size === 0,
+);
+function quantityError(row: (typeof rows.value)[number]) {
+  if (!invalidQuantities.value.has(row)) return;
+  const { t } = i18n.value;
+  if (!row.quantity.trim()) return t("ui.form.required");
+  if (invalidQuantities.value.get(row) === undefined) return t("ui.form.number_invalid");
+  const unit = quantityUnitLabel(i18n.value, row.unit);
+  const zero = decimal.value.format(0);
+  return t("ui.form.number_gt", { min: unit ? `${zero} ${unit}` : zero });
+}
 function alphaAcidSuffix(row: (typeof rows.value)[number]) {
   return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
 }
@@ -150,7 +172,15 @@ function currentDisconnected() {
 async function send() {
   const client = hass.value;
   const submitted = draft.value;
-  if (!client || !submitted || props.disabled || submitted.sending || !canSend.value) return;
+  if (
+    !onlineContext.value ||
+    !client ||
+    !submitted ||
+    props.disabled ||
+    submitted.sending ||
+    !canSend.value
+  )
+    return;
 
   const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
   const items = quantities.value.map(({ row, quantity }) => ({
@@ -162,10 +192,18 @@ async function send() {
   submitted.sending = true;
   unavailable.value = false;
   submitted.result = undefined;
+  submitted.destination = undefined;
   let disconnected = false;
   const connection = client.connection;
   const onDisconnect = () => (disconnected = true);
   connection?.addEventListener("disconnected", onDisconnect);
+  const stop = watch(
+    onlineContext,
+    (attached) => {
+      if (!attached) onDisconnect();
+    },
+    { flush: "sync" },
+  );
   const isCurrent = () => !disposed && draft.value === submitted;
   try {
     const entities = await client.callWS<
@@ -193,6 +231,7 @@ async function send() {
       }
       // A replacement may happen before the result arrives. Reserve this one row
       // before writing, so a replacement cannot offer it as a known failed row.
+      submitted.destination = { entityId: target.entity_id, userId: client.user?.id };
       row.unconfirmed = true;
       try {
         await current.callWS({
@@ -218,6 +257,7 @@ async function send() {
     // The entity lookup failed before any write was attempted.
     if (isCurrent()) unavailable.value = true;
   } finally {
+    stop();
     connection?.removeEventListener("disconnected", onDisconnect);
     if (!disposed) submitted.sending = false;
     submission = undefined;
@@ -231,15 +271,16 @@ async function send() {
     :key="source.key"
     :header="i18n.t('ui.shopping.title') ?? ''"
   >
+    <IngredientIcon slot="leading-icon" kind="shopping" />
     <div
       v-for="(row, index) in rows"
       :key="index"
       class="row"
+      :class="{ excluded: !row.selected }"
       role="group"
       :aria-label="rowLabel(row)"
     >
       <ha-checkbox
-        v-if="checkboxReady"
         :checked.prop="row.selected"
         :disabled.prop="Boolean(disabled || sending || row.unconfirmed)"
         @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
@@ -249,30 +290,26 @@ async function send() {
           <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
         </span>
       </ha-checkbox>
-      <label v-else class="native-choice">
-        <input
-          v-model="row.selected"
-          type="checkbox"
-          :disabled="disabled || sending || row.unconfirmed"
-        />
-        <span>
-          <span>{{ ingredientLabel(row) }}</span>
-          <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
-        </span>
-      </label>
-      <div class="quantity">
-        <DecimalInput
-          :value="row.quantity"
-          :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
-          :unit="quantityUnitLabel(i18n, row.unit)"
-          :disabled="disabled || sending || row.unconfirmed || !row.selected"
-          @input="row.quantity = $event"
-        />
-      </div>
+      <DecimalInput
+        class="quantity"
+        :value="row.quantity"
+        :label="i18n.t('ui.fields.amount')"
+        :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
+        :unit="quantityUnitLabel(i18n, row.unit)"
+        :disabled="disabled || sending || row.unconfirmed || !row.selected"
+        :error="quantityError(row)"
+        @input="row.quantity = $event"
+      />
     </div>
     <ha-button :disabled="disabled || sending || !canSend" @click="send">
       <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
     </ha-button>
+    <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.open_shopping_list") }}
+    </HaDestination>
+    <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.check_todo") }}
+    </HaDestination>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
     <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
     <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
@@ -293,8 +330,7 @@ ha-expansion-panel {
   gap: 4px 8px;
   margin-block: 4px;
 }
-ha-checkbox,
-.native-choice {
+ha-checkbox {
   flex: 1 1 19ch;
   max-width: 100%;
   min-width: 0;
@@ -303,17 +339,16 @@ ha-checkbox::part(label) {
   min-width: 0;
   white-space: normal;
 }
-.native-choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .aa {
   color: var(--secondary-text-color);
   font-size: 0.875em;
 }
+.excluded ha-checkbox > span,
+.excluded .aa {
+  color: var(--disabled-text-color);
+}
 .quantity {
-  flex: 0 1 14ch;
+  flex: 0 1 min(100%, max(16ch, var(--decimal-reading-width)));
   min-width: 0;
   margin-inline-start: auto;
 }

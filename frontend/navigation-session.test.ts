@@ -375,3 +375,97 @@ it.each([
   expect(restoredNavigation(next).state.get().screen).toEqual({ name: "recipe", id: "stout" });
   next.release();
 });
+
+it("restores scroll and the saved batch tab per entry without pushing browser history", () => {
+  const session = openNavigationSession(window, key)!;
+  const navigation = restoredNavigation(session);
+  const binding = { owner: "context-card" };
+  const adapter = connectNavigationHistory(document, navigation, binding)!;
+  const push = vi.spyOn(history, "pushState");
+  try {
+    navigation.setScroll(320);
+    navigation.push({ name: "recipe", id: "stout" });
+    navigation.setScroll(180);
+    navigation.openPlanning("stout", "batch");
+    expect(navigation.state.get().context).toBeUndefined();
+    navigation.setBatchTab("technology");
+    navigation.setScroll(510.5);
+    expect(push).toHaveBeenCalledTimes(2);
+    session.save(navigation, binding, adapter.checkpoint());
+  } finally {
+    adapter.disconnect();
+    session.release();
+  }
+
+  const next = openNavigationSession(window, key)!;
+  try {
+    const restored = restoredNavigation(next);
+    expect(restored.state.get().context).toEqual({ tab: "technology", scroll: 510.5 });
+    restored.back();
+    expect(restored.state.get().context).toMatchObject({ scroll: 180 });
+    restored.forward();
+    expect(restored.state.get().context).toEqual({ tab: "technology", scroll: 510.5 });
+    restored.openPlanning("stout", "other-batch");
+    expect(restored.state.get().context).toBeUndefined();
+    restored.back();
+    restored.back();
+    restored.back();
+    expect(restored.state.get().context).toMatchObject({ scroll: 320 });
+  } finally {
+    next.release();
+  }
+});
+
+it.each(["versioned", "legacy"] as const)(
+  "keeps the %s submitted draft identity across replacement preview and focus updates",
+  (format) => {
+    const first = openNavigationSession(window, key)!;
+    const draft = { form: { edits: { mash_water_volume: 24 } } };
+    if (format === "legacy") {
+      const draftKey = `ha-brewery/planning:${JSON.stringify([1, key, "water", "batch"])}`;
+      sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } else first.drafts.save("stout", "batch", draft);
+    const clearConfirmed = first.drafts.clearOnConfirmation("stout", "batch")!;
+    first.release();
+
+    const replacement = openNavigationSession(window, key)!;
+    const derived = {
+      form: { edits: { mash_water_volume: 24, sparge_water_volume: 16 } },
+      focus: "sparge_water_volume",
+    };
+    replacement.drafts.save("stout", "batch", derived, "derived");
+    expect(replacement.drafts.read("stout", "batch")).toEqual(derived);
+    clearConfirmed();
+    expect(replacement.drafts.read("stout", "batch")).toBeUndefined();
+    replacement.drafts.save("stout", "batch", derived, "derived");
+    expect(replacement.drafts.read("stout", "batch")).toBeUndefined();
+    replacement.release();
+  },
+);
+
+it("hands off the start selection only within the retained session and its open batch", () => {
+  const scope = sessionKey("start-owner", "/", "brewery-card");
+  const original = openNavigationSession(window, scope)!;
+  const nav = restoredNavigation(original);
+  nav.openPlanning("stout", "batch-a");
+  original.start.draft.value = {
+    batchId: "batch-a",
+    instruments: ["ph818"],
+    expanded: ["ph_meter"],
+  };
+  original.save(nav);
+  original.pause();
+
+  const other = openNavigationSession(window, sessionKey("other-owner", "/", "brewery-card"))!;
+  expect(other.start.draft.value).toBeUndefined();
+  other.release();
+  const replacement = openNavigationSession(window, scope)!;
+  expect(replacement.start.draft.value).toEqual(original.start.draft.value);
+  const next = restoredNavigation(replacement);
+  next.openPlanning("stout", "batch-b");
+  replacement.save(next);
+  replacement.pause();
+  const differentBatch = openNavigationSession(window, scope)!;
+  expect(differentBatch.start.draft.value).toBeUndefined();
+  differentBatch.release();
+});

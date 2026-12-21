@@ -5,11 +5,13 @@ import type { RecipeCreation } from "../card-navigation";
 import BreweryForm from "../forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { breweryWsError, callBreweryWS, wsErrorCode } from "../websocket/home-assistant";
+import { beerJsonFilename } from "./beerjson-filename";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
   source: "recipe" | "batch";
   id: string;
+  start?: string;
   completed?: boolean;
   disabled?: boolean;
   creation?: RecipeCreation;
@@ -21,7 +23,7 @@ const editing = ref(false);
 const attempts = props.creation ? useStore(props.creation.state) : undefined;
 const attempt = computed(() => attempts?.value[props.id]);
 const pending = computed(() => downloading.value || attempt.value?.phase === "pending");
-defineExpose({ pending, downloading });
+defineExpose({ pending, downloading, download });
 const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
 const canCreate = computed(() =>
   Boolean(
@@ -67,9 +69,13 @@ watch(
   { immediate: true },
 );
 
-async function download(isCurrent: () => boolean = () => true) {
+async function download(
+  isCurrent: () => boolean = () => true,
+  reportFailure?: (failure: CatalogFailure) => void,
+) {
   const client = hass.value;
   if (!client || props.disabled || pending.value) return;
+  const start = props.start;
   downloading.value = true;
   emit("pending", true);
   failure.value = undefined;
@@ -77,11 +83,11 @@ async function download(isCurrent: () => boolean = () => true) {
     const result = await (props.source === "recipe"
       ? callBreweryWS(client, { type: "brewery/recipes/export", recipe_id: props.id })
       : callBreweryWS(client, { type: "brewery/batches/export", batch_id: props.id }));
-    if (disposed || !isCurrent()) return;
+    if ((disposed && props.source !== "batch") || !isCurrent()) return;
     const url = URL.createObjectURL(new Blob([result.document], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${result.name.replace(/[\\/:*?"<>|]/g, "_").trim() || "BeerJSON"}.json`;
+    link.download = beerJsonFilename(result.name, start, client.config?.time_zone ?? "UTC");
     document.body.append(link);
     try {
       link.click();
@@ -91,12 +97,15 @@ async function download(isCurrent: () => boolean = () => true) {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
   } catch (error) {
-    if (disposed || !isCurrent()) return;
-    if (wsErrorCode(error) === "recipe_scale_outdated") emit("scaleOutdated", error);
-    else {
-      const localized = await breweryWsError(client, error);
-      if (!disposed && isCurrent()) failure.value = localized;
+    if (!isCurrent() || (disposed && !reportFailure)) return;
+    if (!disposed && wsErrorCode(error) === "recipe_scale_outdated") {
+      emit("scaleOutdated", error);
+      return;
     }
+    const localized = await breweryWsError(client, error);
+    if (!isCurrent()) return;
+    if (disposed) reportFailure?.(localized);
+    else failure.value = localized;
   } finally {
     downloading.value = false;
     if (!disposed) emit("pending", false);

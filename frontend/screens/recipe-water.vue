@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import IngredientIcon from "../ingredient-icon.vue";
+import { computed, ref, shallowRef } from "vue";
 import WaterProfilePicker from "./water-profile-picker.vue";
-import type { Targets } from "./water-profile-selection";
+import { recognizeProfile, type Targets } from "./water-profile-selection";
 import { recipeCatalog } from "../recipe-catalog-api";
 import { breweryWsError } from "../websocket/home-assistant";
 import type { RecipeResult } from "../websocket/models.jsonschema";
@@ -10,12 +11,27 @@ import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 const props = defineProps<{
   recipeId: string;
   revision: number;
+  stale?: boolean;
   water: NonNullable<RecipeResult["water"]>;
 }>();
 const emit = defineEmits<{ saved: [recipe: RecipeResult]; sending: [pending: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
+const savedProfile = computed(() => {
+  const { targets, catalog } = props.water;
+  if (!Object.keys(targets).length) return i18n.value.t("water.profiles.not_set");
+  const profile = recognizeProfile(targets, catalog);
+  return profile
+    ? (i18n.value.translateOptional(`water_profiles.${profile.name}.title`) ?? profile.name)
+    : i18n.value.t("water.profiles.custom_composition");
+});
 const expanded = ref(false);
-const editorMounted = ref(false);
+const editor = shallowRef<{ water: typeof props.water; revision: number }>();
+const admin = computed<boolean>((previous) =>
+  hass.value ? Boolean(hass.value.user?.is_admin) : Boolean(previous),
+);
+const stale = computed(
+  () => !hass.value || props.stale || hass.value.connection?.connected === false,
+);
 const sending = ref(false);
 const failure = shallowRef<CatalogFailure>();
 let editorSession = 0;
@@ -23,24 +39,24 @@ let editorSession = 0;
 function mountBeforeMeasurement(open: boolean) {
   // HA measures the slot before expanded-changed. Keep its expanded property
   // under HA's control until then so it can animate from the collapsed height.
-  if (open) editorMounted.value = true;
+  // Keep the draft and its expected revision together across background reads.
+  if (open) editor.value ??= { water: props.water, revision: props.revision };
 }
 
 function setExpanded(open: boolean) {
   if (expanded.value !== open) editorSession++;
   expanded.value = open;
-  editorMounted.value = open;
-  if (!open) failure.value = undefined;
+  if (open) mountBeforeMeasurement(true);
+  else {
+    editor.value = undefined;
+    failure.value = undefined;
+  }
 }
-
-watch(
-  () => props.revision,
-  () => setExpanded(false),
-);
 
 async function save(targets?: Targets) {
   const client = hass.value;
-  if (!client?.user?.is_admin || sending.value) return;
+  const draft = editor.value;
+  if (!client?.user?.is_admin || !draft || stale.value || sending.value) return;
   if (!targets) {
     setExpanded(false);
     return;
@@ -52,7 +68,7 @@ async function save(targets?: Targets) {
   try {
     const result = await recipeCatalog(client).setWaterTargets(
       props.recipeId,
-      props.revision,
+      draft.revision,
       targets,
     );
     setExpanded(false);
@@ -69,16 +85,19 @@ async function save(targets?: Targets) {
 
 <template>
   <ha-expansion-panel
-    v-if="hass?.user?.is_admin"
-    :header="i18n.t('recipe.fields.target_ions') ?? ''"
+    v-if="admin"
+    :header="i18n.t('water.fields.profile')"
+    :secondary="savedProfile"
     :expanded.prop="expanded"
     @expanded-will-change="mountBeforeMeasurement($event.detail.expanded)"
     @expanded-changed="setExpanded($event.detail.expanded)"
   >
+    <IngredientIcon slot="leading-icon" kind="water" />
     <WaterProfilePicker
-      v-if="editorMounted"
-      :water="water"
+      v-if="editor"
+      :water="editor.water"
       :disabled="sending"
+      :save-disabled="stale"
       @save="save"
       @cancel="setExpanded(false)"
     />

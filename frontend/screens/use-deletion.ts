@@ -6,18 +6,15 @@ import { useHaComponents } from "../ha-components";
 import { breweryWsError, wsErrorCode, type HomeAssistant } from "../websocket/home-assistant";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
-export const deleteIcon =
-  "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z";
-
 export function useDeletion(options: {
   kind: "recipe" | "batch";
   operation: CardDeletion;
   available: () => boolean;
   busy: () => boolean;
-  refresh: (client: HomeAssistant) => Promise<void>;
+  refresh: (client: HomeAssistant, stillCurrent: () => boolean) => Promise<void | false>;
   leave: (uncertain?: boolean) => void;
 }) {
-  const { hass, i18n } = useRecipeScreenUi();
+  const { hass, i18n, onlineContext } = useRecipeScreenUi();
   const lifetime = new AbortController();
   onScopeDispose(() => lifetime.abort());
   const { operation } = options;
@@ -55,16 +52,58 @@ export function useDeletion(options: {
     }
   }
 
+  const verification = shallowRef<{ ready: boolean }>({ ready: false });
   watch(
-    [outcome, () => Boolean(hass.value)],
-    async ([result], _, onCleanup) => {
+    [onlineContext, () => hass.value?.connection],
+    ([enabled, connection], _, onCleanup) => {
+      let connected = false;
+      const ready = () => {
+        if (connected) return;
+        connected = true;
+        verification.value = { ready: true };
+      };
+      const disconnected = () => {
+        connected = false;
+        verification.value = { ready: false };
+      };
+      if (!enabled) {
+        disconnected();
+        return;
+      }
+      connection?.addEventListener("ready", ready);
+      connection?.addEventListener("disconnected", disconnected);
+      onCleanup(() => {
+        connection?.removeEventListener("ready", ready);
+        connection?.removeEventListener("disconnected", disconnected);
+      });
+      if (connection?.connected === false) disconnected();
+      else ready();
+    },
+    { immediate: true, flush: "sync" },
+  );
+
+  watch(
+    [outcome, verification],
+    async ([result, connection], _, onCleanup) => {
       const client = hass.value;
-      if (!client || !result || result.phase === "pending" || result.phase === "uncertain") return;
+      if (
+        !onlineContext.value ||
+        !client ||
+        !result ||
+        result.phase === "pending" ||
+        result.phase === "uncertain" ||
+        (result.phase === "failed" && !connection.ready)
+      )
+        return;
       let active = true;
       onCleanup(() => {
         active = false;
       });
-      const stillCurrent = () => active && operation.isCurrent();
+      const stillCurrent = () =>
+        active &&
+        verification.value === connection &&
+        outcome.value === result &&
+        operation.isCurrent();
       await nextTick();
       if (!stillCurrent()) return;
       if (result.phase === "deleted") {
@@ -105,7 +144,7 @@ export function useDeletion(options: {
 
       if (reload) {
         try {
-          await options.refresh(client);
+          if ((await options.refresh(client, stillCurrent)) === false) return;
         } catch (readError) {
           if (!stillCurrent()) return;
           if (wsErrorCode(readError) === missing) {
@@ -127,6 +166,7 @@ export function useDeletion(options: {
   ) {
     const trigger = event instanceof HTMLElement ? event : event.currentTarget;
     if (
+      !onlineContext.value ||
       !(trigger instanceof HTMLElement) ||
       !options.available() ||
       options.busy() ||
@@ -153,6 +193,7 @@ export function useDeletion(options: {
       accept: () => {
         const client = hass.value;
         if (
+          onlineContext.value &&
           operation.isCurrent() &&
           client?.user?.is_admin &&
           options.available() &&

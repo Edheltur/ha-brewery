@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMessage from "../../context-message.vue";
 import { computed, useTemplateRef, watch } from "vue";
 import type { BrewReport } from "../use-brew-report";
 import { useReportFormat } from "./report-format";
@@ -51,14 +52,13 @@ const summary = computed(() => {
     >
       <ul>
         <li v-for="[key, { reason, subject, issues }] in groups" :key="key">
-          <ha-icon icon="mdi:information-outline" aria-hidden="true" />
-          <div>
+          <ContextMessage severity="info" inline quiet :code="reason">
             <strong>{{
               i18n.t(`brew.report.reasons.${reason}`, {
                 subject: checkpointText(report, `subjects.${subject}`),
               })
             }}</strong>
-            <div>
+            <span class="consequence">
               {{
                 i18n.t("brew.report.consequence", {
                   metrics: issues
@@ -74,8 +74,8 @@ const summary = computed(() => {
                     .join(", "),
                 })
               }}
-            </div>
-          </div>
+            </span>
+          </ContextMessage>
         </li>
       </ul>
     </ha-expansion-panel>
@@ -88,17 +88,10 @@ ul {
   margin: 0;
   padding: 0;
 }
-li {
-  display: flex;
-  gap: 0.5rem;
-}
-ha-icon {
-  flex: none;
-}
 li + li {
   margin-block-start: 0.65rem;
 }
-li div div {
-  color: var(--secondary-text-color);
+.consequence {
+  display: block;
 }
 </style>

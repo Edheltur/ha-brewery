@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContextMessage from "../context-message.vue";
+import { vDescribe } from "../ha-button-description";
 import FermentationAction from "./fermentation-action.vue";
 import { useFermentations } from "./fermentation-data";
 import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
@@ -10,6 +12,7 @@ import {
 import { useHaComponents } from "../ha-components";
 import type { FormDraft } from "../forms/form-values";
 import { forwardHaptic } from "../ha-haptic";
+import BrewActionRow from "./brew-action-row.vue";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
 import BrewClock from "./brew-clock.vue";
@@ -25,7 +28,15 @@ import BreweryForm from "../forms/brewery-form.vue";
 import type { FormValues } from "../forms/models.jsonschema";
 import { breweryWsError, wsErrorCode } from "../websocket/home-assistant";
 import type { BrewState } from "../websocket/models.jsonschema";
-import { brewDisplay, isTemperedVolume, type BrewAction, type BrewCommand } from "./brew-display";
+import {
+  brewDisplay,
+  densityDiagnostic,
+  warningDescription,
+  isTemperedVolume,
+  type BrewAction,
+  type BrewActionDetail,
+  type BrewCommand,
+} from "./brew-display";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
@@ -37,6 +48,18 @@ const props = defineProps<{
 }>();
 const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
+const spargeVolumes = computed(() => {
+  const progress = props.state.sparge;
+  if (progress)
+    return display.value.spargeVolumes(progress.added_l, progress.planned_l, progress.remaining_l);
+  return undefined;
+});
+const spargeFill = computed(() => {
+  const progress = props.state.sparge;
+  if (!progress || progress.planned_l <= 0) return undefined;
+  const value = Math.max(0, Math.min(progress.added_l, progress.planned_l));
+  return { value, max: progress.planned_l, fraction: value / progress.planned_l };
+});
 const emit = defineEmits<{ openReport: []; openJournal: [] }>();
 const id = useId();
 const commandRowId = (key: string) => `${id}-${key}`;
@@ -52,6 +75,15 @@ const primaryTransitions = computed(() =>
     (command): command is Transition => command.kind === "transition" && command.to !== "cancelled",
   ),
 );
+function transitionReasons(command: Transition) {
+  return [...new Set(command.blocking_actions)].map((code) => ({
+    code,
+    text:
+      i18n.value.translateOptional(`brew.blocking.${props.state.stage}_${code}`) ??
+      display.value.command(props.state.stage, code) ??
+      code,
+  }));
+}
 const secondaryCommands = computed(() =>
   props.state.commands.filter(
     (command): command is BrewAction =>
@@ -89,7 +121,12 @@ const commandRows = computed(() => {
     if (row) row.actions.push(command);
     else rows.set(key, { key, group, actions: [command] });
   }
-  return [...rows.values()];
+  return [...rows.values()].map((row) => {
+    const { action_type, parameters } = row.actions[0];
+    const sparge = action_type === "portioned_addition";
+    const portion = sparge && isTemperedVolume(parameters.volume) ? parameters.volume : undefined;
+    return { ...row, sparge, portion };
+  });
 });
 
 function availableAction(command: BrewAction) {
@@ -115,15 +152,21 @@ const kettle = computed(() => {
   const values = secondaryCommands.value.find((command) => command.action_type === "top_up_water")
     ?.parameters.kettle;
   if (!values || typeof values !== "object") return undefined;
+  const densitySg = "density_sg" in values ? values.density_sg : undefined;
+  const targetSg = "target_sg" in values ? values.target_sg : undefined;
+  const volumeL = "volume_l" in values ? values.volume_l : undefined;
   const sg = (value: unknown) =>
-    typeof value === "number" ? display.value.quantity({ value, unit: "sg" }) : "—";
+    typeof value === "number" ? display.value.measurement({ value, unit: "sg" }) : "—";
   return {
-    density: sg("density_sg" in values ? values.density_sg : null),
+    densitySg,
+    targetSg,
+    volumeL,
+    density: sg(densitySg),
     densityStale: "density_stale" in values && values.density_stale === true,
-    target: sg("target_sg" in values ? values.target_sg : null),
+    target: sg(targetSg),
     volume:
-      "volume_l" in values && typeof values.volume_l === "number"
-        ? display.value.volumeAtReference(values.volume_l)
+      typeof volumeL === "number"
+        ? display.value.quantity({ value: volumeL, unit: "l" }, "measuredVolume")
         : "—",
     estimated: "volume_estimated" in values && values.volume_estimated === true,
   };
@@ -174,6 +217,20 @@ const readiness = computed(() =>
   }),
 );
 
+const visibleReadiness = computed(() => {
+  if (props.state.stage === "preparation")
+    return props.state.stage_program ? readiness.value : operations.value;
+  if (props.state.stage === "cooling")
+    return operations.value.filter(({ name }) => name === "prepare_fermenter");
+  return [];
+});
+
+function visibleTransitionReasons(command: Transition) {
+  return transitionReasons(command).filter(
+    ({ code }) => !visibleReadiness.value.some(({ name, fact }) => name === code && !fact),
+  );
+}
+
 watch(
   () => props.state,
   (state, previous) => {
@@ -216,6 +273,13 @@ const destinations = computed(() => draft.value?.row?.actions.filter(availableAc
 
 function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.stage) {
   const first = row.actions[0];
+  if (row.portion)
+    return i18n.value.t("brew.actions.add_sparge_portion", {
+      amount: display.value.quantity(row.portion.volume, "source") ?? "",
+    });
+  if (row.sparge && first.name === "add_manual_sparge_water")
+    return i18n.value.t("brew.actions.other_sparge_portion");
+
   if (row.group && (row.actions.length > 1 || !first.parameters.checkpoint))
     return i18n.value.t(`brew.measurement_actions.${row.group}`) ?? title(first, stage);
   if (first.action_type === "wort_transfer")
@@ -227,6 +291,117 @@ function destinationTitle(command: BrewAction, stage: string) {
   return command.parameters.checkpoint
     ? title(command, stage)
     : i18n.value.t("brew.measurement_actions.intermediate");
+}
+
+function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
+  const {
+    recommended_top_up_volume: recommended,
+    top_up_below_step: belowStep,
+    density_unavailable: unavailable,
+  } = command.parameters;
+  const { t, translateOptional } = i18n.value;
+  if (isTemperedVolume(belowStep))
+    return {
+      text: t("brew.messages.recommended_top_up", {
+        amount: display.value.quantity(belowStep.volume, "topUp") ?? "",
+      }),
+    };
+  if (isTemperedVolume(recommended))
+    return {
+      text: t("brew.messages.recommended_top_up", {
+        amount: display.value.temperedVolume(recommended, "topUp") ?? "",
+      }),
+    };
+
+  const readings = kettle.value;
+  if (!readings) return;
+  const { targetSg, densitySg, volumeL, estimated, densityStale } = readings;
+  if (typeof targetSg !== "number" || targetSg <= 1)
+    return { text: t("brew.messages.missing_dilution_target") };
+  if (!densityStale && typeof densitySg === "number" && densitySg <= targetSg)
+    return { text: t("brew.messages.dilution_not_needed") };
+  if (typeof unavailable === "string") {
+    const text = translateOptional(`ui.density.${unavailable}`);
+    if (text) return densityDetail(unavailable);
+  }
+  if (typeof volumeL !== "number" || typeof densitySg !== "number" || estimated || densityStale)
+    return { text: t("brew.messages.missing_dilution_inputs") };
+}
+
+function densityDetail(code: string, context?: string): BrewActionDetail {
+  const diagnostic = densityDiagnostic(i18n.value, `ui.density.${code}`, context);
+  return {
+    text: diagnostic.text,
+    diagnostic: {
+      ...diagnostic,
+      code,
+      description: warningDescription(i18n.value, diagnostic.description),
+    },
+  };
+}
+
+function rowDetails(row: (typeof commandRows.value)[number]) {
+  const details: BrewActionDetail[] = [];
+  const seenReasons = new Set<string>();
+  const { t } = i18n.value;
+  for (const command of row.actions) {
+    const { unavailable_reason, density_unavailable } = command.parameters;
+    if (typeof unavailable_reason === "string" && !seenReasons.has(unavailable_reason)) {
+      seenReasons.add(unavailable_reason);
+      if (unavailable_reason === "no_density_instruments")
+        details.push(densityDetail(unavailable_reason));
+      if (unavailable_reason === "no_sample_instruments") {
+        const text = t("brew.sample.no_instruments") ?? "";
+        details.push({
+          text,
+          diagnostic: {
+            code: unavailable_reason,
+            text,
+            description: warningDescription(i18n.value, text),
+          },
+        });
+      }
+    }
+
+    const instructions: BrewActionDetail[] = [];
+    if (props.state.stage === "lautering" && command.name === "measure_pre_boil_sample")
+      instructions.push({ text: t("brew.messages.pre_boil_gravity_hint") });
+    if (props.state.stage === "lautering" && command.name === "measure_start_volume")
+      instructions.push({ text: t("brew.messages.pre_boil_volume_hint") });
+    for (const { key, args } of command.hints)
+      instructions.push({ text: display.value.hint(key, args) });
+
+    if (command.action_type === "top_up_water") {
+      const detail = topUpDetail(command);
+      if (detail) instructions.push(detail);
+    } else if (typeof density_unavailable === "string")
+      details.push(
+        densityDetail(
+          density_unavailable,
+          row.actions.length > 1 ? destinationTitle(command, props.state.stage) : undefined,
+        ),
+      );
+    for (const timing of command.timing) {
+      const due = timing.due_at;
+      const clock = due ? display.value.plannedTime(due) : undefined;
+      const relative = display.value.timing(command, timing);
+      const unscheduled = !due && !timing.timing ? t("process.timing.unscheduled") : undefined;
+      instructions.push({
+        text: [relative, unscheduled].filter(Boolean).join(" · "),
+        due: due && clock ? { datetime: due, label: clock } : undefined,
+      });
+    }
+
+    const visible = instructions.filter(({ text, due }) => text || due);
+    if (row.actions.length > 1 && visible.length) {
+      const first = visible[0];
+      first.text = [destinationTitle(command, props.state.stage), first.text]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    details.push(...visible);
+  }
+  return details.filter(({ text, due }) => text || due);
 }
 
 function openRow(row: (typeof commandRows.value)[number], target: EventTarget | null) {
@@ -322,15 +497,12 @@ function mashPhAge(readingTime: string, elapsed: number | undefined) {
 function phNumber(value: number) {
   return display.value.measurement({ value, unit: "pH" });
 }
-function phStatus(value: number) {
+const mashPhSeverity = computed(() => {
+  const reading = latestMashPh.value;
   const target = props.state.mash_ph_target;
-  if (!target) return undefined;
-  return i18n.value.t(
-    value >= target.lower && value <= target.upper
-      ? "ui.planning.mash_ph_within"
-      : "ui.planning.mash_ph_outside",
-  );
-}
+  if (!reading || !target) return null;
+  return reading.value >= target.lower && reading.value <= target.upper ? "success" : "warning";
+});
 
 const confirmation = shallowRef<{
   stage: string;
@@ -469,7 +641,7 @@ function title(command: BrewCommand, stage = props.state.stage) {
   if (command.kind === "action") {
     const portion = command.parameters.volume;
     if (portion && typeof portion === "object" && "volume" in portion)
-      amount = display.value.quantity(portion.volume, "spargeRemainder");
+      amount = display.value.quantity(portion.volume, "source");
   }
   return display.value.command(stage, command.name, amount);
 }
@@ -792,42 +964,70 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </time>
       </BrewClock>
     </header>
-    <div v-if="state.stage === 'mashing'">
+    <div v-if="state.stage === 'mashing'" class="mash-ph">
       <p>
-        {{ i18n.t("ui.planning.mash_ph_target") }} ·
+        {{ i18n.t("ui.planning.active_mash_ph_target") }} ·
         {{
           state.mash_ph_target
             ? `${phNumber(state.mash_ph_target.lower)}–${phNumber(state.mash_ph_target.upper)}`
             : i18n.t("ui.planning.unknown")
         }}
       </p>
-      <p>
-        {{ i18n.t("ui.planning.latest_mash_ph") }} ·
-        {{ latestMashPh ? phNumber(latestMashPh.value) : i18n.t("ui.states.no_data") }}
-        <BrewClock v-if="latestMashPh" v-slot="{ elapsed }">
+      <p v-if="latestMashPh">
+        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ phNumber(latestMashPh.value) }}
+        <BrewClock v-slot="{ elapsed }">
           · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge(latestMashPh.time, elapsed) }) }}
         </BrewClock>
-        <template v-if="latestMashPh && state.mash_ph_target">
-          · {{ phStatus(latestMashPh.value) }}
-        </template>
       </p>
-    </div>
-    <div v-if="state.sparge">
-      <p>
+      <ContextMessage v-else severity="info" inline>
+        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ i18n.t("ui.states.no_data") }}
+      </ContextMessage>
+      <ContextMessage v-if="mashPhSeverity" :severity="mashPhSeverity" inline>
         {{
-          i18n.t("brew.messages.sparge_progress", {
-            actual: display.volumeAtReference(state.sparge.added_l, "calculatedWater") ?? "",
-            planned: display.volumeAtReference(state.sparge.planned_l, "calculatedWater") ?? "",
-          })
+          i18n.t(
+            mashPhSeverity === "success"
+              ? "ui.planning.mash_ph_within"
+              : "ui.planning.mash_ph_outside",
+          )
         }}
-      </p>
-      <progress
-        v-if="state.sparge.planned_l > 0"
-        :aria-label="i18n.t('brew.fields.progress')"
-        :max="state.sparge.planned_l"
-        :value="state.sparge.added_l"
-      />
+      </ContextMessage>
     </div>
+    <section
+      v-if="state.sparge && spargeVolumes"
+      class="sparge-progress"
+      :aria-labelledby="`${id}-sparge-title`"
+      :aria-describedby="`${id}-sparge-reference`"
+    >
+      <div class="sparge-line">
+        <h4 :id="`${id}-sparge-title`">{{ i18n.t("brew.fields.sparge_water_volume") }}</h4>
+        <span :id="`${id}-sparge-reference`" class="sparge-secondary sparge-end">
+          {{
+            i18n.t("brew.messages.sparge_reference", {
+              temperature: display.quantity({ value: 20, unit: "C" }) ?? "",
+            })
+          }}
+        </span>
+      </div>
+      <p class="sparge-total">
+        <strong>{{ spargeVolumes.actual }}</strong>
+        <span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
+      </p>
+      <div
+        v-if="spargeFill"
+        :key="state.batch_id"
+        class="sparge-track"
+        role="progressbar"
+        :aria-label="i18n.t('brew.fields.sparge_water_added')"
+        :aria-valuemax="spargeFill.max"
+        :aria-valuenow="spargeFill.value"
+      >
+        <div class="sparge-fill" :style="{ transform: `scaleX(${spargeFill.fraction})` }"></div>
+      </div>
+      <dl class="sparge-line">
+        <dt class="sparge-secondary">{{ i18n.t("brew.fields.sparge_water_remaining") }}</dt>
+        <dd class="sparge-end">{{ spargeVolumes.remaining }}</dd>
+      </dl>
+    </section>
     <BrewCooling v-if="state.stage === 'cooling'" :state="state" />
     <dl v-if="kettle" class="kettle">
       <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
@@ -842,10 +1042,6 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
       <dd>—</dd>
     </dl>
-    <p v-if="state.sparge">
-      {{ i18n.t("brew.fields.sparge_water_remaining") }} ·
-      {{ display.volumeAtReference(state.sparge.remaining_l, "calculatedWater") }}
-    </p>
     <template v-if="state.stage === 'transfer'">
       <dl class="kettle">
         <dt>{{ i18n.t("brew.fields.total_transfer_volume") }}</dt>
@@ -863,16 +1059,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <li v-for="(row, index) in transfers" :key="row.entry.id" class="transfer-operation">
           <span>
             {{ row.entry.name ?? transferLabel(index) }} ·
-            {{ display.time(row.entry.occurred_at) }} ·
-            {{ display.quantity(row.entry.volume?.volume ?? row.entry.measured_volume) || "—" }} ·
-            {{ display.quantity(row.entry.volume?.temperature ?? row.entry.temperature) || "—" }}
+            {{ display.eventTime(row.entry.occurred_at) }} ·
+            {{ display.measurement(row.entry.volume?.volume ?? row.entry.measured_volume) }} ·
+            {{ display.measurement(row.entry.volume?.temperature ?? row.entry.temperature) }}
           </span>
           <BrewAdditionRow
             v-if="row.entry.yeast_index !== undefined"
-            icon="mdi:flask-outline"
+            kind="culture"
             :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
             :detail="
-              row.entry.yeast_occurred_at ? display.time(row.entry.yeast_occurred_at) : undefined
+              row.entry.yeast_occurred_at
+                ? display.eventTime(row.entry.yeast_occurred_at)
+                : undefined
             "
             :pressed="row.entry.yeast_index !== null"
             :accessible-label="`${transferLabel(index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
@@ -913,18 +1111,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             {{ destinationTitle(action, draft.stage) }}
           </ha-radio-option>
         </ha-radio-group>
-        <label v-else class="measurement-destination">
-          {{ i18n.t("brew.measurement_actions.destination") }}
-          <select
-            :value="draft.action.name"
-            :disabled="disabledDraft"
-            @change="selectDestination(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="action in destinations" :key="action.name" :value="action.name">
-              {{ destinationTitle(action, draft.stage) }}
-            </option>
-          </select>
-        </label>
+        <select
+          v-else
+          class="measurement-destination"
+          :aria-label="i18n.t('brew.measurement_actions.destination')"
+          :value="draft.action.name"
+          :disabled="disabledDraft"
+          @change="selectDestination(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="action in destinations" :key="action.name" :value="action.name">
+            {{ destinationTitle(action, draft.stage) }}
+          </option>
+        </select>
       </template>
       <BrewFormContext retain-on-disconnect v-slot="{ hass }">
         <BreweryForm
@@ -1036,112 +1234,29 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     />
     <BrewMeasurements :state="state" />
     <div v-if="!draft && commandRows.length" class="commands">
-      <div v-for="row in commandRows" :key="row.key" class="command">
-        <ha-button
-          v-if="admin"
-          appearance="plain"
-          :id="commandRowId(row.key)"
-          :disabled="disabled || !row.actions.some(availableAction)"
-          :aria-busy="row.actions.some(({ name }) => name === inFlight)"
-          @click="openRow(row, $event.currentTarget)"
-        >
-          <ha-icon
-            v-if="actionIcon(row.actions[0])"
-            :icon="actionIcon(row.actions[0])!"
-            slot="start"
-            aria-hidden="true"
-          />
-          {{ rowTitle(row) }}
-          <span
-            v-if="!row.actions[0].form.schema.length"
-            slot="end"
-            class="command-indicator"
-            aria-hidden="true"
-          >
-            <ha-spinner v-if="inFlight === row.actions[0].name" />
-          </span>
-        </ha-button>
-        <template v-for="(command, actionIndex) in row.actions" :key="command.name">
-          <p
-            v-if="
-              command.parameters.unavailable_reason === 'no_density_instruments' &&
-              !row.actions
-                .slice(0, actionIndex)
-                .some(
-                  ({ parameters }) =>
-                    parameters.unavailable_reason === command.parameters.unavailable_reason,
-                )
-            "
-          >
-            {{ i18n.t("ui.density.no_density_instruments") }}
-          </p>
-          <p
-            v-else-if="
-              command.parameters.unavailable_reason === 'no_sample_instruments' &&
-              !row.actions
-                .slice(0, actionIndex)
-                .some(
-                  ({ parameters }) =>
-                    parameters.unavailable_reason === command.parameters.unavailable_reason,
-                )
-            "
-          >
-            {{ i18n.t("brew.sample.no_instruments") }}
-          </p>
-          <p
-            v-if="
-              command.action_type === 'portioned_addition' &&
-              isTemperedVolume(command.parameters.volume)
-            "
-          >
-            {{ display.quantity(command.parameters.volume.temperature) }}
-          </p>
-          <p v-if="state.stage === 'lautering' && command.name === 'measure_pre_boil_sample'">
-            {{ i18n.t("brew.messages.pre_boil_gravity_hint") }}
-          </p>
-          <p v-if="state.stage === 'lautering' && command.name === 'measure_start_volume'">
-            {{ i18n.t("brew.messages.pre_boil_volume_hint") }}
-          </p>
-          <p v-for="({ key, args }, index) in command.hints" :key="index">
-            {{ display.hint(key, args) }}
-          </p>
-          <p
-            v-if="
-              command.action_type === 'top_up_water' &&
-              isTemperedVolume(command.parameters.recommended_top_up_volume)
-            "
-          >
-            {{
-              i18n.t("brew.messages.recommended_top_up", {
-                amount:
-                  display.temperedVolume(
-                    command.parameters.recommended_top_up_volume,
-                    "calculatedWater",
-                  ) ?? "",
+      <BrewActionRow
+        v-for="row in commandRows"
+        :key="row.key"
+        :id="commandRowId(row.key)"
+        :label="rowTitle(row)"
+        :accessible-label="
+          row.portion
+            ? i18n.t('brew.messages.volume_at_reference', {
+                volume: rowTitle(row) ?? '',
+                temperature: display.quantity(row.portion.temperature) ?? '',
               })
-            }}
-          </p>
-          <p
-            v-else-if="
-              command.action_type === 'top_up_water' && (kettle?.estimated || kettle?.densityStale)
-            "
-          >
-            {{ i18n.t("brew.messages.missing_dilution_inputs") }}
-          </p>
-          <p v-if="typeof command.parameters.density_unavailable === 'string'" role="status">
-            {{ i18n.translateOptional(`ui.density.${command.parameters.density_unavailable}`) }}
-          </p>
-          <p v-for="(row, index) in command.timing" :key="index">
-            <span v-if="display.timing(command, row)"
-              >{{ display.timing(command, row) }}<template v-if="row.due_at"> · </template></span
-            >
-            <time v-if="row.due_at" :datetime="row.due_at">{{
-              display.plannedTime(row.due_at)
-            }}</time>
-            <span v-else-if="!row.timing">{{ i18n.t("process.timing.unscheduled") }}</span>
-          </p>
-        </template>
-      </div>
+            : undefined
+        "
+        :icon="actionIcon(row.actions[0])"
+        :details="rowDetails(row)"
+        :temperature="row.portion && display.quantity(row.portion.temperature)"
+        :sparge="row.sparge"
+        :admin="admin"
+        :disabled="disabled || !row.actions.some(availableAction)"
+        :pending="row.actions.some(({ name }) => name === inFlight)"
+        :indicator="!row.actions[0].form.schema.length"
+        @activate="openRow(row, $event.currentTarget)"
+      />
     </div>
     <ha-alert
       v-if="failure && !failure.fieldMessageKey && !confirmation"
@@ -1154,18 +1269,24 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     <div v-if="!draft" class="transition-actions">
       <div v-if="admin" class="transitions">
         <div v-for="command in primaryTransitions" :key="command.name" class="transition">
-          <p v-if="command.blocking_actions?.length" role="status">
-            {{
-              i18n.t("brew.messages.transition_blocked", {
-                operations: command.blocking_actions
-                  .map((name) => display.command(state.stage, name))
-                  .join(", "),
-              })
-            }}
-          </p>
+          <ContextMessage
+            v-for="reason in visibleTransitionReasons(command)"
+            :key="reason.code"
+            :code="reason.code"
+            severity="warning"
+            inline
+            quiet
+            :description="warningDescription(i18n, reason.text)"
+            >{{ reason.text }}</ContextMessage
+          >
           <ha-button
             appearance="filled"
             variant="brand"
+            v-describe="
+              transitionReasons(command)
+                .map(({ text }) => text)
+                .join('. ')
+            "
             :disabled="disabled || Boolean(command.blocking_actions?.length)"
             :aria-busy="inFlight === command.name"
             @click="choose(command, $event.currentTarget)"
@@ -1238,6 +1359,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.mash-ph {
+  display: grid;
+  gap: 0.25rem;
+}
+.mash-ph p,
 .readiness-count {
   margin: 0;
 }
@@ -1251,25 +1377,22 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   align-items: end;
   gap: 0.5rem;
 }
-.command ha-button,
+.transition {
+  display: grid;
+  gap: 0.5rem;
+}
 .transition ha-button {
   width: 100%;
   --ha-button-height: 44px;
 }
-.command ha-button::part(base),
 .transition ha-button::part(base) {
   height: auto;
   min-height: var(--ha-button-height);
 }
-.command ha-button::part(label),
 .transition ha-button::part(label) {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.25;
-}
-.command ha-button::part(base) {
-  justify-content: flex-start;
-  text-align: start;
 }
 .measurement-destination {
   display: grid;
@@ -1277,7 +1400,18 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.measurement-destination select {
+/* Keep the label referenced by the radio group's internal aria-labelledby. */
+ha-radio-group.measurement-destination::part(form-control-label) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+select.measurement-destination {
+  display: block;
+  width: 100%;
   max-width: 100%;
   min-height: 44px;
   font: inherit;
@@ -1291,13 +1425,57 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 ha-button ha-spinner {
   --ha-spinner-size: 24px;
 }
-.command {
+.sparge-progress {
+  display: grid;
+  gap: 0.25rem;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
-.command p {
-  margin: 0.25rem 0;
+.sparge-line,
+.sparge-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
 }
-progress {
-  width: 100%;
+.sparge-line,
+.sparge-line h4,
+.sparge-line dd,
+.sparge-total {
+  margin: 0;
+}
+.sparge-total strong {
+  font-size: 1.35em;
+}
+.sparge-line dd {
+  font-weight: 600;
+}
+.sparge-secondary {
+  color: var(--secondary-text-color);
+}
+.sparge-line dd,
+.sparge-end {
+  margin-inline-start: auto;
+  text-align: end;
+}
+.sparge-track {
+  block-size: 0.5rem;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: var(--divider-color);
+}
+.sparge-fill {
+  block-size: 100%;
+  background: var(--primary-color);
+  transform-origin: left center;
+  transition: transform 250ms ease-out;
+}
+.sparge-fill:dir(rtl) {
+  transform-origin: right center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sparge-fill {
+    transition: none;
+  }
 }
 </style>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useDelayedPending } from "./use-delayed-pending";
 import { useTemplateRef } from "vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
-defineProps<{ disabled: boolean; pending?: boolean }>();
+const props = defineProps<{ disabled: boolean; pending?: boolean; delayPending?: boolean }>();
+const delayed = useDelayedPending(() => Boolean(props.delayPending && props.pending));
 const emit = defineEmits<{ select: [value: string, trigger: HTMLElement] }>();
 const { i18n } = useRecipeScreenUi();
 const trigger = useTemplateRef<HTMLElement>("trigger");
@@ -21,11 +23,11 @@ function select(event: CustomEvent<{ item: { value: string } }>) {
         ref="trigger"
         slot="trigger"
         :label="i18n.t('brew.messages.more_actions')"
-        :path="pending ? '' : moreIcon"
+        :path="(delayPending ? delayed : pending) ? '' : moreIcon"
         :aria-busy="Boolean(pending)"
         :disabled="disabled"
       >
-        <ha-spinner v-if="pending" aria-hidden="true" />
+        <ha-spinner v-if="delayPending ? delayed : pending" aria-hidden="true" />
       </ha-icon-button>
       <slot />
       <template v-if="$slots.danger">

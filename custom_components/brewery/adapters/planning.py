@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 
 from ..documents.batch_planning import (
     BatchPlanning,
-    DirectWaterCalculation,
     InverseWaterCalculation,
     WaterPlanAcceptance,
     default_mash_ph_target,
@@ -26,7 +25,7 @@ from ..domain.calculations.brew_context import (
 )
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
-from ..domain.calculations.recipe_style import find_bjcp_style
+from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     liters,
@@ -42,9 +41,6 @@ from .instruments import instrument_field
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..documents.batch_planning import (
-        WaterCalculation,
-    )
     from ..documents.batch_planning import (
         WaterPlanPreview as MineralizationPreview,
     )
@@ -63,7 +59,9 @@ if TYPE_CHECKING:
         BatchPlanningResult,
         BatchResult,
         GrainPreview,
+        Option,
         PreparationTask,
+        RecipeListEntry,
         RecipeScalingPreview,
         VesselMineralization,
         WaterPlanPreview,
@@ -216,6 +214,8 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
         if summary["status"] != "planned":
             entry["stage"] = summary["stage"]
             entry["started_at"] = summary["started_at"]
+            if "ended_at" in summary:
+                entry["ended_at"] = summary["ended_at"]
             if "transfers" in summary:
                 entry["transfers"] = summary["transfers"]
         entries.append(entry)
@@ -253,17 +253,15 @@ def _get(
                 raise RecipeNotFoundError(brew["recipe_id"])
 
     result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
-    if (
-        "recipe" in brew
-        and (style := brew["recipe"]["beerjson"].get("style")) is not None
-    ):
+    style_recipe = recipe.payload if recipe is not None else brew.get("recipe")
+    if style_recipe is not None and (style := style_recipe["beerjson"].get("style")):
         catalog = bjcp_catalog()
-        match = find_bjcp_style(catalog, style)
+        match, _ = resolve_bjcp_style(catalog, style)
         # The recipe resolver can confirm a unique code alone. A historical
         # report also requires the pinned name to identify the style.
-        if (
-            match is not None
-            and match["name"].casefold() == style["name"].strip().casefold()
+        if match is not None and (
+            recipe is not None
+            or match["name"].casefold() == style["name"].strip().casefold()
         ):
             result["bjcp_style"] = {
                 "edition": catalog["edition"],
@@ -348,11 +346,7 @@ def _number(value: object) -> float:
     return number
 
 
-def _calculation(value: dict[str, Any]) -> WaterCalculation:
-    if "doses_g_l" in value:
-        return DirectWaterCalculation(
-            {name: _number(dose) for name, dose in value["doses_g_l"].items()}
-        )
+def _calculation(value: dict[str, Any]) -> InverseWaterCalculation:
     return InverseWaterCalculation(value["preferred_forms"])
 
 
@@ -410,13 +404,13 @@ def _preview_grain(planning: BatchPlanning, msg: dict[str, Any]) -> GrainPreview
     )
     clarifications = _grain_clarifications(msg)
     validate_milling_selection(recipe, clarifications.get("milling_indices", []))
-    return {
-        "options": [
-            {"index": index, "name": addition["name"], "mass": amount}
-            for index, addition, amount in milling_options(recipe)
-        ],
-        "grain": grain_context(recipe, clarifications),
-    }
+    options: list[Option] = []
+    for index, addition, amount in milling_options(recipe):
+        option: Option = {"index": index, "name": addition["name"], "mass": amount}
+        if "color" in addition:
+            option["color"] = addition["color"]
+        options.append(option)
+    return {"options": options, "grain": grain_context(recipe, clarifications)}
 
 
 def _preview_scaling(
@@ -477,7 +471,10 @@ def _author_mash_ph(recipe: Recipe) -> list[AuthorMashPhItem]:
 
 
 def _create_form(
-    store: DocumentStore, loader: DocumentLoader, recipe_id: str
+    store: DocumentStore,
+    loader: DocumentLoader,
+    recipe_id: str,
+    recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
 ) -> BatchCreateForm:
     recipe = RecipeCatalog(store, loader).read(recipe_id)
     if recipe is None:
@@ -486,6 +483,8 @@ def _create_form(
     return {
         "form": _form(defaults, scaling_available=_scalable(*defaults[:2])),
         "recipe_name": recipe.payload["beerjson"]["name"],
+        "recipe_heading": recipe_heading(recipe_id, recipe.revision, recipe.payload),
+        "batch_size": recipe.payload["beerjson"]["batch_size"],
         "author_mash_ph": _author_mash_ph(recipe.payload),
         "recipe_revision": recipe.revision,
         "water_targets": recipe_targets_mg_l(recipe.payload),
@@ -537,12 +536,13 @@ def run_planning_command(
     msg: dict[str, Any],
     time_zone: str,
     bjcp_catalog: Callable[[], BjcpCatalog],
+    recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
 ) -> object:
     """Execute a validated planning request on the storage worker."""
     planning = BatchPlanning(store, loader)
     match msg["type"]:
         case "brewery/batches/create_form":
-            return _create_form(store, loader, msg["recipe_id"])
+            return _create_form(store, loader, msg["recipe_id"], recipe_heading)
         case "brewery/batches/list":
             return _list(store)
         case "brewery/batches/get":

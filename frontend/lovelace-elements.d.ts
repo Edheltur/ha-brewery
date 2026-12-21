@@ -3,7 +3,6 @@ import type { HomeAssistant } from "./websocket/home-assistant";
 import type { FormValues } from "./forms/models.jsonschema";
 import type { HaSelectorConfig, LoaderSelector } from "./ha-components";
 
-type FilePickedEvent = CustomEvent<{ files: File[] | FileList }>;
 type RadioGroup = HTMLElement & { value: string; disabled: boolean };
 
 type Element<Props> = new () => { $props: HTMLAttributes & VNodeProps & Props };
@@ -36,6 +35,7 @@ declare module "vue" {
   }
 
   interface GlobalComponents {
+    "ha-card": Element<unknown>;
     "ha-icon": Element<{ icon: string }>;
     "ha-icon-button": Element<{
       label?: string;
@@ -43,8 +43,14 @@ declare module "vue" {
       disabled?: boolean;
       onClick?: (event: MouseEvent) => void;
     }>;
+    "ha-tab-group": Element<{
+      active: string;
+      onWaTabShow?: (event: CustomEvent<{ name: string }>) => void;
+    }>;
+    "ha-tab-group-tab": Element<{ panel: string; disabled?: boolean }>;
     "ha-checkbox": Element<{
       checked: boolean;
+      value?: string;
       disabled: boolean;
       onChange?: (event: Event) => void;
     }>;
@@ -61,11 +67,20 @@ declare module "vue" {
       onInput?: (event: Event) => void;
     }>;
     "ha-button": Element<{
+      loading?: boolean;
+      accessibleLabel?: string;
       type?: "button" | "submit";
       disabled?: boolean;
       appearance?: "filled" | "outlined" | "plain";
       variant?: "brand" | "danger";
       onClick?: (event: MouseEvent) => void;
+    }>;
+    "ha-select": Element<{
+      label?: string;
+      options: { value: number; label: string }[];
+      value: number;
+      disabled: boolean;
+      onSelected?: (event: CustomEvent<{ value?: number }>) => void;
     }>;
     "ha-dropdown": Element<{
       placement?: "top-end";
@@ -92,14 +107,6 @@ declare module "vue" {
     "ha-list-item-base": Element<unknown>;
     "ha-list-item-button": Element<{ onClick?: (event: MouseEvent) => void }>;
 
-    "ha-file-upload": Element<{
-      accept: string;
-      label?: string;
-      value?: File;
-      disabled: boolean;
-      onFilePicked?: (event: FilePickedEvent) => void;
-      onFilesCleared?: (event: Event) => void;
-    }>;
     "ha-radio-group": Element<{
       label?: string;
       orientation: "vertical";

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ContextMessage from "../../context-message.vue";
+import { warningDescription, type densityDiagnostic } from "../brew-display";
 import { useRecipeScreenUi } from "../recipe-screen-ui";
 
 defineProps<{
@@ -12,6 +14,8 @@ defineProps<{
     label?: string;
     reading?: string;
     source: string;
+    diagnostics: readonly ReturnType<typeof densityDiagnostic>[];
+    normalizationUnavailable?: boolean;
   }[];
 }>();
 const { i18n } = useRecipeScreenUi();
@@ -40,6 +44,29 @@ const { i18n } = useRecipeScreenUi();
             <td>
               <strong v-if="fact.label">{{ fact.label }}</strong>
               <div>{{ fact.source || "—" }}</div>
+              <ContextMessage
+                v-for="message in fact.diagnostics"
+                :key="message.code"
+                :code="message.code"
+                severity="warning"
+                inline
+                quiet
+                :description="warningDescription(i18n, message.description)"
+                >{{ message.text }}</ContextMessage
+              >
+              <ContextMessage
+                v-if="fact.normalizationUnavailable"
+                severity="warning"
+                inline
+                quiet
+                :description="
+                  warningDescription(
+                    i18n,
+                    i18n.t('brew.messages.normalized_density_unavailable') ?? '',
+                  )
+                "
+                >{{ i18n.t("brew.messages.normalized_density_unavailable") }}</ContextMessage
+              >
             </td>
           </tr>
         </tbody>

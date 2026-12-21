@@ -2,6 +2,9 @@ import { createApp, h, shallowRef } from "vue";
 import Apex from "../charts/apex";
 import { samplePchip, type ChartPoint } from "../charts/pchip";
 import Card from "../brewery-card.vue";
+import { stageAppearance } from "../screens/brew-stage-appearance";
+import BrewControls from "../screens/brew-controls.vue";
+import BrewJournal from "../screens/brew-journal.vue";
 import BrewCooling from "../screens/brew-cooling.vue";
 import { provideRecipeScreenUi } from "../screens/recipe-screen-ui";
 import { createCardNavigation } from "../card-navigation";
@@ -462,9 +465,243 @@ async function until(test: () => unknown, message: string) {
   }
 }
 
+function expectTimeGeometry(figure: Element, duration: number, hours: boolean, locale = language) {
+  const box = figure.getBoundingClientRect();
+  const grid = figure.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+  const labels = [...figure.querySelectorAll(".time-label")];
+  const marks = [...figure.querySelectorAll(".time-tick")];
+  const unit = locale === "ru" ? (hours ? "ч:мин" : "мин:с") : hours ? "h:min" : "min:s";
+  check(figure.querySelector(".time-title")?.textContent?.endsWith(unit), "Wrong time-axis unit");
+  check(
+    labels.length === marks.length &&
+      (duration < 1 ? labels.length === 1 : labels.length >= 2 && labels.length <= 6),
+    "Missing time ticks",
+  );
+  const seconds = labels.map((label, index) => {
+    const text = label.textContent ?? "";
+    check(/^\d+:\d{2}$/.test(text), "Invalid clock tick " + text);
+    const [main, rest] = text.split(":").map(Number);
+    const tick = (main! * 60 + rest!) * (hours ? 60 : 1);
+    const bounds = label.getBoundingClientRect();
+    const previous = labels[index - 1]?.getBoundingClientRect();
+    check(
+      bounds.left >= box.left - 1 && bounds.right <= box.right + 1,
+      "Clipped time tick " + text,
+    );
+    check(!previous || bounds.left >= previous.right + 1, "Overlapping time tick " + text);
+    check(
+      Math.abs(
+        marks[index]!.getBoundingClientRect().left -
+          (grid.left + (tick / (duration || 1)) * grid.width),
+      ) < 1,
+      "Time tick missed its SVG coordinate",
+    );
+    return tick;
+  });
+  const step = duration < 1 ? 1 : seconds[1]! - seconds[0]!;
+  check(
+    step > 0 && seconds.every((tick, index) => tick === index * step && tick <= duration),
+    "Uneven time ticks",
+  );
+  return seconds;
+}
+
+function gridBox(figure: Element) {
+  return figure.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+}
+
+function expectMarkerX(figure: Element, domain: number, points: readonly ChartPoint[]) {
+  const box = gridBox(figure);
+  const markers = [...figure.querySelectorAll(".apexcharts-series-markers .apexcharts-marker")]
+    .map((marker) => marker.getBoundingClientRect())
+    .filter(({ width }) => width > 0);
+  check(markers.length === points.length, "Unexpected number of visible SVG markers");
+  for (const [index, { x }] of points.entries()) {
+    const marker = markers[index]!;
+    const expected = box.left + (x / (domain || 1)) * box.width;
+    check(Math.abs(marker.left + marker.width / 2 - expected) < 1, "SVG marker shifted at " + x);
+  }
+  return markers;
+}
+
+function relativeLuminance(color: string) {
+  const rgb = color
+    .match(/\d+(?:\.\d+)?/g)
+    ?.slice(0, 3)
+    .map(Number);
+  check(rgb?.length === 3, "Missing rendered RGB color: " + color);
+  return rgb
+    .map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    })
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0);
+}
+
+function expectStageContrast(colors: readonly string[]) {
+  const background = relativeLuminance(getComputedStyle(card).backgroundColor);
+  for (const color of colors) {
+    const foreground = relativeLuminance(color);
+    check(
+      (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05) >= 3,
+      "Insufficient stage contrast: " + color,
+    );
+  }
+  const channels = colors.map((color) => color.match(/\d+/g)!.slice(0, 3).map(Number));
+  check(
+    Math.hypot(...channels[0]!.map((value, index) => value - channels[1]![index]!)) >= 40,
+    "Stage colors are too similar",
+  );
+}
+
+async function checkJournalLayout() {
+  const snapshot = fullReportState();
+  const stage = snapshot.journal.at(-1)!;
+  const occurred_at = stage.entered_at;
+  const value = Number("13.987654321098765");
+  const reading = {
+    instrument: "kegland_kl25072",
+    value: { value, unit: "brix" },
+  } as const;
+  const common = { stage: stage.stage, occurred_at };
+  const density = fact({
+    ...common,
+    id: "legacy-density",
+    type: "measurement",
+    metric: "density",
+    ...reading,
+    temperature: { value: 29, unit: "C" },
+  });
+  density.density = { reason_key: "ui.density.temperature_outside_correction" };
+  density.form = {
+    schema: [
+      {
+        name: "value",
+        label_key: "brew.journal.fields.value",
+        selector: {
+          number: { mode: "box", step: "any", unit_label_key: "units.recipe_target.brix" },
+        },
+      },
+    ],
+    data: { value },
+  };
+  stage.entries = [
+    density,
+    fact({
+      ...common,
+      id: "legacy-ph",
+      type: "measurement",
+      metric: "ph",
+      value: { value: 5.43, unit: "pH" },
+    }),
+    fact({
+      ...common,
+      id: "volume",
+      type: "measurement",
+      metric: "volume",
+      value: { volume: { value: 29.5, unit: "l" }, temperature: { value: 100, unit: "C" } },
+    }),
+    fact({ ...common, id: "sample", type: "sample", refractometer: reading }),
+  ];
+  snapshot.journal = [stage];
+  card.style.fontSize = settings.has("large") ? "28px" : "14px";
+  card.style.setProperty("--secondary-background-color", dark ? "#252525" : "#f3f3f3");
+  const hass = {
+    language,
+    user: { is_admin: true },
+    themes: { darkMode: dark },
+    locale: { number_format: "language", time_format: "24" },
+  } as HomeAssistant;
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass);
+      return () =>
+        h(BrewJournal, {
+          state: snapshot,
+          live: true,
+          mutate: async () => {
+            throw Error("Unexpected journal mutation");
+          },
+        });
+    },
+  });
+  app.mount(root.appendChild(document.createElement("div")));
+  await until(
+    () => root.querySelector(".entry .reading-amount")?.textContent?.endsWith("°Bx"),
+    "Missing localized journal reading",
+  );
+  await frame();
+  const [gravity, ph, volume, sample] = [...root.querySelectorAll<HTMLElement>(".entry")].slice(1);
+  check(gravity && ph && volume && sample, "Missing journal entries");
+  const expected = "13.987654321098764".replace(".", language === "ru" ? "," : ".");
+  const amount = gravity.querySelector<HTMLElement>(".reading-amount");
+  check(
+    amount?.textContent?.replaceAll(" ", " ") === expected + " °Bx",
+    "Source reading changed: " + JSON.stringify(amount?.textContent),
+  );
+  const suffix = amount.lastElementChild!;
+  check(suffix.textContent?.replaceAll(" ", " ") === "4 °Bx", "Last digit separated from unit");
+  check(
+    !!gravity.querySelector("[data-code='ui.density.temperature_outside_correction'] .accessible"),
+    "Missing density diagnostic",
+  );
+  check(
+    gravity.querySelector(".readings")?.textContent?.includes("29"),
+    "Missing sample temperature",
+  );
+  check(
+    ph.querySelector(".readings")?.textContent?.includes(language === "ru" ? "5,43" : "5.43"),
+    "Missing pH",
+  );
+  const edit = gravity.querySelector("ha-icon-button")!;
+  const editBounds = edit.getBoundingClientRect();
+  check(edit.shadowRoot && editBounds.width >= 44, "Missing Home Assistant edit control");
+  check(
+    suffix.getBoundingClientRect().top >= editBounds.bottom - 1,
+    "Reading overlaps edit button",
+  );
+  const range = document.createRange();
+  range.selectNodeContents(amount);
+  const bounds = gravity.getBoundingClientRect();
+  check(
+    [...range.getClientRects()].every(
+      ({ left, right }) => left >= bounds.left - 1 && right <= bounds.right + 1,
+    ),
+    "Source reading overflows",
+  );
+  for (const row of [gravity, ph, volume, sample]) {
+    check(row.clientWidth > 0 && row.scrollWidth <= row.clientWidth + 1, "Journal row overflows");
+  }
+  check(card.scrollWidth <= card.clientWidth + 1, "Journal overflows the card");
+  const left = (selector: string) => volume.querySelector(selector)!.getBoundingClientRect().left;
+  check(
+    left(".measurement-detail") === left(".facts > strong") && volume.textContent!.includes("100"),
+    "Volume or temperature moved",
+  );
+  const sampleDetail = sample.querySelector(".sample-detail")!;
+  check(
+    sampleDetail.getBoundingClientRect().width === sample.getBoundingClientRect().width,
+    "Sample lost its width",
+  );
+  check(
+    getComputedStyle(sampleDetail).backgroundColor ===
+      (dark ? "rgb(37, 37, 37)" : "rgb(243, 243, 243)"),
+    "Sample lost its theme background",
+  );
+  app.unmount();
+  metrics.push({ journal: "pass", language, width, dark, fontSize: card.style.fontSize });
+}
+
 async function run() {
   const haModule = settings.get("ha");
-  const tags = ["ha-expansion-panel", "ha-button", "ha-alert", "ha-spinner"];
+  const tags = [
+    "ha-expansion-panel",
+    "ha-button",
+    "ha-alert",
+    "ha-spinner",
+    "ha-dropdown",
+    "ha-dropdown-item",
+  ];
   if (haModule) {
     const script = document.createElement("script");
     script.type = "module";
@@ -493,10 +730,79 @@ async function run() {
     }
   }
 
+  if (settings.has("journal-layout")) return checkJournalLayout();
+
   const batchA = "batch-1";
   const batchB = "batch-2";
   const { state: baseState, report: baseReport } = reportPair();
   const { state: revisedState, report: newer } = reportPair(true);
+  const verifyFormatting = settings.has("formatting");
+  const chartGeometry = settings.has("chart-geometry");
+  const boilDuration = 3593.25;
+  const firstBoilReading = 11.5;
+  if (chartGeometry) {
+    card.style.fontSize = settings.has("large") ? "28px" : "14px";
+    card.style.backgroundColor = "var(--card-background-color)";
+    const boil = baseReport.stages.find(({ stage }) => stage === "boil")!;
+    boil.elapsed_seconds = boilDuration;
+    const mash = baseReport.stages.find(({ stage }) => stage === "mashing")!;
+    mash.elapsed_seconds -= 600;
+    baseReport.stages.splice(baseReport.stages.indexOf(boil), 0, {
+      stage: "pre_boil",
+      entered_at: new Date(Date.parse(boil.entered_at) - 600000).toISOString(),
+      elapsed_seconds: 600,
+      finished: true,
+      planned_seconds: null,
+      delta_seconds: null,
+    });
+    const first = baseReport.boil_conditions[0]!;
+    first.occurred_at = new Date(
+      Date.parse(first.occurred_at) + firstBoilReading * 1000,
+    ).toISOString();
+    baseState.journal[1]!.entries[0] = fact(first);
+    baseState.journal.splice(1, 0, {
+      stage: "pre_boil",
+      entered_at: baseReport.stages[1]!.entered_at,
+      duration_seconds: 600,
+      entries: [
+        fact({
+          id: "heating-note",
+          stage: "pre_boil",
+          type: "note",
+          occurred_at: baseReport.stages[1]!.entered_at,
+          text: "Heating",
+        }),
+      ],
+    });
+  }
+  const sampleTime = "2026-12-19T20:17:42Z";
+  if (verifyFormatting) {
+    for (const [snapshot, timeZone] of [
+      [baseState, "Asia/Yekaterinburg"],
+      [revisedState, "UTC"],
+    ] as const) {
+      snapshot.time_zone = timeZone;
+      snapshot.started_at = sampleTime;
+      snapshot.journal[0]!.entries.push(
+        fact({
+          id: "zone-marker",
+          stage: "mashing",
+          type: "note",
+          occurred_at: sampleTime,
+          text: "zone marker",
+        }),
+      );
+    }
+    for (const payload of [baseReport, newer]) {
+      payload.cooling[0]!.occurred_at = sampleTime;
+      payload.cooling[1]!.occurred_at = "2026-12-19T20:18:42Z";
+      payload.stages.find(({ stage }) => stage === "cooling")!.entered_at = sampleTime;
+    }
+    baseState.cooling_c_per_minute =
+      baseReport.cooling_c_per_minute =
+      newer.cooling_c_per_minute =
+        6.386307076422063;
+  }
   const metrology = settings.has("metrology");
   if (metrology) addMetrologyPairs(baseState, baseReport);
   let state = baseState;
@@ -542,6 +848,10 @@ async function run() {
   };
   const client = {
     language,
+    ...(verifyFormatting && {
+      config: { time_zone: "Asia/Yekaterinburg" },
+      locale: { number_format: "decimal_comma", time_format: "24" } as const,
+    }),
     themes: { darkMode: dark },
     connection: connection as unknown as HomeAssistant["connection"],
     callWS: callWS as HomeAssistant["callWS"],
@@ -575,22 +885,599 @@ async function run() {
     const label = get(".report-status > span:not([aria-hidden])");
     return label?.checkVisibility({ visibilityProperty: true }) ? label.textContent : undefined;
   };
-  const stale = language === "ru" ? "Отчёт устарел." : "Report is out of date.";
-  const updating = language === "ru" ? "Отчёт обновляется." : "Updating report.";
+  const stale = language === "ru" ? "Отчёт устарел" : "Report is out of date";
+  const updating = language === "ru" ? "Отчёт обновляется" : "Updating report";
   const reportRequests = (count: number) =>
     until(() => reports.length === count, "Expected " + count + " report requests");
 
   await reportRequests(1);
   recipes[0]!.resolve(pinned(batchA, "Pinned A"));
   reports[0]!.resolve(baseReport);
+  await until(() => heading() === "Pinned A", "Report heading did not load");
+  const report = get(".report");
+  if (verifyFormatting) {
+    check(
+      Intl.DateTimeFormat().resolvedOptions().timeZone === "Europe/Berlin",
+      "Wrong browser zone",
+    );
+    const header = get(".report header time");
+    const logTime = () => [
+      ...root.querySelectorAll<HTMLTimeElement>(
+        `.report-chronology time[datetime="${sampleTime}"]`,
+      ),
+    ];
+    const coolingRate = language === "ru" ? "6,4 °C/мин" : "6,4 °C/min";
+    const fits = () => report.scrollWidth <= report.clientWidth;
+    const assertRead = (day: number, clock: string) => {
+      const expectedDay =
+        language === "ru" ? `${day} декабря` : new RegExp(`(?:December ${day}|${day} December)`);
+      check(
+        header.getAttribute("datetime") === sampleTime &&
+          header.textContent!.includes(clock) &&
+          (typeof expectedDay === "string"
+            ? header.textContent!.includes(expectedDay)
+            : expectedDay.test(header.textContent!)) &&
+          !header.textContent!.includes(":42"),
+        "Calendar header ignored the HA reading zone",
+      );
+      check(
+        logTime().length > 0 && logTime().every((time) => time.textContent === clock),
+        "Journal did not display the same instant at minute precision",
+      );
+      check(
+        report.textContent!.includes(coolingRate) && fits(),
+        "Cooling summary or width regressed",
+      );
+    };
+    const cooling = get(".report-chart[aria-label*=' · °C · ']").closest("section")!;
+    const figure = cooling.querySelector("figure")!;
+    const coolingTable = () => cooling.querySelector("ha-expansion-panel time")?.textContent;
+    const tooltip = () => {
+      const chart = rendered.get(figure)?.chart as unknown as
+        | {
+            w: {
+              config: {
+                tooltip: {
+                  custom: (point: { seriesIndex: number; dataPointIndex: number }) => HTMLElement;
+                };
+              };
+            };
+          }
+        | undefined;
+      return chart?.w.config.tooltip.custom({ seriesIndex: 1, dataPointIndex: 0 }).textContent;
+    };
+    await until(() => tooltip()?.includes("01:17"), "Initial cooling tooltip did not render");
+    assertRead(20, "01:17");
+    check(coolingTable()?.includes("01:17"), "Initial cooling table time differs");
+    const coordinates = JSON.stringify(rendered.get(figure)?.series);
+    hass.value = { ...client, config: { time_zone: "UTC" } };
+    await frame();
+    assertRead(20, "01:17");
+    const wsBefore = ws;
+    const sameRevision = { ...baseState, time_zone: "UTC", observed_at: "2026-12-19T20:19:00Z" };
+    publish(baseState.revision, sameRevision);
+    await until(() => tooltip()?.includes("20:17"), "Cooling tooltip stayed in the old zone");
+    assertRead(19, "20:17");
+    check(coolingTable()?.includes("20:17"), "Cooling table stayed in the old zone");
+    check(get(".report") === report, "Same-revision zone change replaced the report");
+    check(
+      ws === wsBefore && reports.length === 1,
+      `Same-revision zone change read again (${wsBefore} → ${ws}, reports ${reports.length})`,
+    );
+    check(
+      JSON.stringify(rendered.get(figure)?.series) === coordinates,
+      "Zone change changed plot coordinates",
+    );
+    publish(baseState.revision, { ...sameRevision, observed_at: "2026-12-19T20:19:01Z" });
+    await frame();
+    check(ws === wsBefore, "Changing observed_at triggered a new WS request");
+    publish(newer.revision, {
+      ...revisedState,
+      time_zone: "Asia/Yekaterinburg",
+      observed_at: "2026-12-19T20:20:00Z",
+    });
+    await reportRequests(2);
+    assertRead(19, "20:17");
+    reports[1]!.resolve(newer);
+    await until(() => header.textContent!.includes("01:17"), "New revision did not settle");
+    assertRead(20, "01:17");
+
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    await frame();
+    state = { ...state, time_zone: "UTC", observed_at: "2026-12-19T20:21:00Z" };
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+    await reportRequests(3);
+    recipes[1]!.resolve(pinned(batchA, "Pinned A"));
+    reports[2]!.resolve(newer);
+    await until(() => header.textContent!.includes("20:17"), "Reconnected report did not settle");
+    assertRead(19, "20:17");
+    const reportFontSize = getComputedStyle(report).fontSize;
+    app.unmount();
+    const host = root.appendChild(document.createElement("div"));
+    const coolingApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => h(BrewCooling, { state: baseState });
+      },
+    });
+    coolingApp.mount(host);
+    await until(
+      () => host.textContent?.includes(coolingRate),
+      "Active cooling rounded differently",
+    );
+    check(host.scrollWidth <= host.clientWidth, "Active cooling overflows");
+    coolingApp.unmount();
+    metrics.push({
+      language,
+      width,
+      fontSize: reportFontSize,
+      browserZone: "Europe/Berlin",
+      initial: "20 01:17",
+      reread: "19 20:17",
+      coolingRate,
+      ha: Boolean(haModule),
+    });
+    return;
+  }
   await until(
     () => chartCount() === (metrology ? 4 + metrologyGroups.length : 5) && heading() === "Pinned A",
     "Expected all real charts",
   );
   await until(() => get(".plot-footer").style.width, "Lid footer did not align");
-  const report = get(".report");
   const sg = get<HTMLButtonElement>(".report .scale ha-button:nth-of-type(2)");
   const figures = [...report.querySelectorAll("figure.report-chart")];
+  if (chartGeometry) {
+    const [ph, density, boil, cooling, wcf] = figures;
+    const expectedPower = [
+      { x: 0, y: null },
+      point(firstBoilReading, 2500),
+      point(1800, 1800),
+      point(boilDuration, 1800),
+    ];
+    await until(
+      () => figures.every((figure) => rendered.has(figure)),
+      "Charts did not finish drawing",
+    );
+    const swatches = [...report.querySelectorAll<HTMLElement>(".swatch")];
+    const timingSection = swatches[0]!.closest("section")!;
+    const expectedColor = (stage: string, isDark: boolean) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = stageAppearance(stage)![isDark ? "dark" : "light"];
+      return probe.style.backgroundColor;
+    };
+    const stages = ["pre_boil", "boil"] as const;
+    function expectReportColors(isDark: boolean) {
+      const colors = stages.map((stage, offset) => {
+        const index = offset + 1;
+        const segment = timingSection.querySelectorAll<HTMLElement>(".track .fill")[index]!;
+        const color = expectedColor(stage, isDark);
+        check(
+          getComputedStyle(segment).backgroundColor === color &&
+            getComputedStyle(swatches[index]!).backgroundColor === color,
+          "Timing colors disagree with the stage palette",
+        );
+        check(
+          Math.abs(
+            parseFloat(segment.style.width) -
+              (100 * baseReport.stages[index]!.elapsed_seconds) / (1800 + boilDuration),
+          ) < 0.001,
+          "Timing proportions changed",
+        );
+        return color;
+      });
+      expectStageContrast(colors);
+    }
+    expectReportColors(dark);
+    const timing = () => {
+      const phTicks = expectTimeGeometry(ph!, baseReport.elapsed_seconds, true);
+      const densityTicks = expectTimeGeometry(density!, baseReport.elapsed_seconds, true);
+      check(phTicks.join() === densityTicks.join(), "pH and density use different time ticks");
+      const boilTicks = expectTimeGeometry(boil!, boilDuration, false);
+      const coolingTicks = expectTimeGeometry(cooling!, 90, false);
+      const grid = boil!.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+      const spans = [...boil!.querySelectorAll(".lid-history span")];
+      check(
+        spans.map((span) => span.className).join() === "unknown,open,closed",
+        "Wrong lid intervals",
+      );
+      for (const [index, time] of [firstBoilReading, 1800, boilDuration].entries()) {
+        const expected = grid.left + (time / boilDuration) * grid.width;
+        check(
+          Math.abs(spans[index]!.getBoundingClientRect().right - expected) < 1,
+          "Lid interval missed its SVG coordinate",
+        );
+      }
+      const lineEnd = (figure: Element) => {
+        const path = figure.querySelector<SVGPathElement>(
+          ".apexcharts-line-series .apexcharts-line",
+        )!;
+        const end = path.getPointAtLength(path.getTotalLength());
+        return new DOMPoint(end.x, end.y).matrixTransform(path.getScreenCTM()!).x;
+      };
+      check(
+        Math.abs(lineEnd(boil!) - grid.right) < 1,
+        "Power did not end at the observed boundary",
+      );
+      const coolingGrid = cooling!.querySelector(".apexcharts-gridline")!.getBoundingClientRect();
+      check(
+        Math.abs(lineEnd(cooling!) - (coolingGrid.left + (60 / 90) * coolingGrid.width)) < 1,
+        "Cooling trace extended past the last reading",
+      );
+      expectPoints(rendered.get(boil!)!.series[0]!.data, expectedPower, "Exact power series");
+      check(
+        !wcf!.querySelector(".time-axis") && wcf!.querySelector(".apexcharts-xaxis-label"),
+        "WCF lost the numeric axis",
+      );
+      return { phTicks, boilTicks, coolingTicks };
+    };
+    const before = timing();
+    check(
+      figures.every((figure) => !figure.querySelector("figcaption, .apexcharts-yaxis-title text")),
+      "A redundant chart caption or vertical title remains",
+    );
+    check(
+      wcf!.querySelector(".apexcharts-xaxis-title text")?.textContent?.endsWith("(°P)") &&
+        [...wcf!.querySelectorAll(".apexcharts-yaxis-label")].every((label) =>
+          label.textContent?.trim().endsWith("°P"),
+        ),
+      "WCF lost the meaning of its numeric axes",
+    );
+    const pairPanel = wcf!.closest(".instrument-group")!.querySelector("ha-expansion-panel")!;
+    const pairHeader = pairPanel.shadowRoot?.querySelector<HTMLElement>("#summary");
+    if (pairHeader) {
+      pairHeader.click();
+      await until(() => pairPanel.hasAttribute("expanded"), "Paired measurements did not expand");
+      const pair = pairPanel.querySelector(".pair-values")!;
+      const readings = [...pair.querySelectorAll(".pair-instrument .pair-value")];
+      const metrics = [...pair.querySelectorAll(".pair-metric")];
+      const columns = getComputedStyle(pair).gridTemplateColumns.split(" ").length;
+      check(
+        readings.length === 2 &&
+          readings.every((reading) => getComputedStyle(reading).textAlign === "start") &&
+          metrics.length === 2 &&
+          metrics.every((metric) => metric.getBoundingClientRect().width === pair.clientWidth) &&
+          pair.scrollWidth <= pair.clientWidth &&
+          (columns === 1 ||
+            readings[0]!.getBoundingClientRect().top === readings[1]!.getBoundingClientRect().top),
+        "Paired readings or their summary rows are misaligned",
+      );
+      pairHeader.click();
+    }
+    const initialDensity = rendered.get(density!)!;
+    sg.focus();
+    sg.click();
+    await until(
+      () => rendered.get(density!)!.updates > initialDensity.updates,
+      "SG did not update",
+    );
+    check(
+      rendered.get(density!)!.chart === initialDensity.chart && root.activeElement === sg,
+      "SG lost chart or focus",
+    );
+    check(
+      expectTimeGeometry(density!, baseReport.elapsed_seconds, true).join() ===
+        before.phTicks.join(),
+      "SG changed the shared time scale",
+    );
+    const previousOps = { ...operations };
+    const requests = ws;
+    publish(baseState.revision, { ...baseState });
+    await frame();
+    check(
+      JSON.stringify(operations) === JSON.stringify(previousOps) && ws === requests,
+      "Equivalent snapshot redrew charts or requested data",
+    );
+    const oldWidth = get(".plot-footer").getBoundingClientRect().width;
+    card.style.width = width - (width === 360 ? 35 : 18) + "px";
+    await until(
+      () => get(".plot-footer").getBoundingClientRect().width !== oldWidth,
+      "No resized plot grid",
+    );
+    await frame();
+    const after = timing();
+    check(
+      operations.render === previousOps.render &&
+        operations.destroy === previousOps.destroy &&
+        ws === requests,
+      "Resize recreated charts or requested data",
+    );
+    const originalCharts = figures.map((figure) => rendered.get(figure)!.chart);
+    const stableCharts = () =>
+      figures.every((figure, index) => rendered.get(figure)?.chart === originalCharts[index]);
+    card.style.width = width + "px";
+    await until(
+      () => Math.abs(get(".plot-footer").getBoundingClientRect().width - oldWidth) < 1,
+      "No expanded plot grid",
+    );
+    timing();
+    check(
+      stableCharts() && root.activeElement === sg && ws === requests,
+      "Width round trip lost context",
+    );
+    const numericWcf = JSON.stringify(rendered.get(wcf!)!.series);
+    async function installReport(payload: BrewReport, snapshot: BrewState) {
+      const index = reports.length;
+      const before = ws;
+      const plots = [boil!, cooling!];
+      const updates = plots.map((plot) => rendered.get(plot)!.updates);
+      publish(payload.revision, snapshot);
+      await reportRequests(index + 1);
+      reports[index]!.resolve(payload);
+      await until(
+        () => plots.every((plot, index) => rendered.get(plot)!.updates > updates[index]!),
+        "Accepted revision replaced or did not update a plot",
+      );
+      await frame();
+      check(
+        stableCharts() && root.activeElement === sg && ws === before + 1,
+        "Revision lost chart/focus or changed the request count",
+      );
+      check(
+        JSON.stringify(rendered.get(wcf!)!.series) === numericWcf,
+        "Revision changed the numeric WCF series",
+      );
+    }
+    let previousY: number | undefined;
+    for (const [index, duration] of [0, 0.75, 4, 0.75, 0].entries()) {
+      const payload = structuredClone(baseReport);
+      const snapshot = structuredClone(baseState);
+      payload.revision = index + 2;
+      const boilStage = payload.stages.find(({ stage }) => stage === "boil")!;
+      const coolingStage = payload.stages.find(({ stage }) => stage === "cooling")!;
+      boilStage.elapsed_seconds = coolingStage.elapsed_seconds = duration;
+      const boilFacts = payload.boil_conditions;
+      for (const fact of boilFacts) fact.occurred_at = boilStage.entered_at;
+      snapshot.journal.find(({ stage }) => stage === "boil")!.entries = boilFacts.map(fact);
+      const values = [point(0, 95), point(0, 42.5)];
+      if (duration === 4) values.push(point(0.5, 65), point(1, 23), point(2, 9));
+      else if (duration > 0) values.push(point(duration / 2, 39));
+      payload.cooling = values.map(({ x, y }) => ({
+        occurred_at: new Date(Date.parse(coolingStage.entered_at) + x * 1000).toISOString(),
+        temperature_c: y!,
+      }));
+      snapshot.cooling = payload.cooling;
+      const coolingEntries = snapshot.journal.find(({ stage }) => stage === "cooling")!.entries;
+      coolingEntries.splice(
+        0,
+        coolingEntries.length,
+        ...payload.cooling.map((reading, n) =>
+          fact({
+            id: "edge-temperature-" + n,
+            type: "measurement",
+            stage: "cooling",
+            metric: "temperature",
+            occurred_at: reading.occurred_at,
+            value: { value: reading.temperature_c, unit: "C" },
+          }),
+        ),
+      );
+      await installReport(payload, snapshot);
+      const power = duration ? [point(0, 1800), point(duration, 1800)] : [point(0, 1800)];
+      expectPoints(rendered.get(boil!)!.series[0]!.data, power, "Coincident boil facts");
+      const powerCells = [...boil!.closest("section")!.querySelectorAll("tbody td:nth-child(2)")];
+      check(
+        powerCells.map((cell) => cell.textContent?.replace(/\D/g, "")).join() === "2500,1800",
+        "Coincident boil facts disappeared from the table",
+      );
+      expectPoints(rendered.get(cooling!)!.series[1]!.data, values, "Coincident cooling facts");
+      expectPoints(
+        rendered.get(cooling!)!.series[0]!.data,
+        samplePchip(values),
+        "Cooling interpolation",
+      );
+      const markers = expectMarkerX(cooling!, duration, values);
+      check(
+        Math.abs(markers[0]!.top - markers[1]!.top) > 1,
+        "Coincident temperature facts lost their distinct Y positions",
+      );
+      expectMarkerX(boil!, duration, power);
+      expectTimeGeometry(boil!, duration, false);
+      expectTimeGeometry(cooling!, duration, false);
+      const band = boil!.querySelector(".lid-history");
+      check(
+        duration
+          ? band?.firstElementChild?.className === "closed" &&
+              Math.abs(band.getBoundingClientRect().right - gridBox(boil!).right) < 1
+          : !band,
+        "Lid band extended outside the observed interval",
+      );
+      const markerY =
+        markers[1]!.top - cooling!.querySelector(".apexcharts-svg")!.getBoundingClientRect().top;
+      if (duration === 4)
+        check(Math.abs(markerY - previousY!) > 1, "Report revision did not change SVG Y geometry");
+      previousY = markerY;
+    }
+    await installReport({ ...baseReport, revision: 7 }, baseState);
+    timing();
+    const oppositeLanguage = language === "ru" ? "en" : "ru";
+    const nextDark = !dark;
+    const beforeTheme = ws;
+    const scrollPosition = 40;
+    sg.focus();
+    scrollTo(0, scrollPosition);
+    await frame();
+    document.documentElement.classList.toggle("dark", nextDark);
+    hass.value = { ...client, language: oppositeLanguage, themes: { darkMode: nextDark } };
+    const newUnit = oppositeLanguage === "ru" ? "мин:с" : "min:s";
+    await until(
+      () =>
+        boil!.querySelector(".time-title")?.textContent?.endsWith(newUnit) &&
+        getComputedStyle(swatches[1]!).backgroundColor === expectedColor("pre_boil", nextDark) &&
+        figures.every((figure) =>
+          figure.querySelector(
+            `.apexcharts-canvas.apexcharts-theme-${nextDark ? "dark" : "light"}`,
+          ),
+        ),
+      "Live locale or theme did not reach the report",
+    );
+    await frame();
+    expectTimeGeometry(boil!, boilDuration, false, oppositeLanguage);
+    expectTimeGeometry(cooling!, 90, false, oppositeLanguage);
+    expectReportColors(nextDark);
+    check(
+      stableCharts() &&
+        ws === beforeTheme &&
+        scrollY === scrollPosition &&
+        root.activeElement === sg &&
+        sg.getAttribute("aria-pressed") === "true",
+      "Theme or locale lost report context",
+    );
+
+    const activeState = shallowRef<BrewState>({ ...baseState, stage: "pre_boil", commands: [] });
+    const stageApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => [
+          h(BrewControls, {
+            state: activeState.value,
+            live: false,
+            refresh: () => {},
+            mutate: async () => {
+              throw Error("Unexpected mutation");
+            },
+          }),
+          h(BrewJournal, { state: activeState.value, readOnly: true }),
+        ];
+      },
+    });
+    const stageRoot = root.appendChild(document.createElement("div"));
+    stageApp.mount(stageRoot);
+    for (const isDark of [nextDark, dark]) {
+      document.documentElement.classList.toggle("dark", isDark);
+      hass.value = { ...client, themes: { darkMode: isDark } };
+      for (const stage of stages) {
+        activeState.value = { ...activeState.value, stage };
+        const color = expectedColor(stage, isDark);
+        await until(
+          () => getComputedStyle(stageRoot.querySelector(".brew-controls .stage")!).color === color,
+          "Wrong active stage color",
+        );
+        check(
+          stageRoot.querySelector(".brew-controls .stage ha-icon")?.getAttribute("icon") ===
+            stageAppearance(stage)!.icon,
+          "Wrong active stage icon",
+        );
+      }
+      const journal = [...stageRoot.querySelectorAll<HTMLElement>("ha-expansion-panel")].filter(
+        (panel) => panel.style.getPropertyValue("--journal-stage-color"),
+      );
+      for (const [index, stage] of stages.entries()) {
+        const panel = journal[index + 1]!;
+        if (haModule && !panel.hasAttribute("expanded")) {
+          panel.shadowRoot!.querySelector<HTMLElement>("#summary")!.click();
+        }
+        const icon = panel.querySelector(".entry-content > ha-icon")!;
+        await until(
+          () => getComputedStyle(icon).color === expectedColor(stage, isDark),
+          "Wrong journal stage color " + stage,
+        );
+      }
+      expectStageContrast(stages.map((stage) => expectedColor(stage, isDark)));
+    }
+    stageApp.unmount();
+    stageRoot.remove();
+    const records = [
+      ...baseReport.cooling,
+      ...[24, 10, 0].map((temperature_c, index) => ({
+        occurred_at: new Date(
+          Date.parse(baseReport.cooling[1]!.occurred_at) + (index + 1) * 10000,
+        ).toISOString(),
+        temperature_c,
+      })),
+    ];
+    const temperatureTable = (host: ParentNode) =>
+      [...host.querySelectorAll("table")].find((table) =>
+        [...table.querySelectorAll("th")].some((cell) => cell.textContent === "°C"),
+      );
+    function expectTemperatureTable(host: ParentNode, readings: typeof records) {
+      const table = temperatureTable(host);
+      if (!readings.length) {
+        check(!table, "Cooling invented a reading for an empty series");
+        return;
+      }
+      check(table, "Cooling measurements table is missing");
+      const rows = [...table.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+      check(rows.length === readings.length, "Cooling table contains interpolated or missing rows");
+      for (const [index, row] of rows.entries()) {
+        const reading = readings[index]!;
+        const clock = row.querySelector("time");
+        check(
+          clock?.dateTime === reading.occurred_at &&
+            /^\d{2}:\d{2}$/.test(clock.textContent!) &&
+            row.cells[0]!.firstChild!.textContent!.trim().length > 0 &&
+            parseFloat(row.cells[1]!.textContent!.replace(",", ".")) === reading.temperature_c,
+          "Cooling table lost relative time, local time or measured temperature",
+        );
+      }
+    }
+    const reportCooling = cooling!.closest("section")!;
+    for (const [index, count] of [1, 0, 2, 5].entries()) {
+      const readings = count === 1 ? records.slice(-1) : records.slice(0, count);
+      const revision = index + 8;
+      const request = reports.length;
+      publish(revision, { ...baseState, cooling: readings });
+      await reportRequests(request + 1);
+      reports[request]!.resolve({ ...baseReport, revision, cooling: readings });
+      await until(
+        () =>
+          (temperatureTable(reportCooling)?.rows.length ?? 1) === count + 1 &&
+          Boolean(reportCooling.querySelector(".apexcharts-gridline")) === count > 1,
+        "Cooling report did not switch between single, missing and charted measurements",
+      );
+      expectTemperatureTable(reportCooling, readings);
+      if (count === 1)
+        check(reportCooling.querySelector("dd")?.textContent === "0 °C", "Zero disappeared");
+      if (count === 0)
+        check(reportCooling.querySelector("dd")?.textContent === "—", "Missing became zero");
+    }
+    app.unmount();
+    const activeStateCooling = shallowRef(baseState);
+    const coolingApp = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => h(BrewCooling, { state: activeStateCooling.value });
+      },
+    });
+    const coolingHost = root.appendChild(document.createElement("div"));
+    coolingApp.mount(coolingHost);
+    await until(() => get("figure .time-label"), "Active cooling has no time axis");
+    const active = get("figure");
+    const activeTicks = expectTimeGeometry(active, 60, false);
+    check(
+      getComputedStyle(active.querySelector(".time-label")!).fontSize ===
+        (settings.has("large") ? "28px" : "14px"),
+      "Tick size differs from the requested text size",
+    );
+    for (const count of [2, 5, 1, 0]) {
+      const readings = count === 1 ? records.slice(-1) : records.slice(0, count);
+      activeStateCooling.value = { ...baseState, cooling: readings };
+      await until(
+        () =>
+          (temperatureTable(coolingHost)?.rows.length ?? 1) === count + 1 &&
+          Boolean(coolingHost.querySelector(".apexcharts-gridline")) === count > 1,
+        "Active cooling did not switch between single, missing and charted measurements",
+      );
+      expectTemperatureTable(coolingHost, readings);
+      if (count === 1) check(coolingHost.textContent?.includes("0 °C"), "Active zero disappeared");
+      if (count === 0)
+        check(!coolingHost.textContent?.trim(), "Missing active temperature became zero");
+    }
+    coolingApp.unmount();
+    metrics.push({
+      language,
+      width,
+      dark,
+      before,
+      after,
+      activeTicks,
+      edgeDomains: "0 → 0.75 → 4 → 0.75 → 0",
+      liveThemeAndLocale: true,
+      ha: Boolean(haModule),
+    });
+    return;
+  }
   if (metrology) {
     const groups = [...report.querySelectorAll<HTMLElement>(".metrology .instrument-group")];
     const disclosures = groups.map((group) => group.querySelector("details")!);
@@ -742,7 +1629,7 @@ async function run() {
     "Background hass changed report",
   );
 
-  // Read the accessible values from the actual sections, including cooling's definition list.
+  // Read the accessible values from the actual sections, including the cooling table.
   function expectFacts(revised: boolean) {
     const numeric = (element: Element) =>
       Number(
@@ -761,7 +1648,7 @@ async function run() {
       values(0, "td.reading"),
       values(1, "td.reading"),
       values(2, "tbody td:nth-child(2)"),
-      values(3, "dd"),
+      values(3, "tbody td:nth-child(2)"),
       values(4, ".pair-value"),
     ];
     const expected = revised
@@ -978,11 +1865,11 @@ async function run() {
     curve.length > measured.length && Math.abs(curve[6]!.y! - 68.75) > 0.1,
     "Cooling curve stayed linear",
   );
-  get<HTMLDetailsElement>("figure details").open = true;
+
   check(
-    [...activeFigure.querySelectorAll("tbody td")]
-      .map((cell) => Number(cell.textContent?.replace(",", ".")))
-      .join() === "0,95,60,42.5,90,39",
+    [...root.querySelectorAll("ha-expansion-panel tbody td:nth-child(2)")]
+      .map((cell) => parseFloat(cell.textContent!.replace(",", ".")))
+      .join() === "95,42.5,39",
     "Active cooling table contains interpolated or missing values",
   );
   coolingApp.unmount();

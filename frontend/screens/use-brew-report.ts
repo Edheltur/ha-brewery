@@ -5,16 +5,31 @@ import { useBrewState } from "./use-brew-state";
 
 export type BrewReport = Commands["brewery/brews/report"]["result"];
 
-export function useBrewReport(hass: Ref<HomeAssistant | undefined>, batchId: string) {
-  const { state, live, failure: stateFailure, loading, refresh } = useBrewState(hass, batchId);
-  const snapshot = shallowRef<{ state: BrewState; report: BrewReport }>();
+export type ReportSnapshot = { state: BrewState; report: BrewReport };
+
+export function useBrewReport(
+  hass: Ref<HomeAssistant | undefined>,
+  batchId: string,
+  onlineContext: Ref<boolean>,
+  initial?: ReportSnapshot,
+) {
+  const {
+    state,
+    live,
+    failure: stateFailure,
+    loading,
+    refresh,
+  } = useBrewState(hass, batchId, onlineContext, initial?.state);
+  const snapshot = shallowRef(initial);
+  let first = initial;
   const failure = shallowRef<Awaited<ReturnType<typeof breweryWsError>>>();
   const mismatch = shallowRef(false);
   const reading = shallowRef(false);
   const retry = shallowRef(0);
 
+  // Watch the retry value so a shallow ref cannot force a read on every state event.
   watch(
-    [live, () => state.value?.revision, retry],
+    [live, () => state.value?.revision, () => retry.value],
     async ([connected, revision], _, onCleanup) => {
       let disposed = false;
       onCleanup(() => (disposed = true));
@@ -23,6 +38,9 @@ export function useBrewReport(hass: Ref<HomeAssistant | undefined>, batchId: str
       mismatch.value = false;
       const client = hass.value;
       if (!connected || revision === undefined || !client) return;
+      const seed = first;
+      first = undefined;
+      if (seed?.state.revision === revision) return;
       reading.value = true;
       try {
         const result = await callBreweryWS(client, {
@@ -50,8 +68,28 @@ export function useBrewReport(hass: Ref<HomeAssistant | undefined>, batchId: str
     },
     { immediate: true, flush: "sync" },
   );
+  // Keep the accepted zone of the displayed snapshot while another revision loads.
+  type Snapshot = NonNullable<typeof snapshot.value>;
+  const displayReading = computed<{ pinned: Snapshot; shown: Snapshot } | undefined>((previous) => {
+    const pinned = snapshot.value;
+    const current = state.value;
+    if (!pinned) return undefined;
+    const retained = previous?.pinned === pinned ? previous : { pinned, shown: pinned };
+    if (
+      !current ||
+      current.batch_id !== pinned.state.batch_id ||
+      current.revision !== pinned.state.revision ||
+      current.time_zone === retained.shown.state.time_zone
+    ) {
+      return retained;
+    }
+    return {
+      pinned,
+      shown: { ...pinned, state: { ...pinned.state, time_zone: current.time_zone } },
+    };
+  });
   return {
-    snapshot,
+    snapshot: computed(() => displayReading.value?.shown),
     live,
     mismatch,
     failure: computed(() => stateFailure.value ?? failure.value),

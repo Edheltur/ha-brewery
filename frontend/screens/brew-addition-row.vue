@@ -1,11 +1,16 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
+import type { IngredientColor, IngredientKind } from "../ingredient-appearance";
+import { computed } from "vue";
 import BrewOperationRow from "./brew-operation-row.vue";
 import { useRecipeScreenUi } from "./recipe-screen-ui";
 
-defineProps<{
-  icon: string;
+const props = defineProps<{
+  kind: IngredientKind;
+  color?: IngredientColor;
   label: string;
   accessibleLabel?: string;
+  amount?: string;
   detail?: string;
   pressed: boolean;
   pending: boolean;
@@ -13,27 +18,79 @@ defineProps<{
 }>();
 defineEmits<{ toggle: [] }>();
 const { i18n } = useRecipeScreenUi();
+
+// The formatted quantity separates its number and unit with a space.
+const amountParts = computed(() => {
+  const match = props.amount?.match(/^(.*)(\p{Decimal_Number} .+)$/u);
+  return match ? { prefix: match[1], end: match[2] } : { prefix: props.amount };
+});
 </script>
 
 <template>
   <BrewOperationRow
-    :label="accessibleLabel ?? label"
+    :label="accessibleLabel ?? [label, amount, detail].filter(Boolean).join(' · ')"
+    compact
     :pressed="pressed"
     :pending="pending"
     :disabled="disabled"
     :status="i18n.t('ui.states.loading')"
     @toggle="$emit('toggle')"
   >
-    <slot name="timed">
-      <ha-icon :icon="icon" aria-hidden="true" />
-      {{ label }}
-      <small v-if="detail">{{ detail }}</small>
-    </slot>
+    <span class="addition-content">
+      <IngredientIcon :kind="kind" :color="color" />
+      <span class="addition-text">
+        <span class="addition-main">
+          <span class="addition-name">{{ label }}</span>
+          <span v-if="amount" class="addition-amount"
+            >{{ amountParts.prefix
+            }}<span v-if="amountParts.end" class="amount-end">{{ amountParts.end }}</span></span
+          >
+        </span>
+        <small v-if="detail" class="addition-detail">{{ detail }}</small>
+      </span>
+    </span>
   </BrewOperationRow>
 </template>
 
 <style scoped>
-small {
-  display: block;
+.addition-content {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.addition-text {
+  display: grid;
+  gap: 2px;
+}
+.addition-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  column-gap: 0.5em;
+}
+.addition-name {
+  min-inline-size: 0;
+  flex: 1 1 12ch;
+}
+.addition-amount {
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  text-align: end;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.amount-end {
+  white-space: nowrap;
+}
+.addition-detail {
+  font-size: 0.875em;
+}
+.addition-detail,
+[aria-pressed="true"] .addition-name {
+  color: var(--secondary-text-color);
 }
 </style>

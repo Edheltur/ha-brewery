@@ -5,15 +5,32 @@ const language = params.get("lang") || "en";
 document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
+const numericEditors = params.has("numericEditors");
+if (numericEditors) {
+  await Promise.all(
+    ["ha-input", "ha-checkbox", "ha-expansion-panel", "ha-tab-group"].map((tag) =>
+      customElements.whenDefined(tag),
+    ),
+  );
+}
 const brew = params.has("brew");
 const batchStatus = params.get("batch") ?? "active";
 const date = "2026-10-25T02:00:00Z";
+const exportDates = params.has("exportDates");
+const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
+const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
+const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
 const recipe = {
   id: "stout",
   target_ions: { unit: "mg/l", values: { calcium: 55 } },
   beerjson: {
     name: "Dry stout",
     ingredients: {
+      ...(numericEditors && {
+        hop_additions: [
+          { name: "Cascade", amount: { value: 62.5, unit: "g" }, alpha_acid: { value: 5.7 } },
+        ],
+      }),
       fermentable_additions: [
         { name: "Pale malt", type: "grain", amount: { value: 3.8, unit: "kg" } },
       ],
@@ -23,11 +40,42 @@ const recipe = {
 const process = await fetch("./process.json").then((response) => response.json());
 const locale = await fetch(`./locales/${language}.json`).then((response) => response.json());
 const activeStages = process.stages.filter(({ commands }) => commands?.some(({ to }) => to));
-function snapshot(stage) {
+const numberField = {
+  name: "value",
+  label_key: "brew.journal.fields.volume",
+  selector: { number: { mode: "box", step: "any" } },
+};
+const longIngredient = "Hallertauer Mittelfrüh (whole cone, late-kettle addition) "
+  .repeat(2)
+  .trim();
+
+const spargeReference = { value: 20, unit: "C" };
+const volumeField = {
+  ...numberField,
+  name: "volume",
+  selector: { number: { mode: "box", step: "any", unit_of_measurement: "l" } },
+};
+const temperatureField = {
+  name: "temperature",
+  label_key: "brew.journal.fields.temperature",
+  selector: { number: { mode: "box", step: "any", unit_of_measurement: "C" } },
+};
+const kettleProjections = {
+  fresh: { volume_l: 25, density_sg: 1.0525 },
+  missing: { volume_l: null, density_sg: null },
+  estimated: { volume_estimated: true },
+  stale: { density_stale: true },
+  invalidDensity: { density_sg: null },
+  noTarget: { target_sg: null, volume_l: null, density_sg: null },
+  atTarget: { density_sg: 1.05, volume_l: null },
+  belowTarget: { density_sg: 1.045 },
+};
+
+function snapshot(stage, finalPortion = false) {
   const commands = [
     ...activeStages.find(({ name }) => name === stage).commands,
     ...process.common_commands,
-  ].map(({ name, type, to }) =>
+  ].map(({ name, type, to, parameters }) =>
     to
       ? { kind: "transition", name, to, blocking_actions: [] }
       : {
@@ -41,36 +89,271 @@ function snapshot(stage) {
             name === "add_sparge_water"
               ? {
                   volume: {
-                    volume: { value: 2, unit: "l" },
+                    volume: { value: finalPortion ? 0.9038775138 : 2, unit: "l" },
                     temperature: { value: 80, unit: "C" },
                   },
                 }
-              : {},
+              : { ...parameters },
         },
   );
   return {
     batch_id: "batch-1",
     revision: 5,
     stage,
-    stage_started_at: date,
-    started_at: date,
-    observed_at: date,
-    time_zone: "Europe/Riga",
-    sparge: null,
+    stage_started_at: startedAt,
+    started_at: startedAt,
+    observed_at: exportDates ? endedAt : date,
+    time_zone: timeZone,
+    sparge: finalPortion ? { added_l: 17.52, planned_l: 18.4, remaining_l: 0.88 } : null,
     transferred_l: null,
     residual_l: null,
     journal: [],
     commands: params.has("noCancel") ? commands.filter(({ to }) => to !== "cancelled") : commands,
   };
 }
-let state = snapshot("lautering");
+function afterStart(seconds) {
+  return new Date(Date.parse(date) + seconds * 1000).toISOString();
+}
+
+function additionProjection(stage) {
+  function row(kind, index, number, name, value, unit, start, end, extra = {}) {
+    return {
+      kind,
+      index,
+      number,
+      name,
+      amount: { value, unit },
+      command: { hop: "add_hop", malt: "add_malt", miscellaneous: "add_spice" }[kind],
+      phase: stage === "mashing" ? "mash" : stage,
+      from_start_seconds: start,
+      to_end_seconds: end,
+      temperature: null,
+      step: null,
+      step_offset_seconds: null,
+      ...extra,
+    };
+  }
+  switch (stage) {
+    case "boil":
+      return [
+        row("hop", 2, 1, "Northern Brewer · " + longIngredient, 22.5, "g", 900, 3600),
+        row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
+        row("hop", 4, 3, "Cascade", 35, "g", 4200, 300),
+        row("miscellaneous", 1, 4, "Whirlfloc", 1, "unit", 4230, 270),
+        row("hop", 5, 5, "Unscheduled hop", 12.34567890123456, "g", null, null),
+      ];
+    case "mashing":
+      return [
+        row("malt", 2, 1, "Delayed malt", 0.7, "kg", 600, null),
+        row("hop", 3, 2, "Delayed hop", 5, "g", null, null, { step: 2, step_offset_seconds: 900 }),
+        row("miscellaneous", 2, 3, "Spice", 2, "ml", 1200, null),
+      ];
+    case "cooling":
+      return [
+        row("hop", 6, 1, "Whirlpool hop", 33, "g", 0, null, {
+          temperature: { value: 80, unit: "C" },
+        }),
+        row("miscellaneous", 3, 2, "Orange peel", 8, "g", 0, null),
+      ];
+    default:
+      return [];
+  }
+}
+
+const spargeProgressScenario = params.has("spargeProgress");
+const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l });
+const measurementStates = params.has("measurements")
+  ? await fetch("./measurement-states.json").then((response) => response.json())
+  : undefined;
+let state = measurementStates?.boil ?? snapshot("lautering");
+if (spargeProgressScenario) state.sparge = sparge(2);
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
+let startProjection = {};
+let failBatchRead = false;
+let failBrewSubscription = false;
+const blockerScenario = params.has("blockers");
 window.fixture = {
+  reconnect({ fail = false } = {}) {
+    failBatchRead = fail && batchStatus === "planned";
+    failBrewSubscription = fail && brew;
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  },
+  setAdmin(is_admin) {
+    el.hass = { ...client, user: { is_admin } };
+  },
+  setStartProjection(next) {
+    startProjection = next;
+  },
+  setBlockers(blocking_actions, deliver = true) {
+    const next = snapshot("transfer");
+    next.commands.find(({ name }) => name === "finish_brew").blocking_actions = blocking_actions;
+    state = { ...next, revision: state.revision + 1 };
+    if (deliver) publish(state);
+    return state.revision;
+  },
   stages: activeStages.map(({ name }) => name),
+  setMeasurementStage(stage) {
+    state = measurementStates[stage];
+    publish(state);
+  },
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
+  },
+  setAdditions(stage, pitched = false) {
+    const next = snapshot(stage);
+    next.additions = additionProjection(stage);
+    for (const command of next.commands) {
+      command.timing = next.additions
+        .filter((row) => row.command === command.name)
+        .map((row) => ({
+          recipe_addition_index: row.index,
+          due_at: row.from_start_seconds === null ? null : afterStart(row.from_start_seconds),
+        }));
+      if (command.name === "record_transfer_yeast")
+        command.parameters = { yeast_choices: ["US-05"] };
+    }
+    if (stage === "transfer") {
+      next.journal = [
+        {
+          stage,
+          entries: [
+            {
+              entry: {
+                type: "transfer",
+                id: "transfer-1",
+                occurred_at: date,
+                yeast_index: pitched ? 0 : null,
+                ...(pitched && { yeast_occurred_at: afterStart(420) }),
+              },
+              ...(pitched && { yeast_name: "US-05" }),
+              can_delete: true,
+            },
+          ],
+        },
+      ];
+    }
+    state = { ...next, revision: state.revision + 1 };
+    publish(state);
+    return state.revision;
+  },
+  advanceBrew(seconds) {
+    state = { ...state, observed_at: afterStart(seconds) };
+    publish(state);
+  },
+  setActionDetails(stage, scenario = "fresh") {
+    const next = snapshot(stage);
+    if (stage === "preparation") next.stage_program = { mash_water: { value: 21, unit: "l" } };
+    if (scenario === "mashWater") {
+      next.stage_program = { mash_water: { value: 40, unit: "l" } };
+      if (stage === "mashing") next.stage_program.mash_water_source = "plan";
+    }
+    for (const command of next.commands) {
+      switch (command.name) {
+        case "measure_pre_boil_sample":
+          if (scenario === "sampleAvailable") {
+            command.form.schema = [
+              {
+                name: "refractometer",
+                label_key: "instruments.refractometer_brix_atc_32.title",
+                helper_key: "instruments.refractometer_brix_atc_32.description",
+                selector: { number: { mode: "box", step: "any", unit_of_measurement: "brix" } },
+              },
+            ];
+            break;
+          }
+        case "measure_end_sample":
+        case "measure_sample":
+          command.parameters.unavailable_reason = "no_sample_instruments";
+          break;
+        case "confirm_mash_water":
+          if (scenario === "mashWater") {
+            command.form = {
+              schema: [
+                { ...volumeField, required: true },
+                { ...temperatureField, required: true },
+              ],
+              data: { volume: 40, temperature: 20 },
+            };
+          }
+          break;
+        case "observe_wort":
+          command.form.schema = [numberField];
+          break;
+        case "measure_end_volume":
+          command.form.schema = [numberField];
+          command.hints = [
+            {
+              key: "ingredient_amount",
+              args: { name: longIngredient, amount: { value: 17, unit: "g" } },
+            },
+            { key: "total_mass", args: { mass: { value: 3.8, unit: "kg" } } },
+          ];
+          command.timing = [
+            {
+              recipe_addition_index: null,
+              due_at: date,
+              timing: { relative_to: "stage_end", offset: { value: -123.01, unit: "min" } },
+            },
+          ];
+          break;
+        case "add_top_up_water":
+          command.parameters = {
+            default_temperature: spargeReference,
+            kettle: {
+              volume_l: 25,
+              density_sg: 1.06,
+              target_sg: 1.05,
+              volume_estimated: false,
+              density_stale: false,
+              ...kettleProjections[scenario],
+            },
+            ...(scenario === "fresh" && {
+              recommended_top_up_volume: {
+                volume: { value: 1.25, unit: "l" },
+                temperature: spargeReference,
+              },
+            }),
+            ...(scenario === "invalidDensity" && {
+              density_unavailable: "temperature_outside_correction",
+            }),
+          };
+          command.form = {
+            schema: [volumeField, temperatureField],
+            data: scenario === "fresh" ? { volume: 1.25, temperature: 20 } : { temperature: 20 },
+          };
+          break;
+      }
+    }
+    if (scenario === "legacyDensityUnavailable") {
+      next.commands.push({
+        kind: "action",
+        name: "measure_density",
+        action_type: "measurement",
+        parameters: { metric: "density", unavailable_reason: "no_density_instruments" },
+        form: { schema: [], data: {} },
+        timing: [],
+        hints: [],
+      });
+    }
+    state = { ...next, revision: state.revision + 1 };
+    publish(state);
+  },
+  message(key) {
+    return key.split(".").reduce((value, part) => value[part], locale);
+  },
+  publishSparge(added) {
+    state = { ...state, revision: state.revision + 1, sparge: sparge(added) };
+    publish(state);
+  },
+  setLastSpargePortion() {
+    state = { ...snapshot("lautering", true), revision: state.revision + 1 };
+    publish(state);
+    return state.revision;
   },
   label(stage, command) {
     return (
@@ -82,23 +365,87 @@ window.fixture = {
     return activeStages.find(({ name }) => name === stage).commands.find(({ to }) => to).name;
   },
 };
+const waterPlanning = params.get("waterPlanning");
+let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
+const salt = "calcium_chloride_dihydrate";
+const liters = {
+  mash_water_volume: 23,
+  sparge_water_volume: 15,
+  sparge_water_reserve_volume: 2,
+};
+let waterRevision = 5;
+let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
+const waterReplies = [];
+const quotedSalts = new Map();
+const scalingReplies = [];
+window.scalingReplies = scalingReplies;
+let waterMessageId = 0;
+window.waterReplies = waterReplies;
+function waterBatch() {
+  return {
+    batch: {
+      id: "batch-1",
+      brew: { recipe_id: recipe.id, planned_at: date },
+      water_plan: {
+        ...Object.fromEntries(
+          Object.entries(liters).map(([field, value]) => [
+            field,
+            { volume: { value, unit: "l" }, temperature: { value: 20, unit: "C" } },
+          ]),
+        ),
+        ...(waterSalts && { salt_additions: waterSalts }),
+      },
+    },
+    revision: waterRevision,
+    recipe_name: recipe.beerjson.name,
+    recipe_revision: 1,
+    effective_recipe: recipe,
+    water_targets: waterTargets,
+    original_water_volumes: { mash: 23, sparge: 15 },
+    water_plan_status: waterSalts ? "accepted" : "manual",
+    edit_form: {
+      data: { ...liters, scale_recipe: false },
+      schema: [
+        ...Object.keys(liters).map((field) => ({
+          name: field,
+          label_key: `batch.fields.${field}`,
+          required: true,
+          selector: { number: { mode: "box", step: "any" } },
+        })),
+        { name: "scale_recipe", label_key: "ui.planning.scale_recipe", selector: { boolean: {} } },
+      ],
+    },
+  };
+}
+
 const calls = [];
 window.calls = calls;
 const connection = Object.assign(new EventTarget(), {
   connected: true,
   subscribeMessage: async (cb, msg) => {
     if (msg.type === "brewery/brews/subscribe") {
+      if (blockerScenario) calls.push(msg);
+      if (failBrewSubscription) {
+        failBrewSubscription = false;
+        throw { code: "unauthorized" };
+      }
       publish = cb;
       cb(state);
     }
-    return () => {};
+    return async () => {};
   },
 });
+window.setWaterTargets = (targets) => {
+  waterTargets = targets;
+  waterRevision++;
+  connection.dispatchEvent(new Event("ready"));
+};
 const callWS = async (msg) => {
+  if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
   switch (msg.type) {
     case "brewery/recipes/list":
-      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1 }];
+      return brew ? [] : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
     case "brewery/batches/list":
       return brew || params.has("batch")
         ? [
@@ -112,7 +459,62 @@ const callWS = async (msg) => {
             },
           ]
         : [];
+    case "brewery/batches/preview_scaling":
+      return new Promise((resolve) => {
+        scalingReplies.push(() => {
+          const scale = msg.volume / 23;
+          resolve({
+            recipe_revision: 1,
+            recipe_scale: scale,
+            volumes: { mash: msg.volume, sparge: 15 * scale },
+            original: {
+              ...recipe,
+              beerjson: { ...recipe.beerjson, batch_size: { value: 20, unit: "l" } },
+            },
+            effective: {
+              ...recipe,
+              beerjson: { ...recipe.beerjson, batch_size: { value: 20 * scale, unit: "l" } },
+            },
+          });
+        });
+      });
+    case "brewery/batches/preview_draft_water_plan":
+      return new Promise((resolve, reject) => {
+        waterReplies.push({
+          resolve(confirmation, mass) {
+            quotedSalts.set(
+              confirmation,
+              mass ? { [salt]: { mash: { value: mass, unit: "g" } } } : {},
+            );
+            resolve({
+              confirmation,
+              doses_g_l: {},
+              mash: {
+                masses_g: mass ? { [salt]: mass } : {},
+                concentrations_mg_l: { sulfate: 0 },
+                deviations_mg_l: { sulfate: -50 },
+              },
+              sparge: null,
+            });
+          },
+          reject: () => reject({ code: "unauthorized" }),
+        });
+      });
+    case "brewery/batches/set_water_volumes":
+      if (msg.mineralization === null) waterSalts = undefined;
+      else if (msg.mineralization) {
+        waterSalts = quotedSalts.get(msg.mineralization.confirmation);
+        if (!waterSalts) throw new Error("Unrecognized water confirmation");
+      }
+      for (const field of Object.keys(liters)) liters[field] = msg[field];
+      waterRevision++;
+      return waterBatch();
     case "brewery/batches/get":
+      if (waterPlanning) return waterBatch();
+      if (failBatchRead) {
+        failBatchRead = false;
+        throw { code: "unauthorized" };
+      }
       return {
         batch: {
           id: "batch-1",
@@ -122,14 +524,14 @@ const callWS = async (msg) => {
               : {
                   recipe,
                   planned_at: date,
-                  started_at: date,
+                  ...(!params.has("missingExportStart") && { started_at: startedAt }),
                   journal:
-                    batchStatus === "cancelled"
+                    batchStatus === "cancelled" || (exportDates && batchStatus === "completed")
                       ? [
                           ...(params.has("preparedFermentation")
                             ? [{ type: "transfer", fermentation_batch_id: "synthetic-request" }]
                             : []),
-                          { type: "transition", to: "cancelled", occurred_at: date },
+                          { type: "transition", to: batchStatus, occurred_at: endedAt },
                         ]
                       : [],
                 },
@@ -146,9 +548,14 @@ const callWS = async (msg) => {
                 selector: { datetime: {} },
               },
             ],
-            data: { planned_at: "2026-10-25T02:00:00" },
+            data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
           start_form: { schema: [], data: {} },
+          ...(blockerScenario && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            ...startProjection,
+          }),
         }),
       };
     case "brewery/brews/get":
@@ -181,12 +588,94 @@ const callWS = async (msg) => {
         },
       };
     }
+    case "brewery/batches/preview_grain":
+      return { options: [], grain: { has_grain: false } };
+    case "brewery/batches/start":
+      throw { code: "unauthorized" };
     case "brewery/brews/execute":
-      return new Promise((resolve) => {
-        window.fixture.settle = () => resolve({ outcome: "applied", state });
+      if (measurementStates) {
+        if (state === measurementStates.boil && msg.action === "measure_end_sample") {
+          state = measurementStates.sampleSaved;
+        } else if (state === measurementStates.cooling && msg.action === "observe_wort") {
+          state = measurementStates.coolingSaved;
+        } else {
+          throw Error(`Unexpected measurement command: ${msg.action} in ${state.stage}`);
+        }
+        return { outcome: "applied", state };
+      }
+      if (spargeProgressScenario && msg.action === "add_sparge_water") {
+        const accepted = {
+          ...state,
+          revision: state.revision + 1,
+          sparge: sparge(state.sparge.added_l + 2),
+        };
+        return new Promise((resolve, reject) => {
+          window.fixture.refuse = () => reject({ code: "unauthorized" });
+          window.fixture.settle = () => {
+            if (accepted.revision > state.revision) state = accepted;
+            resolve({ outcome: "applied", state: accepted });
+          };
+        });
+      }
+      if (blockerScenario && msg.action === "finish_brew") {
+        return {
+          outcome: "confirmation_required",
+          state,
+          skipped_actions: ["measure_residual"],
+        };
+      }
+    // Fall through to the existing deferred mutation fixture.
+    case "brewery/brews/delete_entry":
+      return new Promise((resolve, reject) => {
+        window.fixture.refuse = () => reject({ code: "unauthorized" });
+        window.fixture.settle = () => {
+          if (msg.values?.recipe_addition_index !== undefined) {
+            const row = state.additions.find(
+              ({ index, command }) =>
+                String(index) === msg.values.recipe_addition_index && command === msg.action,
+            );
+            state = {
+              ...state,
+              revision: state.revision + 1,
+              journal: [
+                {
+                  stage: state.stage,
+                  entries: [
+                    {
+                      entry: {
+                        id: "addition-1",
+                        type: "ingredient_added",
+                        occurred_at: date,
+                        ingredient_kind: row.kind,
+                        recipe_addition_index: row.index,
+                      },
+                      can_delete: true,
+                    },
+                  ],
+                },
+              ],
+            };
+          } else if (msg.type === "brewery/brews/delete_entry") {
+            state = { ...state, revision: state.revision + 1, journal: [] };
+          }
+          resolve({ outcome: "applied", state });
+        };
       });
     case "brewery/recipes/get":
-      return { recipe, revision: 1, water: { targets: { calcium: 55 }, author: [], catalog: [] } };
+      return {
+        recipe,
+        revision: 1,
+        water: {
+          targets: { calcium: 55 },
+          author: numericEditors
+            ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
+            : [],
+          catalog: [],
+        },
+      };
+    case "brewery/recipes/diagnose_water_targets":
+      return {};
+
     case "brewery/batches/export":
     case "brewery/recipes/export":
       return new Promise((resolve, reject) => {
@@ -202,15 +691,26 @@ const callWS = async (msg) => {
 const el = document.createElement("brewery-card");
 el.setConfig({});
 el.layout = "panel";
+if (blockerScenario) {
+  el.style.fontSize = "28px";
+  el.style.setProperty("--ha-font-size-m", "28px");
+}
+if (numericEditors) {
+  const size = params.get("size");
+  el.style.fontSize = `${size}px`;
+  el.style.setProperty("--ha-font-size-m", `${size}px`);
+  el.style.setProperty("--disabled-text-color", params.has("dark") ? "#999" : "#767676");
+}
 el.preview = false;
-el.hass = {
+const client = {
   callWS,
   connection,
   language,
-  user: { is_admin: !params.has("viewer") },
-  config: { time_zone: "Europe/Riga" },
+  user: { ...(waterPlanning && { id: "fixture-user" }), is_admin: !params.has("viewer") },
+  config: { time_zone: timeZone },
   themes: { darkMode: params.has("dark") },
 };
+el.hass = client;
 document.querySelector("main").append(el);
 el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();

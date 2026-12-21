@@ -1,11 +1,31 @@
 <script setup lang="ts">
+import "../ha-tabs.css";
+import { vDescribe } from "../ha-button-description";
+import { warningDescription } from "./brew-display";
 import { useStore } from "@nanostores/vue";
 import type { BatchCreation, RecipeCreation } from "../card-navigation";
-import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+} from "vue";
+import BatchCalendar from "./batch-calendar.vue";
+import { batchDate, isTerminalStage } from "./batch-calendar";
+import { bjcpStyleWithOriginal } from "../localization";
 import { formatDateTime } from "../date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "../planning-draft";
+import { collectValues, decimalFormatter } from "../forms/form-values";
+import { colorSwatch } from "../recipe-color";
+import { recipeMetrics, colorDescription } from "./recipe-heading";
+import RecipeGlass from "./recipe-glass.vue";
 import BreweryForm from "../forms/brewery-form.vue";
-import { startInstrumentForm } from "./instrument-display";
+import StartBrewForm from "./start-brew-form.vue";
+import type { StartBrewDraft, StartBrewSession } from "./start-brew-draft";
 import type { FormDefinition, FormValues } from "../forms/models.jsonschema";
 import { createQuantityFormatter, createRegionalNumberFormatter } from "../quantity-format";
 import {
@@ -14,24 +34,24 @@ import {
   wsErrorCode,
   type HomeAssistant,
 } from "../websocket/home-assistant";
+import { useHaComponents } from "../ha-components";
 import type { Commands } from "../websocket/models.jsonschema";
 import GrainPlan from "./grain-plan.vue";
+import ExpandableSection from "../expandable-section.vue";
+import ContextMessage from "../context-message.vue";
 import MineralizationFields from "./mineralization-fields.vue";
-import {
-  mineralizationDraft,
-  mineralizationInput,
-  type MineralizationDraft,
-} from "./mineralization-draft";
+import { mineralizationDraft, type MineralizationDraft } from "./mineralization-draft";
 import WaterPlanDetails from "./water-plan-details.vue";
 import { targetsMgL, type Targets } from "./water-profile-selection";
 import WaterTargets from "./water-targets.vue";
 import { planningTimestamp } from "./planning-date";
-import type { CardDeletion } from "../card-navigation";
+import { batchTabs as tabs, type BatchTab, type CardDeletion } from "../card-navigation";
 import { actionFocusAvailable, restoreDeletionFocus } from "../ha-confirm-deletion";
 import MoreActions from "./more-actions.vue";
 import WaterSaltTable from "./water-salt-table.vue";
 import { hasFermentation } from "./fermentation-data";
 import { useDeletion } from "./use-deletion";
+import IngredientTable from "../ingredient-table.vue";
 import RecipeIngredients from "../recipe-ingredients.vue";
 import MashPhReference from "./mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
@@ -45,57 +65,41 @@ type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_draft_water_plan"]["request"]["calculation"];
 type Scaling = Commands["brewery/batches/preview_scaling"]["result"];
 type WaterField = "mash_water_volume" | "sparge_water_volume";
-type RecipeRecord = Commands["brewery/recipes/get"]["result"];
 type Preview = Commands["brewery/batches/preview_draft_water_plan"]["result"];
 
 const props = defineProps<{
   recipeId: string;
+  initialRead?:
+    | { kind: "batch"; result: Batch }
+    | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
   batchId?: string;
+  tab?: BatchTab;
   reportOnOpen?: boolean;
+  exportLease?: (batchId: string) => {
+    current: () => boolean;
+    release: () => void;
+    reportFailure: (failure: CatalogFailure) => void;
+  };
   canBack: boolean;
   deletion: CardDeletion;
   creation: BatchCreation;
   recipeCreation?: RecipeCreation;
   drafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
+  startSession?: StartBrewSession;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
   openJournal: [batchId: string];
   openCompletedReport: [batchId: string, recipeName: string | undefined, replace: boolean];
   back: [];
+  tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext, attached } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
-const startForm = computed(
-  () => batch.value?.start_form && startInstrumentForm(batch.value.start_form, i18n.value),
-);
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
-const createForm = computed(() => creationPlan.value?.form);
-const creationRecipe = shallowRef<RecipeRecord>();
-const recipePreviewFailure = shallowRef<CatalogFailure>();
-
-async function readCreationRecipe(client: HomeAssistant, expected: number) {
-  const epoch = connectionEpoch;
-  recipePreviewFailure.value = undefined;
-  try {
-    const result = await callBreweryWS(client, {
-      type: "brewery/recipes/get",
-      recipe_id: props.recipeId,
-    });
-    if (disposed || epoch !== connectionEpoch || creationPlan.value?.recipe_revision !== expected)
-      return;
-    if (result.revision === expected) creationRecipe.value = result;
-    else recipePreviewFailure.value = {};
-  } catch (error) {
-    const localized = await breweryWsError(client, error);
-    if (!disposed && epoch === connectionEpoch && creationPlan.value?.recipe_revision === expected)
-      recipePreviewFailure.value = localized;
-  }
-}
-
 const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
@@ -104,31 +108,79 @@ const restored = shallowRef(
   hass.value?.user?.is_admin ? props.drafts?.read(props.recipeId, id) : undefined,
 );
 let draft: PlanningDraft | undefined = restored.value;
-let grainInput = restored.value?.grain;
-function saveGrainInput(grain: GrainInput) {
-  grainInput = grain;
-  saveDraft({ grain });
-}
+let savingVolumes = false;
+let applyingScalePreview = false;
+const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
+const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin !== false;
 const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
-  id && draft ? "volumes" : undefined,
+  resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
 
-function saveDraft(update: Partial<PlanningDraft>) {
-  if (!props.drafts || disposed || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
+type AnimatedSection = "volumes" | "grain" | "cooling" | "mash_ph" | "mineralization" | "quote";
+const animationIntent = ref<AnimatedSection>();
+function animateSection(section: AnimatedSection) {
+  if (!id || tab.value !== "technology") return;
+  animationIntent.value = section;
+  void nextTick(() => {
+    if (animationIntent.value === section) animationIntent.value = undefined;
+  });
+}
+
+function openStart() {
+  const instruments = batch.value?.start_form?.data.instruments;
+  if (!id) return;
+  startDraft.value = {
+    batchId: id,
+    instruments: Array.isArray(instruments) ? [...new Set(instruments)] : [],
+    expanded: [],
+  };
+  entry.value = "start";
+}
+
+function clearStart() {
+  if (startDraft.value?.batchId === id) startDraft.value = undefined;
+}
+
+function invalidateStart() {
+  clearStart();
+  if (entry.value === "start") entry.value = undefined;
+}
+
+watch(
+  entry,
+  (next, previous) => {
+    if (previous === "start" && next !== "start") clearStart();
+  },
+  { flush: "sync" },
+);
+watch(
+  () => hass.value?.user?.is_admin,
+  (admin) => {
+    if (admin === false) invalidateStart();
+  },
+  { immediate: true, flush: "sync" },
+);
+
+function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
+  if (disposed || savingVolumes || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
     return;
   draft = { ...draft, ...update };
-  props.drafts.save(props.recipeId, id, draft);
+  props.drafts?.save(props.recipeId, id, draft, applyingScalePreview ? "derived" : source);
 }
 function saveDraftFocus(focus?: string) {
-  saveDraft({ focus });
+  saveDraft({ focus }, "derived");
   if (restored.value?.focus) restored.value = { ...restored.value, focus: undefined };
 }
-function clearDraft() {
+function resetDraft() {
   draft = undefined;
   restored.value = undefined;
+}
+function clearDraft() {
+  resetDraft();
   props.drafts?.save(props.recipeId, id);
 }
 function editVolumes() {
+  animateSection("volumes");
   entry.value = "volumes";
   saveDraft({});
 }
@@ -137,10 +189,19 @@ type GrainDraft = Pick<
   "milling_indices" | "grain_conditioning"
 >;
 const savedGrainInput = shallowRef<GrainInput>();
+function editGrain() {
+  animateSection("grain");
+  savedGrainInput.value = { recipeRevision: grainRecipeRevision.value };
+  entry.value = "grain";
+}
+const grainPreviewPaused = ref(false);
 watch(
   entry,
   (value) => {
-    if (value !== "grain") savedGrainInput.value = undefined;
+    if (id && value !== "grain") {
+      savedGrainInput.value = undefined;
+      grainPreviewPaused.value = false;
+    }
   },
   { flush: "sync" },
 );
@@ -154,14 +215,10 @@ watch(
 const grainDraft = shallowRef<GrainDraft>({});
 const grainReady = ref(false);
 const grainOptions = shallowRef<number[]>([]);
-const creationGrainPlan = useTemplateRef<InstanceType<typeof GrainPlan>>("creationGrainPlan");
-const creationGrainBlocked = computed(() => !!creationGrainPlan.value && !grainReady.value);
 const grainOutdated = computed(
   () => batch.value?.batch.clarifications?.milling_selection_outdated === true,
 );
-const grainRecipeRevision = computed(
-  () => batch.value?.recipe_revision ?? creationPlan.value?.recipe_revision,
-);
+const grainRecipeRevision = computed(() => batch.value?.recipe_revision);
 const savedGrain = computed<GrainDraft>(() => {
   const clarifications = batch.value?.batch.clarifications;
   return {
@@ -191,6 +248,7 @@ const prechillerSummary = computed(() => {
 });
 
 function editCooling() {
+  animateSection("cooling");
   coolingChoice.value = batch.value?.edit_form?.data.chiller_type;
   entry.value = "cooling";
 }
@@ -229,7 +287,7 @@ const mashPhRows: NonNullable<FormDefinition["rows"]> = [["mash_ph_lower", "mash
 const mashPhNames = new Set(mashPhRows[0]);
 const mashPhFormView = useTemplateRef<InstanceType<typeof BreweryForm>>("mashPhFormView");
 const mashPhDraft = shallowRef<FormValues>();
-const mashPhBase = computed(() => (id ? batch.value?.edit_form : createForm.value));
+const mashPhBase = computed(() => batch.value?.edit_form);
 const mashPhForm = computed<FormDefinition | undefined>(() => {
   const base = mashPhBase.value;
   const schema = base?.schema.filter(({ name }) => mashPhNames.has(name));
@@ -247,9 +305,22 @@ const phNumber = computed(
       maximumFractionDigits: 20,
     }).format,
 );
-const authorMashPh = computed(
-  () => batch.value?.author_mash_ph ?? creationPlan.value?.author_mash_ph,
-);
+const phInputNumber = computed(() => {
+  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
+  const separator = format(0.1).slice(1, -1);
+  return (value: number) => {
+    const text = format(value);
+    const fraction = text.split(separator)[1];
+    return fraction === undefined
+      ? `${text}${separator}00`
+      : fraction.length === 1
+        ? `${text}0`
+        : text;
+  };
+});
+const restoreIcon =
+  "M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7 7 7 0 0 1-4.9-2L6.7 18.4A9 9 0 1 0 13 3m-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z";
+const authorMashPh = computed(() => batch.value?.author_mash_ph);
 
 function mashPhTarget(values: FormValues) {
   const { mash_ph_lower: lower, mash_ph_upper: upper } = values;
@@ -269,22 +340,40 @@ const invalidMashPh = computed(
 );
 
 function editMashPh() {
+  animateSection("mash_ph");
   mashPhDraft.value = undefined;
   entry.value = "mash_ph";
 }
 
-function restoreMashPh() {
+const mashPhDefaults = computed(() => {
   const defaults = mashPhBase.value?.data;
-  if (
-    typeof defaults?.mash_ph_lower_default !== "number" ||
-    typeof defaults.mash_ph_upper_default !== "number"
-  )
-    return;
-  const values = {
-    mash_ph_lower: defaults.mash_ph_lower_default,
-    mash_ph_upper: defaults.mash_ph_upper_default,
-  };
-  (id ? mashPhFormView.value : formView.value)?.setNumbers(values);
+  const lower = defaults?.mash_ph_lower_default;
+  const upper = defaults?.mash_ph_upper_default;
+  return typeof lower === "number" && typeof upper === "number" ? { lower, upper } : undefined;
+});
+const restoreMashPhLabel = computed(() => {
+  const defaults = mashPhDefaults.value;
+  if (!defaults) return i18n.value.t("ui.planning.mash_ph_target");
+  return i18n.value.t("ui.planning.restore_mash_ph", {
+    range: `${phInputNumber.value(defaults.lower)}–${phInputNumber.value(defaults.upper)}`,
+  });
+});
+const canRestoreMashPh = computed(() => {
+  const defaults = mashPhDefaults.value;
+  const current = mashPhDraft.value ?? mashPhForm.value?.data;
+  return (
+    !!defaults &&
+    !pending.value &&
+    !reloadRequired.value &&
+    (current?.mash_ph_lower !== defaults.lower || current?.mash_ph_upper !== defaults.upper)
+  );
+});
+
+function restoreMashPh() {
+  const defaults = mashPhDefaults.value;
+  if (!defaults || !canRestoreMashPh.value) return;
+  const values = { mash_ph_lower: defaults.lower, mash_ph_upper: defaults.upper };
+  mashPhFormView.value?.setNumbers(values);
   mashPhDraft.value = values;
 }
 
@@ -299,6 +388,7 @@ function saveMashPh(values: FormValues) {
       ...revision(current),
       mash_ph_target: target,
     });
+    animateSection("mash_ph");
     entry.value = undefined;
     await read(client);
   });
@@ -311,13 +401,21 @@ const quote = shallowRef<{
   recipeRevision: number;
 }>();
 const mineralization = shallowRef<MineralizationDraft>();
+let initialMineralization: MineralizationDraft;
 const mineralizationFailure = shallowRef<CatalogFailure>();
 const mineralizationStale = ref(false);
 const mineralizationPending = ref(false);
 const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger");
-const mineralizationCancel = useTemplateRef<HTMLElement>("mineralizationCancel");
+const closeIcon =
+  "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
+let mineralizationGeneration = 0;
+const selectedRemovalContext = ref<string>();
+let presentedMineralization = false;
+const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
 function invalidateMineralization() {
+  mineralizationGeneration++;
+  mineralizationPending.value = false;
   if (quote.value) mineralizationStale.value = true;
   quote.value = undefined;
 }
@@ -331,12 +429,21 @@ function setMineralization(value?: MineralizationDraft) {
 }
 
 async function toggleMineralization() {
-  setMineralization(mineralization.value ? undefined : mineralizationDraft(hasTargets.value));
+  if (pending.value || uncertainCreate.value) return;
+  animateSection("mineralization");
+  if (mineralization.value) setMineralization();
+  else {
+    presentedMineralization = false;
+    initialMineralization = mineralizationDraft();
+    setMineralization(initialMineralization);
+  }
   await nextTick();
-  (mineralization.value ? mineralizationCancel.value : mineralizationTrigger.value)?.focus();
+  (mineralization.value ? mineralizationHeading.value : mineralizationTrigger.value)?.focus({
+    preventScroll: true,
+  });
 }
 const targets = computed<Targets>(() => {
-  const planned = batch.value?.water_targets ?? creationPlan.value?.water_targets;
+  const planned = batch.value?.water_targets;
   return planned ?? targetsMgL(savedRecipe.value?.target_ions);
 });
 const hasTargets = computed(() => Object.keys(targets.value).length > 0);
@@ -371,38 +478,47 @@ const exporter = useTemplateRef<InstanceType<typeof RecipeExportActions>>("expor
 const exportPending = computed(() => Boolean(exporter.value?.downloading));
 const menuDisabled = computed(
   () =>
-    pending.value || confirming.value || reloadRequired.value || Boolean(exporter.value?.pending),
+    pending.value ||
+    confirming.value ||
+    reloadRequired.value ||
+    Boolean(exporter.value?.pending && !exportPending.value),
 );
 const busy = computed(
   () =>
     (running.value && !refreshing.value) ||
     shopping.value ||
     preparationPending.value ||
-    exportPending.value ||
     attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
+const coolingConfirmed = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
 let connectionEpoch = 0;
 let refreshOnIdle = false;
-onScopeDispose(() => (disposed = true));
+onScopeDispose(() => {
+  disposed = true;
+  if (attached()) clearStart();
+});
 const brew = computed(() => batch.value?.batch.brew);
 const terminal = computed(() => {
-  const current = brew.value;
+  const current = batch.value?.batch.brew;
   if (!current || !("recipe" in current)) return undefined;
   const last = current.journal?.findLast((entry) => entry.type === "transition");
-  return last?.type === "transition" && (last.to === "completed" || last.to === "cancelled")
-    ? last
-    : undefined;
+  return last?.type === "transition" && isTerminalStage(last.to) ? last : undefined;
 });
 const batchState = computed(() => {
   if (batch.value?.completed_brew) return "completed";
   if (terminal.value?.to === "cancelled") return "cancelled";
   return brew.value && "recipe" in brew.value ? "active" : "planned";
+});
+const exportStart = computed(() => {
+  const current = brew.value;
+  if (batchState.value === "planned") return current?.planned_at;
+  return current && "started_at" in current ? current.started_at : undefined;
 });
 const canDelete = computed(
   () =>
@@ -422,11 +538,14 @@ const {
   kind: "batch",
   available: () => canDelete.value,
   busy: () => busy.value,
-  refresh: async (client) => {
+  refresh: async (client, stillCurrent) => {
     try {
       await read(client);
     } catch (error) {
-      failure.value = await breweryWsError(client, error);
+      if (!stillCurrent()) return false;
+      const message = await breweryWsError(client, error);
+      if (!stillCurrent()) return false;
+      failure.value = message;
       throw error;
     }
   },
@@ -464,45 +583,38 @@ function askDelete(trigger: HTMLElement) {
   );
 }
 
-const tabs = ["overview", "technology", "ingredients"] as const;
-type Tab = (typeof tabs)[number];
-const tab = ref<Tab>(id && draft ? "technology" : "overview");
+const localTab = ref<BatchTab>(id && draft ? "technology" : "overview");
+const tab = computed({
+  get: () => props.tab ?? localTab.value,
+  set(value: BatchTab) {
+    localTab.value = value;
+    emit("tab", value);
+  },
+});
 const tablist = useTemplateRef<HTMLElement>("tablist");
 
-async function selectTabFromKey(event: KeyboardEvent, index: number) {
-  const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? tabs.length - 1
-        : offset
-          ? (index + offset + tabs.length) % tabs.length
-          : undefined;
-  if (next === undefined) return;
-  event.preventDefault();
-  tab.value = tabs[next]!;
-  await nextTick();
-  tablist.value?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+function selectTab(name: string) {
+  const item = tabs.find((entry) => entry === name);
+  if (item && item !== tab.value) tab.value = item;
 }
 
-const brewDates = computed<
-  {
-    label: "brew.fields.planned_at" | "brew.fields.started_at" | "brew.report.ended_at";
-    date: string;
-  }[]
->(() => {
+const displayDate = computed(() => {
   const current = batch.value?.batch.brew;
-  if (!current) return [];
-  return [
-    { label: "brew.fields.planned_at", date: current.planned_at },
-    ...("started_at" in current
-      ? [{ label: "brew.fields.started_at" as const, date: current.started_at }]
-      : []),
-    ...(terminal.value
-      ? [{ label: "brew.report.ended_at" as const, date: terminal.value.occurred_at }]
-      : []),
-  ];
+  return batchDate({
+    status: batchState.value,
+    planned_at: current?.planned_at,
+    started_at: current && "started_at" in current ? current.started_at : undefined,
+    ended_at: terminal.value?.occurred_at,
+  });
+});
+const batchTimeZone = ref<string>();
+const historicalDates = computed(() => {
+  const current = brew.value;
+  if (!current || !("started_at" in current)) return [];
+  const dates = [{ label: "brew.fields.planned_at" as const, date: current.planned_at }];
+  return isTerminalStage(batchState.value)
+    ? [...dates, { label: "brew.fields.started_at" as const, date: current.started_at }]
+    : dates;
 });
 const savedDoses = computed(() =>
   (["mash", "sparge"] as const).flatMap((vessel) =>
@@ -516,14 +628,14 @@ const savedDoses = computed(() =>
 function selectMoreAction(
   action: string,
   trigger: HTMLElement,
-  download: (isCurrent: () => boolean) => Promise<void>,
+  download: InstanceType<typeof RecipeExportActions>["download"],
   openCreation: () => void,
   openRecipe: () => void,
 ) {
   if (!id || menuDisabled.value || tab.value !== "overview") return;
   switch (action) {
     case "export":
-      void exportBatch(trigger, download);
+      if (!running.value && !exportPending.value) void exportBatch(trigger, download);
       break;
     case "create":
       openCreation();
@@ -549,11 +661,16 @@ function selectMoreAction(
 
 async function exportBatch(
   trigger: HTMLElement,
-  download: (isCurrent: () => boolean) => Promise<void>,
+  download: InstanceType<typeof RecipeExportActions>["download"],
 ) {
   const epoch = connectionEpoch;
   const isCurrent = () => !disposed && epoch === connectionEpoch && trigger.isConnected;
-  await download(isCurrent);
+  const lease = id ? props.exportLease?.(id) : undefined;
+  try {
+    await download(lease?.current ?? isCurrent, lease?.reportFailure);
+  } finally {
+    lease?.release();
+  }
   await nextTick();
   await restoreDeletionFocus(
     trigger,
@@ -578,6 +695,21 @@ const canStart = computed(
     !grainOutdated.value &&
     !waterBlock.value,
 );
+const startReasons = computed(() => {
+  const block = waterBlock.value;
+  return (
+    [
+      batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
+      block === "required"
+        ? "ui.planning.mineralization_missing"
+        : block && (`ui.planning.status.${block}` as const),
+      grainOutdated.value && "batch.messages.milling_selection_outdated",
+    ] as const
+  ).filter((reason) => reason !== false && reason !== undefined);
+});
+const startDescription = computed(() =>
+  startReasons.value.map((reason) => i18n.value.t(reason)).join(". "),
+);
 const volumes = [
   "mash_water_volume",
   "sparge_water_volume",
@@ -598,33 +730,74 @@ watch(dateForm, (form) => {
   if (!form && entry.value === "date") entry.value = undefined;
 });
 
-const waterForm = computed<FormDefinition | undefined>(() => {
-  const base = id ? batch.value?.edit_form : createForm.value;
-  if (!base || (id && entry.value !== "volumes")) return undefined;
+const form = computed<FormDefinition | undefined>(() => {
+  const base = batch.value?.edit_form;
+  if (!base || entry.value !== "volumes") return undefined;
   return {
     schema: base.schema.filter(
-      ({ name }) =>
-        !coolingNames.has(name) && !mashPhNames.has(name) && (!id || name !== "planned_at"),
+      ({ name }) => !coolingNames.has(name) && !mashPhNames.has(name) && name !== "planned_at",
     ),
     rows: [[...volumes]],
     data: base.data,
   };
 });
 
-const form = computed<FormDefinition | undefined>(() => {
-  const water = waterForm.value;
-  const creation = createForm.value;
-  if (!water || id || !creation) return water;
-  return {
-    ...water,
-    rows: [...(water.rows ?? []), ...(mashPhForm.value?.rows ?? [])],
-    schema: [...water.schema, ...(mashPhForm.value?.schema ?? []), ...coolingSchema(creation)],
-  };
+const hasScaleField = computed(
+  () => form.value?.schema.some(({ name }) => name === "scale_recipe") === true,
+);
+const unavailableScale = computed(() => !!form.value && !hasScaleField.value);
+const scaleReasonId = useId();
+const scaleUnavailableReason = computed(() => {
+  if (!unavailableScale.value || reloadRequired.value || refreshing.value) return undefined;
+  const basis = batch.value?.original_water_volumes;
+  if (basis?.mash === null && basis.sparge === null) return "ui.planning.scale_basis_unknown";
+  if (basis?.mash === null) return "ui.planning.scale_mash_unknown";
+  if (basis?.sparge === null) return "ui.planning.scale_sparge_unknown";
+  if (basis?.mash === 0 && basis.sparge === 0) return "ui.planning.scale_basis_zero";
+  return "ui.planning.scale_unavailable";
+});
+const scaleUnavailableView = useTemplateRef<HTMLElement>("scaleUnavailableView");
+const { stateOf: scaleControlState } = useHaComponents(
+  () => (unavailableScale.value ? ["selector", "boolean"] : []),
+  () => hass.value,
+  () => scaleUnavailableView.value,
+);
+const waterEditTrigger = useTemplateRef<HTMLElement>("waterEditTrigger");
+
+const creationFields = computed(() => {
+  const base = creationPlan.value?.form;
+  if (!base) return undefined;
+  const { planned_at } = base.data;
+  const data: FormValues = planned_at === undefined ? {} : { planned_at };
+  const defaults: FormValues = {};
+  const schema = base.schema.flatMap((field) => {
+    if (field.name === "planned_at") return [field];
+    if (!volumes.some((name) => name === field.name)) return [];
+    const { values, errors } = collectValues([field], base.data);
+    if (!errors[field.name]) {
+      Object.assign(defaults, values);
+      return [];
+    }
+    return field.name === "sparge_water_reserve_volume" || "depends_on" in field
+      ? []
+      : [{ ...field, helper_key: "ui.planning.volume_input_needed" }];
+  });
+  return { definition: { schema, data }, defaults, key: schema.map(({ name }) => name).join(",") };
 });
 
-const firstWaterField = computed(
-  () => waterForm.value?.schema.find(({ name }) => name !== "planned_at")?.name,
-);
+const creationHeading = computed(() => creationPlan.value?.recipe_heading);
+const creationMetrics = computed(() => {
+  const heading = creationHeading.value;
+  if (!heading) return "";
+  const size = creationPlan.value?.batch_size;
+  return [
+    heading.style,
+    size && formatter.value.quantity(size, "recipeTarget"),
+    ...recipeMetrics(heading, formatter.value),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+});
 
 const formView = shallowRef<InstanceType<typeof BreweryForm>>();
 const scaling = shallowRef<Scaling>();
@@ -635,19 +808,64 @@ const scaleWaiting = computed(() => activeScale.value !== undefined);
 const scaleRequired = ref(
   Boolean(draft?.scalePreview || draft?.restoreVolumes || draft?.form?.edits?.scale_recipe),
 );
-const creationGrainScale = computed(
-  () => scaling.value?.recipe_scale ?? (scaleRequired.value ? undefined : 1),
-);
-const planningVolumes = computed(() => !id || entry.value === "volumes");
+const planningVolumes = computed(() => entry.value === "volumes");
 const scaledDraft = shallowRef<FormValues>({});
+const waterTouched = ref(false);
+const waterDirty = computed(() => {
+  const view = formView.value;
+  if (!form.value || !view) return false;
+  const confirmed = collectValues(form.value.schema, form.value.data).values;
+  const changedVolume = volumes.some((name) => scaledDraft.value[name] !== confirmed[name]);
+  const invalidVolume = volumes.some(
+    (name) => scaledDraft.value[name] === undefined && view.hasNumberText(name),
+  );
+  const changedScale =
+    hasScaleField.value &&
+    (scaledDraft.value.scale_recipe === true) !== (confirmed.scale_recipe === true);
+  const editor = mineralization.value;
+  return (
+    invalidVolume ||
+    (waterTouched.value && (changedVolume || changedScale)) ||
+    !!quote.value ||
+    removeLegacySalts.value ||
+    (!!editor && JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.forms))
+  );
+});
+const legacySalts = computed(
+  () => !hasTargets.value && Object.keys(displayVolumes.value?.salt_additions ?? {}).length > 0,
+);
+const legacySaltContext = computed(() => {
+  const planned = batch.value?.batch.brew;
+  return legacySalts.value && planned && "recipe_id" in planned
+    ? JSON.stringify([planned.recipe_id, displayVolumes.value?.salt_additions])
+    : undefined;
+});
+
+const removeLegacySalts = computed(
+  () =>
+    selectedRemovalContext.value !== undefined &&
+    selectedRemovalContext.value === legacySaltContext.value,
+);
+
+function chooseLegacySaltRemoval(remove: boolean) {
+  selectedRemovalContext.value = remove ? legacySaltContext.value : undefined;
+  saveDraft({ removeSaltsContext: selectedRemovalContext.value });
+}
+
+function restoreLegacySaltRemoval() {
+  const saved = draft?.removeSaltsContext;
+  if (saved !== undefined && saved !== legacySaltContext.value) chooseLegacySaltRemoval(false);
+  else selectedRemovalContext.value = saved;
+}
+
 const calculation = computed(() => {
   const editor = mineralization.value;
-  return editor && mineralizationInput(hasTargets.value ? editor.mode : "direct", editor);
+  return hasTargets.value && editor ? { preferred_forms: editor.forms } : undefined;
 });
 const mineralizationRequest = computed(() => {
   const water = waterVolumes(scaledDraft.value);
   const current = batch.value;
-  const recipeRevision = current?.recipe_revision ?? creationPlan.value?.recipe_revision;
+  const recipeRevision = current?.recipe_revision;
   if (!water || recipeRevision === undefined || !calculation.value) return undefined;
   const brew = current?.batch.brew;
   return {
@@ -665,8 +883,23 @@ const currentQuote = computed(() => {
     ? reviewed
     : undefined;
 });
+const replacesSalts = computed(() => {
+  const saved = displayVolumes.value?.salt_additions;
+  const preview = currentQuote.value?.preview;
+  if (!saved || !preview || !Object.keys(saved).length) return false;
+  return (["mash", "sparge"] as const).some((vessel) => {
+    const masses = preview[vessel]?.masses_g ?? {};
+    return [...new Set([...Object.keys(saved), ...Object.keys(masses)])].some(
+      (salt) => (saved[salt]?.[vessel]?.value ?? 0) !== (masses[salt] ?? 0),
+    );
+  });
+});
 const canPreviewMineralization = computed(
   () =>
+    planningVolumes.value &&
+    !!onlineContext.value &&
+    hass.value?.user?.is_admin === true &&
+    hass.value.connection?.connected !== false &&
     !!mineralizationRequest.value &&
     !reloadRequired.value &&
     !uncertainCreate.value &&
@@ -679,9 +912,7 @@ let anchor: WaterField = "mash_water_volume";
 
 const originalVolumes = computed(() => {
   const basis = batch.value?.original_water_volumes;
-  return id
-    ? { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge }
-    : (createForm.value?.data ?? {});
+  return { mash_water_volume: basis?.mash, sparge_water_volume: basis?.sparge };
 });
 
 const incompatibleVolumes = computed(
@@ -707,7 +938,8 @@ watch(
   () => {
     scaleRequest++;
     interruptedScale = undefined;
-    quote.value = undefined;
+    invalidateMineralization();
+    presentedMineralization = false;
     scaling.value = undefined;
     activeScale.value = undefined;
     scaleError.value = undefined;
@@ -716,22 +948,24 @@ watch(
     mineralizationFailure.value = undefined;
     mineralizationStale.value = false;
     const previous = restored.value?.form;
-    const previousMode = previous?.edits?.mineralization_mode;
-    mineralization.value = formView.value
-      ? (restored.value?.mineralization ??
-        (restored.value?.mineralization !== null &&
-        (previousMode === "direct" || previousMode === "inverse")
-          ? mineralizationDraft(hasTargets.value, previous)
-          : undefined))
-      : undefined;
-    if (!id) mashPhDraft.value = formView.value ? scaledDraft.value : undefined;
+    waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
+    initialMineralization = mineralizationDraft(previous);
+    if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
+    else selectedRemovalContext.value = undefined;
+    mineralization.value =
+      formView.value &&
+      planningVolumes.value &&
+      hasTargets.value &&
+      restored.value?.mineralization !== null
+        ? (restored.value?.mineralization ?? initialMineralization)
+        : undefined;
     const savedPreview = restored.value?.scalePreview;
     scaleRequired.value = Boolean(
       savedPreview || restored.value?.restoreVolumes || scaledDraft.value.scale_recipe,
     );
     anchor = restored.value?.anchor ?? defaultAnchor();
     if (formView.value) {
-      saveDraft({});
+      if (!id || !draft) saveDraft({});
       if (
         savedPreview?.phase === "invalid" ||
         (savedPreview?.phase === "failed" &&
@@ -752,20 +986,9 @@ watch(
 );
 
 function changePlanningForm(name: string, values: FormValues) {
-  if (mashPhNames.has(name)) {
-    mashPhDraft.value = values;
-    return;
-  }
-  if (coolingNames.has(name)) {
-    changeCooling(name, values);
-    return;
-  }
   if (!planningVolumes.value) return;
+  waterTouched.value = true;
   scaledDraft.value = values;
-  if (name !== "planned_at") {
-    invalidateMineralization();
-    mineralizationFailure.value = undefined;
-  }
   if (name === "scale_recipe") anchor = defaultAnchor();
   else if (name === "mash_water_volume" || name === "sparge_water_volume") {
     if (values.scale_recipe && !positiveOriginal(name)) {
@@ -797,11 +1020,15 @@ function changePlanningForm(name: string, values: FormValues) {
 }
 
 function changeVolumeText(name: string, values: FormValues) {
-  if (
-    (activeScale.value === "restore" || interruptedScale === "restore") &&
-    volumes.some((field) => field === name)
-  )
+  if (!volumes.some((field) => field === name)) return;
+  waterTouched.value = true;
+  if (activeScale.value === "restore" || interruptedScale === "restore")
     changePlanningForm(name, values);
+}
+
+function restoreWaterVolumes() {
+  waterTouched.value = true;
+  void previewScale(true);
 }
 
 async function previewScale(restore = false) {
@@ -817,13 +1044,13 @@ async function previewScale(restore = false) {
   const intent = restore ? "restore" : "preview";
   const markFailed = (phase: "failed" | "invalid") => {
     failedScale.value = phase === "invalid" ? phase : intent;
-    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase } });
+    saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase } }, "derived");
   };
   const client = hass.value;
   const view = formView.value;
   const values = scaledDraft.value;
   const recipeId = props.recipeId;
-  const enabled = values.scale_recipe === true;
+  const enabled = hasScaleField.value && values.scale_recipe === true;
   const volume = values[anchor];
   const reserve = values.sparge_water_reserve_volume;
   if (!client || !view) return;
@@ -841,13 +1068,13 @@ async function previewScale(restore = false) {
   const current = batch.value;
   const brew = current?.batch.brew;
   activeScale.value = intent;
-  saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase: "pending" } });
+  saveDraft({ restoreVolumes: undefined, scalePreview: { intent, phase: "pending" } }, "derived");
   try {
     const result = await callBreweryWS(client, {
       type: "brewery/batches/preview_scaling",
       recipe_id: brew && "recipe_id" in brew ? brew.recipe_id : recipeId,
       ...(current ? revision(current) : {}),
-      expected_recipe_revision: current?.recipe_revision ?? creationPlan.value?.recipe_revision,
+      expected_recipe_revision: current?.recipe_revision,
       enabled,
       anchor: restore
         ? "restore"
@@ -876,7 +1103,12 @@ async function previewScale(restore = false) {
         patch.mash_water_volume = result.volumes.mash ?? undefined;
       if (restore || anchor === "mash_water_volume")
         patch.sparge_water_volume = result.volumes.sparge ?? undefined;
-      view.setNumbers(patch);
+      applyingScalePreview = true;
+      try {
+        view.setNumbers(patch);
+      } finally {
+        applyingScalePreview = false;
+      }
       const next = { ...scaledDraft.value };
       for (const [field, value] of Object.entries(patch)) {
         if (value === undefined) delete next[field];
@@ -885,7 +1117,7 @@ async function previewScale(restore = false) {
       scaledDraft.value = next;
     }
     scaling.value = result;
-    saveDraft({ scalePreview: { intent: "preview", phase: "ready" } });
+    saveDraft({ scalePreview: { intent: "preview", phase: "ready" } }, "derived");
   } catch (error) {
     if (disposed || request !== scaleRequest || view !== formView.value) return;
     activeScale.value = undefined;
@@ -898,12 +1130,20 @@ async function previewScale(restore = false) {
   }
 }
 
-function cancelForm() {
-  if (planningVolumes.value) clearDraft();
+async function cancelForm() {
+  const group = entry.value;
+  if (group === "volumes" || group === "grain" || group === "cooling" || group === "mash_ph")
+    animateSection(group);
+  const closeWater = planningVolumes.value;
+  if (!id || closeWater) clearDraft();
   scaleRequest++;
-  quote.value = undefined;
+  invalidateMineralization();
   if (entry.value) entry.value = undefined;
   else emit("back");
+  if (closeWater) {
+    await nextTick();
+    waterEditTrigger.value?.focus({ preventScroll: true });
+  }
 }
 
 const savedRecipe = computed(() => {
@@ -938,11 +1178,7 @@ const savedWaterStatus = computed(() => {
   return status.value ?? (hasTargets.value ? "required" : "manual");
 });
 const unscaledRecipe = computed(() => {
-  if (scaleRequired.value) return undefined;
-  if (id) return savedRecipe.value;
-  return creationRecipe.value?.revision === creationPlan.value?.recipe_revision
-    ? creationRecipe.value?.recipe
-    : undefined;
+  return scaleRequired.value ? undefined : savedRecipe.value;
 });
 const originalPreview = computed(() => scaling.value?.original ?? unscaledRecipe.value);
 const effectivePreview = computed(() => scaling.value?.effective ?? unscaledRecipe.value);
@@ -966,7 +1202,7 @@ function ratio(value?: number) {
 }
 
 function scaleLabel(value?: number) {
-  return value === undefined ? "—" : `×${formatter.value.number(value, "1", "source")}`;
+  return value === undefined ? "—" : `×${formatter.value.number(value, "1", "recipeScale")}`;
 }
 
 function vesselVolumes(water: ReturnType<typeof waterVolumes>) {
@@ -988,12 +1224,22 @@ function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedR
   if (mass > 0) return water.mash_water_volume / mass;
 }
 
+let initialRead = props.initialRead;
+
 async function read(client: HomeAssistant, preserveForm = false) {
+  if (!onlineContext.value || disposed) return;
+  client = hass.value ?? client;
   const epoch = connectionEpoch;
   if (!preserveForm) reloadRequired.value = true;
+  const seed = initialRead;
+  initialRead = undefined;
   if (id) {
-    const result = await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
+    const result =
+      seed?.kind === "batch"
+        ? seed.result
+        : await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
     if (disposed || epoch !== connectionEpoch) return;
+    batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
     if (entry.value === "volumes" && !result.edit_form) {
       clearDraft();
@@ -1001,45 +1247,72 @@ async function read(client: HomeAssistant, preserveForm = false) {
     }
     if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
       entry.value = undefined;
-    if (
-      (entry.value === "cooling" || entry.value === "mash_ph" || entry.value === "start") &&
-      !result.edit_form
-    )
+    if ((entry.value === "cooling" || entry.value === "mash_ph") && !result.edit_form)
       entry.value = undefined;
+    if (!result.start_form || !result.edit_form) invalidateStart();
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
   } else {
-    const result = await callBreweryWS(client, {
-      type: "brewery/batches/create_form",
-      recipe_id: props.recipeId,
-    });
+    const result =
+      seed?.kind === "form"
+        ? seed.result
+        : await callBreweryWS(client, {
+            type: "brewery/batches/create_form",
+            recipe_id: props.recipeId,
+          });
     if (disposed || epoch !== connectionEpoch) return;
+    const previousKey = creationFields.value?.key;
     creationPlan.value = result;
-    if (
-      result.recipe_revision !== undefined &&
-      creationRecipe.value?.revision !== result.recipe_revision
-    )
-      void readCreationRecipe(client, result.recipe_revision);
+    const fields = creationFields.value;
+    if (fields && fields.key !== previousKey) {
+      // The form owns its input state until the set of fields changes.
+      const names = new Set(fields.definition.schema.map(({ name }) => name));
+      const applicable = <T>(values?: Record<string, T>) =>
+        Object.fromEntries(Object.entries(values ?? {}).filter(([name]) => names.has(name)));
+      saveDraft({
+        form: { edits: applicable(draft?.form?.edits), numbers: applicable(draft?.form?.numbers) },
+        focus: draft?.focus && names.has(draft.focus) ? draft.focus : undefined,
+      });
+      restored.value = draft;
+    }
   }
   reloadRequired.value = false;
+  coolingConfirmed.value = false;
 }
 
-const showReloadRetry = computed(() => reloadRequired.value && !running.value && !pending.value);
+const showReloadRetry = computed(
+  () =>
+    reloadRequired.value &&
+    !running.value &&
+    !pending.value &&
+    hass.value?.connection?.connected !== false,
+);
 const retryAfterContent = computed(
   () =>
-    (!id && Boolean(formView.value)) ||
+    (!id && Boolean(creationFields.value)) ||
     entry.value === "grain" ||
     Boolean(batch.value && tab.value === "technology" && !entry.value),
 );
 const reloadRetry = useTemplateRef<HTMLElement>("reloadRetry");
+const creationHeadingView = useTemplateRef<HTMLElement>("creationHeadingView");
 const grainHeading = useTemplateRef<HTMLElement>("grainHeading");
 watch(
   showReloadRetry,
   (visible) => {
-    if (visible || !reloadRetry.value?.matches(":focus-within")) return;
+    const retry = reloadRetry.value;
+    const root = retry?.getRootNode();
+    if (
+      visible ||
+      !(root instanceof ShadowRoot || root instanceof Document) ||
+      root.activeElement !== retry
+    )
+      return;
     const target =
-      (!id || tab.value === "technology" ? grainHeading.value : undefined) ??
-      tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]');
+      (!id
+        ? creationHeadingView.value
+        : tab.value === "technology"
+          ? grainHeading.value
+          : undefined) ?? tablist.value?.querySelector<HTMLElement>(`[panel="${tab.value}"]`);
     target?.focus();
   },
   { flush: "sync" },
@@ -1061,9 +1334,9 @@ async function run(
   localFailure?: (message: CatalogFailure) => void,
 ) {
   const client = hass.value;
-  if (!client || running.value || (!loading && pending.value)) return;
+  if (!onlineContext.value || !client || running.value || (!loading && pending.value)) return;
   running.value = true;
-  refreshing.value = loading && hasEditableDraft.value;
+  refreshing.value = loading;
   refreshingShopping.value = reloadRequired.value || loading;
   const epoch = connectionEpoch;
   failure.value = undefined;
@@ -1077,6 +1350,11 @@ async function run(
       leaveAfterMissing();
       return;
     }
+    if (
+      planningVolumes.value &&
+      (errorCode === "planning_conflict" || errorCode === "water_plan_outdated")
+    )
+      reloadRequired.value = true;
     const message = await breweryWsError(client, error);
     if (disposed || epoch !== connectionEpoch) return;
     if (localFailure) localFailure(message);
@@ -1119,9 +1397,23 @@ async function run(
   }
 }
 
+function reloadGrainPreview() {
+  void run(
+    async (client) => {
+      const previousRevision = grainRecipeRevision.value;
+      const epoch = connectionEpoch;
+      await read(client, true);
+      if (disposed || epoch !== connectionEpoch || previousRevision === grainRecipeRevision.value)
+        return;
+      invalidateMineralization();
+    },
+    true,
+    () => {},
+  );
+}
+
 function retryReload() {
-  const preserveDraft = hasEditableDraft.value;
-  void run(preserveDraft ? refresh : read, preserveDraft);
+  void run(refresh, true);
 }
 
 async function refresh(client: HomeAssistant) {
@@ -1130,7 +1422,6 @@ async function refresh(client: HomeAssistant) {
   await read(client, true);
   if (!disposed && epoch === connectionEpoch && formView.value) {
     const changed =
-      !id ||
       previous?.revision !== batch.value?.revision ||
       previous?.recipe_revision !== batch.value?.recipe_revision;
     if (changed) invalidateMineralization();
@@ -1140,7 +1431,7 @@ async function refresh(client: HomeAssistant) {
 }
 
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection],
+  [onlineContext, () => hass.value?.connection],
   ([enabled, connection], _, onCleanup) => {
     if (!enabled) return;
     function disconnected() {
@@ -1200,47 +1491,91 @@ function waterVolumes(values: Partial<FormValues>) {
   }
 }
 
+const canRepeatCreate = computed(
+  () =>
+    !id &&
+    Boolean(uncertainCreate.value && creationPlan.value && hass.value?.user?.is_admin) &&
+    !reloadRequired.value &&
+    !running.value &&
+    !pending.value,
+);
+
 function repeatCreate() {
-  const request = uncertainCreate.value;
-  if (!request || id || reloadRequired.value) return;
+  if (!canRepeatCreate.value) return;
   void run(async (client) => {
-    if (client.user?.is_admin) await props.creation.repeat(client);
+    if (client.user?.is_admin && (await props.creation.repeat(client))) clearDraft();
   });
 }
 
-function previewMineralization() {
+async function previewMineralization() {
   const request = mineralizationRequest.value;
-  if (!request || !canPreviewMineralization.value) return;
+  const client = hass.value;
+  if (!request || !client || !canPreviewMineralization.value) return;
+  invalidateMineralization();
+  const generation = mineralizationGeneration;
+  const epoch = connectionEpoch;
   const key = JSON.stringify(request);
-  void run(
-    async (client) => {
-      invalidateMineralization();
-      mineralizationFailure.value = undefined;
-      const epoch = connectionEpoch;
-      mineralizationPending.value = true;
-      const preview = await callBreweryWS(client, { ...request }).finally(() => {
-        mineralizationPending.value = false;
-      });
-      if (
-        !disposed &&
-        epoch === connectionEpoch &&
-        key === JSON.stringify(mineralizationRequest.value)
-      ) {
-        mineralizationStale.value = false;
-        quote.value = {
-          key,
-          preview,
-          calculation: request.calculation,
-          recipeRevision: request.expected_recipe_revision,
-        };
+  const current = () =>
+    !disposed &&
+    epoch === connectionEpoch &&
+    generation === mineralizationGeneration &&
+    canPreviewMineralization.value &&
+    key === JSON.stringify(mineralizationRequest.value);
+  mineralizationFailure.value = undefined;
+  mineralizationPending.value = true;
+  try {
+    // HA attaches the message ID to the object it sends.
+    const preview = await callBreweryWS(client, { ...request });
+    if (!current()) return;
+    if (!presentedMineralization) animateSection("quote");
+    presentedMineralization = true;
+    mineralizationStale.value = false;
+    quote.value = {
+      key,
+      preview,
+      calculation: request.calculation,
+      recipeRevision: request.expected_recipe_revision,
+    };
+  } catch (error) {
+    if (!current()) return;
+    const message = await breweryWsError(client, error);
+    if (current()) {
+      mineralizationFailure.value = message;
+      const code = wsErrorCode(error);
+      if (id && code === "batch_not_found") {
+        leaveAfterMissing();
+        return;
       }
-    },
-    false,
-    (failure) => {
-      if (key === JSON.stringify(mineralizationRequest.value))
-        mineralizationFailure.value = failure;
-    },
-  );
+      if (
+        code === "planning_conflict" ||
+        code === "recipe_scale_outdated" ||
+        code === "water_plan_outdated"
+      ) {
+        reloadRequired.value = true;
+      }
+    }
+  } finally {
+    if (generation === mineralizationGeneration) mineralizationPending.value = false;
+  }
+}
+
+function createBatch(values: FormValues) {
+  void run(async (client) => {
+    const plan = creationPlan.value;
+    if (!client.user?.is_admin || !plan || reloadRequired.value || uncertainCreate.value) return;
+    const planned_at = date(values, client);
+    const water = waterVolumes({ ...creationFields.value?.defaults, ...values });
+    if (!planned_at || !water) return;
+    const created = await props.creation.create(client, {
+      recipe_id: props.recipeId,
+      planned_at,
+      ...water,
+      expected_recipe_revision: plan.recipe_revision,
+      grain_conditioning: 2,
+      use_prechiller: false,
+    });
+    if (created) clearDraft();
+  });
 }
 
 function submit(values: FormValues) {
@@ -1251,39 +1586,26 @@ function submit(values: FormValues) {
       scaling.value && planningVolumes.value
         ? {
             expected_recipe_revision: scaling.value.recipe_revision,
-            ...(values.scale_recipe === true ? { recipe_scale: scaling.value.recipe_scale } : {}),
+            ...(hasScaleField.value && values.scale_recipe === true
+              ? { recipe_scale: scaling.value.recipe_scale }
+              : {}),
           }
         : {};
     if (planningVolumes.value && scaleRequired.value && !scaling.value) return;
     const reviewed = planningVolumes.value ? currentQuote.value : undefined;
-    if (planningVolumes.value && mineralization.value && !reviewed) return;
-    const acceptedFields = reviewed && {
-      mineralization: {
-        calculation: reviewed.calculation,
-        confirmation: reviewed.preview.confirmation,
-      },
-      expected_recipe_revision: reviewed.recipeRevision,
-    };
-    if (!id) {
-      const planned_at = date(values, client);
-      const water = waterVolumes(values);
-      if (!planned_at || !water) return;
-      if (uncertainCreate.value || creationGrainBlocked.value) return;
-      const target = mashPhTarget(values);
-      if (mashPhForm.value && !target) return;
-      await props.creation.create(client, {
-        recipe_id: props.recipeId,
-        planned_at,
-        ...water,
-        expected_recipe_revision: creationPlan.value?.recipe_revision,
-        ...scalingFields,
-        ...acceptedFields,
-        ...(creationGrainPlan.value ? grainDraft.value : {}),
-        ...coolingFields(values),
-        ...(target ? { mash_ph_target: target } : {}),
-      });
-      return;
-    } else if (current && entry.value === "date") {
+    if (planningVolumes.value && calculation.value && !reviewed) return;
+    const acceptedFields = reviewed
+      ? {
+          mineralization: {
+            calculation: reviewed.calculation,
+            confirmation: reviewed.preview.confirmation,
+          },
+          expected_recipe_revision: reviewed.recipeRevision,
+        }
+      : planningVolumes.value && removeLegacySalts.value
+        ? { mineralization: null }
+        : {};
+    if (current && entry.value === "date") {
       if (!dateForm.value) return;
       const planned_at = date(values, client);
       if (!planned_at) return;
@@ -1295,16 +1617,24 @@ function submit(values: FormValues) {
     } else if (current && entry.value === "volumes") {
       const water = waterVolumes(values);
       if (!water) return;
-      await callBreweryWS(client, {
-        type: "brewery/batches/set_water_volumes",
-        ...revision(current),
-        ...water,
-        expected_recipe_revision: current.recipe_revision,
-        ...scalingFields,
-        ...acceptedFields,
-      });
-      if (!disposed) clearDraft();
+      const clearConfirmed = props.drafts?.clearOnConfirmation(props.recipeId, current.batch.id);
+      savingVolumes = true;
+      try {
+        await callBreweryWS(client, {
+          type: "brewery/batches/set_water_volumes",
+          ...revision(current),
+          ...water,
+          expected_recipe_revision: current.recipe_revision,
+          ...scalingFields,
+          ...acceptedFields,
+        });
+        clearConfirmed?.();
+        if (!disposed) resetDraft();
+      } finally {
+        savingVolumes = false;
+      }
     }
+    if (planningVolumes.value) animateSection("volumes");
     entry.value = undefined;
     quote.value = undefined;
     await read(client);
@@ -1316,13 +1646,24 @@ function saveCooling(values: FormValues) {
   if (!current?.edit_form || reloadRequired.value) return;
   void run(async (client) => {
     if (!client.user?.is_admin) return;
-    await callBreweryWS(client, {
+    const epoch = connectionEpoch;
+    const confirmed = await callBreweryWS(client, {
       type: "brewery/batches/set_cooling",
       ...revision(current),
       ...coolingFields(values),
+    }).catch((error: unknown) => {
+      const code = wsErrorCode(error);
+      if (!disposed && (typeof code !== "string" || code === "unknown_error"))
+        reloadRequired.value = true;
+      throw error;
     });
+    if (disposed) return;
+    batch.value = { ...current, ...confirmed };
+    coolingConfirmed.value = true;
+    reloadRequired.value = true;
+    animateSection("cooling");
     entry.value = undefined;
-    await read(client);
+    if (epoch === connectionEpoch) await read(client);
   });
 }
 
@@ -1347,12 +1688,13 @@ function saveGrain() {
       expected_recipe_revision,
       milling_indices: grainDraft.value.milling_indices ?? grainOptions.value,
     });
+    animateSection("grain");
     entry.value = undefined;
     await read(client);
   });
 }
 
-function start(values: FormValues) {
+function start(instruments: string[]) {
   const current = batch.value;
   if (!current || current.recipe_revision === undefined || reloadRequired.value || !canStart.value)
     return;
@@ -1363,8 +1705,9 @@ function start(values: FormValues) {
       type: "brewery/batches/start",
       ...revision(current),
       expected_recipe_revision,
-      instruments: Array.isArray(values.instruments) ? values.instruments : [],
+      instruments,
     });
+    batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
     entry.value = undefined;
     startedId = result.batch.id;
@@ -1372,14 +1715,37 @@ function start(values: FormValues) {
     if (startedId && !disposed) emit("openBrew", startedId, recipeName.value);
   });
 }
+watch(legacySaltContext, () => {
+  if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
+});
+
+watch(hasTargets, (available) => {
+  if (!planningVolumes.value || !formView.value) return;
+  setMineralization(available ? mineralizationDraft() : undefined);
+});
+
+watch(
+  [() => JSON.stringify(mineralizationRequest.value), canPreviewMineralization],
+  ([, enabled], _, onCleanup) => {
+    invalidateMineralization();
+    if (!enabled) return;
+    mineralizationFailure.value = undefined;
+    const timer = setTimeout(() => void previewMineralization(), 250);
+    onCleanup(() => clearTimeout(timer));
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
   <RecipeScreen
-    :title="recipeName ?? i18n.t('ui.planning.title')"
-    :pending="pending"
+    :title="!id && creationPlan ? undefined : (recipeName ?? i18n.t('ui.planning.title'))"
+    :pending="pending || refreshing"
+    :initial-pending="running && !batch && !creationPlan"
+    :scroll-ready="Boolean(batch || creationPlan)"
+    :retain-content="Boolean(batch || creationPlan)"
     :inline-pending="mineralizationPending"
-    :requires="id ? ['expansion', 'dropdown'] : ['expansion']"
+    :requires="id ? ['expansion', 'dropdown'] : []"
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
@@ -1392,9 +1758,13 @@ function start(values: FormValues) {
     <ha-alert v-if="dialog === 'error'" alert-type="error" role="alert">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
+    <p v-if="coolingConfirmed && showReloadRetry" role="status">
+      {{ i18n.t("ui.planning.cooling_saved") }}
+    </p>
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
+      ref="reloadRetry"
       type="button"
       appearance="plain"
       @click="retryReload"
@@ -1407,41 +1777,91 @@ function start(values: FormValues) {
         part="style"
         :recipe="savedRecipe.beerjson"
         :bjcp-style="batch.bjcp_style"
+        :original-style-name="savedRecipe.beerjson.style?.name"
         :language="hass.language"
         :number-format="hass.locale?.number_format"
         :i18n="i18n"
       />
-      <p class="batch-state">{{ i18n.t(`ui.planning.batch_states.${batchState}`) }}</p>
-      <div ref="tablist" class="batch-tabs" role="tablist" :aria-label="i18n.t('batch.title')">
-        <button
-          v-for="(item, index) in tabs"
+      <p v-else-if="batch.bjcp_style" class="batch-style">
+        {{ bjcpStyleWithOriginal(i18n, batch.bjcp_style) }} · BJCP {{ batch.bjcp_style.code }}
+      </p>
+      <BatchCalendar
+        :date="displayDate"
+        :status="i18n.t(`ui.planning.batch_states.${batchState}`)"
+        :unavailable="i18n.t('ui.states.no_data')"
+        :hass="hass"
+        :time-zone="batchTimeZone"
+      />
+      <ContextMessage
+        v-if="batchState === 'planned' && batch.suggest_ice"
+        severity="info"
+        icon="mdi:snowflake"
+        >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
+      >
+      <ha-tab-group
+        ref="tablist"
+        class="batch-tabs"
+        role="group"
+        :aria-label="i18n.t('batch.title')"
+        :active="tab"
+        @wa-tab-show="selectTab($event.detail.name)"
+      >
+        <ha-tab-group-tab
+          v-for="item in tabs"
           :key="item"
-          type="button"
-          role="tab"
           :id="`batch-tab-${item}`"
+          slot="nav"
+          :panel="item"
           :aria-controls="`batch-panel-${item}`"
-          :aria-selected="tab === item"
-          :tabindex="tab === item ? 0 : -1"
-          @click="tab = item"
-          @keydown="selectTabFromKey($event, index)"
         >
           {{ i18n.t(`ui.planning.tabs.${item}`) }}
-        </button>
-      </div>
+        </ha-tab-group-tab>
+      </ha-tab-group>
     </template>
-    <template v-if="batch || !reloadRequired || form">
+    <div v-if="creationPlan" class="creation-heading">
+      <RecipeGlass
+        v-if="creationHeading"
+        :glass="creationHeading.glass"
+        :fill="creationHeading.color_estimate && colorSwatch(creationHeading.color_estimate)"
+      />
+      <div>
+        <h2 ref="creationHeadingView" tabindex="-1">{{ creationPlan.recipe_name }}</h2>
+        <div v-if="creationMetrics">{{ creationMetrics }}</div>
+        <span v-if="creationHeading" class="visually-hidden">
+          {{ colorDescription(creationHeading.color_estimate, formatter, i18n, "source") }}
+        </span>
+      </div>
+    </div>
+    <template v-if="batch || !reloadRequired || creationFields || uncertainCreate">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <ha-button
           v-if="hass?.user?.is_admin"
           type="button"
           appearance="filled"
-          :disabled.prop="pending"
+          :disabled.prop="!canRepeatCreate"
           @click="repeatCreate"
         >
           {{ i18n.t("ui.planning.repeat_create") }}
         </ha-button>
       </div>
+      <BreweryForm
+        v-if="creationFields && hass?.user?.is_admin"
+        v-show="!uncertainCreate"
+        :key="creationFields.key"
+        :definition="creationFields.definition"
+        :initial-draft="restored?.form ?? {}"
+        :restore-focus="restored?.focus"
+        :hass="hass"
+        :i18n="i18n"
+        :pending="pending"
+        :confirm-disabled="reloadRequired || running || Boolean(uncertainCreate)"
+        :confirm-label="i18n.t('ui.planning.create_batch')"
+        @draft-change="saveDraft({ form: $event })"
+        @draft-focus="saveDraftFocus"
+        @confirm="createBatch"
+        @cancel="cancelForm"
+      />
       <div
         v-if="batch"
         v-show="tab === 'overview'"
@@ -1458,14 +1878,11 @@ function start(values: FormValues) {
           :number-format="hass.locale?.number_format"
           :i18n="i18n"
         />
-        <p
-          v-for="({ label, date }, index) in brewDates"
-          v-show="entry !== 'date' || index !== 0"
-          :key="label"
-          :class="{ 'planned-start': index === 0 }"
-        >
+        <p v-for="{ label, date } in historicalDates" :key="label" class="historical-date">
           {{ i18n.t(label) }}:
-          <time v-if="hass" :datetime="date">{{ formatDateTime(date, hass) }}</time>
+          <time v-if="hass" :datetime="date">{{
+            formatDateTime(date, hass, undefined, batchTimeZone)
+          }}</time>
         </p>
         <BreweryForm
           v-if="entry === 'date' && dateForm && hass"
@@ -1497,50 +1914,40 @@ function start(values: FormValues) {
           @sending="preparationPending = $event"
           @stale="reloadPreparation"
         />
-        <p v-if="batch?.suggest_ice && !entry">{{ i18n.t("ui.planning.prepare_ice") }}</p>
-        <template v-if="entry === 'start' && startForm && hass?.user?.is_admin">
+        <template
+          v-if="entry === 'start' && startDraft && batch.start_form && hass?.user?.is_admin"
+        >
           <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
-          <BreweryForm
-            :definition="startForm.definition"
+          <StartBrewForm
+            :definition="batch.start_form"
+            :draft="startDraft"
+            @draft="startDraft = $event"
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
             :confirm-disabled="reloadRequired || !canStart"
-            :confirm-label="i18n.t('ui.planning.start')"
+            :confirm-description="startDescription"
             @confirm="start"
             @cancel="cancelForm"
           >
-            <template #before-actions>
-              <ha-expansion-panel
-                v-if="startForm.labels.length"
-                class="instrument-labels"
-                :header="i18n.t('ui.planning.instrument_labels')"
-              >
-                <ul>
-                  <li v-for="option in startForm.labels" :key="option.value">{{ option.label }}</li>
-                </ul>
-              </ha-expansion-panel>
-            </template>
-          </BreweryForm>
+            <ContextMessage
+              v-for="reason in startReasons"
+              :key="reason"
+              :code="reason"
+              severity="warning"
+              inline
+              quiet
+              :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+            >
+              {{ i18n.t(reason) }}
+            </ContextMessage>
+          </StartBrewForm>
         </template>
-        <ul
-          v-if="
-            batchState === 'planned' &&
-            batch.start_form &&
-            hass?.user?.is_admin &&
-            (waterBlock || batch.scaling_outdated || grainOutdated) &&
-            (!entry || entry === 'start')
-          "
-          class="start-reasons"
-        >
-          <li v-if="batch.scaling_outdated">{{ i18n.t("ui.planning.scaling_outdated") }}</li>
-          <li v-if="waterBlock">{{ i18n.t(`ui.planning.status.${waterBlock}`) }}</li>
-          <li v-if="grainOutdated">{{ i18n.t("batch.messages.milling_selection_outdated") }}</li>
-        </ul>
         <RecipeExportActions
           ref="exporter"
           source="batch"
           :id="batch.batch.id"
+          :start="exportStart"
           :creation="recipeCreation"
           :completed="batch.completed_brew"
           :disabled="
@@ -1555,6 +1962,27 @@ function start(values: FormValues) {
         >
           <template #actions="{ download, canCreate, openCreation, canOpen, openRecipe }">
             <div v-if="!entry" class="batch-actions">
+              <div
+                v-if="
+                  batchState === 'planned' &&
+                  batch.start_form &&
+                  hass?.user?.is_admin &&
+                  startReasons.length
+                "
+                class="start-reasons"
+              >
+                <ContextMessage
+                  v-for="reason in startReasons"
+                  :key="reason"
+                  :code="reason"
+                  severity="warning"
+                  inline
+                  quiet
+                  :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+                >
+                  {{ i18n.t(reason) }}
+                </ContextMessage>
+              </div>
               <ha-button
                 v-if="batchState === 'completed'"
                 appearance="filled"
@@ -1579,19 +2007,24 @@ function start(values: FormValues) {
                 appearance="filled"
                 variant="brand"
                 :disabled.prop="pending || reloadRequired || !canStart"
-                @click="entry = 'start'"
+                v-describe="startDescription"
+                @click="openStart"
               >
                 {{ i18n.t("ui.planning.start") }}
               </ha-button>
               <MoreActions
                 :disabled="menuDisabled"
                 :pending="exportPending"
+                delay-pending
                 @select="
                   (action, trigger) =>
                     selectMoreAction(action, trigger, download, openCreation, openRecipe)
                 "
               >
-                <ha-dropdown-item value="export" :disabled="menuDisabled">
+                <ha-dropdown-item
+                  value="export"
+                  :disabled="menuDisabled || running || exportPending"
+                >
                   {{
                     i18n.t(
                       batch.completed_brew ? "ui.export.completed_batch" : "ui.export.batch_plan",
@@ -1635,292 +2068,339 @@ function start(values: FormValues) {
         </RecipeExportActions>
       </div>
       <div
-        v-if="!id || batch"
-        v-show="!id || tab === 'technology'"
+        v-if="batch"
+        v-show="tab === 'technology'"
         :id="id ? 'batch-panel-technology' : undefined"
         :role="id ? 'tabpanel' : undefined"
         :aria-labelledby="id ? 'batch-tab-technology' : undefined"
         :tabindex="id ? 0 : undefined"
       >
-        <section v-if="!id || batch?.edit_form || displayVolumes || (batch && hasTargets)">
-          <h3 v-if="id">
-            {{ i18n.t("ui.planning.water_preparation") }}
-          </h3>
-          <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
-            {{ i18n.t("ui.planning.water_total") }}
-            <strong>{{ liters(totalWater(savedWater)) }}</strong>
-          </p>
-          <ul v-if="batch && entry !== 'volumes'" class="water-volumes">
-            <li v-for="name in volumes" :key="name">
-              {{ i18n.t(`batch.fields.${name}`) }}:
-              {{
-                batch.edit_form
-                  ? typeof batch.edit_form.data[name] === "number"
-                    ? formatter.quantity(
-                        { value: batch.edit_form.data[name], unit: "l" },
-                        "waterPlan",
-                      )
-                    : i18n.t("ui.planning.unknown")
-                  : displayVolumes?.[name]
-                    ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
-                    : i18n.t("ui.planning.unknown")
-              }}
-            </li>
-          </ul>
-          <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
-            <div>
-              <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
-              <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
-            </div>
-            <div>
-              <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
-              <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
-            </div>
-          </dl>
-          <p v-if="batch?.scaling_outdated" role="alert">
-            {{ i18n.t("ui.planning.scaling_outdated") }}
-          </p>
-          <p v-if="status && entry !== 'volumes'" role="status">
-            {{ i18n.t(`ui.planning.status.${status}`) }}
-          </p>
-          <BreweryForm
-            ref="formView"
-            v-if="form && hass?.user?.is_admin"
-            :key="entry ?? 'create'"
-            :definition="form"
-            :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
-            :restore-focus="restored?.focus"
-            @draft-change="saveDraft({ form: $event })"
-            @draft-focus="saveDraftFocus"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending || Boolean(uncertainCreate)"
-            :confirm-label="i18n.t('ui.actions.save')"
-            :confirm-disabled="
-              reloadRequired ||
-              running ||
-              (scaleRequired && !scaling) ||
-              (mineralization && !currentQuote) ||
-              (!id && (creationGrainBlocked || invalidMashPh))
-            "
-            @change="changePlanningForm"
-            @number-text-change="changeVolumeText"
-            @confirm="submit"
-            @cancel="cancelForm"
+        <section v-if="batch.edit_form || displayVolumes || hasTargets">
+          <ExpandableSection
+            swap
+            :open="Boolean(form && hass?.user?.is_admin)"
+            :animate="animationIntent === 'volumes'"
           >
-            <template #before-field="{ fieldName }">
-              <h3 v-if="!id && fieldName === firstWaterField" class="planning-group">
-                {{ i18n.t("ui.planning.water_preparation") }}
-              </h3>
-              <div
-                v-if="!id && fieldName === (mashPhForm ? 'mash_ph_lower' : 'chiller_type')"
-                class="planning-group"
-              >
-                <template v-if="!id && grainRecipeRevision !== undefined">
-                  <h3 ref="grainHeading" tabindex="-1">
-                    {{ i18n.t("ui.planning.grain_preparation") }}
-                  </h3>
-                  <GrainPlan
-                    ref="creationGrainPlan"
-                    :key="grainRecipeRevision"
-                    :recipe-id="props.recipeId"
-                    :recipe-revision="grainRecipeRevision"
-                    :scale="creationGrainScale"
-                    :disabled="pending || creationGrainScale === undefined"
-                    editing
-                    :default-conditioning="2"
-                    :initial-draft="grainInput"
-                    :restore-focus="restored?.focus === 'grain_conditioning'"
-                    @draft-change="saveGrainInput"
-                    @change="changeGrain"
-                    @reload="run(read)"
-                  />
-                </template>
-                <template v-if="!id && mashPhForm">
-                  <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-                  <MashPhReference
-                    :points="authorMashPh"
-                    :number="phNumber"
-                    :invalid="invalidMashPh"
-                    :disabled="pending || reloadRequired"
-                    @restore="restoreMashPh"
-                  />
-                </template>
+            <div v-if="id" class="editor-heading">
+              <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
+              <ha-icon-button
+                v-if="form && hass?.user?.is_admin"
+                :path="restoreIcon"
+                :label="i18n.t('ui.planning.restore_original_volumes')"
+                :title="i18n.t('ui.planning.restore_original_volumes')"
+                :disabled.prop="pending || reloadRequired"
+                @click="restoreWaterVolumes"
+              />
+            </div>
+            <p v-if="batch && entry !== 'volumes' && savedWater" class="water-total">
+              {{ i18n.t("ui.planning.water_total") }}
+              <strong>{{ liters(totalWater(savedWater)) }}</strong>
+            </p>
+            <ul v-if="batch && entry !== 'volumes'" class="water-volumes">
+              <li v-for="name in volumes" :key="name">
+                {{ i18n.t(`batch.fields.${name}`) }}:
+                {{
+                  batch.edit_form
+                    ? typeof batch.edit_form.data[name] === "number"
+                      ? formatter.quantity(
+                          { value: batch.edit_form.data[name], unit: "l" },
+                          "waterPlan",
+                        )
+                      : i18n.t("ui.planning.unknown")
+                    : displayVolumes?.[name]
+                      ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
+                      : i18n.t("ui.planning.unknown")
+                }}
+              </li>
+            </ul>
+            <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
+              <div>
+                <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
+                <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
               </div>
-              <h3 v-if="!id && fieldName === 'chiller_type'">
-                {{ i18n.t("ui.planning.cooling") }}
-              </h3>
-            </template>
-            <template #after-group="{ fieldName }">
-              <div v-if="fieldName === volumes[0]" class="planning-group water-editor">
-                <ha-button
-                  type="button"
-                  appearance="plain"
-                  :disabled="pending || reloadRequired"
-                  @click="previewScale(true)"
+              <div>
+                <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
+                <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
+              </div>
+            </dl>
+            <ContextMessage v-if="batch?.scaling_outdated" severity="warning">
+              {{ i18n.t("ui.planning.scaling_outdated") }}
+            </ContextMessage>
+            <ContextMessage
+              v-if="status && entry !== 'volumes'"
+              :severity="
+                status === 'outdated' || status === 'volumes_required' ? 'warning' : 'info'
+              "
+            >
+              {{
+                status === "required" || status === "manual"
+                  ? i18n.t("ui.planning.mineralization_not_calculated")
+                  : i18n.t(`ui.planning.status.${status}`)
+              }}
+            </ContextMessage>
+            <BreweryForm
+              v-if="form && hass?.user?.is_admin"
+              ref="formView"
+              :key="entry ?? 'create'"
+              :definition="form"
+              :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
+              :restore-focus="restored?.focus"
+              @draft-change="saveDraft({ form: $event })"
+              @draft-focus="saveDraftFocus"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending || Boolean(uncertainCreate)"
+              :confirm-label="i18n.t('ui.planning.save_water_preparation')"
+              :cancel-label="i18n.t('ui.planning.cancel_water_changes')"
+              stacked-actions
+              :confirm-disabled="
+                reloadRequired ||
+                running ||
+                (scaleRequired && !scaling) ||
+                (calculation && !currentQuote)
+              "
+              @change="changePlanningForm"
+              @number-text-change="changeVolumeText"
+              @confirm="submit"
+              @cancel="cancelForm"
+            >
+              <template #before-field="{ fieldName }">
+                <div
+                  v-if="fieldName === volumes[0] && unavailableScale"
+                  ref="scaleUnavailableView"
+                  class="scale-unavailable"
+                  role="group"
+                  :aria-label="i18n.t('ui.planning.scale_recipe')"
+                  :aria-describedby="scaleUnavailableReason ? scaleReasonId : undefined"
                 >
-                  {{ i18n.t("ui.planning.restore_original_volumes") }}
-                </ha-button>
-                <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
-                <p v-else-if="scaleError" role="alert">
-                  {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
-                </p>
-                <ha-button
-                  v-if="failedScale === 'preview' && scaleError"
-                  type="button"
-                  appearance="plain"
-                  :disabled="pending || reloadRequired"
-                  @click="previewScale()"
-                >
-                  {{ i18n.t("ui.actions.retry") }}
-                </ha-button>
-
-                <dl class="water-metrics">
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_total") }}</dt>
-                    <dd>{{ liters(draftTotal) }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
-                    <dd>{{ ratio(draftRatio) }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.batch_volume") }}</dt>
-                    <dd v-if="originalPreview && effectivePreview">
-                      {{ formatter.quantity(originalPreview.beerjson.batch_size, "waterPlan") }} →
-                      {{ formatter.quantity(effectivePreview.beerjson.batch_size, "waterPlan") }}
-                    </dd>
-                    <dd v-else>—</dd>
-                  </div>
-                  <div>
-                    <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
-                    <dd>
-                      {{ scaleLabel(scaling?.recipe_scale ?? (!scaleRequired ? 1 : undefined)) }}
-                    </dd>
-                  </div>
-                </dl>
-                <template v-if="originalPreview && effectivePreview">
-                  <ha-expansion-panel
-                    v-for="[key, recipe] in [
-                      ['original_recipe', originalPreview],
-                      ['effective_recipe', effectivePreview],
-                    ] as const"
-                    :key="key"
-                    :header="i18n.t(`ui.planning.${key}`) ?? ''"
+                  <ha-selector
+                    v-if="scaleControlState('selector') === 'ready'"
+                    :hass.prop="hass"
+                    name=""
+                    :selector.prop="{ boolean: {} }"
+                    :required.prop="false"
+                    :value.prop="false"
+                    :label.prop="i18n.t('ui.planning.scale_recipe')"
+                    :disabled.prop="true"
+                  />
+                  <span v-else>{{ i18n.t("ui.planning.scale_recipe") }}</span>
+                  <small v-if="scaleUnavailableReason" :id="scaleReasonId">
+                    {{ i18n.t(scaleUnavailableReason) }}
+                  </small>
+                </div>
+              </template>
+              <template #before-actions>
+                <div class="planning-group water-editor">
+                  <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
+                  <p v-else-if="scaleError" role="alert">
+                    {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
+                  </p>
+                  <ha-button
+                    v-if="failedScale === 'preview' && scaleError"
+                    type="button"
+                    appearance="plain"
+                    :disabled="pending || reloadRequired"
+                    @click="previewScale()"
                   >
-                    <RecipeIngredients
-                      :recipe="recipe.beerjson"
+                    {{ i18n.t("ui.actions.retry") }}
+                  </ha-button>
+
+                  <dl class="water-metrics">
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_total") }}</dt>
+                      <dd>{{ liters(draftTotal) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
+                      <dd>{{ ratio(draftRatio) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.batch_volume") }}</dt>
+                      <dd v-if="originalPreview && effectivePreview">
+                        {{ formatter.quantity(originalPreview.beerjson.batch_size, "waterPlan") }} →
+                        {{ formatter.quantity(effectivePreview.beerjson.batch_size, "waterPlan") }}
+                      </dd>
+                      <dd v-else>—</dd>
+                    </div>
+                    <div>
+                      <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
+                      <dd>
+                        {{ scaleLabel(scaling?.recipe_scale ?? (!scaleRequired ? 1 : undefined)) }}
+                      </dd>
+                    </div>
+                  </dl>
+                  <ha-expansion-panel
+                    v-if="originalPreview && effectivePreview"
+                    :header="i18n.t('ui.planning.recipe_comparison')"
+                  >
+                    <IngredientTable
+                      :recipe="originalPreview.beerjson"
+                      :comparison="effectivePreview.beerjson"
                       :language="hass.language"
                       :number-format="hass.locale?.number_format"
                       :i18n="i18n"
                     />
                   </ha-expansion-panel>
-                </template>
-                <template v-else-if="recipePreviewFailure && !scaleRequired">
-                  <p role="alert">
-                    {{ recipePreviewFailure.message ?? i18n.t("ui.planning.conflict") }}
-                  </p>
-                  <ha-button
-                    type="button"
-                    appearance="plain"
-                    :disabled.prop="pending || reloadRequired"
-                    @click="retryReload"
-                  >
-                    {{ i18n.t("ui.actions.retry") }}
-                  </ha-button>
-                </template>
-                <section class="mineralization">
-                  <h4>{{ i18n.t("ui.planning.mineralization") }}</h4>
-                  <p v-if="!mineralization || savedWaterStatus === 'outdated'" role="status">
-                    {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
-                  </p>
-                  <template v-if="mineralization">
-                    <WaterTargets v-if="hasTargets" :targets="targets" inline />
-                    <MineralizationFields
-                      :model-value="mineralization"
-                      :has-targets="hasTargets"
-                      :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
-                      @update:model-value="setMineralization"
-                    />
-                    <p v-if="mineralizationStale && !currentQuote" role="status">
-                      {{ i18n.t("ui.planning.preview_outdated") }}
-                    </p>
-                    <p v-if="mineralizationFailure" role="alert">
-                      {{
-                        mineralizationFailure.message ?? i18n.t("ui.planning.mineralization_error")
-                      }}
-                    </p>
-                    <ha-button
-                      type="button"
-                      appearance="outlined"
-                      :disabled.prop="pending || !canPreviewMineralization"
-                      @click="previewMineralization"
+                  <section class="mineralization">
+                    <ExpandableSection
+                      swap
+                      :open="Boolean(mineralization)"
+                      :animate="animationIntent === 'mineralization'"
                     >
-                      {{
-                        i18n.t(
-                          mineralizationFailure
-                            ? "ui.actions.retry"
-                            : "ui.planning.preview_mineralization",
-                        )
-                      }}
-                    </ha-button>
-                    <p v-if="mineralizationPending" class="mineralization-progress" role="status">
-                      <ha-spinner aria-hidden="true" />
-                      {{ i18n.t("ui.states.loading") }}
-                    </p>
-                    <ha-button
-                      ref="mineralizationCancel"
-                      type="button"
-                      appearance="plain"
-                      :disabled.prop="pending || Boolean(uncertainCreate)"
-                      @click="toggleMineralization"
-                    >
-                      {{ i18n.t("ui.planning.cancel_mineralization") }}
-                    </ha-button>
-                    <WaterPlanDetails
-                      v-if="currentQuote"
-                      :preview="currentQuote.preview"
-                      :targets="targets"
-                      :volumes="vesselVolumes(waterVolumes(scaledDraft))"
-                    />
-                  </template>
-                  <ha-button
-                    v-else
-                    ref="mineralizationTrigger"
-                    type="button"
-                    appearance="plain"
-                    :disabled.prop="pending || reloadRequired || Boolean(uncertainCreate)"
-                    @click="toggleMineralization"
-                  >
-                    {{ i18n.t("ui.planning.edit_mineralization") }}
-                  </ha-button>
-                </section>
-              </div>
-            </template>
-          </BreweryForm>
-          <WaterTargets
-            v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
-            :targets="targets"
-          />
-          <WaterPlanDetails
-            v-if="
-              !entry &&
-              displayVolumes?.salt_additions &&
-              (status === 'accepted' || !batch?.edit_form)
-            "
-            :plan="displayVolumes"
-            :targets="targets"
-            :volumes="vesselVolumes(savedWater)"
-          />
-          <ha-button
-            v-if="batch?.edit_form && !entry && hass?.user?.is_admin"
-            type="button"
-            appearance="plain"
-            :disabled.prop="pending || reloadRequired"
-            @click="editVolumes"
-          >
-            {{ i18n.t("ui.planning.edit_volumes") }}
-          </ha-button>
+                      <div class="editor-heading">
+                        <h4 ref="mineralizationHeading" tabindex="-1">
+                          {{ i18n.t("ui.planning.mineralization") }}
+                        </h4>
+                        <ha-icon-button
+                          v-if="mineralization"
+                          :path="closeIcon"
+                          :label="i18n.t('ui.planning.cancel_mineralization')"
+                          :title="i18n.t('ui.planning.cancel_mineralization')"
+                          :disabled.prop="pending || Boolean(uncertainCreate)"
+                          @click="toggleMineralization"
+                        />
+                      </div>
+                      <ContextMessage v-if="!hasTargets && !legacySalts" severity="info">
+                        {{ i18n.t("ui.planning.no_water_target") }}
+                      </ContextMessage>
+                      <template v-if="legacySalts">
+                        <WaterSaltTable :doses="savedDoses" :volumes="vesselVolumes(savedWater)" />
+                        <ContextMessage v-if="removeLegacySalts" severity="warning">
+                          {{ i18n.t("ui.planning.remove_salts_on_save") }}
+                        </ContextMessage>
+                        <ha-button
+                          type="button"
+                          appearance="plain"
+                          :disabled.prop="pending || reloadRequired"
+                          @click="chooseLegacySaltRemoval(!removeLegacySalts)"
+                        >
+                          {{
+                            i18n.t(
+                              removeLegacySalts ? "ui.actions.cancel" : "ui.planning.remove_salts",
+                            )
+                          }}
+                        </ha-button>
+                      </template>
+                      <ContextMessage
+                        v-if="
+                          hasTargets &&
+                          (!mineralization ||
+                            (savedWaterStatus === 'outdated' &&
+                              !(mineralizationStale && !currentQuote)))
+                        "
+                        :severity="
+                          savedWaterStatus === 'outdated' || savedWaterStatus === 'required'
+                            ? 'warning'
+                            : 'info'
+                        "
+                      >
+                        {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
+                      </ContextMessage>
+                      <template v-if="hasTargets && mineralization">
+                        <WaterTargets v-if="hasTargets" :targets="targets" inline />
+                        <MineralizationFields
+                          :model-value="mineralization"
+                          :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
+                          @update:model-value="setMineralization"
+                        />
+                        <ContextMessage
+                          v-if="mineralizationStale && !currentQuote"
+                          severity="warning"
+                        >
+                          {{ i18n.t("ui.planning.preview_outdated") }}
+                        </ContextMessage>
+                        <ContextMessage v-if="mineralizationFailure" severity="error">
+                          {{
+                            mineralizationFailure.message ??
+                            i18n.t("ui.planning.mineralization_error")
+                          }}
+                        </ContextMessage>
+                        <ha-button
+                          v-if="mineralizationFailure && canPreviewMineralization"
+                          type="button"
+                          appearance="outlined"
+                          :disabled.prop="pending || mineralizationPending"
+                          @click="previewMineralization"
+                        >
+                          {{ i18n.t("ui.actions.retry") }}
+                        </ha-button>
+                        <p
+                          v-if="mineralizationPending"
+                          class="mineralization-progress"
+                          role="status"
+                        >
+                          <ha-spinner aria-hidden="true" />
+                          {{ i18n.t("ui.states.loading") }}
+                        </p>
+                        <template v-if="replacesSalts">
+                          <ContextMessage severity="warning">
+                            {{ i18n.t("ui.planning.replace_salts_on_save") }}
+                          </ContextMessage>
+                          <WaterSaltTable
+                            :doses="savedDoses"
+                            :volumes="vesselVolumes(savedWater)"
+                          />
+                        </template>
+                        <WaterPlanDetails
+                          live-preview
+                          :animate-preview="animationIntent === 'quote'"
+                          :preview="currentQuote?.preview"
+                          :targets="targets"
+                          :volumes="vesselVolumes(waterVolumes(scaledDraft))"
+                        />
+                      </template>
+                      <ha-button
+                        v-if="hasTargets && !mineralization"
+                        ref="mineralizationTrigger"
+                        type="button"
+                        appearance="plain"
+                        :disabled.prop="pending || reloadRequired || Boolean(uncertainCreate)"
+                        @click="toggleMineralization"
+                      >
+                        {{ i18n.t("ui.planning.edit_mineralization") }}
+                      </ha-button>
+                    </ExpandableSection>
+                  </section>
+                </div>
+              </template>
+              <template #action-note>
+                <small v-if="waterDirty" class="water-dirty">
+                  {{ i18n.t("ui.planning.unsaved_water_changes") }}
+                </small>
+              </template>
+            </BreweryForm>
+            <WaterTargets
+              v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
+              :targets="targets"
+            />
+            <WaterPlanDetails
+              v-if="
+                entry !== 'volumes' &&
+                displayVolumes?.salt_additions &&
+                (status === 'accepted' || legacySalts || !batch?.edit_form)
+              "
+              :plan="displayVolumes"
+              :targets="targets"
+              :volumes="vesselVolumes(savedWater)"
+            />
+            <ha-button
+              v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
+              ref="waterEditTrigger"
+              type="button"
+              appearance="plain"
+              :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              :class="{ 'inactive-edit-trigger': entry }"
+              @click="editVolumes"
+            >
+              {{
+                i18n.t(
+                  displayVolumes?.salt_additions
+                    ? "ui.planning.edit_volumes"
+                    : "ui.planning.add_water_preparation",
+                )
+              }}
+            </ha-button>
+          </ExpandableSection>
         </section>
         <section
           v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
@@ -1930,136 +2410,172 @@ function start(values: FormValues) {
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
-          <GrainPlan
-            v-if="'recipe_id' in batch.batch.brew"
-            :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${entry === 'grain' ? 'edit' : JSON.stringify(savedGrain)}`"
-            :recipe-id="batch.batch.brew.recipe_id"
-            :recipe-revision="grainRecipeRevision"
-            :scale="batch.batch.recipe_scale ?? 1"
-            :saved="savedGrain"
-            :initial-draft="entry === 'grain' ? savedGrainInput : undefined"
-            :require-reconfirmation="entry === 'grain'"
-            @draft-change="entry === 'grain' && (savedGrainInput = $event)"
-            :editing="entry === 'grain'"
-            :disabled="pending || reloadRequired"
-            @change="changeGrain"
-            @reload="run((client) => read(client, entry === 'grain'))"
-          />
-          <template v-if="entry === 'grain'">
+          <ExpandableSection swap :open="entry === 'grain'" :animate="animationIntent === 'grain'">
+            <GrainPlan
+              v-if="'recipe_id' in batch.batch.brew && entry !== 'grain'"
+              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${JSON.stringify(savedGrain)}`"
+              :recipe-id="batch.batch.brew.recipe_id"
+              :recipe-revision="grainRecipeRevision"
+              :scale="batch.batch.recipe_scale ?? 1"
+              :saved="savedGrain"
+              :disabled="pending || reloadRequired"
+              @change="changeGrain"
+              @reload="run(read)"
+            />
+            <GrainPlan
+              v-if="entry === 'grain' && 'recipe_id' in batch.batch.brew"
+              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:edit`"
+              :recipe-id="batch.batch.brew.recipe_id"
+              :recipe-revision="grainRecipeRevision"
+              :scale="batch.batch.recipe_scale ?? 1"
+              :saved="savedGrain"
+              :initial-draft="savedGrainInput"
+              :initial-preview-paused="grainPreviewPaused"
+              @preview-paused="grainPreviewPaused = $event"
+              require-reconfirmation
+              @draft-change="savedGrainInput = $event"
+              editing
+              :disabled="pending || reloadRequired"
+              @change="changeGrain"
+              @reload="reloadGrainPreview"
+            />
+            <template v-if="entry === 'grain'">
+              <ha-button
+                type="button"
+                appearance="filled"
+                :disabled.prop="pending || reloadRequired || !grainReady"
+                @click="saveGrain"
+              >
+                {{
+                  i18n.t(
+                    grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save",
+                  )
+                }}
+              </ha-button>
+              <ha-button
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending"
+                @click="cancelForm"
+              >
+                {{ i18n.t("ui.actions.cancel") }}
+              </ha-button>
+            </template>
             <ha-button
-              type="button"
-              appearance="filled"
-              :disabled.prop="pending || reloadRequired || !grainReady"
-              @click="saveGrain"
-            >
-              {{
-                i18n.t(
-                  grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save",
-                )
-              }}
-            </ha-button>
-            <ha-button
+              v-if="entry !== 'grain' && hass?.user?.is_admin"
               type="button"
               appearance="plain"
-              :disabled.prop="pending"
-              @click="cancelForm"
+              :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              :class="{ 'inactive-edit-trigger': entry }"
+              @click="editGrain"
             >
-              {{ i18n.t("ui.actions.cancel") }}
+              {{ i18n.t("batch.actions.select_milling_grain") }}
             </ha-button>
-          </template>
-          <ha-button
-            v-else-if="!entry && hass?.user?.is_admin"
-            type="button"
-            appearance="plain"
-            :disabled.prop="pending || reloadRequired"
-            @click="
-              savedGrainInput = { recipeRevision: grainRecipeRevision };
-              entry = 'grain';
-            "
-          >
-            {{ i18n.t("batch.actions.select_milling_grain") }}
-          </ha-button>
+          </ExpandableSection>
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
-          <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-          <BreweryForm
-            v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
-            ref="mashPhFormView"
-            :definition="mashPhForm"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="reloadRequired || invalidMashPh"
-            :confirm-label="i18n.t('ui.actions.save')"
-            @change="(_, values) => (mashPhDraft = values)"
-            @confirm="saveMashPh"
-            @cancel="cancelForm"
+          <ExpandableSection
+            swap
+            :open="Boolean(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)"
+            :animate="animationIntent === 'mash_ph'"
           >
-            <template #before-actions>
-              <MashPhReference
-                :points="authorMashPh"
-                :number="phNumber"
-                :invalid="invalidMashPh"
-                :disabled="pending || reloadRequired"
-                @restore="restoreMashPh"
+            <div class="editor-heading">
+              <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+              <ha-icon-button
+                v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+                :path="restoreIcon"
+                :label="restoreMashPhLabel"
+                :title="restoreMashPhLabel"
+                :disabled.prop="!canRestoreMashPh"
+                @click="restoreMashPh"
               />
-            </template>
-          </BreweryForm>
-          <template v-else>
-            <p>
-              {{
-                savedMashPh
-                  ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
-                  : i18n.t("ui.planning.unknown")
-              }}
-            </p>
-            <ha-button
-              v-if="mashPhForm && !entry && hass?.user?.is_admin"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired"
-              @click="editMashPh"
+            </div>
+            <BreweryForm
+              v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
+              ref="mashPhFormView"
+              :definition="mashPhForm"
+              :format-number="phInputNumber"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending"
+              :confirm-disabled="reloadRequired || invalidMashPh"
+              :confirm-label="i18n.t('ui.actions.save')"
+              @change="(_, values) => (mashPhDraft = values)"
+              @confirm="saveMashPh"
+              @cancel="cancelForm"
             >
-              {{ i18n.t("ui.planning.edit_mash_ph") }}
-            </ha-button>
-          </template>
+              <template #before-actions>
+                <MashPhReference
+                  :points="authorMashPh"
+                  :number="phNumber"
+                  :invalid="invalidMashPh"
+                />
+              </template>
+            </BreweryForm>
+            <template v-if="!(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)">
+              <p>
+                {{
+                  savedMashPh
+                    ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
+                    : i18n.t("ui.planning.unknown")
+                }}
+              </p>
+              <ha-button
+                v-if="mashPhForm && hass?.user?.is_admin"
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                :class="{ 'inactive-edit-trigger': entry }"
+                @click="editMashPh"
+              >
+                {{ i18n.t("ui.planning.edit_mash_ph") }}
+              </ha-button>
+            </template>
+          </ExpandableSection>
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
-          <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
-          <BreweryForm
-            v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
-            :definition="coolingForm"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="reloadRequired"
-            :confirm-label="i18n.t('ui.actions.save')"
-            @change="changeCooling"
-            @confirm="saveCooling"
-            @cancel="cancelForm"
-          />
-          <template v-else>
-            <ul class="cooling-values">
-              <li>
-                {{ i18n.t("batch.fields.chiller_type") }}:
-                {{
-                  savedCooling?.chiller_type
-                    ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
-                    : i18n.t("ui.planning.chiller_unspecified")
-                }}
-              </li>
-              <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
-            </ul>
-            <ha-button
-              v-if="batch.edit_form && !entry && hass?.user?.is_admin"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired"
-              @click="editCooling"
-            >
-              {{ i18n.t("ui.planning.edit_cooling") }}
-            </ha-button>
-          </template>
+          <ExpandableSection
+            swap
+            :open="Boolean(entry === 'cooling' && coolingForm && hass?.user?.is_admin)"
+            :animate="animationIntent === 'cooling'"
+          >
+            <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+            <BreweryForm
+              v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
+              :definition="coolingForm"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending"
+              :confirm-disabled="reloadRequired"
+              :confirm-label="i18n.t('ui.actions.save')"
+              @change="changeCooling"
+              @confirm="saveCooling"
+              @cancel="cancelForm"
+            />
+            <template v-if="!(entry === 'cooling' && coolingForm && hass?.user?.is_admin)">
+              <ul class="cooling-values">
+                <li>
+                  {{ i18n.t("batch.fields.chiller_type") }}:
+                  {{
+                    savedCooling?.chiller_type
+                      ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
+                      : i18n.t("ui.planning.chiller_unspecified")
+                  }}
+                </li>
+                <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
+              </ul>
+              <ha-button
+                v-if="batch.edit_form && hass?.user?.is_admin"
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                :class="{ 'inactive-edit-trigger': entry }"
+                @click="editCooling"
+              >
+                {{ i18n.t("ui.planning.edit_cooling") }}
+              </ha-button>
+            </template>
+          </ExpandableSection>
         </section>
       </div>
       <div
@@ -2071,10 +2587,8 @@ function start(values: FormValues) {
         tabindex="0"
       >
         <template v-if="savedRecipe && hass">
-          <RecipeIngredients
+          <IngredientTable
             :recipe="savedRecipe.beerjson"
-            part="ingredients"
-            compact
             :language="hass.language"
             :number-format="hass.locale?.number_format"
             :i18n="i18n"
@@ -2115,42 +2629,40 @@ function start(values: FormValues) {
 </template>
 
 <style scoped>
-.instrument-labels {
+.creation-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-block-end: 16px;
   overflow-wrap: anywhere;
 }
-.instrument-labels ul {
-  margin-block: 4px 0;
-  padding-inline-start: 24px;
+.creation-heading > svg {
+  flex: none;
+}
+.creation-heading > div {
+  min-width: 0;
+  color: var(--secondary-text-color);
+}
+.creation-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--primary-text-color);
+}
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.batch-state {
-  color: var(--secondary-text-color, inherit);
+.batch-tabs {
+  margin-block: 12px;
 }
-.batch-tabs,
 .batch-actions {
   display: grid;
   gap: 8px;
   margin-block: 12px;
-}
-.batch-tabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--divider-color);
-}
-.batch-tabs button {
-  min-height: 44px;
-  padding: 0.4em 0.1em;
-  font: inherit;
-  color: inherit;
-  overflow-wrap: anywhere;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-}
-.batch-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--primary-color, currentColor);
-}
-.batch-actions {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
 }
@@ -2173,6 +2685,29 @@ function start(values: FormValues) {
   overflow-wrap: anywhere;
 }
 
+/* The short pH labels and decimal values fit in smaller fields than volume inputs. */
+:deep([data-form-row="mash_ph_lower"]) {
+  --field-min-width: 8em;
+  --field-gap: 0.5em;
+}
+:deep([data-form-row="mash_ph_lower"] > .field) {
+  margin-bottom: 8px;
+}
+
+.editor-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  --ha-icon-button-size: 44px;
+}
+.editor-heading ha-icon-button {
+  flex-shrink: 0;
+}
+/* Keep neighboring groups in place while another editor owns the actions. */
+.inactive-edit-trigger {
+  visibility: hidden;
+}
 .water-editor {
   flex: 0 0 100%;
 }
@@ -2191,13 +2726,28 @@ function start(values: FormValues) {
   color: var(--secondary-text-color, inherit);
 }
 .water-total,
-.water-metrics,
-.start-reasons {
+.water-metrics {
   overflow-wrap: anywhere;
 }
+.start-reasons {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.scale-unavailable {
+  display: grid;
+  gap: 4px;
+  margin-block-end: 10px;
+}
+.scale-unavailable small,
+.water-dirty {
+  color: var(--secondary-text-color, inherit);
+}
 .mineralization {
-  margin-block-start: 16px;
+  margin-block-start: 12px;
   border-block-start: 1px solid var(--divider-color);
+}
+.mineralization h4 {
+  margin-block: 8px;
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;
@@ -2211,7 +2761,8 @@ function start(values: FormValues) {
   overflow-wrap: anywhere;
 }
 
-.planned-start,
+.historical-date,
+.batch-style,
 .water-volumes,
 .cooling-values {
   overflow-wrap: anywhere;

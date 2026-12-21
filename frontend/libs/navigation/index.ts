@@ -1,25 +1,27 @@
 import { atom, readonlyType } from "nanostores";
 
-type Entry<Screen> = {
+type Entry<Screen, Context> = {
   readonly key: number;
   readonly screen: Readonly<Screen>;
+  readonly context?: Readonly<Context>;
 };
 
-function snapshot<Screen>(entries: readonly Entry<Screen>[], cursor: number) {
-  const { key, screen } = entries[cursor];
+function snapshot<Screen, Context>(entries: readonly Entry<Screen, Context>[], cursor: number) {
+  const { key, screen, context } = entries[cursor];
   return {
     entries,
     cursor,
     key,
     screen,
+    context,
     canBack: cursor > 0,
     canForward: cursor < entries.length - 1,
   } as const;
 }
 
-export function createNavigation<Screen extends object>(
+export function createNavigation<Screen extends object, Context extends object = object>(
   initialScreen: Screen,
-  restored?: { entries: readonly Entry<Screen>[]; cursor: number; nextKey: number },
+  restored?: { entries: readonly Entry<Screen, Context>[]; cursor: number; nextKey: number },
 ) {
   let nextKey = restored?.nextKey ?? 1;
   const state = atom(
@@ -41,10 +43,24 @@ export function createNavigation<Screen extends object>(
       const entry = { key: (reuseNext && entries[cursor + 1]?.key) || nextKey++, screen };
       state.set(snapshot([...entries.slice(0, cursor + 1), entry], cursor + 1));
     },
-    replace(screen: Screen, key = state.get().key) {
+    replace(screen: Screen, key = state.get().key, preserveContext: boolean | Context = false) {
       const { entries, cursor } = state.get();
       const index = entries.findIndex((entry) => entry.key === key);
-      if (index !== -1) state.set(snapshot(entries.with(index, { key, screen }), cursor));
+      if (index === -1) return;
+      const context =
+        typeof preserveContext === "boolean"
+          ? preserveContext
+            ? entries[index].context
+            : undefined
+          : preserveContext;
+      state.set(snapshot(entries.with(index, { key, screen, context }), cursor));
+    },
+    updateContext(update: (previous: Readonly<Context> | undefined) => Context | undefined) {
+      const { entries, cursor } = state.get();
+      const entry = entries[cursor];
+      const context = update(entry.context);
+      if (context === entry.context) return;
+      state.set(snapshot(entries.with(cursor, { ...entry, context }), cursor));
     },
     moveTo,
     back() {

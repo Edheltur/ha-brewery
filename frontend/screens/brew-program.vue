@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IngredientIcon from "../ingredient-icon.vue";
 import { instrumentType } from "./instrument-display";
 import { computed } from "vue";
 import type { BrewState } from "../websocket/models.jsonschema";
@@ -32,7 +33,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       :total="program.grain.total_mass"
       :milling="program.grain.requires_milling ? program.grain.milling_mass : undefined"
     />
-    <table>
+    <table class="grain-table">
       <tbody>
         <tr v-for="(grain, index) in program.grain.items" :key="index">
           <td v-if="program.grain.requires_milling" class="milling">
@@ -42,7 +43,13 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               :aria-label="i18n.t('brew.preparation.milling_selected')"
             />
           </td>
-          <td>{{ grain.name }}</td>
+          <td>
+            <span class="ingredient-name"
+              ><IngredientIcon kind="malt" :color="grain.color" /><span>{{
+                grain.name
+              }}</span></span
+            >
+          </td>
           <td class="quantity">{{ display.quantity(grain.mass) }}</td>
         </tr>
       </tbody>
@@ -58,23 +65,22 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     v-if="section === 'water' && program.salts?.length"
     :doses="program.salts"
     :volumes="{
-      mash: display.quantity(program.mash_water),
+      mash: display.quantity(program.mash_water, 'waterPlan'),
       sparge:
         program.sparge_with_reserve &&
         display.volumeAtReference(program.sparge_with_reserve.value, 'calculatedWater'),
     }"
-    source-precision
   />
 
   <p v-if="section === 'brewery'" class="hint">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
   <dl v-if="section === 'brewery' || section === 'heating'">
     <template v-if="program.mash_water">
       <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
-      <dd>{{ display.quantity(program.mash_water) }}</dd>
+      <dd>{{ display.quantity(program.mash_water, "waterPlan") }}</dd>
     </template>
     <template v-if="program.heating_temperature">
       <dt>{{ i18n.t("brew.preparation.heating_temperature") }}</dt>
-      <dd>{{ display.quantity(program.heating_temperature) }}</dd>
+      <dd>{{ display.quantity(program.heating_temperature, "measurement") }}</dd>
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
@@ -84,11 +90,23 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       v-for="addition in program.initial_other_additions"
       :key="`${addition.kind}:${addition.index}`"
     >
-      <dt>{{ addition.name }}</dt>
+      <dt>
+        <span class="ingredient-name"
+          ><IngredientIcon :kind="addition.kind" /><span>{{ addition.name }}</span></span
+        >
+      </dt>
       <dd>{{ display.quantity(addition.amount) }}</dd>
     </template>
   </dl>
   <p v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
+
+  <dl v-if="!section && program.mash_water && program.mash_water_source">
+    <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
+    <dd>
+      {{ display.quantity(program.mash_water, "waterPlan") }}
+      ({{ i18n.t(`brew.report.mash_water_${program.mash_water_source}`) }})
+    </dd>
+  </dl>
 
   <template v-if="(section === 'brewery' || !section) && program.mash?.rests.length">
     <h4>
@@ -99,7 +117,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <tbody>
         <tr v-for="(rest, index) in program.mash.rests" :key="index">
           <td>{{ rest.name }}</td>
-          <td class="quantity">{{ display.quantity(rest.temperature) }}</td>
+          <td class="quantity">{{ display.quantity(rest.temperature, "measurement") }}</td>
           <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
         </tr>
       </tbody>
@@ -136,7 +154,13 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
             v-for="addition in program.boil.additions"
             :key="`${addition.kind}:${addition.index}`"
           >
-            <th scope="row" role="rowheader">{{ addition.number }}. {{ addition.name }}</th>
+            <th scope="row" role="rowheader">
+              <span class="ingredient-name"
+                ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
+                  >{{ addition.number }}. {{ addition.name }}</span
+                ></span
+              >
+            </th>
             <td role="cell" class="quantity">
               {{ display.quantity(addition.amount)?.replace(/ (?=\S+$)/, " ") }}
             </td>
@@ -164,8 +188,13 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <h4>{{ display.stage(group.stage) }}</h4>
       <ul>
         <li v-for="addition in group.additions" :key="`${addition.kind}:${addition.index}`">
-          {{ addition.number }}. {{ addition.name }} · {{ display.quantity(addition.amount) }} ·
-          {{ display.additionCondition(addition) }}
+          <span class="ingredient-name"
+            ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
+              >{{ addition.number }}. {{ addition.name }} ·
+              {{ display.quantity(addition.amount) }} ·
+              {{ display.additionCondition(addition) }}</span
+            ></span
+          >
         </li>
       </ul>
     </template>
@@ -223,6 +252,23 @@ th:first-child {
 }
 td.quantity {
   white-space: nowrap;
+}
+.ingredient-name {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25em;
+  overflow-wrap: anywhere;
+}
+.ingredient-name ha-icon {
+  --mdc-icon-size: 1em;
+}
+.grain-table {
+  table-layout: fixed;
+}
+.grain-table .quantity {
+  inline-size: 36%;
+  white-space: normal;
 }
 .milling {
   width: 24px;

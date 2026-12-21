@@ -203,6 +203,44 @@ def _batch() -> dict:
     return batch
 
 
+def _batch_with_mash_water_on_heating() -> dict:
+    batch = _batch()
+    batch["water_plan"] = {
+        "mash_water_volume": _volume(40, 20),
+        "sparge_water_volume": _volume(8, 20),
+        "sparge_water_reserve_volume": _volume(0, 20),
+    }
+    brew = batch["brew"]
+    stages = brew["process"]["stages"]
+    mashing = next(stage for stage in stages if stage["name"] == "mashing")
+    [measurement] = [
+        action
+        for action in mashing["commands"]
+        if action["name"] == "confirm_mash_water"
+    ]
+    mashing["commands"].remove(measurement)
+    preparation = stages[0]
+    [transition] = [
+        action for action in preparation["commands"] if action.get("to") == "mashing"
+    ]
+    transition["to"] = "mash_water_heating"
+    stages.insert(
+        1,
+        {
+            "name": "mash_water_heating",
+            "commands": [measurement, {"name": "start_mashing", "to": "mashing"}],
+        },
+    )
+    journal = brew["journal"]
+    journal[0]["to"] = "mash_water_heating"
+    journal[1]["stage"] = "mash_water_heating"
+    journal.insert(
+        2,
+        _entry(2, "mash_water_heating", "transition", id="start_mashing", to="mashing"),
+    )
+    return batch
+
+
 class BrewReportTest(TestCase):
     def _report(self, raw: dict) -> BrewReport:
         batch = DocumentLoader().batch_payload(raw)
@@ -225,15 +263,15 @@ class BrewReportTest(TestCase):
 
         brew["journal"].extend(
             [
-                _entry(12, "mash_water_heating", "transition", to="mashing", id="mash"),
                 _entry(
-                    13,
-                    "mashing",
+                    11,
+                    "mash_water_heating",
                     "measurement",
                     id="water",
                     metric="mash_water_volume",
                     value=_volume(21, 65),
                 ),
+                _entry(12, "mash_water_heating", "transition", to="mashing", id="mash"),
             ]
         )
         charged = self._report(raw)
@@ -310,11 +348,13 @@ class BrewReportTest(TestCase):
         raw = _batch()
         brew = raw["brew"]
         fact = brew["journal"].pop(2)
-        self.assertIsNone(self._report(raw).extract.grain_kg)
-        self.assertIsNone(self._report(raw).extract.boil_start.potential_kg)
+        extract = self._report(raw).extract
+        self.assertIsNone(extract.grain_kg)
+        self.assertIsNone(extract.boil_start.potential_kg)
         brew["journal"].insert(2, fact)
-        self.assertAlmostEqual(self._report(raw).extract.grain_kg, 4.5)
-        self.assertAlmostEqual(self._report(raw).extract.boil_start.potential_kg, 3.6)
+        extract = self._report(raw).extract
+        self.assertAlmostEqual(extract.grain_kg, 4.5)
+        self.assertAlmostEqual(extract.boil_start.potential_kg, 3.6)
 
     def test_completed_brew_normalizes_balances_and_uses_actual_times(self) -> None:
         raw = _batch()
@@ -628,6 +668,30 @@ class BrewReportTest(TestCase):
         self.assertAlmostEqual(report.volumes.evaporation_balance_l, 5)
         self.assertIsNone(report.extract.boil_end.mass_kg)
         self.assertIsNone(report.extract.boil_end.efficiency_pct)
+
+    def test_planned_mash_water_supplies_dependent_estimates(self) -> None:
+        batch = _batch_with_mash_water_on_heating()
+        journal = batch["brew"]["journal"]
+        measurement = journal.pop(1)
+        report = self._report(batch)
+        self.assertEqual(report.volumes.mash_water_source, "plan")
+        self.assertEqual(report.volumes.mash_water_l, 40)
+        self.assertAlmostEqual(report.volumes.total_water_l, 50)
+        self.assertAlmostEqual(report.volumes.water_yield_pct, 40)
+        self.assertAlmostEqual(report.volumes.water_l_per_transferred_l, 2.5)
+        self.assertIsNotNone(report.volumes.mash_water_l_per_kg)
+        self.assertIsNotNone(report.extract.estimated_pre_boil_water_loss_kg)
+        self.assertNotIn(
+            "mash_water", {issue.subject for issue in report.conclusion_issues}
+        )
+
+        measurement["value"]["volume"] = _quantity(1e308, "gal")
+        journal.insert(1, measurement)
+        report = self._report(batch)
+        self.assertIsNone(report.volumes.mash_water_source)
+        self.assertIsNone(report.volumes.mash_water_l)
+        self.assertIsNone(report.volumes.total_water_l)
+        self.assertIsNone(report.extract.estimated_pre_boil_water_loss_kg)
 
     def test_missing_mash_water_groups_water_conclusions(self) -> None:
         raw = _batch()

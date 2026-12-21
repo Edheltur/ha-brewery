@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+import { useStore } from "@nanostores/vue";
 import { expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { createBreweryLocalization } from "../localization";
+import type { FormDefinition, FormValues } from "./models.jsonschema";
 import BreweryForm from "./brewery-form.vue";
-import { preparation, waterVolumes } from "./examples";
-import Poc from "./poc/poc.vue";
+import { gravitySample, preparation, waterVolumes } from "./examples";
 
 it("lets the caller dismiss an invalid form definition", async ({ onTestFinished }) => {
   const root = document.createElement("div");
@@ -129,7 +130,9 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
   await submit("30,01");
   expect(temperature.getAttribute("aria-invalid")).toBe("true");
   expect(temperature.closest(".field")?.querySelector(".helper")?.textContent).toBe("°C");
-  expect(temperature.closest(".field")?.querySelector("[role=alert]")).toBeTruthy();
+  expect(temperature.closest(".field")?.querySelector("[role=alert]")?.textContent).toBe(
+    "At most 30 °C",
+  );
   expect(confirm).not.toHaveBeenCalled();
 
   await submit("-2,12547");
@@ -137,11 +140,18 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
   expect(confirm.mock.calls).toEqual([[{ temperature: -2.12547 }], [{ temperature: -1.8125 }]]);
 });
 
-it("updates PoC form labels without replacing the input or losing the draft", async ({
+it("updates form labels without replacing the input or losing the draft", async ({
   onTestFinished,
 }) => {
   const root = document.createElement("div");
-  const app = createApp(Poc, { hass: { language: "en", callWS: vi.fn() } });
+  const { state, setLocale } = createBreweryLocalization();
+  const i18n = useStore(state);
+  const confirm = vi.fn();
+  const hass = { language: "en", callWS: vi.fn() };
+  await setLocale("en");
+  const app = createApp(() =>
+    h(BreweryForm, { definition: waterVolumes, i18n: i18n.value, hass, onConfirm: confirm }),
+  );
   document.body.append(root);
   app.mount(root);
   onTestFinished(() => {
@@ -149,14 +159,12 @@ it("updates PoC form labels without replacing the input or losing the draft", as
     root.remove();
   });
 
-  root.querySelector("button")!.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector("form")?.textContent).toContain("Mash water volume"),
-  );
+  expect(root.querySelector("form")?.textContent).toContain("Mash water volume");
   const input = root.querySelector<HTMLInputElement>("form input")!;
   input.value = "26.512345";
   input.dispatchEvent(new Event("input"));
-  [...root.querySelectorAll("button")].find((button) => button.textContent === "EN / RU")!.click();
+  await setLocale("ru");
+  await nextTick();
 
   await vi.waitFor(() =>
     expect(root.querySelector("form")?.textContent).toContain("Объём воды для затора"),
@@ -164,11 +172,7 @@ it("updates PoC form labels without replacing the input or losing the draft", as
   expect(root.querySelector("form input")).toBe(input);
   expect(input.value).toBe("26.512345");
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() =>
-    expect(JSON.parse(root.querySelector("output")!.textContent!)).toMatchObject({
-      mash: 26.512345,
-    }),
-  );
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mash: 26.512345 }));
 });
 
 it("waits for lazy selectors, then blocks edits and submission while pending", async ({
@@ -243,7 +247,26 @@ it("keeps the active definition and resets only declared drafts on selection cha
   }
   const root = document.createElement("div");
   const hass = shallowRef({ language: "en", callWS: vi.fn() });
-  const app = createApp({ render: () => h(Poc, { hass: hass.value }) });
+  const { state, setLocale } = createBreweryLocalization();
+  const i18n = useStore(state);
+  const open = shallowRef(true);
+  const pending = shallowRef(false);
+  const errors = shallowRef<Record<string, string>>();
+  const confirm = vi.fn<(values: FormValues) => void>();
+  await setLocale("en");
+  const app = createApp(() =>
+    open.value
+      ? h(BreweryForm, {
+          definition: gravitySample,
+          hass: hass.value,
+          i18n: i18n.value,
+          pending: pending.value,
+          errors: errors.value,
+          onConfirm: confirm,
+          onCancel: () => (open.value = false),
+        })
+      : null,
+  );
   document.body.append(root);
   app.mount(root);
   onTestFinished(() => {
@@ -266,7 +289,6 @@ it("keeps the active definition and resets only declared drafts on selection cha
     control(name).dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
   const submit = () => root.querySelector("form")!.requestSubmit();
 
-  button("Gravity sample").click();
   await vi.waitFor(() => expect(button("Confirm").disabled).toBe(false));
   expect(number("gravity").value).toBe("1.05");
   expect(number("temperature").value).toBe("20");
@@ -276,8 +298,8 @@ it("keeps the active definition and resets only declared drafts on selection cha
   input(original, "1,025");
   original.focus();
   select("scale", "sg");
-  hass.value = { ...hass.value };
-  button("EN / RU").click();
+  hass.value = { ...hass.value, language: "ru" };
+  await setLocale("ru");
   await vi.waitFor(() => expect(root.querySelector("form")?.textContent).toContain("Значение"));
   expect(document.activeElement).toBe(original);
   expect(control("scale")).toBe(scale);
@@ -289,26 +311,27 @@ it("keeps the active definition and resets only declared drafts on selection cha
   await nextTick();
   expect(number("gravity").value).toBe("");
   expect(number("temperature").value).toBe("");
-  expect(number("gravity").getAttribute("aria-required")).not.toBe("true");
+  expect(number("gravity").required).toBe(false);
   expect(root.querySelector("form")?.textContent).toContain("Брикс (°Bx)");
   expect(control("instrument").value).toBe("sample");
   input(number("gravity"), "0");
   submit();
   await nextTick();
-  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({
+  expect(confirm).toHaveBeenLastCalledWith({
     scale: "brix",
     gravity: 0,
     instrument: "sample",
   });
 
-  root.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  confirm.mockImplementationOnce(() => (pending.value = true));
   input(number("gravity"), "2.12547");
   input(number("temperature"), "23");
   submit();
   await nextTick();
   expect(number("gravity").disabled).toBe(true);
   select("scale", "sg");
-  button("Return server error").click();
+  errors.value = { base: "ui.form.invalid" };
+  pending.value = false;
   await nextTick();
   expect(control("scale").value).toBe("brix");
   expect(number("gravity").value).toBe("2.12547");
@@ -317,7 +340,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   input(number("gravity"), "2,");
   select("scale", "sg");
   await nextTick();
-  expect(number("gravity").getAttribute("aria-required")).toBe("true");
+  expect(number("gravity").required).toBe(true);
   expect(number("gravity").value).toBe("");
   expect(number("temperature").value).toBe("");
   input(number("gravity"), "1,04");
@@ -326,7 +349,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   expect(number("gravity")).toBeNull();
   submit();
   await nextTick();
-  expect(JSON.parse(root.querySelector("output")!.textContent!)).toEqual({ instrument: "sample" });
+  expect(confirm).toHaveBeenLastCalledWith({ instrument: "sample" });
   select("scale", "sg");
   await nextTick();
   expect(number("gravity").value).toBe("");
@@ -334,7 +357,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
   root.querySelector<HTMLButtonElement>('form button[type="button"]')!.click();
   await nextTick();
   expect(root.querySelector("form")).toBeNull();
-  button("Gravity sample").click();
+  open.value = true;
   await nextTick();
   expect(number("gravity").value).toBe("1,05");
 });
@@ -437,4 +460,190 @@ it("upgrades the form actions after late HA registration without replacing the d
   await nextTick();
   root.querySelector<HTMLElement>("ha-button[appearance=plain]")!.click();
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("describes both hydrometer inputs with one method even when temperature is invalid", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const confirm = vi.fn();
+  const cancel = vi.fn();
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const number = { number: { mode: "box", step: "any", max: 30 } } as const;
+  const app = createApp(BreweryForm, {
+    definition: {
+      schema: [
+        {
+          name: "hydrometer",
+          label_key: "brew.sample.hydrometer",
+          helper_key: "ui.form.specific_gravity",
+          selector: number,
+        },
+        {
+          name: "hydrometer_temperature",
+          label_key: "brew.sample.hydrometer_temperature",
+          selector: number,
+        },
+        {
+          name: "refractometer",
+          label_key: "brew.sample.refractometer",
+          helper_key: "ui.form.brix",
+          selector: number,
+        },
+        {
+          name: "ph",
+          label_key: "brew.sample.ph",
+          selector: number,
+        },
+      ],
+      data: { hydrometer: 0, hydrometer_temperature: 31 },
+      rows: [["hydrometer", "hydrometer_temperature"]],
+    },
+    i18n: state.get(),
+    hass: { language: "en", callWS: vi.fn() },
+    onConfirm: confirm,
+    onCancel: cancel,
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const [reading, temperature, optics, ph] = root.querySelectorAll("input");
+  expect(temperature.labels?.[0]?.textContent?.trim()).toBe("Temperature");
+  expect(temperature.getAttribute("aria-label")).toBe("Hydrometer sample temperature");
+  const helper = root.querySelector(".row-help")!;
+  expect(helper.previousElementSibling).toBe(temperature.closest(".field"));
+  root.querySelector("form")!.requestSubmit();
+  await nextTick();
+  expect(reading.getAttribute("aria-describedby")).toBe(helper.id);
+  const descriptions = temperature.getAttribute("aria-describedby")!.split(" ");
+  expect(descriptions).toHaveLength(2);
+  expect(descriptions).toContain(helper.id);
+  const error = descriptions.find((id) => id !== helper.id)!;
+  expect(document.getElementById(error)?.closest(".field")).toBe(temperature.closest(".field"));
+  expect(optics.getAttribute("aria-describedby")).not.toContain(helper.id);
+  expect(ph.hasAttribute("aria-describedby")).toBe(false);
+  expect(temperature.getAttribute("aria-invalid")).toBe("true");
+  expect(confirm).not.toHaveBeenCalled();
+
+  root.querySelector<HTMLElement>("button[type=button], ha-button[type=button]")!.click();
+  expect(cancel).toHaveBeenCalledOnce();
+  temperature.value = "20,125";
+  temperature.dispatchEvent(new Event("input"));
+  await nextTick();
+  root.querySelector("form")!.requestSubmit();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({
+    hydrometer: 0,
+    hydrometer_temperature: 20.125,
+  });
+});
+
+it("focuses local errors only on confirmation and keeps the raw draft across region changes", async ({
+  onTestFinished,
+}) => {
+  const root = document.createElement("div");
+  const { state, setLocale } = createBreweryLocalization();
+  const hass = shallowRef({
+    language: "ru",
+    locale: { number_format: "decimal_comma" as "decimal_comma" | "comma_decimal" },
+    callWS: vi.fn(),
+  });
+  const errors = shallowRef<Record<string, string>>({});
+  const confirm = vi.fn();
+  const definition: FormDefinition = {
+    schema: [
+      {
+        name: "hidden",
+        label_key: "ui.fields.amount",
+        visible: { field: "temperature", value: "hidden" },
+        selector: { number: { mode: "box", min: 0, step: "any" } },
+      },
+      {
+        name: "temperature",
+        label_key: "ui.fields.amount",
+        required: true,
+        selector: {
+          number: { mode: "box", min: 0, max: 102.5, step: "any", unit_of_measurement: "C" },
+        },
+      },
+      {
+        name: "count",
+        label_key: "ui.fields.amount",
+        selector: { number: { mode: "box", step: 3, min: 2 } },
+      },
+      {
+        name: "volume",
+        label_key: "ui.fields.amount",
+        selector: { number: { mode: "box", min: 0, step: "any", unit_of_measurement: "l" } },
+      },
+    ],
+    data: { hidden: -1, count: 3, volume: -1 },
+    rows: [["temperature", "count"]],
+  };
+  await setLocale("ru");
+  const app = createApp({
+    setup: () => () =>
+      h(BreweryForm, {
+        definition,
+        hass: hass.value,
+        i18n: state.get(),
+        errors: errors.value,
+        onConfirm: confirm,
+      }),
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const form = root.querySelector("form")!;
+  const [temperature, count, volume] = form.querySelectorAll("input");
+  function enter(input: HTMLInputElement, value: string) {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  }
+  expect(form.querySelector("[role=alert]")).toBeNull();
+  count.focus();
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.activeElement).toBe(temperature));
+  expect(temperature.closest(".field")?.textContent).toContain("Обязательное поле");
+  expect(count.closest(".field")?.textContent).toContain("Шаг 3 от 2");
+  expect(volume.closest(".field")?.textContent).toContain("Не менее 0 л");
+  enter(volume, "");
+  enter(temperature, ",");
+  await nextTick();
+  expect(form.textContent).toContain("Введите число");
+  enter(temperature, "102,75");
+  temperature.setSelectionRange(3, 3);
+  await nextTick();
+  expect(form.textContent).toContain("От 0 до 102,5 °C");
+  await setLocale("en");
+  hass.value = { ...hass.value, language: "en", locale: { number_format: "comma_decimal" } };
+  await nextTick();
+  expect(form.textContent).toContain("From 0 to 102.5 °C");
+  expect(document.activeElement).toBe(temperature);
+  expect(temperature.value).toBe("102,75");
+  expect(temperature.selectionStart).toBe(3);
+  enter(temperature, "12,5");
+  await nextTick();
+  expect(document.activeElement).toBe(temperature);
+  expect(temperature.getAttribute("aria-invalid")).toBe("false");
+  expect(confirm).not.toHaveBeenCalled();
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.activeElement).toBe(count));
+  enter(count, "5");
+  await nextTick();
+  form.requestSubmit();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ temperature: 12.5, count: 5 });
+  count.focus();
+  errors.value = { base: "ui.states.component_unavailable" };
+  await nextTick();
+  expect(form.querySelector("[role=alert]")).toBeTruthy();
+  expect(document.activeElement).toBe(count);
+  expect(confirm).toHaveBeenCalledOnce();
 });

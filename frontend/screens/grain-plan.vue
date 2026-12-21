@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import IngredientIcon from "../ingredient-icon.vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { GrainInput } from "../planning-draft";
 import DecimalInput from "../forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../forms/form-values";
@@ -22,6 +23,7 @@ const props = defineProps<{
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
+  initialPreviewPaused?: boolean;
   requireReconfirmation?: boolean;
   restoreFocus?: boolean;
   editing?: boolean;
@@ -31,9 +33,9 @@ const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
   reload: [];
   draftChange: [draft: GrainInput];
+  previewPaused: [paused: boolean];
 }>();
-const { hass, i18n, formatting } = useRecipeScreenUi();
-const nativeCheckbox = !customElements.get("ha-checkbox");
+const { onlineContext, hass, i18n, formatting } = useRecipeScreenUi();
 const initialSelection = props.initialDraft?.selection;
 const selectionOutdated =
   props.initialDraft?.recipeRevision !== props.recipeRevision &&
@@ -47,18 +49,27 @@ const initialConditioning = props.saved
   ? props.saved.grain_conditioning
   : props.defaultConditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
-watch(
-  [selection, conditioning, needsConfirmation],
-  ([selection, conditioning, needsConfirmation]) => {
-    emit("draftChange", {
-      selection,
-      conditioning,
-      recipeRevision: props.recipeRevision,
-      needsConfirmation,
-    });
-  },
-  { flush: "sync" },
-);
+function publishDraft() {
+  emit("draftChange", {
+    selection: selection.value,
+    conditioning: conditioning.value,
+    recipeRevision: props.recipeRevision,
+    needsConfirmation: needsConfirmation.value,
+  });
+}
+watch([selection, conditioning, needsConfirmation], publishDraft, { flush: "sync" });
+
+let initialPreviewPaused = props.initialPreviewPaused ?? false;
+let unmounting = false;
+onBeforeUnmount(() => {
+  unmounting = true;
+});
+function pauseInitialPreview() {
+  initialPreviewPaused = true;
+  // Preserve the basis for selection confirmation when the parent replaces this editor.
+  publishDraft();
+  emit("previewPaused", true);
+}
 const conditioningText = computed(() => {
   if (conditioning.value !== undefined) return conditioning.value;
   const value = initialConditioning;
@@ -92,14 +103,6 @@ const checked = computed(() =>
     .map(({ index }) => index),
 );
 
-const showConditioning = computed(
-  () =>
-    props.editing &&
-    (checked.value.length > 0 ||
-      needsConfirmation.value ||
-      (outdated.value && Boolean(preview.value?.grain.milling_mass.value))),
-);
-
 function payload(): Draft {
   return {
     ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
@@ -121,7 +124,7 @@ function toggle(index: number, selected: boolean) {
 
 const connectionReady = ref(false);
 watch(
-  [() => Boolean(hass.value), () => hass.value?.connection],
+  [onlineContext, () => hass.value?.connection],
   ([available, connection], _, onCleanup) => {
     const ready = () => (connectionReady.value = true);
     const disconnected = () => (connectionReady.value = false);
@@ -150,14 +153,17 @@ watch(
     connectionReady,
   ],
   async ([recipeId, revision, scale], previous, onCleanup) => {
+    if (unmounting) return;
     const client = hass.value;
     ready.value = false;
+    if (props.editing && !connectionReady.value && pending.value && !preview.value)
+      pauseInitialPreview();
     pending.value = false;
     if (previous?.length && (recipeId !== previous[0] || revision !== previous[1])) {
       preview.value = undefined;
     }
     error.value = false;
-    stale.value = false;
+    if (!props.editing) stale.value = false;
     const invalid = selection.value?.length !== 0 && !validPercentage.value;
     if (props.editing) {
       if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
@@ -165,6 +171,22 @@ watch(
     }
     if (!connectionReady.value) previewKey = undefined;
     if (!client || !connectionReady.value || scale === undefined || invalid) return;
+    // Reconnection alone does not retry an interrupted editor preview.
+    if (props.editing && previous?.at(-1) === false) return;
+    if (props.editing && (stale.value || initialPreviewPaused)) {
+      const grainChanged =
+        previous?.length &&
+        (selection.value !== previous[3] ||
+          conditioning.value !== previous[4] ||
+          needsConfirmation.value !== previous[5]);
+      if (!grainChanged) return;
+      if (stale.value) {
+        emit("reload");
+        return;
+      }
+      initialPreviewPaused = false;
+      emit("previewPaused", false);
+    }
     const request = {
       type: "brewery/batches/preview_grain",
       recipe_id: recipeId,
@@ -201,8 +223,10 @@ watch(
         if (props.editing) selection.value = [];
         return;
       }
-      error.value = true;
+      error.value = !props.editing;
       stale.value = code === "planning_conflict";
+      if (props.editing && !preview.value && !stale.value && code !== "milling_selection_outdated")
+        pauseInitialPreview();
     } finally {
       if (active) pending.value = false;
     }
@@ -219,9 +243,9 @@ watch(
     <GrainSummary
       :total="preview?.grain.total_mass"
       :milling="preview?.grain.milling_mass"
-      reserve-status
+      :reserve-status="!editing"
       :outdated="outdated"
-      :pending="pending"
+      :pending="!editing && pending"
     />
     <ul v-if="!editing && preview?.grain.requires_milling" class="grain-options">
       <li
@@ -229,32 +253,26 @@ watch(
         :key="option.index"
         class="grain-option"
       >
-        <span>{{ option.name }}</span>
+        <span class="grain-name"
+          ><IngredientIcon kind="malt" :color="option.color" /><span>{{ option.name }}</span></span
+        >
         <span>{{ formatter.quantity(option.mass, "source") }}</span>
       </li>
     </ul>
     <fieldset v-if="editing && options.length" :disabled="disabled">
       <legend class="visually-hidden">{{ i18n.t("batch.fields.milling_indices") }}</legend>
       <template v-for="option in options" :key="option.index">
-        <label v-if="nativeCheckbox" class="native-grain-option">
-          <input
-            type="checkbox"
-            :checked="checked.includes(option.index)"
-            @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
-          />
-          <span class="grain-option">
-            <span>{{ option.name }}</span>
-            <span>{{ formatter.quantity(option.mass, "source") }}</span>
-          </span>
-        </label>
         <ha-checkbox
-          v-else
           :disabled.prop="disabled ?? false"
           :checked.prop="checked.includes(option.index)"
           @change="toggle(option.index, ($event.currentTarget as HTMLInputElement).checked)"
         >
           <span class="grain-option">
-            <span>{{ option.name }}</span>
+            <span class="grain-name"
+              ><IngredientIcon kind="malt" :color="option.color" /><span>{{
+                option.name
+              }}</span></span
+            >
             <span>{{ formatter.quantity(option.mass, "source") }}</span>
           </span>
         </ha-checkbox>
@@ -270,8 +288,13 @@ watch(
       {{ i18n.t("batch.actions.confirm_milling_selection") }}
     </ha-button>
     <GrainConditioning
-      v-if="showConditioning"
-      :water="preview?.grain.conditioning?.water_mass"
+      v-if="editing"
+      compact
+      :water="
+        checked.length && (percentage ?? 0) > 0 && validPercentage
+          ? preview?.grain.conditioning?.water_mass
+          : undefined
+      "
       :outdated="outdated"
     >
       <DecimalInput
@@ -279,20 +302,20 @@ watch(
         draft-focus-name="grain_conditioning"
         :restore-focus="restoreFocus"
         :value="conditioningText"
-        :label="i18n.t('batch.fields.grain_conditioning')"
+        :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
-        :disabled="disabled || (!checked.length && !needsConfirmation)"
-        :error="validPercentage ? undefined : i18n.t('ui.form.invalid')"
+        :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
+        :error="
+          validPercentage || selection?.length === 0 || (preview && !checked.length)
+            ? undefined
+            : i18n.t('ui.form.invalid')
+        "
         @input="conditioning = $event"
       />
     </GrainConditioning>
     <GrainConditioning
-      v-else-if="
-        !editing &&
-        preview?.grain.requires_milling &&
-        (preview.grain.conditioning || saved?.grain_conditioning === 0)
-      "
-      :percentage="preview.grain.conditioning?.percentage ?? { value: 0, unit: '%' }"
+      v-else-if="preview?.grain.requires_milling && preview.grain.conditioning"
+      :percentage="preview.grain.conditioning.percentage"
       :water="preview.grain.conditioning?.water_mass"
       :outdated="outdated"
     />
@@ -337,22 +360,22 @@ fieldset {
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.native-grain-option,
 .grain-option {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
   align-items: center;
   gap: 0.5em;
   min-height: 44px;
   overflow-wrap: anywhere;
 }
-.native-grain-option {
+.grain-name {
+  display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25em;
 }
-.native-grain-option input {
-  accent-color: var(--primary-color);
-  inline-size: 1em;
-  block-size: 1em;
+.grain-name ha-icon {
+  --mdc-icon-size: 1em;
 }
 ha-checkbox {
   display: block;

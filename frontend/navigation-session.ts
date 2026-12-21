@@ -1,18 +1,22 @@
 import {
+  batchTabs,
   createCardNavigation,
+  type ScreenContext,
   type CardNavigation,
   type Screen,
   type WriteMarker,
 } from "./card-navigation";
+import { shallowRef, toRaw } from "vue";
 import { planningDrafts } from "./planning-draft";
 import { createShoppingDraft, type ShoppingSession } from "./screens/shopping-draft";
+import type { StartBrewDraft, StartBrewSession } from "./screens/start-brew-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;
 // Only the latest saved batch in a navigation scope can resume shopping after
 // Lovelace replaces its element. No shopping data is written to browser storage.
 const shoppingSessions = new WeakMap<Window, Map<string, ShoppingSession>>();
-const owners = new WeakMap<Window, Set<string>>();
+const owners = new WeakMap<Window, Map<string, { active: boolean; start: StartBrewSession }>>();
 
 export function sessionKey(user: string, path: string, type: string, explicit?: string) {
   return `ha-brewery/navigation:${JSON.stringify([version, user, path, type, explicit ?? null])}`;
@@ -62,6 +66,17 @@ function safeScreen(value: unknown, hasDraft: (recipeId: string) => boolean): Sc
   }
 }
 
+function safeContext(screen: Screen, value: unknown): ScreenContext | undefined {
+  const context = object(value);
+  const scroll = context?.scroll;
+  const tab =
+    screen.name === "planning" && screen.batchId
+      ? batchTabs.find((tab) => tab === context?.tab)
+      : undefined;
+  const validScroll = typeof scroll === "number" && Number.isFinite(scroll) && scroll >= 0;
+  if (validScroll || tab) return { scroll: validScroll ? scroll : undefined, tab };
+}
+
 function writeMarker(value: unknown): WriteMarker | undefined {
   const marker = object(value);
   switch (marker?.kind) {
@@ -101,7 +116,8 @@ function decode(
     const screen = safeScreen(entry?.screen, () => true);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
     previous = entry.key;
-    entries.push({ key: entry.key, screen });
+    const context = safeContext(screen, entry.context);
+    entries.push({ key: entry.key, screen, ...(context && { context }) });
   }
   if (entries[0]?.key !== 0 || entries[0].screen.name !== "catalog") return;
 
@@ -142,42 +158,68 @@ function decode(
 
 export function openNavigationSession(view: Window, key: string) {
   let active = owners.get(view);
-  if (!active) owners.set(view, (active = new Set()));
-  if (active.has(key)) return;
+  if (!active) owners.set(view, (active = new Map()));
+  const previous = active.get(key);
+  if (previous?.active) return;
 
   try {
     const drafts = planningDrafts(view, key);
-    const hasDraft = (id: string) => Boolean(drafts.read(id));
+    const hasDraft = (id: string) => Boolean(drafts.read(id)) || drafts.hasLegacyCreation(id);
     const storage = view.sessionStorage;
     const raw = storage.getItem(key);
     const restored = raw === null ? undefined : decode(raw, key, view.location.href, hasDraft);
     if (raw !== null && !restored) return;
-    active.add(key);
+    const plan = restored?.stack.entries[restored.stack.cursor]?.screen;
+    const draft = previous?.start.draft.value;
+    // Lovelace can replace its card on reconnect. Handoff stays in memory and scoped to the open batch.
+    const start: StartBrewSession = {
+      draft: shallowRef<StartBrewDraft | undefined>(
+        draft && plan?.name === "planning" && plan.batchId === draft.batchId ? draft : undefined,
+      ),
+    };
+    const replacingRetained = Boolean(previous);
+    const lease = { active: true, start };
+    active.set(key, lease);
     let shoppingByKey = shoppingSessions.get(view);
     if (!shoppingByKey) shoppingSessions.set(view, (shoppingByKey = new Map()));
     let shopping = shoppingByKey.get(key);
     if (!shopping || restored?.stack.entries[restored.stack.cursor]?.screen.name !== "planning") {
       shopping = { draft: createShoppingDraft() };
       shoppingByKey.set(key, shopping);
+    } else if (replacingRetained) {
+      const previous = shopping.draft.value;
+      shopping = { draft: createShoppingDraft() };
+      if (previous) shopping.draft.value = { ...structuredClone(toRaw(previous)), sending: false };
+      shoppingByKey.set(key, shopping);
     }
-    let released = false;
+    const owned = () => lease.active && active.get(key) === lease;
     return {
       restored,
-      drafts,
+      drafts: {
+        clearOnConfirmation: (...args: Parameters<typeof drafts.clearOnConfirmation>) =>
+          owned() ? drafts.clearOnConfirmation(...args) : undefined,
+        read: (...args: Parameters<typeof drafts.read>) =>
+          owned() ? drafts.read(...args) : undefined,
+        save: (...args: Parameters<typeof drafts.save>) => {
+          if (owned()) drafts.save(...args);
+        },
+      },
       shopping,
+      start,
       save(
         navigation: CardNavigation,
         binding?: HistoryBinding,
         position?: HistoryBinding["disconnected"],
       ) {
-        if (released) return;
+        if (!owned()) return;
         try {
           const state = navigation.state.get();
           const entries = [];
           for (const entry of state.entries) {
             const screen = safeScreen(entry.screen, hasDraft);
             if (!screen) break;
-            entries.push({ key: entry.key, screen });
+            const context = safeContext(screen, entry.context);
+            entries.push({ key: entry.key, screen, ...(context && { context }) });
           }
           const cursor = Math.min(state.cursor, entries.length - 1);
           storage.setItem(
@@ -199,9 +241,20 @@ export function openNavigationSession(view: Window, key: string) {
           // A denied or full storage area must never block card navigation.
         }
       },
+      isLatest: () => active.get(key) === lease,
+      pause() {
+        if (!owned()) return;
+        lease.active = false;
+      },
+      resume() {
+        if (active.get(key) !== lease) return false;
+        lease.active = true;
+        shoppingByKey.set(key, shopping);
+        return true;
+      },
       release() {
-        released = true;
-        active.delete(key);
+        if (active.get(key) === lease) active.delete(key);
+        lease.active = false;
       },
     };
   } catch {

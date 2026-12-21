@@ -77,8 +77,11 @@ class BatchPlanningTest(unittest.TestCase):
     ) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0)
         recipe_id = recipe.payload["id"]
+        recipe = self.catalog.set_water_targets(
+            recipe_id, {"calcium": 40}, expected_revision=recipe.revision
+        )
         volumes = (18.5, 0.0, 3.0)
-        calculation = DirectWaterCalculation({})
+        calculation = InverseWaterCalculation(("calcium_chloride_dihydrate",))
         preview = self.planning.preview_draft_water_plan(
             recipe_id, volumes, calculation, expected_recipe_revision=recipe.revision
         )
@@ -96,7 +99,7 @@ class BatchPlanningTest(unittest.TestCase):
             **(_VOLUMES | {"sparge_water_reserve_volume": 4}),
         )
         self.assertEqual(
-            self.planning.water_plan_status(changed.payload), WaterPlanStatus.MANUAL
+            self.planning.water_plan_status(changed.payload), WaterPlanStatus.REQUIRED
         )
         self.assertEqual(
             self.planning.water_plan_status(second.payload), WaterPlanStatus.ACCEPTED

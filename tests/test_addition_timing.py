@@ -58,11 +58,12 @@ class AdditionTimingTest(unittest.TestCase):
             {"use": "add_to_boil", "time": {"unit": "sec", "value": 30}},
         )
         self.recipe["boil"]["boil_steps"] = [{"name": "First"}, {"name": "Second"}]
-        plan = build_action_time_plan(self._started())
+        brew = self._started()
+        plan = build_action_time_plan(brew)
         rows = {
             row["index"]: row
             for stage in ("mashing", "boil")
-            for row in addition_rows(plan, stage, self.recipe["boil"]["boil_time"])
+            for row in addition_rows(brew, plan, stage)
         }
         for index in (0, 1):
             self.assertEqual(rows[index]["step"], 2)
@@ -75,6 +76,24 @@ class AdditionTimingTest(unittest.TestCase):
             self.assertIsNone(rows[index]["from_start_seconds"])
             self.assertIsNone(rows[index]["to_end_seconds"])
         self.assertEqual(rows[5]["to_end_seconds"], 30)
+
+    def test_planned_malt_color_uses_snapshot_index(self) -> None:
+        ingredients = self.recipe["ingredients"]
+        malt = ingredients["fermentable_additions"][0]
+        timing = {"use": "add_to_mash", "time": {"unit": "min", "value": 10}}
+        first = {"value": 2, "unit": "Lovi"}
+        second = {"value": 215, "unit": "EBC"}
+        ingredients["fermentable_additions"] = [
+            {**malt, "color": first, "timing": timing},
+            {**malt, "color": second, "timing": timing},
+        ]
+        brew = self._started()
+        original = deepcopy(brew)
+        rows = addition_rows(brew, build_action_time_plan(brew), "mashing")
+        self.assertEqual(
+            [(row["index"], row["color"]) for row in rows], [(0, first), (1, second)]
+        )
+        self.assertEqual(brew, original)
 
     def test_boil_and_cooling_merge_with_process_timing(self) -> None:
         self._hops(
