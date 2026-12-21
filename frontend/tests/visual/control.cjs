@@ -98,6 +98,11 @@ function compare(label, left, right, selection, negative, script = "compare") {
   }
   return report.pairs;
 }
+execFileSync(
+  process.execPath,
+  ["--test", path.join(__dirname, "../../libs/visual-tools/pixels-check.cjs")],
+  { stdio: "inherit" },
+);
 run("behavior", [base, "recipe", "recipe"], /Duplicate check: recipe/);
 const edit = (from, to, file = sparge) => ({ file, from, to });
 compare(
