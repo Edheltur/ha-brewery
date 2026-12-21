@@ -44,6 +44,8 @@ if [[ -z "${BREW_CHROMIUM:-}" ]]; then
 fi
 export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
 if $controls; then
+  # Reject a bad candidate plan before building even the control revisions.
+  node -e 'require("./" + process.argv[1]).validateChecks(process.argv.slice(2))' "$fixture/behavior.cjs" "${checks[@]}"
   node --test "$fixture/semantics-check.cjs"
   node "$fixture/control.cjs" "$HEAD" "$output/controls"
 fi

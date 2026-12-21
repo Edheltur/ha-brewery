@@ -77,7 +77,15 @@ function compare(label, left, right, selection, negative, script = "compare") {
   }
   assert.ok(fs.existsSync(path.join(output, "index.html")));
   for (const pair of report.pairs) {
-    if (pair.status === "incomplete") continue;
+    if (pair.status === "incomplete") {
+      if (label === "missing") assert.equal(pair.head.file, null);
+      for (const frame of label === "missing" ? [pair.base] : [pair.base, pair.head]) {
+        const bytes = fs.readFileSync(path.join(output, frame.file));
+        assert.equal(frame.width, bytes.readUInt32BE(16));
+        assert.equal(frame.height, bytes.readUInt32BE(20));
+        assert.match(frame.rgba256, /^[a-f0-9]{64}$/);
+      }
+    }
     assert.equal(pair.base.sha, left);
     assert.equal(pair.head.sha, right);
     if (pair.status === "equal") {
@@ -90,6 +98,7 @@ function compare(label, left, right, selection, negative, script = "compare") {
   }
   return report.pairs;
 }
+run("behavior", [base, "recipe", "recipe"], /Duplicate check: recipe/);
 const edit = (from, to, file = sparge) => ({ file, from, to });
 compare(
   "duplicate",

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 
 const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
-const { behavior } = require("./behavior.cjs");
+const { behavior, validateChecks } = require("./behavior.cjs");
 const { git, pixels } = require("@ha-brewery/visual-tools");
 const { withCards } = require("./fixture.cjs");
 const { observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
@@ -216,26 +216,41 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
     const prefix = path.join(output, key.replace("/", "-"));
     const result = { key, mode, status: "incomplete" };
     (mode === "head-only" ? report.headOnly : report.pairs).push(result);
+    const sides = mode === "head-only" ? ["head"] : ["base", "head"];
     const images = [];
-    for (const index of mode === "head-only" ? [1] : [0, 1]) {
-      const side = index ? "head" : "base";
+    for (const side of sides) {
+      const index = side === "head" ? 1 : 0;
       const filename = prefix + "-" + side + ".png";
-      result[side] = { sha: builds[index].sha, file: path.basename(filename) };
-      const { screenshot, ...details } = await capture(
-        context,
-        urls[index],
-        builds[index],
-        scenario,
-        variant,
-        filename,
-        mode === "head-only",
-      );
-      Object.assign(result[side], details);
-      images.push(screenshot);
+      const record = (result[side] = { sha: builds[index].sha, file: null });
+      try {
+        const { screenshot, ...details } = await capture(
+          context,
+          urls[index],
+          builds[index],
+          scenario,
+          variant,
+          filename,
+          mode === "head-only",
+        );
+        Object.assign(record, details, { file: path.basename(filename) });
+        images.push(screenshot);
+      } catch (error) {
+        // A capture can fail after writing its first PNG. Retain every available side.
+        if (fs.existsSync(filename)) record.file = path.basename(filename);
+        for (const saved of [result.base, result.head]) {
+          if (!saved?.file) continue;
+          const { frames } = await pixels(
+            pixelPage,
+            fs.readFileSync(path.join(output, saved.file)),
+          );
+          Object.assign(saved, frames[0]);
+        }
+        throw error;
+      }
     }
     const { frames, total, png } = await pixels(pixelPage, ...images);
-    for (const side of mode === "head-only" ? ["head"] : ["base", "head"]) {
-      Object.assign(result[side], frames.shift());
+    for (const side of sides) Object.assign(result[side], frames.shift());
+    for (const side of sides) {
       assert.equal(result[side].sha, report[side]);
       assert.deepEqual(
         result[side].actual,
@@ -275,6 +290,7 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
 
 async function main() {
   try {
+    validateChecks(values.check);
     assert.equal(positionals.length, 2, "Supply the full base and head SHAs");
     for (const mode of ["strict", "report", "head-only"]) {
       for (const key of values[mode] ?? []) {
