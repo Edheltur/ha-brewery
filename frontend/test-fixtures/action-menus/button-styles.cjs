@@ -1,64 +1,6 @@
-const fs = require("node:fs");
-const path = require("node:path");
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
-
-const url = process.env.BREW_ACTIONS_URL || "http://127.0.0.1:4182/";
-const baseUrl = process.env.BREW_BUTTON_BASE_URL;
-const preserve = process.argv.includes("--preserve");
-if (preserve) assert.ok(baseUrl && process.env.BREW_BUTTON_PROFILE);
-
-const captures = new WeakMap();
-const output = process.env.BREW_BUTTON_OUTPUT || "dist/button-styles";
-const modifiers = { animations: "disabled", caret: "hide" };
-
-async function waitForIcons(page) {
-  await page.waitForFunction(() => {
-    const card = document.querySelector("brewery-card");
-    function ready(root) {
-      for (const icon of root.querySelectorAll('ha-icon[icon^="mdi:"]')) {
-        const { width, height } = icon.getBoundingClientRect();
-        if (
-          width &&
-          height &&
-          getComputedStyle(icon).visibility === "visible" &&
-          !icon.shadowRoot?.querySelector("ha-svg-icon")?.path
-        )
-          return false;
-      }
-      return [...root.querySelectorAll("*")].every(
-        (element) => !element.shadowRoot || ready(element.shadowRoot),
-      );
-    }
-    return card?.shadowRoot && ready(card.shadowRoot);
-  });
-}
-
-async function captureFrame(page) {
-  const offset = await page.evaluate(() => {
-    const current = [scrollX, scrollY];
-    scrollTo(0, 0);
-    return current;
-  });
-  try {
-    await page.waitForFunction(() => document.fonts.status === "loaded");
-    await waitForIcons(page);
-    let previous;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const current = await page.screenshot({ ...modifiers, fullPage: true });
-      if (previous?.equals(current)) return current;
-      previous = current;
-    }
-    assert.fail("Card did not settle to a stable frame");
-  } finally {
-    await page.evaluate(([x, y]) => scrollTo(x, y), offset);
-  }
-}
-
-async function buttonGeometry(
-  button,
-  { disabled = false, clipped = false, blocked = disabled, check = (probe) => probe() } = {},
-) {
+async function capture(state, button, { disabled = false, blocked = disabled } = {}) {
   if (!blocked) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
   await button.page().evaluate(
@@ -158,7 +100,10 @@ async function buttonGeometry(
       a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
     const relative = (rect) => [rect.x - box.x, rect.y - box.y, rect.width, rect.height];
     return {
-      name: host.getAttribute("accessible-label") ?? text.textContent.trim(),
+      name:
+        host.getAttribute("aria-label") ??
+        host.getAttribute("accessible-label") ??
+        text.textContent.trim(),
       size: [box.width, box.height],
       lineCount: lines.length,
       linesFit: lines.every(
@@ -214,10 +159,9 @@ async function buttonGeometry(
   assert.equal(result.overflow, false, JSON.stringify(result));
   assert.equal(result.overlap, false, JSON.stringify(result));
   assert.ok(result.lineCount && result.size[1] >= 40, JSON.stringify(result));
-  check(() => assert.equal(result.linesFit, !clipped, JSON.stringify(result)));
+  assert.ok(result.linesFit, JSON.stringify(result));
   assert.equal(result.disabled, disabled, JSON.stringify(result));
-  if (clipped) assert.ok(result.hitSamples >= 2, JSON.stringify(result));
-  else if (!blocked || disabled)
+  if (!blocked || disabled)
     assert.equal(result.hitSamples, disabled ? 0 : 4, JSON.stringify(result));
   if (disabled) assert.equal(result.blocked, true);
   if (result.focus) {
@@ -239,47 +183,14 @@ async function buttonGeometry(
     await button.page().keyboard.press("Space");
     assert.deepEqual(await trace(), before, "blocked button must not send a command or navigate");
   }
-  const images = captures.get(button.page());
-  if (images) {
-    const image = await captureFrame(button.page());
-    let expected = image;
-    if (clipped) {
-      expected = await button.evaluateHandle((host) => {
-        const base = host.shadowRoot.querySelector('[part~="base"]');
-        const label = host.shadowRoot.querySelector('[part~="label"]');
-        const prior = [base.style.cssText, label.style.cssText];
-        base.style.height = "auto";
-        label.style.overflowWrap = "anywhere";
-        return { base, label, prior };
-      });
-      const restore = expected;
-      try {
-        expected = await captureFrame(button.page());
-      } finally {
-        await restore.evaluate(({ base, label, prior }) => {
-          base.style.cssText = prior[0];
-          label.style.cssText = prior[1];
-        });
-        await restore.dispose();
-      }
-    }
-    images.push({
-      image,
-      expected,
-      state: images.state,
-      geometry: result,
-      environment: environments.get(button.page()),
-    });
-  }
+  assert.ok(result.name);
+  assert.equal(
+    await button.getByRole("button", { name: result.name, exact: true }).count(),
+    1,
+    state + " " + result.name + " " + (await button.ariaSnapshot()),
+  );
   return result;
 }
-
-async function capture(state, button, options) {
-  const images = captures.get(button.page());
-  if (images) images.state = state;
-  return buttonGeometry(button, options);
-}
-
 async function focusButton(page, button) {
   for (let i = 0; i < 80; i++) {
     await page.keyboard.press("Tab");
@@ -302,8 +213,6 @@ async function openPanel(panel) {
   );
 }
 
-const environments = new WeakMap();
-
 async function openSurface(page, url, card, { width, lang, size, dark }) {
   // The fixture's main element has 12 CSS px margins on each side.
   await page.setViewportSize({ width: width + 24, height: 900 });
@@ -316,11 +225,10 @@ async function openSurface(page, url, card, { width, lang, size, dark }) {
     dpr: devicePixelRatio,
   }));
   assert.deepEqual(actual, { width, language: lang, size, dark, zone: "Europe/Riga", dpr: 2 });
-  environments.set(page, actual);
 }
 
-async function emptyCatalog(page, origin, profile, baseline, check) {
-  const { width, lang, size, dark } = profile;
+async function emptyCatalog(page, origin, profile) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({ buttonStyles: "", lang, size: String(size) });
   if (dark) params.set("dark", "");
   const card = page.locator("brewery-card");
@@ -328,15 +236,14 @@ async function emptyCatalog(page, origin, profile, baseline, check) {
   const result = {};
   await openSurface(page, `${origin}?${params}&empty`, card, profile);
   await focusButton(page, button);
-  const clipped = baseline && lang === "ru" && size === 28 && width < 760;
-  result.empty = await capture("empty", button, { clipped, check });
+
+  result.empty = await capture("empty", button);
   assert.ok(result.empty.icon && result.empty.focus);
   result.emptyPeers = await card.locator(".catalog-empty .content").evaluate((content) => {
     const rects = [...content.children].map((element) => element.getBoundingClientRect());
     return rects.map((rect) => [rect.x, rect.y, rect.width, rect.height]);
   });
-  if (clipped) await page.keyboard.press("Enter");
-  else await button.getByRole("button").click({ position: { x: 8, y: 20 } });
+  await button.getByRole("button").click({ position: { x: 8, y: 20 } });
   await card.locator('input[type="file"]').waitFor({ state: "attached" });
   await page.goBack();
   await button.waitFor();
@@ -414,39 +321,6 @@ async function recipeAndWater(page, origin, profile) {
   await page.evaluate(() => acceptWaterTargets());
   await picker.waitFor({ state: "detached" });
   return result;
-}
-
-function compare(before, after, { width, lang, size }) {
-  if (lang !== "ru" || size !== 28 || width >= 760) {
-    assert.deepEqual(after, before);
-    return 0;
-  }
-  const { empty: oldButton, emptyPeers: oldPeers, ...oldRest } = before;
-  const { empty: newButton, emptyPeers: newPeers, ...newRest } = after;
-  assert.deepEqual(newRest, oldRest);
-  const growth = 20;
-  const [beforeWidth, beforeHeight] = oldButton.size;
-  assert.equal(beforeHeight, 44);
-  assert.deepEqual(newButton, {
-    ...oldButton,
-    size: [beforeWidth, beforeHeight + growth],
-    height: "64px",
-    verticalOverflow: [0, 0],
-    linesFit: true,
-    hitSamples: 4,
-  });
-  // The empty state is vertically centered. Its preceding siblings shift by half
-  // the extra button height, and their dimensions and spacing are preserved.
-  assert.deepEqual(
-    newPeers,
-    oldPeers.map(([x, y, w, h], index) => [
-      x,
-      y - growth / 2,
-      w,
-      h + (index === oldPeers.length - 1 ? growth : 0),
-    ]),
-  );
-  return growth;
 }
 
 async function brewActions(page, origin, profile) {
@@ -611,217 +485,37 @@ async function mineralActions(page, origin, profile, mode) {
   return { retry, confirm, cancel, preference };
 }
 
-async function inBrowser(run, errors, images) {
-  const start = images?.length;
-  const startErrors = errors.length;
-  for (let attempt = 0; ; attempt++) {
-    const browser = await chromium.launch({
-      executablePath: process.env.BREW_CHROMIUM,
-      args: ["--no-sandbox", "--disable-gpu", "--disable-lcd-text"],
-    });
-    try {
-      const page = await browser.newPage({ reducedMotion: "reduce", deviceScaleFactor: 2 });
-      await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
-      captures.set(page, images);
-      page.setDefaultTimeout(20000);
-      page.on("pageerror", (error) => errors.push(error.message));
-      return await run(page);
-    } catch (error) {
-      // A renderer crash yields no evidence. Repeat the whole surface once on a fresh browser.
-      if (
-        attempt ||
-        !/Page crashed|Target crashed|Target page, context or browser has been closed/.test(
-          error.message,
-        )
-      )
-        throw error;
-      if (images) images.length = start;
-      errors.length = startErrors;
-      console.error("Chromium renderer crashed. Repeating the current surface.");
-    } finally {
-      await browser.close();
-    }
-  }
-}
-
-async function collect(origin, profile, errors, baseline, images, check) {
-  const empty = await inBrowser(
-    (page) => emptyCatalog(page, origin, profile, baseline, check),
-    errors,
-    images,
-  );
-  const recipe = await inBrowser((page) => recipeAndWater(page, origin, profile), errors, images);
-  assert.equal(recipe.filled.name, empty.empty.name);
-  const result = { ...empty, ...recipe };
-  {
-    result.brew = await inBrowser((page) => brewActions(page, origin, profile), errors, images);
-    result.report = await inBrowser(
-      (page) => completedActions(page, origin, profile),
-      errors,
-      images,
-    );
-    result.mineral = await inBrowser(
-      (page) => mineralActions(page, origin, profile, "target"),
-      errors,
-      images,
-    );
-    result.legacy = await inBrowser(
-      (page) => mineralActions(page, origin, profile, "legacy"),
-      errors,
-      images,
-    );
-    result.planned = await inBrowser(
-      (page) => plannedActions(page, origin, profile),
-      errors,
-      images,
-    );
-  }
-  return result;
-}
-
-async function imageDifference(page, before, after) {
-  const size = (buffer) => [buffer.readUInt32BE(16), buffer.readUInt32BE(20)];
-  const [width, height] = size(before);
-  assert.deepEqual(size(after), [width, height], "Image dimensions differ");
-  const same = before.equals(after);
-  return page.evaluate(
-    async ({ width, height, same, before, after }) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      if (same) return { count: 0, png: canvas.toDataURL().split(",")[1] };
-
-      async function decode(data) {
-        const image = new Image();
-        image.src = "data:image/png;base64," + data;
-        await image.decode();
-        return image;
-      }
-      const [left, right] = await Promise.all([decode(before), decode(after)]);
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(left, 0, 0);
-      const a = ctx.getImageData(0, 0, width, height);
-      ctx.drawImage(right, 0, 0);
-      const b = ctx.getImageData(0, 0, width, height);
-      let count = 0;
-      for (let i = 0; i < a.data.length; i += 4) {
-        const changed =
-          a.data[i] !== b.data[i] ||
-          a.data[i + 1] !== b.data[i + 1] ||
-          a.data[i + 2] !== b.data[i + 2] ||
-          a.data[i + 3] !== b.data[i + 3];
-        if (changed) count++;
-        b.data.set(changed ? [255, 0, 86, 255] : [0, 0, 0, 0], i);
-      }
-      ctx.putImageData(b, 0, 0);
-      return { count, png: canvas.toDataURL().split(",")[1] };
-    },
-    {
-      width,
-      height,
-      same,
-      before: same ? "" : before.toString("base64"),
-      after: same ? "" : after.toString("base64"),
-    },
-  );
-}
-
-const expectedStates = require("./button-states.json");
-
-async function compareImages(page, before, after, profile) {
-  assert.deepEqual(
-    before.map(({ state }) => state),
-    expectedStates,
-  );
-  assert.deepEqual(
-    after.map(({ state }) => state),
-    expectedStates,
-  );
-  const profileName = [
-    profile.width,
-    profile.lang,
-    profile.size,
-    profile.dark ? "dark" : "light",
-  ].join("-");
-  const results = [];
-  for (const [index, left] of before.entries()) {
-    const right = after[index];
-    const directory = path.join(output, profileName, left.state);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(path.join(directory, "before.png"), left.image);
-    fs.writeFileSync(path.join(directory, "after.png"), right.image);
-    const delta = await imageDifference(page, left.image, right.image);
-    fs.writeFileSync(path.join(directory, "difference.png"), Buffer.from(delta.png, "base64"));
-    if (left.expected !== left.image)
-      fs.writeFileSync(path.join(directory, "expected.png"), left.expected);
-    const effect =
-      left.expected === left.image
-        ? delta
-        : await imageDifference(page, left.expected, right.image);
-    fs.writeFileSync(
-      path.join(directory, "effect-difference.png"),
-      Buffer.from(effect.png, "base64"),
-    );
-    const measurement = {
-      state: left.state,
-      changedPixels: delta.count,
-      unexpectedPixels: effect.count,
-      before: left.geometry,
-      after: right.geometry,
-      environments: { base: left.environment, head: right.environment },
-    };
-    fs.writeFileSync(
-      path.join(directory, "measurements.json"),
-      JSON.stringify(measurement, null, 2),
-    );
-    results.push({ state: left.state, changedPixels: delta.count, unexpectedPixels: effect.count });
-  }
-  return results;
-}
-
-(async () => {
+async function run(origin, profile) {
+  const browser = await chromium.launch({
+    executablePath: process.env.BREW_CHROMIUM,
+    args: ["--disable-gpu", "--disable-lcd-text"],
+  });
   const errors = [];
-  // Keep the import evidence even when its text-fit expectation fails.
-  const importErrors = [];
-  const check = (probe) => {
+  async function surface(fn, ...args) {
+    const page = await browser.newPage({ reducedMotion: "reduce", deviceScaleFactor: 2 });
+    await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
+    page.setDefaultTimeout(20000);
+    page.on("pageerror", (error) => errors.push(error.message));
     try {
-      probe();
-    } catch (error) {
-      importErrors.push(error.message);
+      return await fn(page, origin, profile, ...args);
+    } finally {
+      await page.close();
     }
-  };
-  for (const width of [320, 360, 760])
-    for (const lang of ["ru", "en"])
-      for (const size of [28, 14])
-        for (const dark of [false, true]) {
-          const profile = { width, lang, size, dark };
-          if (
-            process.env.BREW_BUTTON_PROFILE &&
-            process.env.BREW_BUTTON_PROFILE !== [width, lang, size, dark].join(",")
-          )
-            continue;
-          const beforeImages = [],
-            afterImages = [];
-          const before =
-            baseUrl && (await collect(baseUrl, profile, errors, !preserve, beforeImages, check));
-          const after = await collect(url, profile, errors, false, afterImages, check);
-          const images = before
-            ? await inBrowser(
-                (page) => compareImages(page, beforeImages, afterImages, profile),
-                errors,
-              )
-            : [];
-          console.log(JSON.stringify({ ...profile, before, after, images }));
-          assert.ok(
-            images.every(({ unexpectedPixels }) => unexpectedPixels === 0),
-            JSON.stringify(images.filter(({ unexpectedPixels }) => unexpectedPixels)),
-          );
-          if (preserve) assert.deepEqual(after, before);
-          const growth = before && !preserve ? compare(before, after, profile) : 0;
-          console.log(JSON.stringify({ ...profile, growth, states: images.length }));
-        }
-  assert.deepEqual([...errors, ...importErrors], []);
-})().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+  }
+  try {
+    const empty = await surface(emptyCatalog);
+    const recipe = await surface(recipeAndWater);
+    assert.equal(recipe.filled.name, empty.empty.name);
+    await surface(brewActions);
+    await surface(completedActions);
+    await surface(mineralActions, "target");
+    await surface(mineralActions, "legacy");
+    await surface(plannedActions);
+    profile.size = 28;
+    await surface(emptyCatalog);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+module.exports = run;

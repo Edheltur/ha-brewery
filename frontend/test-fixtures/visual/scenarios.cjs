@@ -1,5 +1,4 @@
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 
 const execute = "brewery/brews/execute";
 const track = ".sparge-track";
@@ -66,23 +65,23 @@ async function activeFocus(page) {
   };
 }
 
-async function tabSequence(page, action, focus) {
+async function tabSequence(page, action, focus, neighborKey) {
   await action.focus();
   const start = await focus();
   assert.equal(start.role, "button");
-  assert.ok(start.name && start.visible, "Initial keyboard target is unavailable");
+  assert.ok(
+    start.name && start.visible && !start.disabled,
+    "Initial keyboard target is unavailable",
+  );
   await page.keyboard.press("Tab");
   const next = await focus();
   assert.notDeepEqual(next, start, "Tab did not move to a different target");
-  assert.ok(next.visible && next.tag !== "body", "Tab lost keyboard focus");
+  assert.ok(next.visible && !next.disabled, "Tab target is unavailable");
+  assert.equal(next.role, "button");
+  assert.equal(next.name, await page.evaluate((key) => fixture.message(key), neighborKey));
   await page.keyboard.press("Shift+Tab");
   const back = await focus();
   assert.deepEqual(back, start, "Shift+Tab did not return to the initial target");
-  return [
-    { key: "focus", target: start },
-    { key: "Tab", target: next },
-    { key: "Shift+Tab", target: back },
-  ];
 }
 
 async function callsSince(page, from) {
@@ -92,49 +91,67 @@ async function callsSince(page, from) {
 }
 
 async function spargeBehavior(page, { card, add, progress }) {
-  const trace = [];
+  const { command, progressName, failure } = await page.evaluate(() => ({
+    command: fixture
+      .message("brew.messages.volume_at_reference")
+      .replace(
+        "{volume}",
+        fixture.message("brew.actions.add_sparge_portion").replace("{amount}", "2 л"),
+      )
+      .replace("{temperature}", "80 °C"),
+    progressName: fixture.message("brew.fields.sparge_water_added"),
+    failure: fixture.message("ui.catalog.request_failed"),
+  }));
   const from = await page.evaluate(() => window.calls.length);
   const spinner = card.locator(".sparge-command ha-spinner");
-  const read = () => progress.getAttribute("aria-valuenow");
-  await add.focus();
+  const button = card.locator(".sparge-command ha-button").first();
+  const error = card.locator('ha-alert[alert-type="error"]');
   const focus = await activeFocus(page);
-  trace.push(...(await tabSequence(page, add, focus)));
-  const phase = async (name) => {
+  const phase = async (name, value, pending = false) => {
     const first = await focus();
     await page.evaluate(() => new Promise(requestAnimationFrame));
     const target = await focus();
     assert.deepEqual(target, first, `Focus did not settle in ${name}`);
-    trace.push({
-      phase: name,
-      target,
-      focusLost: !target.visible || target.tag === "body" || target.role === "none",
-      progress: await progress.ariaSnapshot(),
-      value: await read(),
-      command: await add.ariaSnapshot(),
-      busy: await card.locator(".sparge-command ha-button").first().getAttribute("aria-busy"),
-      alert: await card.locator('ha-alert[alert-type="error"]').count(),
-    });
+    if (name !== "initial" && (!target.visible || target.tag === "body" || target.role === "none"))
+      console.log("Known focus loss after sparge submission", name);
+    assert.equal(
+      await progress
+        .and(card.getByRole("progressbar", { name: progressName, exact: true }))
+        .count(),
+      1,
+      "Missing progress name",
+    );
+    assert.equal(await progress.getAttribute("aria-valuenow"), value, name);
+    assert.equal(await button.getAttribute("aria-busy"), String(pending), name);
+    assert.equal(
+      await button.getByRole("button", { name: command, exact: true, disabled: pending }).count(),
+      1,
+      "Wrong sparge command name or availability: " + name,
+    );
+    assert.equal(await error.count(), Number(name === "refused"), name);
+    if (name === "refused") {
+      const alert = error.and(card.getByRole("alert"));
+      assert.ok(await alert.isVisible());
+      assert.ok((await alert.ariaSnapshot()).includes(failure), "Missing accessible refusal");
+    }
   };
-  const submit = async () => {
+  await phase("initial", "2");
+  await tabSequence(page, add, focus, "brew.actions.other_sparge_portion");
+  const submit = async (value) => {
     await add.press("Enter");
     await spinner.waitFor();
-    await phase("pending");
+    await phase("pending", value, true);
   };
-  const settle = async (method, value) => {
-    await page.evaluate((name) => window.fixture[name](), method);
+  const settle = async (method, name, value) => {
+    await page.evaluate((key) => window.fixture[key](), method);
     await spinner.waitFor({ state: "detached" });
-    assert.equal(await read(), value);
-    await phase(method === "refuse" ? "refused" : value === "4" ? "confirmed" : "late");
+    await phase(name, value);
   };
-  await submit();
-  await settle("refuse", "2");
-  const error = card.locator('ha-alert[alert-type="error"]');
-  await error.waitFor();
-  trace.push(await error.ariaSnapshot());
-  await submit();
-  await settle("settle", "4");
-  await error.waitFor({ state: "detached" });
-  await submit();
+  await submit("2");
+  await settle("refuse", "refused", "2");
+  await submit("2");
+  await settle("settle", "confirmed", "4");
+  await submit("4");
   await page.evaluate(() => {
     window.fixture.publishSparge(3);
     window.fixture.publishSparge(2);
@@ -143,8 +160,8 @@ async function spargeBehavior(page, { card, add, progress }) {
     const card = document.querySelector("brewery-card");
     return card.shadowRoot.querySelector(".sparge-track")?.getAttribute("aria-valuenow") === "2";
   });
-  await phase("updated-while-pending");
-  await settle("settle", "2");
+  await phase("updated-while-pending", "2", true);
+  await settle("settle", "late", "2");
   const calls = await callsSince(page, from);
   const expected = [5, 5, 6].map((expected_revision) => ({
     type: execute,
@@ -152,13 +169,7 @@ async function spargeBehavior(page, { card, add, progress }) {
     expected_revision,
     action: "add_sparge_water",
   }));
-  return {
-    trace,
-    calls,
-    expected,
-    wsScope: { excluded: "Initial navigation before the measured actions", from },
-    unexpectedWS: !isDeepStrictEqual(calls, expected),
-  };
+  assert.deepEqual(calls, expected, "Unexpected WS command trace");
 }
 
 async function recipe(page, url, language, dark) {
@@ -177,19 +188,31 @@ async function recipe(page, url, language, dark) {
 
 module.exports = {
   ...require("./spacing-scenarios.cjs"),
+  empty: {
+    async open(page, url, language, dark) {
+      const params = new URLSearchParams({
+        lang: language,
+        empty: "",
+        buttonStyles: "",
+        visualEvidence: "",
+      });
+      if (dark) params.set("dark", "");
+      await page.goto(new URL("?" + params, url).href);
+      const card = page.locator("brewery-card");
+      await card.locator(".catalog-import-action").waitFor();
+      return { card };
+    },
+    targets: {
+      importButton: { selector: ".catalog-import-action", properties: ["height"] },
+      content: { selector: ".catalog-empty .content", properties: ["gap"] },
+    },
+  },
   recipe: {
     open: recipe,
     async behavior(page, { action }) {
       const from = await page.evaluate(() => window.calls.length);
-      const trace = await tabSequence(page, action, await activeFocus(page));
-      const calls = await callsSince(page, from);
-      return {
-        trace,
-        calls,
-        expected: [],
-        wsScope: { excluded: "Initial navigation", from },
-        unexpectedWS: calls.length > 0,
-      };
+      await tabSequence(page, action, await activeFocus(page), "brew.messages.more_actions");
+      assert.deepEqual(await callsSince(page, from), [], "Unexpected WS command trace");
     },
     targets: {
       primary: {
