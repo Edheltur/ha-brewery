@@ -36,6 +36,13 @@ function* files(dir) {
   }
 }
 
+function literal(node) {
+  if (node?.type === "StringLiteral") return node.value;
+  if (node?.type === "TemplateLiteral" && !node.expressions.length) {
+    return node.quasis[0].value.cooked;
+  }
+}
+
 function* references(file, source) {
   const blocks = file.endsWith(".vue")
     ? (() => {
@@ -55,18 +62,13 @@ function* references(file, source) {
       createImportExpressions: true,
     });
     const dependencies = [];
-    function add(node, target, typeOnly = false, glob = false) {
-      const spec =
-        target?.type === "StringLiteral"
-          ? target.value
-          : target?.type === "TemplateLiteral" && !target.expressions.length
-            ? target.quasis[0].value.cooked
-            : undefined;
+    function add(node, spec, typeOnly = false, excluded) {
       if (spec)
         dependencies.push({
           spec,
           typeOnly,
-          glob,
+          glob: excluded !== undefined,
+          excluded,
           line: block.loc.start.line + node.loc.start.line - 1,
         });
     }
@@ -78,7 +80,7 @@ function* references(file, source) {
           case "ExportAllDeclaration":
             add(
               node,
-              node.source,
+              literal(node.source),
               node.importKind === "type" ||
                 node.exportKind === "type" ||
                 Boolean(
@@ -90,17 +92,18 @@ function* references(file, source) {
             );
             break;
           case "TSImportType":
-            add(node, node.argument, true);
+            add(node, literal(node.argument), true);
             break;
           case "TSImportEqualsDeclaration":
-            add(node, node.moduleReference.expression, node.importKind === "type");
+            add(node, literal(node.moduleReference.expression), node.importKind === "type");
             break;
           case "ImportExpression":
-            add(node, node.source);
+            add(node, literal(node.source));
             break;
           case "CallExpression": {
             const { callee, arguments: args } = node;
-            if (callee.type === "Identifier" && callee.name === "require") add(node, args[0]);
+            if (callee.type === "Identifier" && callee.name === "require")
+              add(node, literal(args[0]));
             if (
               callee.type === "MemberExpression" &&
               !callee.computed &&
@@ -108,8 +111,19 @@ function* references(file, source) {
               callee.object.type === "MetaProperty" &&
               callee.object.meta.name === "import"
             ) {
-              const patterns = args[0]?.type === "ArrayExpression" ? args[0].elements : [args[0]];
-              for (const pattern of patterns) add(node, pattern, false, true);
+              const nodes = args[0]?.type === "ArrayExpression" ? args[0].elements : [args[0]];
+              const patterns = nodes.map(literal);
+              if (patterns.some((pattern) => pattern === undefined)) break;
+              const excluded = patterns.filter((pattern) => pattern.startsWith("!"));
+              for (const pattern of patterns) {
+                if (!pattern.startsWith("!"))
+                  add(
+                    node,
+                    pattern,
+                    false,
+                    excluded.map((p) => p.slice(1)),
+                  );
+              }
             }
             break;
           }
@@ -123,13 +137,25 @@ function* references(file, source) {
 function check(all, packages) {
   const errors = [];
   const graph = new Map();
+  function localPath(file, spec) {
+    if (spec.startsWith("/frontend/")) return spec.slice("/frontend/".length);
+    if (spec.startsWith("."))
+      return path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
+  }
   function resolve(file, reference) {
-    const { spec, glob } = reference;
-    if (spec.startsWith(".") || spec.startsWith("/frontend/")) {
-      const target = spec.startsWith("/")
-        ? spec.slice("/frontend/".length)
-        : path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
-      if (glob) return [...all.keys()].filter((item) => path.matchesGlob(item, target));
+    const { glob, excluded } = reference;
+    // Vite queries select the representation of the same source file.
+    const spec = glob ? reference.spec : reference.spec.replace(/(?<=.)[?#].*$/, "");
+    const target = localPath(file, spec);
+    if (target !== undefined) {
+      if (glob) {
+        const exclusions = excluded.map((pattern) => localPath(file, pattern)).filter(Boolean);
+        return [...all.keys()].filter(
+          (item) =>
+            path.matchesGlob(item, target) &&
+            !exclusions.some((pattern) => path.matchesGlob(item, pattern)),
+        );
+      }
       const candidates = [target, target.replace(/\.([cm]?)js$/, ".$1ts")];
       for (const ext of [".ts", ".mts", ".cts", ".tsx", ".js", ".cjs", ".vue"]) {
         candidates.push(target + ext, target + "/index" + ext);
