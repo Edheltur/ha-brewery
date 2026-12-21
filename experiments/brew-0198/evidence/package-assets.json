@@ -1,0 +1,34 @@
+{
+  "upstream": [
+    "THIRD-PARTY-LICENSES.md",
+    "apex-CXLMxgbc.js",
+    "brewery-card.css",
+    "brewery-card.js",
+    "en-CH8bHbs6.js",
+    "ru-DNdWpQtX.js"
+  ],
+  "fork": [
+    "THIRD-PARTY-LICENSES.md",
+    "apex-CXLMxgbc.js",
+    "brewery-card.css",
+    "brewery-card.js",
+    "en-CH8bHbs6.js",
+    "ru-DNdWpQtX.js"
+  ],
+  "menu": [
+    "THIRD-PARTY-LICENSES.md",
+    "apex-CXLMxgbc.js",
+    "brewery-card.css",
+    "brewery-card.js",
+    "en-CH8bHbs6.js",
+    "ru-DNdWpQtX.js"
+  ],
+  "baseline": [
+    "THIRD-PARTY-LICENSES.md",
+    "apex-CXLMxgbc.js",
+    "brewery-card.css",
+    "brewery-card.js",
+    "en-CH8bHbs6.js",
+    "ru-DNdWpQtX.js"
+  ]
+}

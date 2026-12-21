@@ -1,0 +1,130 @@
+{
+  "baseline": {
+    "files": {
+      "apex-CXLMxgbc.js": {
+        "raw": 1245971,
+        "gzip": 340942
+      },
+      "brewery-card.css": {
+        "raw": 50367,
+        "gzip": 9408
+      },
+      "brewery-card.js": {
+        "raw": 980781,
+        "gzip": 374982
+      },
+      "en-CH8bHbs6.js": {
+        "raw": 42456,
+        "gzip": 12925
+      },
+      "ru-DNdWpQtX.js": {
+        "raw": 72481,
+        "gzip": 18778
+      }
+    },
+    "total": {
+      "raw": 2392056,
+      "gzip": 757035
+    },
+    "delta": {
+      "raw": 0,
+      "gzip": 0
+    }
+  },
+  "menu": {
+    "files": {
+      "apex-CXLMxgbc.js": {
+        "raw": 1245971,
+        "gzip": 340942
+      },
+      "brewery-card.css": {
+        "raw": 51174,
+        "gzip": 9551
+      },
+      "brewery-card.js": {
+        "raw": 981579,
+        "gzip": 375161
+      },
+      "en-CH8bHbs6.js": {
+        "raw": 42456,
+        "gzip": 12925
+      },
+      "ru-DNdWpQtX.js": {
+        "raw": 72481,
+        "gzip": 18778
+      }
+    },
+    "total": {
+      "raw": 2393661,
+      "gzip": 757357
+    },
+    "delta": {
+      "raw": 1605,
+      "gzip": 322
+    }
+  },
+  "fork": {
+    "files": {
+      "apex-CXLMxgbc.js": {
+        "raw": 1245971,
+        "gzip": 340942
+      },
+      "brewery-card.css": {
+        "raw": 51174,
+        "gzip": 9555
+      },
+      "brewery-card.js": {
+        "raw": 1216429,
+        "gzip": 432161
+      },
+      "en-CH8bHbs6.js": {
+        "raw": 42456,
+        "gzip": 12925
+      },
+      "ru-DNdWpQtX.js": {
+        "raw": 72481,
+        "gzip": 18778
+      }
+    },
+    "total": {
+      "raw": 2628511,
+      "gzip": 814361
+    },
+    "delta": {
+      "raw": 236455,
+      "gzip": 57326
+    }
+  },
+  "upstream": {
+    "files": {
+      "apex-CXLMxgbc.js": {
+        "raw": 1245971,
+        "gzip": 340942
+      },
+      "brewery-card.css": {
+        "raw": 51174,
+        "gzip": 9555
+      },
+      "brewery-card.js": {
+        "raw": 1220406,
+        "gzip": 433991
+      },
+      "en-CH8bHbs6.js": {
+        "raw": 42456,
+        "gzip": 12925
+      },
+      "ru-DNdWpQtX.js": {
+        "raw": 72481,
+        "gzip": 18778
+      }
+    },
+    "total": {
+      "raw": 2632488,
+      "gzip": 816191
+    },
+    "delta": {
+      "raw": 240432,
+      "gzip": 59156
+    }
+  }
+}

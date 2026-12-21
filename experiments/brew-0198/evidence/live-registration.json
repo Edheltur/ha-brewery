@@ -1,0 +1,51 @@
+{
+  "chromium": "158.0.8127.0",
+  "checkpoints": {
+    "coldDashboard": {
+      "path": "/lovelace-brew/0",
+      "frontend": "2026.11.0",
+      "card": true,
+      "elements": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-icon": true,
+        "wa-popup": true,
+        "ha-select": true,
+        "ha-input": true,
+        "ha-control-select-menu": true
+      }
+    },
+    "settings": {
+      "path": "/config/dashboard",
+      "frontend": "2026.11.0",
+      "card": true,
+      "elements": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-icon": true,
+        "wa-popup": true,
+        "ha-select": true,
+        "ha-input": true,
+        "ha-control-select-menu": true
+      }
+    },
+    "return": {
+      "path": "/lovelace-brew/0",
+      "frontend": "2026.11.0",
+      "card": true,
+      "elements": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-icon": true,
+        "wa-popup": true,
+        "ha-select": true,
+        "ha-input": true,
+        "ha-control-select-menu": true
+      }
+    }
+  },
+  "errors": [
+    "Object",
+    "Object"
+  ]
+}

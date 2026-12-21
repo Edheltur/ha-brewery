@@ -1,0 +1,8 @@
+{
+  "name": "brew-0198-poc",
+  "private": true,
+  "dependencies": {
+    "@awesome.me/webawesome": "3.14.0",
+    "@home-assistant/webawesome": "3.14.0-ha.2"
+  }
+}

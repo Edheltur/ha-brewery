@@ -1,0 +1,230 @@
+{
+  "variant": "upstream",
+  "chromium": "158.0.8127.0",
+  "results": [
+    {
+      "order": "haFirst",
+      "matrix": {
+        "lang": "en",
+        "width": 320,
+        "dark": false,
+        "size": 16
+      },
+      "errors": [
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-popup\" has already been used with this registry"
+      ],
+      "failure": "locator.click: Timeout 12000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('brewery-card').locator('.batches ha-list-item-button')\u001b[22m\n",
+      "registration": [
+        [
+          "wa-icon",
+          false
+        ],
+        [
+          "wa-dropdown-item",
+          false
+        ],
+        [
+          "wa-tab",
+          false
+        ],
+        [
+          "wa-checkbox",
+          false
+        ],
+        [
+          "wa-animation",
+          false
+        ],
+        [
+          "wa-radio",
+          false
+        ],
+        [
+          "wa-radio-group",
+          false
+        ],
+        [
+          "wa-spinner",
+          false
+        ],
+        [
+          "wa-button",
+          false
+        ],
+        [
+          "wa-popup",
+          false
+        ],
+        [
+          "wa-dropdown",
+          false
+        ],
+        [
+          "wa-dialog",
+          false
+        ],
+        [
+          "wa-tab-group",
+          false
+        ],
+        [
+          "wa-input",
+          false
+        ],
+        [
+          "wa-tooltip",
+          false
+        ],
+        [
+          "ha-input",
+          false
+        ],
+        [
+          "wa-popover",
+          false
+        ],
+        [
+          "wa-drawer",
+          false
+        ],
+        [
+          "ha-select",
+          false
+        ],
+        [
+          "wa-textarea",
+          false
+        ],
+        [
+          "wa-select",
+          false
+        ],
+        [
+          "wa-tag",
+          false
+        ],
+        [
+          "wa-option",
+          false
+        ],
+        [
+          "wa-popup",
+          true
+        ]
+      ],
+      "first": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-dropdown": false,
+        "wa-icon": true,
+        "wa-popup": false,
+        "ha-select": false,
+        "ha-input": false,
+        "ha-control-select-menu": false
+      }
+    },
+    {
+      "order": "cardFirst",
+      "matrix": {
+        "lang": "en",
+        "width": 320,
+        "dark": false,
+        "size": 16
+      },
+      "errors": [
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-icon\" has already been used with this registry",
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-icon\" has already been used with this registry",
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-spinner\" has already been used with this registry",
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-icon\" has already been used with this registry",
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-icon\" has already been used with this registry",
+        "NotSupportedError: Failed to execute 'define' on 'CustomElementRegistry': the name \"wa-icon\" has already been used with this registry"
+      ],
+      "failure": "locator.click: Timeout 12000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('brewery-card').getByText('Open brew', { exact: true })\u001b[22m\n",
+      "registration": [
+        [
+          "wa-select",
+          false
+        ],
+        [
+          "wa-tag",
+          false
+        ],
+        [
+          "wa-option",
+          false
+        ],
+        [
+          "wa-popup",
+          false
+        ],
+        [
+          "wa-button",
+          false
+        ],
+        [
+          "wa-spinner",
+          false
+        ],
+        [
+          "wa-icon",
+          false
+        ],
+        [
+          "wa-icon",
+          true
+        ],
+        [
+          "wa-dropdown-item",
+          false
+        ],
+        [
+          "wa-tab",
+          false
+        ],
+        [
+          "wa-checkbox",
+          false
+        ],
+        [
+          "wa-animation",
+          false
+        ],
+        [
+          "wa-radio",
+          false
+        ],
+        [
+          "wa-radio-group",
+          false
+        ],
+        [
+          "wa-popup",
+          true
+        ],
+        [
+          "wa-spinner",
+          true
+        ],
+        [
+          "wa-input",
+          false
+        ],
+        [
+          "wa-textarea",
+          false
+        ]
+      ],
+      "first": {
+        "wa-select": true,
+        "wa-option": true,
+        "wa-dropdown": false,
+        "wa-icon": true,
+        "wa-popup": true,
+        "ha-select": false,
+        "ha-input": false,
+        "ha-control-select-menu": false
+      },
+      "text": "CatalogDry stoutHome Assistant could not load a required control"
+    }
+  ]
+}

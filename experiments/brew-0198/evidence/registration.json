@@ -1,0 +1,35 @@
+{
+  "chromium": "158.0.8127.0",
+  "checkpoints": {
+    "coldCard": {
+      "wa-select": false,
+      "wa-option": false,
+      "ha-select": true,
+      "ha-input": true,
+      "ha-control-select-menu": false
+    },
+    "brewOpened": {
+      "wa-select": false,
+      "wa-option": false,
+      "ha-select": true,
+      "ha-input": true,
+      "ha-control-select-menu": false
+    },
+    "controlSelectMenuLoaded": {
+      "wa-select": false,
+      "wa-option": false,
+      "ha-select": true,
+      "ha-input": true,
+      "ha-control-select-menu": true
+    },
+    "reload": {
+      "wa-select": false,
+      "wa-option": false,
+      "ha-select": true,
+      "ha-input": true,
+      "ha-control-select-menu": false
+    }
+  },
+  "factory": "50237",
+  "errors": []
+}

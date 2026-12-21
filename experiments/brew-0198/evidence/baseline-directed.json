@@ -1,0 +1,211 @@
+{
+  "variant": "baseline",
+  "chromium": "158.0.8127.0",
+  "results": [
+    {
+      "order": "haFirst",
+      "matrix": {
+        "lang": "en",
+        "width": 320,
+        "dark": false,
+        "size": 16
+      },
+      "first": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-dropdown": false,
+        "wa-icon": true,
+        "wa-popup": false,
+        "ha-select": false,
+        "ha-input": false,
+        "ha-control-select-menu": false
+      },
+      "final": {
+        "wa-select": false,
+        "wa-option": false,
+        "wa-dropdown": true,
+        "wa-icon": true,
+        "wa-popup": true,
+        "ha-select": true,
+        "ha-input": true,
+        "ha-control-select-menu": false
+      },
+      "registration": [
+        [
+          "wa-icon",
+          false
+        ],
+        [
+          "wa-dropdown-item",
+          false
+        ],
+        [
+          "wa-tab",
+          false
+        ],
+        [
+          "wa-checkbox",
+          false
+        ],
+        [
+          "wa-animation",
+          false
+        ],
+        [
+          "wa-radio",
+          false
+        ],
+        [
+          "wa-radio-group",
+          false
+        ],
+        [
+          "wa-spinner",
+          false
+        ],
+        [
+          "wa-button",
+          false
+        ],
+        [
+          "wa-popup",
+          false
+        ],
+        [
+          "wa-dropdown",
+          false
+        ],
+        [
+          "wa-dialog",
+          false
+        ],
+        [
+          "wa-tab-group",
+          false
+        ],
+        [
+          "wa-input",
+          false
+        ],
+        [
+          "wa-tooltip",
+          false
+        ],
+        [
+          "ha-input",
+          false
+        ],
+        [
+          "wa-popover",
+          false
+        ],
+        [
+          "wa-drawer",
+          false
+        ],
+        [
+          "ha-select",
+          false
+        ],
+        [
+          "wa-textarea",
+          false
+        ]
+      ],
+      "errors": [],
+      "empty": "- button \"Hydrometer\"",
+      "selected": "- button \"Hydrometer Second hydrometer\"\n- button",
+      "longSelected": "- button \"Hydrometer Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n- button\n- menu:\n  - menuitem \"Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n  - menuitem \"Second hydrometer\"",
+      "focusAfterSelection": true,
+      "value": "second",
+      "keys": {
+        "Tab": "- button \"Hydrometer\"",
+        "Shift+Tab": "- button \"Hydrometer\"",
+        "Space": "- button \"Hydrometer\"\n- menu:\n  - menuitem \"Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n  - menuitem \"Second hydrometer\"",
+        "ArrowDown": "- button \"Hydrometer\"\n- menu:\n  - menuitem \"Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n  - menuitem \"Second hydrometer\"",
+        "Escape": "- button \"Hydrometer\"",
+        "Enter": "- button \"Hydrometer Second hydrometer\"\n- button"
+      },
+      "geometry": {
+        "viewport": 320,
+        "documentWidth": 320,
+        "form": {
+          "width": 296,
+          "height": 275,
+          "scrollWidth": 296,
+          "font": "16px",
+          "border": "0px none rgb(0, 0, 0)",
+          "padding": "0px",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "controls": [
+          {
+            "width": 296,
+            "height": 56,
+            "scrollWidth": 296,
+            "font": "16px",
+            "border": "0px none rgb(0, 0, 0)",
+            "padding": "0px",
+            "background": "rgba(0, 0, 0, 0)"
+          },
+          {
+            "width": 142,
+            "height": 44,
+            "scrollWidth": 142,
+            "font": "16px",
+            "border": "0px none rgb(0, 0, 0)",
+            "padding": "0px",
+            "background": "rgba(0, 0, 0, 0)"
+          },
+          {
+            "width": 142,
+            "height": 44,
+            "scrollWidth": 142,
+            "font": "16px",
+            "border": "0px none rgb(0, 0, 0)",
+            "padding": "0px",
+            "background": "rgba(0, 0, 0, 0)"
+          }
+        ]
+      },
+      "triggerMetrics": {
+        "height": 56,
+        "font": "16px",
+        "color": "rgb(0, 0, 0)",
+        "padding": "0px"
+      },
+      "writes": [],
+      "ws": {
+        "pending": true,
+        "error": "- button \"Hydrometer Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n- button\n- text: SG\n- textbox \"Vinoferm 013.007.0\":\n  - /placeholder: \"\"\n  - text: \"1.0500\"\n- text: °C\n- textbox \"Hydrometer sample temperature\":\n  - /placeholder: \"\"\n  - text: \"20\"\n- text: Read at the bottom of the meniscus. SG is available for a sample at 20 °C (68 °F). Use with samples up to 40 °C. The instrument and sample temperatures must differ by no more than 15 °C.\n- button \"Cancel\"\n- button \"Confirm\"",
+        "retainedReading": "1.0500",
+        "commands": [
+          {
+            "action": "measure_sample",
+            "values": {
+              "hydrometer_instrument": "hydrometer_sg_20c",
+              "hydrometer": 1.05,
+              "hydrometer_temperature": 20
+            }
+          },
+          {
+            "action": "measure_sample",
+            "values": {
+              "hydrometer_instrument": "hydrometer_sg_20c",
+              "hydrometer": 1.05,
+              "hydrometer_temperature": 20
+            }
+          }
+        ]
+      },
+      "followup": {
+        "optionalSelected": "- button \"Hydrometer Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n- button",
+        "cleared": "",
+        "reselected": "hydrometer_sg_20c",
+        "required": true,
+        "requiredAX": "- radiogroup \"Hydrometer\":\n  - text: Hydrometer\n  - radio \"Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n  - radio \"Second hydrometer\"",
+        "executeCount": 2
+      }
+    }
+  ]
+}
