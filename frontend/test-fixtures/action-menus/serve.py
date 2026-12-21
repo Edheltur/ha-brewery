@@ -59,9 +59,9 @@ def main():
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
         )
-        # Load the real input, generic/text/select selectors and radio controls.
+        # Load the real input, checkbox, generic/text/select selectors and radio controls.
         components = (
-            (*_COMPONENTS, 14616, 7108, 15785, 66640, 59810, 29470)
+            (*_COMPONENTS, 41420, 14616, 7108, 15785, 66640, 59810, 29470)
             if args.numeric_rows
             else _COMPONENTS
         )

@@ -40,6 +40,8 @@ const selected = ref(recognized?.name ?? (initialTab === "custom" ? "custom" : u
 type Ion = (typeof ions)[number];
 const ionReadingWidths = ref<Partial<Record<Ion, number>>>({});
 const ionReadingWidth = computed(() => Math.max(0, ...Object.values(ionReadingWidths.value)));
+const ionLabelHeights = ref<Partial<Record<Ion, number>>>({});
+const ionLabelHeight = computed(() => Math.max(0, ...Object.values(ionLabelHeights.value)));
 const draft = shallowRef<Partial<Record<Ion, string>>>({});
 const appliedAuthorIndex = ref<number>();
 const authorIndex = ref(0);
@@ -422,7 +424,13 @@ function photo(name: string) {
           <strong>{{ i18n.t("water.profiles.target_composition") }}</strong>
           <span :id="`${id}-unit`">{{ i18n.t("water.fields.concentration_unit") }}</span>
         </div>
-        <div class="concentrations" :style="{ '--ion-reading-width': `${ionReadingWidth}px` }">
+        <div
+          class="concentrations"
+          :style="{
+            '--ion-reading-width': `${ionReadingWidth}px`,
+            '--decimal-heading-label-height': `${ionLabelHeight}px`,
+          }"
+        >
           <DecimalInput
             v-for="ion in ions"
             :key="ion"
@@ -436,6 +444,7 @@ function photo(name: string) {
             :described-by="`${id}-unit`"
             @input="edit(ion, $event)"
             @reading-width="ionReadingWidths[ion] = $event"
+            @label-height="ionLabelHeights[ion] = $event"
           />
         </div>
         <div v-if="selected === 'custom' || !selected" class="diagnosis">
@@ -564,6 +573,8 @@ function photo(name: string) {
   color: var(--secondary-text-color);
 }
 .concentrations {
+  /* The probe and the HA input need the same size, even if HA resets the inner font. */
+  --decimal-value-font-size: var(--ha-font-size-m, 1rem);
   display: grid;
   grid-template-columns: repeat(
     auto-fit,

@@ -20,7 +20,11 @@ const props = defineProps<{
   restoreFocus?: boolean;
   draftFocusName?: string;
 }>();
-const emit = defineEmits<{ input: [value: string]; readingWidth: [width: number] }>();
+const emit = defineEmits<{
+  input: [value: string];
+  readingWidth: [width: number];
+  labelHeight: [height: number];
+}>();
 const id = useId();
 const hasHaInput = Boolean(customElements.get("ha-input"));
 const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
@@ -33,6 +37,7 @@ const native = computed(
 const frame = useTemplateRef<HTMLElement>("frame");
 const measure = useTemplateRef<HTMLElement>("measure");
 const measureValue = useTemplateRef<HTMLElement>("measureValue");
+const stackedLabel = useTemplateRef<HTMLElement>("stackedLabel");
 const needsStack = shallowRef(false);
 const stacked = computed(() => props.stackLabel || needsStack.value);
 const readingWidth = shallowRef(0);
@@ -43,8 +48,10 @@ watchPostEffect((onCleanup) => {
   if (!box || !content || !reading || typeof ResizeObserver === "undefined") return;
   // The clipped measurement is independent of the current layout and keeps
   // the same native input mounted when the value or available space changes.
+  const label = props.stackLabel ? stackedLabel.value : null;
   const observer = new ResizeObserver(() => {
     if (!box.clientWidth) return;
+    if (label) emit("labelHeight", label.offsetHeight);
     needsStack.value = Boolean(props.label || props.unit) && content.offsetWidth > box.clientWidth;
     const probe = getComputedStyle(content);
     const minWidth =
@@ -61,6 +68,10 @@ watchPostEffect((onCleanup) => {
   observer.observe(box);
   observer.observe(content);
   observer.observe(reading);
+  if (label) {
+    // Observe the text itself so a reserved heading height cannot prevent it shrinking.
+    observer.observe(label);
+  }
   onCleanup(() => observer.disconnect());
 });
 const control = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("control");
@@ -136,7 +147,7 @@ let restored = false;
       </div>
     </div>
     <div v-if="stacked" class="heading" @click="control?.focus()">
-      <span aria-hidden="true">{{ label }}</span>
+      <span ref="stackedLabel" aria-hidden="true">{{ label }}</span>
       <span v-if="unit" class="unit">{{ unit }}</span>
     </div>
     <template v-if="native">
@@ -243,6 +254,7 @@ let restored = false;
   white-space: pre;
 }
 .measure-value {
+  font-size: var(--decimal-value-font-size, inherit);
   min-inline-size: 3ch;
   padding-inline-end: 2px;
 }
@@ -264,6 +276,8 @@ let restored = false;
   color: var(--field-label-color);
 }
 .heading {
+  box-sizing: content-box;
+  min-block-size: var(--decimal-heading-label-height, 0px);
   align-items: start;
   border-bottom: 0;
   border-end-start-radius: 0;
@@ -300,6 +314,7 @@ ha-input::part(wa-base) {
 ha-input::part(wa-input) {
   color: var(--field-value-color);
   font: inherit;
+  font-size: var(--decimal-value-font-size, inherit);
   text-align: end;
   min-inline-size: 0;
   padding-inline: 0;
@@ -318,6 +333,7 @@ input {
   min-height: 42px;
   padding: 0;
   font: inherit;
+  font-size: var(--decimal-value-font-size, inherit);
   text-align: end;
   color: var(--field-value-color);
   background: transparent;
