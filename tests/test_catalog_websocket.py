@@ -27,10 +27,15 @@ from homeassistant.util import slugify
 from custom_components import brewery
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.batch_planning import (
+    BatchPlanning,
+    DirectWaterCalculation,
+)
 from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
     recipe_summary,
 )
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
@@ -2227,13 +2232,22 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self,
     ) -> None:
         recipe_id = await self._import_plannable_recipe()
-        recipe = {"recipe_id": recipe_id, "expected_recipe_revision": 1}
+        targets = await self._command(
+            "set_water_targets",
+            recipe_id=recipe_id,
+            expected_revision=1,
+            values={"chloride": 50},
+        )
+        recipe = {
+            "recipe_id": recipe_id,
+            "expected_recipe_revision": targets["result"]["revision"],
+        }
         volumes = {
             "mash_water_volume": 20,
             "sparge_water_volume": 5,
             "sparge_water_reserve_volume": 0,
         }
-        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        calculation = {"preferred_forms": ["calcium_chloride_dihydrate"]}
         preview = (
             await self._batch_command(
                 "preview_draft_water_plan", **recipe, **volumes, calculation=calculation
@@ -2321,7 +2335,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "start",
                 batch_id=batch_id,
                 expected_revision=4,
-                expected_recipe_revision=1,
+                expected_recipe_revision=recipe["expected_recipe_revision"],
             )
         )["result"]
         self.assertEqual(started["batch"]["water_plan"], plan)
@@ -2342,7 +2356,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "set_water_targets",
             recipe_id=recipe_id,
             expected_revision=1,
-            values={"sulfate": 50},
+            values={"sulfate": 50, "chloride": 34},
         )
         recipe_fields = {
             "recipe_id": recipe_id,
@@ -2355,19 +2369,26 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "sparge_water_reserve_volume": 2.1,
         }
         salt = "calcium_chloride_dihydrate"
-        direct = {"doses_g_l": {salt: 0.05}}
+        removed = await self._batch_command(
+            "preview_draft_water_plan",
+            **recipe_fields,
+            **volumes,
+            calculation={"doses_g_l": {salt: 0.05}},
+        )
+        self.assertEqual(removed["error"]["code"], "invalid_format")
+        initial = {"preferred_forms": [salt]}
         preview = (
             await self._batch_command(
                 "preview_draft_water_plan",
                 **recipe_fields,
                 **volumes,
-                calculation=direct,
+                calculation=initial,
             )
         )["result"]
         for vessel in ("mash", "sparge"):
             self.assertEqual(preview[vessel]["concentrations_mg_l"]["sulfate"], 0)
             self.assertEqual(preview[vessel]["deviations_mg_l"]["sulfate"], -50)
-        accepted = {"calculation": direct, "confirmation": preview["confirmation"]}
+        accepted = {"calculation": initial, "confirmation": preview["confirmation"]}
         stale = await self._batch_command(
             "create",
             **recipe_fields,
@@ -2395,7 +2416,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         batch_id = created["batch"]["id"]
         fields = {"batch_id": batch_id, "expected_revision": created["revision"]}
         volumes["sparge_water_reserve_volume"] = 0
-        inverse = {"preferred_forms": [salt]}
+        inverse = {"preferred_forms": []}
         replacement = (
             await self._batch_command(
                 "preview_draft_water_plan",
@@ -2406,7 +2427,9 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
         )["result"]
         self.assertIsNone(replacement["sparge"])
-        self.assertEqual(replacement["mash"]["deviations_mg_l"], {"sulfate": -50})
+        self.assertEqual(
+            replacement["mash"]["deviations_mg_l"], {"sulfate": -50, "chloride": -34}
+        )
         edit = (
             fields
             | volumes
@@ -2443,6 +2466,105 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             expected_recipe_revision=recipe_fields["expected_recipe_revision"],
         )
         self.assertEqual(started["result"]["batch"]["water_plan"], final_plan)
+
+    async def test_legacy_water_plan_without_targets_preserves_salts_until_cleared(
+        self,
+    ) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        volumes = {
+            "mash_water_volume": 23,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
+        salt = "calcium_chloride_dihydrate"
+        storage = self.hass.data[STORAGE]
+
+        async def seed_legacy_plan() -> dict:
+            created = (
+                await self._batch_command(
+                    "create",
+                    recipe_id=recipe_id,
+                    planned_at="2026-12-07T10:00:00Z",
+                    **volumes,
+                )
+            )["result"]
+            batch_id = created["batch"]["id"]
+
+            def seed(store: DocumentStore) -> None:
+                planning = BatchPlanning(store, DocumentLoader())
+                calculation = DirectWaterCalculation({salt: 0.05})
+                preview = planning.preview_water_plan(
+                    batch_id, calculation, expected_revision=created["revision"]
+                )
+                planning.accept_water_plan(
+                    batch_id,
+                    calculation,
+                    confirmation=preview.confirmation,
+                    expected_revision=created["revision"],
+                )
+
+            await storage.async_run(seed)
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        kept = await seed_legacy_plan()
+        batch_id = kept["batch"]["id"]
+        self.assertEqual(kept["water_plan_status"], "accepted")
+        plan = kept["batch"]["water_plan"]
+        self.assertEqual(plan["salt_additions"][salt]["mash"]["value"], 1.15)
+        saved = (
+            await self._batch_command(
+                "set_water_volumes",
+                batch_id=batch_id,
+                expected_revision=kept["revision"],
+                expected_recipe_revision=1,
+                **volumes,
+            )
+        )["result"]
+        self.assertEqual(saved["batch"]["water_plan"], plan)
+
+        async def export_notes(export_id: str) -> str:
+            result = (
+                await self._command("export", namespace="batches", batch_id=export_id)
+            )["result"]
+            return json.loads(result["document"])["beerjson"]["recipes"][0]["notes"]
+
+        self.assertIn(f"{salt}, 1.15 g", await export_notes(batch_id))
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=saved["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertEqual(started["result"]["batch"]["water_plan"], plan)
+        state = (await self._command("get", namespace="brews", batch_id=batch_id))[
+            "result"
+        ]
+        self.assertIn(
+            {"salt": salt, "vessel": "mash", "mass": {"value": 1.15, "unit": "g"}},
+            state["stage_program"]["salts"],
+        )
+
+        legacy = await seed_legacy_plan()
+        other_id = legacy["batch"]["id"]
+        cleared = (
+            await self._batch_command(
+                "set_water_volumes",
+                batch_id=other_id,
+                expected_revision=legacy["revision"],
+                expected_recipe_revision=1,
+                mineralization=None,
+                **volumes,
+            )
+        )["result"]
+        self.assertEqual(cleared["revision"], legacy["revision"] + 1)
+        for field in (
+            "salt_additions",
+            "salt_additions_basis",
+            "calculated_profiles_mg_l",
+        ):
+            self.assertNotIn(field, cleared["batch"]["water_plan"])
+        self.assertNotIn(salt, await export_notes(other_id))
+        self.assertIn(f"{salt}, 1.15 g", await export_notes(batch_id))
 
     async def _start_brew_for_ws(
         self,
@@ -2528,18 +2650,32 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.client = self._connect(admin=True)
         refused = await batch_command("create_recipe", name="Refined")
         self.assertEqual(refused["error"]["code"], "brew_not_completed")
-        calculation = {"doses_g_l": {"calcium_chloride_dihydrate": 0.05}}
+        calculation = {"preferred_forms": ["calcium_chloride_dihydrate"]}
+        volumes = {
+            "mash_water_volume": 10.1,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 2,
+        }
         preview = (
             await batch_command(
-                "preview_water_plan", expected_revision=1, calculation=calculation
+                "preview_draft_water_plan",
+                recipe_id=recipe_id,
+                expected_recipe_revision=2,
+                expected_revision=1,
+                calculation=calculation,
+                **volumes,
             )
         )["result"]
         accepted = (
             await batch_command(
-                "accept_water_plan",
+                "set_water_volumes",
                 expected_revision=1,
-                calculation=calculation,
-                confirmation=preview["confirmation"],
+                expected_recipe_revision=2,
+                mineralization={
+                    "calculation": calculation,
+                    "confirmation": preview["confirmation"],
+                },
+                **volumes,
             )
         )["result"]
         accepted_export = await export("batches", batch_id=batch_id)

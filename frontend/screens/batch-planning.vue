@@ -40,11 +40,7 @@ import GrainPlan from "./grain-plan.vue";
 import ExpandableSection from "../expandable-section.vue";
 import ContextMessage from "../context-message.vue";
 import MineralizationFields from "./mineralization-fields.vue";
-import {
-  mineralizationDraft,
-  mineralizationInput,
-  type MineralizationDraft,
-} from "./mineralization-draft";
+import { mineralizationDraft, type MineralizationDraft } from "./mineralization-draft";
 import WaterPlanDetails from "./water-plan-details.vue";
 import { targetsMgL, type Targets } from "./water-profile-selection";
 import WaterTargets from "./water-targets.vue";
@@ -413,11 +409,13 @@ const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger
 const closeIcon =
   "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 let mineralizationGeneration = 0;
+const removeLegacySalts = ref(false);
 let presentedMineralization = false;
 const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
 function invalidateMineralization() {
   mineralizationGeneration++;
+  mineralizationPending.value = false;
   if (quote.value) mineralizationStale.value = true;
   quote.value = undefined;
 }
@@ -436,7 +434,7 @@ async function toggleMineralization() {
   if (mineralization.value) setMineralization();
   else {
     presentedMineralization = false;
-    initialMineralization = mineralizationDraft(hasTargets.value);
+    initialMineralization = mineralizationDraft();
     setMineralization(initialMineralization);
   }
   await nextTick();
@@ -824,15 +822,16 @@ const waterDirty = computed(() => {
     invalidVolume ||
     (waterTouched.value && (changedVolume || changedScale)) ||
     !!quote.value ||
-    (!!editor &&
-      ((hasTargets.value && editor.mode !== initialMineralization.mode) ||
-        JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.forms) ||
-        Object.values(editor.doses).some((dose) => dose.trim() !== "")))
+    removeLegacySalts.value ||
+    (!!editor && JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.forms))
   );
 });
+const legacySalts = computed(
+  () => !hasTargets.value && Object.keys(displayVolumes.value?.salt_additions ?? {}).length > 0,
+);
 const calculation = computed(() => {
   const editor = mineralization.value;
-  return editor && mineralizationInput(hasTargets.value ? editor.mode : "direct", editor);
+  return hasTargets.value && editor ? { preferred_forms: editor.forms } : undefined;
 });
 const mineralizationRequest = computed(() => {
   const water = waterVolumes(scaledDraft.value);
@@ -855,8 +854,23 @@ const currentQuote = computed(() => {
     ? reviewed
     : undefined;
 });
+const replacesSalts = computed(() => {
+  const saved = displayVolumes.value?.salt_additions;
+  const preview = currentQuote.value?.preview;
+  if (!saved || !preview || !Object.keys(saved).length) return false;
+  return (["mash", "sparge"] as const).some((vessel) => {
+    const masses = preview[vessel]?.masses_g ?? {};
+    return [...new Set([...Object.keys(saved), ...Object.keys(masses)])].some(
+      (salt) => (saved[salt]?.[vessel]?.value ?? 0) !== (masses[salt] ?? 0),
+    );
+  });
+});
 const canPreviewMineralization = computed(
   () =>
+    planningVolumes.value &&
+    !!onlineContext.value &&
+    hass.value?.user?.is_admin === true &&
+    hass.value.connection?.connected !== false &&
     !!mineralizationRequest.value &&
     !reloadRequired.value &&
     !uncertainCreate.value &&
@@ -906,15 +920,15 @@ watch(
     mineralizationStale.value = false;
     const previous = restored.value?.form;
     waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
-    const previousMode = previous?.edits?.mineralization_mode;
-    initialMineralization = mineralizationDraft(hasTargets.value);
-    mineralization.value = formView.value
-      ? (restored.value?.mineralization ??
-        (restored.value?.mineralization !== null &&
-        (previousMode === "direct" || previousMode === "inverse")
-          ? mineralizationDraft(hasTargets.value, previous)
-          : undefined))
-      : undefined;
+    initialMineralization = mineralizationDraft(previous);
+    removeLegacySalts.value = false;
+    mineralization.value =
+      formView.value &&
+      planningVolumes.value &&
+      hasTargets.value &&
+      restored.value?.mineralization !== null
+        ? (restored.value?.mineralization ?? initialMineralization)
+        : undefined;
     const savedPreview = restored.value?.scalePreview;
     scaleRequired.value = Boolean(
       savedPreview || restored.value?.restoreVolumes || scaledDraft.value.scale_recipe,
@@ -945,10 +959,6 @@ function changePlanningForm(name: string, values: FormValues) {
   if (!planningVolumes.value) return;
   waterTouched.value = true;
   scaledDraft.value = values;
-  if (name !== "planned_at") {
-    invalidateMineralization();
-    mineralizationFailure.value = undefined;
-  }
   if (name === "scale_recipe") anchor = defaultAnchor();
   else if (name === "mash_water_volume" || name === "sparge_water_volume") {
     if (values.scale_recipe && !positiveOriginal(name)) {
@@ -1467,47 +1477,55 @@ function repeatCreate() {
   });
 }
 
-function previewMineralization() {
+async function previewMineralization() {
   const request = mineralizationRequest.value;
-  if (!request || !canPreviewMineralization.value) return;
+  const client = hass.value;
+  if (!request || !client || !canPreviewMineralization.value) return;
+  invalidateMineralization();
+  const generation = mineralizationGeneration;
+  const epoch = connectionEpoch;
   const key = JSON.stringify(request);
-  let generation: number;
-  void run(
-    async (client) => {
-      invalidateMineralization();
-      generation = mineralizationGeneration;
-      mineralizationFailure.value = undefined;
-      const epoch = connectionEpoch;
-      mineralizationPending.value = true;
-      const preview = await callBreweryWS(client, { ...request }).finally(() => {
-        mineralizationPending.value = false;
-      });
-      if (
-        !disposed &&
-        epoch === connectionEpoch &&
-        generation === mineralizationGeneration &&
-        key === JSON.stringify(mineralizationRequest.value)
-      ) {
-        if (!presentedMineralization) animateSection("quote");
-        presentedMineralization = true;
-        mineralizationStale.value = false;
-        quote.value = {
-          key,
-          preview,
-          calculation: request.calculation,
-          recipeRevision: request.expected_recipe_revision,
-        };
+  const current = () =>
+    !disposed &&
+    epoch === connectionEpoch &&
+    generation === mineralizationGeneration &&
+    canPreviewMineralization.value &&
+    key === JSON.stringify(mineralizationRequest.value);
+  mineralizationFailure.value = undefined;
+  mineralizationPending.value = true;
+  try {
+    const preview = await callBreweryWS(client, request);
+    if (!current()) return;
+    if (!presentedMineralization) animateSection("quote");
+    presentedMineralization = true;
+    mineralizationStale.value = false;
+    quote.value = {
+      key,
+      preview,
+      calculation: request.calculation,
+      recipeRevision: request.expected_recipe_revision,
+    };
+  } catch (error) {
+    if (!current()) return;
+    const message = await breweryWsError(client, error);
+    if (current()) {
+      mineralizationFailure.value = message;
+      const code = wsErrorCode(error);
+      if (id && code === "batch_not_found") {
+        leaveAfterMissing();
+        return;
       }
-    },
-    false,
-    (failure) => {
       if (
-        generation === mineralizationGeneration &&
-        key === JSON.stringify(mineralizationRequest.value)
-      )
-        mineralizationFailure.value = failure;
-    },
-  );
+        code === "planning_conflict" ||
+        code === "recipe_scale_outdated" ||
+        code === "water_plan_outdated"
+      ) {
+        reloadRequired.value = true;
+      }
+    }
+  } finally {
+    if (generation === mineralizationGeneration) mineralizationPending.value = false;
+  }
 }
 
 function createBatch(values: FormValues) {
@@ -1544,14 +1562,18 @@ function submit(values: FormValues) {
         : {};
     if (planningVolumes.value && scaleRequired.value && !scaling.value) return;
     const reviewed = planningVolumes.value ? currentQuote.value : undefined;
-    if (planningVolumes.value && mineralization.value && !reviewed) return;
-    const acceptedFields = reviewed && {
-      mineralization: {
-        calculation: reviewed.calculation,
-        confirmation: reviewed.preview.confirmation,
-      },
-      expected_recipe_revision: reviewed.recipeRevision,
-    };
+    if (planningVolumes.value && calculation.value && !reviewed) return;
+    const acceptedFields = reviewed
+      ? {
+          mineralization: {
+            calculation: reviewed.calculation,
+            confirmation: reviewed.preview.confirmation,
+          },
+          expected_recipe_revision: reviewed.recipeRevision,
+        }
+      : planningVolumes.value && legacySalts.value && removeLegacySalts.value
+        ? { mineralization: null }
+        : {};
     if (current && entry.value === "date") {
       if (!dateForm.value) return;
       const planned_at = date(values, client);
@@ -1662,6 +1684,23 @@ function start(instruments: string[]) {
     if (startedId && !disposed) emit("openBrew", startedId, recipeName.value);
   });
 }
+watch(hasTargets, (available) => {
+  removeLegacySalts.value = false;
+  if (!planningVolumes.value || !formView.value) return;
+  setMineralization(available ? mineralizationDraft() : undefined);
+});
+
+watch(
+  [() => JSON.stringify(mineralizationRequest.value), canPreviewMineralization],
+  ([, enabled], _, onCleanup) => {
+    invalidateMineralization();
+    if (!enabled) return;
+    mineralizationFailure.value = undefined;
+    const timer = setTimeout(() => void previewMineralization(), 250);
+    onCleanup(() => clearTimeout(timer));
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
@@ -2083,7 +2122,7 @@ function start(instruments: string[]) {
                 reloadRequired ||
                 running ||
                 (scaleRequired && !scaling) ||
-                (mineralization && !currentQuote)
+                (calculation && !currentQuote)
               "
               @change="changePlanningForm"
               @number-text-change="changeVolumeText"
@@ -2186,11 +2225,33 @@ function start(instruments: string[]) {
                           @click="toggleMineralization"
                         />
                       </div>
+                      <ContextMessage v-if="!hasTargets && !legacySalts" severity="info">
+                        {{ i18n.t("ui.planning.no_water_target") }}
+                      </ContextMessage>
+                      <template v-if="legacySalts">
+                        <WaterSaltTable :doses="savedDoses" :volumes="vesselVolumes(savedWater)" />
+                        <ContextMessage v-if="removeLegacySalts" severity="warning">
+                          {{ i18n.t("ui.planning.remove_salts_on_save") }}
+                        </ContextMessage>
+                        <ha-button
+                          type="button"
+                          appearance="plain"
+                          :disabled.prop="pending || reloadRequired"
+                          @click="removeLegacySalts = !removeLegacySalts"
+                        >
+                          {{
+                            i18n.t(
+                              removeLegacySalts ? "ui.actions.cancel" : "ui.planning.remove_salts",
+                            )
+                          }}
+                        </ha-button>
+                      </template>
                       <ContextMessage
                         v-if="
-                          !mineralization ||
-                          (savedWaterStatus === 'outdated' &&
-                            !(mineralizationStale && !currentQuote))
+                          hasTargets &&
+                          (!mineralization ||
+                            (savedWaterStatus === 'outdated' &&
+                              !(mineralizationStale && !currentQuote)))
                         "
                         :severity="
                           savedWaterStatus === 'outdated' || savedWaterStatus === 'required'
@@ -2200,11 +2261,10 @@ function start(instruments: string[]) {
                       >
                         {{ i18n.t(`ui.planning.status.${savedWaterStatus}`) }}
                       </ContextMessage>
-                      <template v-if="mineralization">
+                      <template v-if="hasTargets && mineralization">
                         <WaterTargets v-if="hasTargets" :targets="targets" inline />
                         <MineralizationFields
                           :model-value="mineralization"
-                          :has-targets="hasTargets"
                           :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
                           @update:model-value="setMineralization"
                         />
@@ -2221,21 +2281,13 @@ function start(instruments: string[]) {
                           }}
                         </ContextMessage>
                         <ha-button
+                          v-if="mineralizationFailure && canPreviewMineralization"
                           type="button"
                           appearance="outlined"
-                          class="mineralization-calculate"
-                          :disabled.prop="pending || !canPreviewMineralization"
+                          :disabled.prop="pending || mineralizationPending"
                           @click="previewMineralization"
                         >
-                          {{
-                            i18n.t(
-                              mineralizationFailure
-                                ? "ui.actions.retry"
-                                : hasTargets && mineralization.mode === "inverse"
-                                  ? "ui.planning.calculate_inverse"
-                                  : "ui.planning.calculate_direct",
-                            )
-                          }}
+                          {{ i18n.t("ui.actions.retry") }}
                         </ha-button>
                         <p
                           v-if="mineralizationPending"
@@ -2245,6 +2297,15 @@ function start(instruments: string[]) {
                           <ha-spinner aria-hidden="true" />
                           {{ i18n.t("ui.states.loading") }}
                         </p>
+                        <template v-if="replacesSalts">
+                          <ContextMessage severity="warning">
+                            {{ i18n.t("ui.planning.replace_salts_on_save") }}
+                          </ContextMessage>
+                          <WaterSaltTable
+                            :doses="savedDoses"
+                            :volumes="vesselVolumes(savedWater)"
+                          />
+                        </template>
                         <WaterPlanDetails
                           live-preview
                           :animate-preview="animationIntent === 'quote'"
@@ -2254,7 +2315,7 @@ function start(instruments: string[]) {
                         />
                       </template>
                       <ha-button
-                        v-if="!mineralization"
+                        v-if="hasTargets && !mineralization"
                         ref="mineralizationTrigger"
                         type="button"
                         appearance="plain"
@@ -2281,7 +2342,7 @@ function start(instruments: string[]) {
               v-if="
                 entry !== 'volumes' &&
                 displayVolumes?.salt_additions &&
-                (status === 'accepted' || !batch?.edit_form)
+                (status === 'accepted' || legacySalts || !batch?.edit_form)
               "
               :plan="displayVolumes"
               :targets="targets"
@@ -2652,11 +2713,6 @@ function start(instruments: string[]) {
 }
 .mineralization h4 {
   margin-block: 8px;
-}
-.mineralization-calculate {
-  display: block;
-  width: 100%;
-  margin-block-start: 8px;
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;

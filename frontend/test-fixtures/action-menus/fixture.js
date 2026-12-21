@@ -361,6 +361,51 @@ window.fixture = {
     return activeStages.find(({ name }) => name === stage).commands.find(({ to }) => to).name;
   },
 };
+const waterPlanning = params.get("waterPlanning");
+const waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
+const salt = "calcium_chloride_dihydrate";
+const liters = {
+  mash_water_volume: 23,
+  sparge_water_volume: 15,
+  sparge_water_reserve_volume: 2,
+};
+let waterRevision = 5;
+let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
+const waterReplies = [];
+window.waterReplies = waterReplies;
+function waterBatch() {
+  return {
+    batch: {
+      id: "batch-1",
+      brew: { recipe_id: recipe.id, planned_at: date },
+      water_plan: {
+        ...Object.fromEntries(
+          Object.entries(liters).map(([field, value]) => [
+            field,
+            { volume: { value, unit: "l" }, temperature: { value: 20, unit: "C" } },
+          ]),
+        ),
+        ...(waterSalts && { salt_additions: waterSalts }),
+      },
+    },
+    revision: waterRevision,
+    recipe_name: recipe.beerjson.name,
+    recipe_revision: 1,
+    effective_recipe: recipe,
+    water_targets: waterTargets,
+    water_plan_status: waterSalts ? "accepted" : "manual",
+    edit_form: {
+      data: { ...liters },
+      schema: Object.keys(liters).map((field) => ({
+        name: field,
+        label_key: `batch.fields.${field}`,
+        required: true,
+        selector: { number: { mode: "box", step: "any" } },
+      })),
+    },
+  };
+}
+
 const calls = [];
 window.calls = calls;
 const connection = Object.assign(new EventTarget(), {
@@ -396,7 +441,32 @@ const callWS = async (msg) => {
             },
           ]
         : [];
+    case "brewery/batches/preview_draft_water_plan":
+      return new Promise((resolve, reject) => {
+        waterReplies.push({
+          resolve(confirmation, mass) {
+            resolve({
+              confirmation,
+              doses_g_l: {},
+              mash: {
+                masses_g: { [salt]: mass },
+                concentrations_mg_l: { sulfate: 0 },
+                deviations_mg_l: { sulfate: -50 },
+              },
+              sparge: null,
+            });
+          },
+          reject: () => reject({ code: "unauthorized" }),
+        });
+      });
+    case "brewery/batches/set_water_volumes":
+      if (msg.mineralization === null) waterSalts = undefined;
+      else if (msg.mineralization) waterSalts = { [salt]: { mash: { value: 1.24, unit: "g" } } };
+      for (const field of Object.keys(liters)) liters[field] = msg[field];
+      waterRevision++;
+      return waterBatch();
     case "brewery/batches/get":
+      if (waterPlanning) return waterBatch();
       if (failBatchRead) {
         failBatchRead = false;
         throw { code: "unauthorized" };

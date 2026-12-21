@@ -1840,30 +1840,15 @@
     },
     "WaterCalculationRequest": {
       "title": "WaterCalculationRequest",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "doses_g_l": {
-              "type": "object",
-              "additionalProperties": { "type": "number" }
-            }
-          },
-          "required": ["doses_g_l"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "preferred_forms": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          },
-          "required": ["preferred_forms"],
-          "additionalProperties": false
+      "type": "object",
+      "properties": {
+        "preferred_forms": {
+          "type": "array",
+          "items": { "type": "string" }
         }
-      ]
+      },
+      "required": ["preferred_forms"],
+      "additionalProperties": false
     },
     "VesselMineralization": {
       "title": "VesselMineralization",
