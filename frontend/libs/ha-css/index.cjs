@@ -12,7 +12,7 @@ function role(p) {
     return "spacing";
   if (/^border(?:-[\w-]+)?-radius$/.test(p)) return "radius";
   if (/^font(-size)?$/.test(p)) return "typography";
-  if (/^(?:color|fill|stroke|caret-color|text-decoration-color)$/.test(p)) return "text";
+  if (/^(?:color|fill|stroke|caret-color|text-decoration(?:-color)?)$/.test(p)) return "text";
   if (/^background(-color|-image)?$/.test(p)) return "surface";
   if (
     /^(?:border(?:-(?:inline|block))?(?:-(?:top|right|left|bottom|start|end))?|outline|column-rule)(-color)?$/.test(
@@ -62,8 +62,8 @@ function lint(files, { tokens, parts, version, reserves, hosts } = registry) {
       report(d, "local-custom-properties", "expected static property names");
     if (hosts[p] && d.selector) {
       for (const selector of list.comma(d.selector)) {
-        const host = /(?:^|[ >+~])(ha-[\w-]+)(?:[.#:]|\[|$)/.exec(
-          selector.split(/\s+/).at(-1),
+        const host = /^(?::where\()?(ha-[\w-]+)\)?(?:[.#:]|\[|$)/.exec(
+          selector.split(/[\s>+~]+/).at(-1),
         )?.[1];
         if (host && host !== hosts[p])
           report(d, "token-role", "expected " + hosts[p] + " API, got " + host);
@@ -181,6 +181,12 @@ function lint(files, { tokens, parts, version, reserves, hosts } = registry) {
                   (word === "auto" && p.startsWith("margin")) ||
                   (word === "normal" && p.endsWith("gap")))) ||
               (need === "radius" && (zero || word === "50%" || word === "/")) ||
+              (p === "text-decoration" &&
+                !trail.length &&
+                (zero ||
+                  /^(underline|overline|line-through|blink|solid|double|dotted|dashed|wavy|auto|from-font|[.\d]+(?:px|rem|em|%))$/i.test(
+                    word,
+                  ))) ||
               (colors[need] &&
                 (/^(transparent|currentColor)$/i.test(word) ||
                   (word === "none" && !p.endsWith("color")) ||

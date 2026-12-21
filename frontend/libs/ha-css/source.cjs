@@ -82,38 +82,59 @@ function declarations(path, source) {
       });
     for (const c of comments ?? []) directive(c.value.trim(), offset + c.start, item);
   }
-  function binding(n, offset) {
+  // Object v-bind carries attributes. Only its style value is a declaration map.
+  function binding(n, offset, attributes = false) {
     if (!n) return entry(offset, "<dynamic name>", "style");
-    if (n.type === "ArrayExpression") return n.elements.forEach((v) => binding(v, offset));
+    const visit = (child) => binding(child, offset, attributes);
     if (n.type === "ConditionalExpression") {
-      binding(n.consequent, offset);
-      return binding(n.alternate, offset);
+      visit(n.consequent);
+      return visit(n.alternate);
     }
-    if (n.type === "LogicalExpression" && n.operator === "&&") return binding(n.right, offset);
+    if (n.type === "LogicalExpression") {
+      if (n.operator !== "&&") visit(n.left);
+      return visit(n.right);
+    }
+    if (n.type === "ArrayExpression") return n.elements.forEach(visit);
+    if (n.type === "SpreadElement") return visit(n.argument);
     if (n.type === "ObjectExpression")
-      return n.properties.forEach((p) =>
-        assign(key(p), p.value, offset + p.start, offset, p.leadingComments),
-      );
+      return n.properties.forEach((p) => {
+        if (p.type === "SpreadElement") return visit(p.argument);
+        if (attributes) {
+          if (key(p) === "style") binding(p.value, offset);
+        } else assign(key(p), p.value, offset + p.start, offset, p.leadingComments);
+      });
+    if (attributes) {
+      // Do not infer the result of a helper or follow arbitrary bindings like $attrs.
+      walk(n, {
+        enter(part) {
+          if (
+            (part.type === "ObjectProperty" || part.type === "ObjectMethod") &&
+            key(part) === "style"
+          )
+            entry(offset + part.start, "<dynamic name>", "unsupported v-bind style");
+        },
+      });
+      return;
+    }
     if (literal(n) != null) return css(literal(n), offset + n.start + 1);
     entry(offset + n.start, "<dynamic name>", ":style");
   }
   function template(node) {
+    const start = result.length;
     for (const p of node.props ?? []) {
       if (p.name === "style" && p.value) css(p.value.content, p.value.loc.start.offset + 1);
-      if (p.name === "bind" && !p.arg && p.exp?.ast?.type === "ObjectExpression") {
-        for (const prop of p.exp.ast.properties)
-          if (key(prop) === "style") binding(prop.value, p.exp.loc.start.offset - 1);
-      }
-      if (p.name === "bind" && p.arg?.content === "style") {
+      if (p.name === "bind" && (!p.arg || p.arg.content === "style")) {
         if (!p.exp) entry(p.loc.start.offset, "<dynamic name>", ":style");
         else
           binding(
             babelParse("(" + p.exp.content + ")", { plugins: ["typescript"] }).program.body[0]
               .expression,
             p.exp.loc.start.offset - 1,
+            !p.arg,
           );
       }
     }
+    for (const item of result.slice(start)) item.selector = node.tag;
     node.children?.forEach(template);
   }
   function script(content, offset) {

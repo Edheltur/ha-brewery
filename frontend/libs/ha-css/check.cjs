@@ -12,6 +12,11 @@ const disable =
   "/* ha-lint-disable-next-line ha-spacing -- Keep the last digit visible at 320px. */\n";
 const local = "local-custom-properties";
 const cases = [
+  ["text-decoration:underline red", "colors"],
+  ["text-decoration:overline wavy var(--ha-space-2)", "token-role"],
+  ["text-decoration:underline dotted 2px var(--secondary-text-color)"],
+  ["text-decoration:line-through from-font"],
+
   ["--ha-space-2:5px", "token-role"],
   ["--ha-spinner-size:var(--primary-color)", "token-role"],
   ["color:var(--success-color,var(--error-color))", "token-fallback"],
@@ -100,6 +105,45 @@ test("source boundaries", () => {
     check([owner, ["b.css", css(value)]], local);
   check([owner, ["b.ts", "el.style.setProperty('--other', width)"]], local);
   check([owner, ["b.ts", "el.style.getPropertyValue('--other')"]], local);
+});
+const bound = (expr) => vue(`v-bind="${expr}"`);
+for (const [expr, rule] of [
+  ["ready ? { style: { gap: '5px' } } : {}", "spacing"],
+  ["{ ...{ style: { gap: '5px' } } }", "spacing"],
+  ["ready ? {} : { style: { width: 'var(--foreign)' } }", local],
+  ["{ ...(ready ? {style: {'--foreign':'0'}} : {}) }", local],
+  ["{style: { ...{ width: 'var(--foreign)' } } }", local],
+  ["{ ...{style: compute()} }", local],
+  ["merge({style:{gap:'5px'}})", local],
+  ["{...{style:{...{gap:'var(--ha-space-2)'}}}}"],
+  ["{ ...attrs, title, 'data-x': ready ? a : b }"],
+  ["ready ? { style: { gap: 'var(--ha-space-2)' } } : { id }"],
+  ["$attrs"],
+])
+  test("v-bind " + expr, () =>
+    check(
+      [
+        ["a.css", css("--foreign:1px")],
+        ["b.vue", bound(expr)],
+      ],
+      rule,
+    ),
+  );
+
+test("component API uses the explicit host, never its ancestors", () => {
+  for (const tag of ["ha-input", "ha-button", "div"]) {
+    const rule = tag === "ha-input" ? "token-role" : undefined;
+    for (const attr of [
+      'style="--ha-button-height:44px"',
+      ":style=\"{ '--ha-button-height': '44px' }\"",
+      "v-bind=\"{...{style:{'--ha-button-height':'44px'}}}\"",
+    ]) {
+      check([["a.vue", `<template><${tag} ${attr}/></template>`]], rule);
+    }
+    check([["a.css", `:where(${tag}).x{--ha-button-height:44px}`]], rule);
+  }
+  check([["a.css", "div>:where(ha-input){--ha-button-height:44px}"]], "token-role");
+  check([["a.css", ":where(ha-input) .child {--ha-button-height:44px}"]]);
 });
 test("registry matches pinned frontend", () => {
   const workflow = fs.readFileSync(".github/workflows/visual-comparison.yml", "utf8");
