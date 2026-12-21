@@ -205,7 +205,7 @@
         ]
       },
       "followup": {
-        "optionalSelected": "- button \"Hydrometer Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\":\n  - paragraph: Hydrometer\n  - paragraph: Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\n- menu:\n  - menuitem \"Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\"\n  - menuitem \"Second hydrometer\"",
+        "optionalSelected": "- button \"Hydrometer Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument\":\n  - paragraph: Hydrometer\n  - paragraph: Hydrometer SG 20 °C — Vinoferm 013.007.0 · Professional narrow-range glass instrument",
         "required": true,
         "requiredAX": "- button \"Hydrometer\":\n  - paragraph: Hydrometer",
         "executeCount": 2

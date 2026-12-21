@@ -29,7 +29,7 @@ Node 26.15.1, Vite 7.3.1, production minify. Gzip уровня 9 считает�
 | fork | 2 628 511 | 814 361 | +236 455 | +57 326 |
 | upstream | 2 632 488 | 816 191 | +240 432 | +59 156 |
 
-Оба варианта поставляют тот же набор из шести файлов по `scripts.build.card_files`, включая `THIRD-PARTY-LICENSES.md`. В нём появляются Web Awesome (MIT), Floating UI core/dom/utils (MIT), `composed-offset-position` (MIT), `@shoelace-style/localize` (MIT), `@lit/reactive-element`, `lit-element`, `lit-html` (BSD-3-Clause). Полный набор установленных транзитивных пакетов и версии в отдельном lockfile. Общая тема и общий entrypoint Web Awesome отсутствуют. Полная серверная проверка HACS ZIP не выполнялась, измерены ресурсы сборки и проверен отбор по манифесту.
+Оба варианта поставляют тот же набор из шести файлов по `scripts.build.card_files`, включая `THIRD-PARTY-LICENSES.md`. В нём появляются Web Awesome (MIT), Floating UI core/dom/utils (MIT), `composed-offset-position` (MIT), `@shoelace-style/localize` (MIT), `@lit/reactive-element`, `lit-element`, `lit-html` (BSD-3-Clause). Полный набор установленных транзитивных пакетов и версии в отдельном lockfile. Общая тема и общий entrypoint Web Awesome отсутствуют. Для всех четырёх вариантов штатные `scripts/build.py` и `scripts/check_package.py` проверили архив HACS, его состав, импорты и схемы. Размеры ZIP в байтах: baseline 1 353 786, menu 1 354 125, fork 1 412 197, upstream 1 414 311.
 
 ## Воспроизведение
 
@@ -73,9 +73,9 @@ BREW_POC=menu BREW_FULL_MATRIX=1 node experiments/brew-0198/compare.cjs
 
 На живом HA Core 2026.11.0 / Frontend 20261028.4 с локальным аутентифицированным WS штатная карточка смонтировалась в Lovelace без открытия редактора и после возврата. `wa-select` и `wa-option` отсутствовали при входе, на экране настроек и при возврате. `ha-control-select-menu` при этом был зарегистрирован уже при первом замере. Сервер интеграции Brewery в живом стенде не ставился, поэтому этот прогон подтверждает загрузку и регистрацию, а результаты команд относятся к сценарному WS. В журнале браузера два непрозрачных события `Object`, полные измерения регистрации сохранены отдельно.
 
-Пройдены frontend lint, формат и обе проверки типов. Vitest при первом запуске и с одним worker завершил окружение с сигналом SIGKILL. Прогон Chromium описан отдельно от Vitest.
+Пройдены frontend lint, формат и обе проверки типов. Направленный Vitest `frontend/forms/brewery-form.test.ts` прошёл 10/10 тестов. Полный Vitest прошёл 570/570 тестов в 39 файлах с одним worker и `NODE_OPTIONS=--max-old-space-size=512`. Первые прогоны без ограничения heap завершались с SIGKILL.
 
-Направленная перепроверка `BREW_DIRECTED=1` подтвердила очистку и повторный выбор в текущем селекторе без новых команд. При переходе на обязательную пробу конца кипа базовая сборка показывает группу radio, а кандидат сохраняет кнопку без отражения required в дереве доступности. Записи в `evidence/*-directed.json`.
+Штатный генератор снимков через WS-адаптер в HA Core прошёл повторно на базе PoC. Направленная перепроверка `BREW_DIRECTED=1` на свежих снимках подтвердила очистку и повторный выбор в текущем селекторе без новых команд. При переходе на обязательную пробу конца кипа базовая сборка показывает группу radio, а кандидат сохраняет кнопку без отражения required в дереве доступности. Записи в `evidence/*-directed.json`.
 
 | Состояние | Текущий селектор и outlined `ha-input` | `ha-control-select-menu` и outlined `ha-input` |
 | --- | --- | --- |
