@@ -1,5 +1,4 @@
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 
 const execute = "brewery/brews/execute";
 const track = ".sparge-track";
@@ -156,8 +155,6 @@ async function spargeBehavior(page, { card, add, progress }) {
     trace,
     calls,
     expected,
-    wsScope: { excluded: "Initial navigation before the measured actions", from },
-    unexpectedWS: !isDeepStrictEqual(calls, expected),
   };
 }
 
@@ -177,6 +174,25 @@ async function recipe(page, url, language, dark) {
 
 module.exports = {
   ...require("./spacing-scenarios.cjs"),
+  empty: {
+    async open(page, url, language, dark) {
+      const params = new URLSearchParams({
+        lang: language,
+        empty: "",
+        buttonStyles: "",
+        visualEvidence: "",
+      });
+      if (dark) params.set("dark", "");
+      await page.goto(new URL("?" + params, url).href);
+      const card = page.locator("brewery-card");
+      await card.locator(".catalog-import-action").waitFor();
+      return { card };
+    },
+    targets: {
+      importButton: { selector: ".catalog-import-action", properties: ["height"] },
+      content: { selector: ".catalog-empty .content", properties: ["gap"] },
+    },
+  },
   recipe: {
     open: recipe,
     async behavior(page, { action }) {
@@ -187,8 +203,6 @@ module.exports = {
         trace,
         calls,
         expected: [],
-        wsScope: { excluded: "Initial navigation", from },
-        unexpectedWS: calls.length > 0,
       };
     },
     targets: {

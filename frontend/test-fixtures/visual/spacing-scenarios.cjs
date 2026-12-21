@@ -556,28 +556,13 @@ module.exports = {
               try {
                 root.style.setProperty(property, "15px");
                 const after = read();
-                // A source-literal base keeps 12px. A tokenized active rule follows the probe.
-                const rootNode = node.getRootNode();
-                const tokenized = [...rootNode.styleSheets, ...rootNode.adoptedStyleSheets].some(
-                  (sheet) =>
-                    [...sheet.cssRules].some(
-                      (rule) =>
-                        rule.conditionText?.includes("34em") &&
-                        [...rule.cssRules].some(
-                          (child) =>
-                            child.selectorText &&
-                            readings.matches(child.selectorText) &&
-                            child.style.columnGap.includes(property),
-                        ),
-                    ),
-                );
                 if (
                   before.gap !== (applicable ? "12px" : "normal") ||
-                  after.gap !== (applicable ? (tokenized ? "15px" : "12px") : "normal")
+                  after.gap !== (applicable ? "15px" : "normal")
                 ) {
-                  throw new Error(JSON.stringify({ applicable, tokenized, before, after }));
+                  throw new Error(JSON.stringify({ applicable, before, after }));
                 }
-                return { applicable, tokenized, before, after };
+                return { applicable, before, after };
               } finally {
                 if (old === null) root.removeAttribute("style");
                 else root.setAttribute("style", old);

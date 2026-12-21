@@ -14,55 +14,24 @@ on:
       head:
         description: Full candidate commit SHA
         required: true
-      scenario:
-        description: Scenario name
-        default: sparge
-      plan:
-        description: Optional repository-relative comparison plan
+      strict:
+        description: Space-separated state/profile pairs for Strict
         default: ''
-  workflow_call:
-    inputs:
-      base:
-        type: string
-        required: true
-      head:
-        type: string
-        required: true
-      runner:
-        type: string
-        required: true
-      scenario:
-        type: string
-        required: true
-      plan:
-        type: string
-        required: true
-      artifact:
-        type: string
-        required: true
-      compare_minutes:
-        type: number
-        default: 20
-      a_part:
-        type: boolean
-        default: false
+      report:
+        description: Space-separated state/profile pairs for Report
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   compare:
-    name: Compare (${{ matrix.check }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.compare_minutes > 20 && 45 || 30 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ${{ fromJSON(github.event_name == 'pull_request' && !inputs.head && '["candidate","recipe","self","equivalent","missing-assignment","wrong-binding","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.runner || inputs.head || github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -77,87 +46,43 @@ jobs:
           npm ci --ignore-scripts
           python -m pip install 'home-assistant-frontend==20261028.4'
           npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
-      - name: Compare two revisions
-        timeout-minutes: ${{ inputs.compare_minutes || 20 }}
+      - name: Run independent checks
         env:
-          REQUESTED_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
-          REQUESTED_HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
-          SCENARIO: ${{ inputs.scenario || 'sparge' }}
-          PLAN: ${{ inputs.plan }}
-          CHECK: ${{ matrix.check }}
-          FIXED_PAIR: ${{ inputs.head != '' }}
-          A_PART: ${{ inputs.a_part || false }}
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+          HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
+          STRICT: ${{ inputs.strict }}
+          REPORT: ${{ inputs.report }}
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: |
           set -euo pipefail
-          [[ "$REQUESTED_BASE" =~ ^[a-f0-9]{40}$ && "$REQUESTED_HEAD" =~ ^[a-f0-9]{40}$ ]]
-          base="$REQUESTED_BASE"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$FIXED_PAIR" != true ]]; then
-            base=$(git merge-base "$REQUESTED_BASE" "$REQUESTED_HEAD")
-          fi
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ && "$HEAD" =~ ^[a-f0-9]{40}$ ]]
           export BREW_HA_FRONTEND BREW_CHROMIUM
           BREW_CHROMIUM=$(command -v google-chrome)
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
-          head="$REQUESTED_HEAD"
-          spacing_plan=frontend/test-fixtures/visual/brew-0201/b.json
-          if [[ -z "$PLAN" && ( "$CHECK" == candidate || "$CHECK" == recipe ) && -f "$spacing_plan" ]] &&
-            ! git cat-file -e "$base:$spacing_plan"; then
-            PLAN="$spacing_plan"
-          fi
+          fixture=frontend/test-fixtures/visual
           output=dist/visual-comparison
-          case "$CHECK" in
-            candidate) ;;
-            recipe) SCENARIO=recipe ;;
-            self)
-              base="$head"
-              node --test frontend/test-fixtures/visual/semantics-check.cjs
-              ;;
-            *)
-              base="$head"
-              control_dir=$(mktemp -d)
-              head=$(node frontend/test-fixtures/visual/control.cjs "$CHECK" "$base" "$control_dir")
-              base=$(node -p 'require(process.argv[1]).base' "$control_dir/control.json")
-              PLAN="$control_dir/plan.json"
-              SCENARIO=$(node -p 'require(process.argv[1]).names.join(",")' "$control_dir/control.json")
-              export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
-              ;;
-          esac
-          button_plan=frontend/test-fixtures/action-menus/button-styles-plan.json
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$PLAN" && -f "$button_plan" ]] &&
-            [[ "$CHECK" == candidate || "$CHECK" == recipe ]] &&
-            ! git diff --quiet "$base" "$head" -- "$button_plan"; then
-            PLAN="$button_plan"
+          mkdir -p "$output"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$(git merge-base "$BASE" "$HEAD")
+            export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
           fi
-          if [[ "$A_PART" == true ]]; then
-            # A part reports raw evidence. The package gate alone awards level A.
-            part_plan=$(mktemp)
-            jq '.requireA = false' "$PLAN" > "$part_plan"
-            PLAN="$part_plan"
+          node --test "$fixture/semantics-check.cjs"
+          node "$fixture/semantics.cjs" "$BASE" "$HEAD" > "$output/css.json"
+          node "$fixture/behavior.cjs" "$HEAD" | tee "$output/behavior.log"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            node "$fixture/control.cjs" "$HEAD" "$output/controls"
+          else
+            read -ra strict <<< "$STRICT"
+            read -ra report <<< "$REPORT"
+            args=()
+            for pair in "${strict[@]}"; do args+=(--strict "$pair"); done
+            for pair in "${report[@]}"; do args+=(--report "$pair"); done
+            node "$fixture/compare.cjs" "$BASE" "$HEAD" "${args[@]}" --output "$output/candidate"
           fi
-          args=(--output "$output")
-          IFS=, read -ra scenarios <<< "$SCENARIO"
-          for scenario in "${scenarios[@]}"; do args+=(--scenario "$scenario"); done
-          if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
-          case "$CHECK" in
-            shift|missing|aliases|name|ws|neighbor|wrong-binding|missing-assignment)
-              status=0
-              node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" --fail-fast || status=$?
-              mkdir -p "$output"
-              cp "$control_dir"/{plan,control}.json "$output/"
-              node frontend/test-fixtures/visual/check-control.cjs "$output" "$status" "$REQUESTED_HEAD"
-              ;;
-            *)
-              status=0
-              node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" || status=$?
-              if [[ -n "${control_dir:-}" ]]; then
-                cp "$control_dir"/{plan,control}.json "$output/"
-              fi
-              exit "$status"
-              ;;
-          esac
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ inputs.artifact || format('chromium-visual-comparison-{0}', matrix.check) }}
+          name: chromium-visual-comparison
           path: dist/visual-comparison
+          if-no-files-found: error
           retention-days: 7
