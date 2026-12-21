@@ -53,6 +53,7 @@ def main():
     )
     parser.add_argument("--port", type=int, default=4182)
     parser.add_argument("--numeric-rows", action="store_true")
+    parser.add_argument("--close-http-connections", action="store_true")
     parser.add_argument("--measurement-states", type=Path)
     parser.add_argument("--card", type=Path, help="Override the built card directory")
     args = parser.parse_args()
@@ -116,7 +117,9 @@ def main():
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port),
             partial(
-                ComparisonHandler if args.card else SimpleHTTPRequestHandler,
+                ComparisonHandler
+                if args.card and not args.close_http_connections
+                else SimpleHTTPRequestHandler,
                 directory=root,
             ),
         ) as server:

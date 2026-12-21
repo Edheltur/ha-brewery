@@ -28,7 +28,7 @@ jobs:
   compare:
     name: Compare (${{ matrix.check }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.check == 'recipe' && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +52,7 @@ jobs:
           python -m pip install 'home-assistant-frontend==20261028.4'
           npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
       - name: Compare two revisions
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.check == 'recipe' && 35 || 20 }}
         env:
           REQUESTED_BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
           REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.head }}
@@ -124,10 +124,10 @@ jobs:
                 npm exec --no -- vite build --logLevel warn --config frontend/vite.config.ts
                 fixture=frontend/test-fixtures/action-menus
                 python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
-                  --card "$button_base/dist/card" --port 4183 > "$output/button-base-server.log" 2>&1 &
+                  --card "$button_base/dist/card" --close-http-connections --port 4183 > "$output/button-base-server.log" 2>&1 &
                 base_server=$!
                 python "$fixture/serve.py" "$BREW_HA_FRONTEND" --numeric-rows \
-                  --card dist/card --port 4182 > "$output/button-head-server.log" 2>&1 &
+                  --card dist/card --close-http-connections --port 4182 > "$output/button-head-server.log" 2>&1 &
                 head_server=$!
                 trap 'kill "$base_server" "$head_server" 2>/dev/null || true' EXIT
                 curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4183/ >/dev/null

@@ -16,8 +16,7 @@ async function buttonGeometry(
 ) {
   if (!blocked) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
-  const { hitPoints, ...result } = await button.evaluate(async (host) => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const { hitPoints, ...result } = await button.evaluate((host) => {
     const shadow = host.shadowRoot;
     const base = shadow.querySelector('[part~="base"]');
     const label = shadow.querySelector('[part~="label"]');
@@ -526,19 +525,29 @@ async function mineralActions(page, origin, { width, lang, size, dark }, mode) {
 }
 
 async function inBrowser(run, errors, images) {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox", "--disable-gpu", "--disable-lcd-text"],
-  });
-  try {
-    const page = await browser.newPage({ reducedMotion: "reduce" });
-    await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
-    captures.set(page, images);
-    page.setDefaultTimeout(20000);
-    page.on("pageerror", (error) => errors.push(error.message));
-    return await run(page);
-  } finally {
-    await browser.close();
+  const start = images?.length;
+  const startErrors = errors.length;
+  for (let attempt = 0; ; attempt++) {
+    const browser = await chromium.launch({
+      executablePath: process.env.BREW_CHROMIUM,
+      args: ["--no-sandbox", "--disable-gpu", "--disable-lcd-text"],
+    });
+    try {
+      const page = await browser.newPage({ reducedMotion: "reduce" });
+      await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
+      captures.set(page, images);
+      page.setDefaultTimeout(20000);
+      page.on("pageerror", (error) => errors.push(error.message));
+      return await run(page);
+    } catch (error) {
+      // A renderer crash yields no evidence. Repeat the whole surface once on a fresh browser.
+      if (attempt || !String(error.message).includes("Page crashed")) throw error;
+      if (images) images.length = start;
+      errors.length = startErrors;
+      console.error("Chromium renderer crashed. Repeating the current surface.");
+    } finally {
+      await browser.close();
+    }
   }
 }
 
