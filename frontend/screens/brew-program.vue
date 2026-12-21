@@ -227,7 +227,7 @@ h4 {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 h4 span {
   white-space: nowrap;

@@ -282,7 +282,7 @@ let restored = false;
   border-bottom: 0;
   border-end-start-radius: 0;
   border-end-end-radius: 0;
-  padding-block-start: 4px;
+  padding-block-start: var(--ha-space-1, 4px);
   overflow-wrap: anywhere;
 }
 .heading span:first-child {
@@ -294,7 +294,7 @@ let restored = false;
 .helper {
   display: block;
   color: var(--secondary-text-color);
-  margin-block-start: 4px;
+  margin-block-start: var(--ha-space-1, 4px);
 }
 ha-input {
   display: block;

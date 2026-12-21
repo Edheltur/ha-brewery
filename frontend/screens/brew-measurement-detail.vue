@@ -79,7 +79,7 @@ function readingParts(amount: string | undefined) {
 <style scoped>
 .measurement-detail {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   min-width: 0;
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
@@ -92,7 +92,7 @@ function readingParts(amount: string | undefined) {
   gap: 4px 8px;
 }
 .results:not(.sample-results) {
-  column-gap: 16px;
+  column-gap: var(--ha-space-4, 16px);
 }
 .results:not(.sample-results) strong {
   font-size: var(--ha-font-size-l, 1.125em);
@@ -102,7 +102,7 @@ function readingParts(amount: string | undefined) {
 }
 .readings {
   display: grid;
-  row-gap: 4px;
+  row-gap: var(--ha-space-1, 4px);
   margin: 0;
 }
 @container (min-width: 34em) {
@@ -120,7 +120,7 @@ function readingParts(amount: string | undefined) {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
-  column-gap: 8px;
+  column-gap: var(--ha-space-2, 8px);
 }
 .readings dd > span {
   white-space: nowrap;

@@ -168,11 +168,11 @@ function confirm() {
 }
 legend {
   padding: 0;
-  margin-block-end: 4px;
+  margin-block-end: var(--ha-space-1, 4px);
   font-weight: 500;
 }
 ha-expansion-panel {
   display: block;
-  margin-block-end: 4px;
+  margin-block-end: var(--ha-space-1, 4px);
 }
 </style>

@@ -2632,8 +2632,8 @@ watch(
 .creation-heading {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  margin-block-end: 16px;
+  gap: var(--ha-space-3, 12px);
+  margin-block-end: var(--ha-space-4, 16px);
   overflow-wrap: anywhere;
 }
 .creation-heading > svg {
@@ -2657,12 +2657,12 @@ watch(
 }
 
 .batch-tabs {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
 }
 .batch-actions {
   display: grid;
-  gap: 8px;
-  margin-block: 12px;
+  gap: var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-3, 12px);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
 }
@@ -2698,7 +2698,7 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
   --ha-icon-button-size: 44px;
 }
 .editor-heading ha-icon-button {
@@ -2715,8 +2715,8 @@ watch(
 .water-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-block: 12px;
+  gap: var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-3, 12px);
 }
 .water-metrics dd {
   margin: 0;
@@ -2735,7 +2735,7 @@ watch(
 }
 .scale-unavailable {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   margin-block-end: 10px;
 }
 .scale-unavailable small,
@@ -2743,11 +2743,11 @@ watch(
   color: var(--secondary-text-color, inherit);
 }
 .mineralization {
-  margin-block-start: 12px;
+  margin-block-start: var(--ha-space-3, 12px);
   border-block-start: 1px solid var(--divider-color);
 }
 .mineralization h4 {
-  margin-block: 8px;
+  margin-block: var(--ha-space-2, 8px);
 }
 .mineralization-progress ha-spinner {
   vertical-align: middle;

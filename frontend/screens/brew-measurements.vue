@@ -75,14 +75,14 @@ const latestMeasurements = computed(() => {
 <style scoped>
 .measurements {
   display: grid;
-  gap: 8px;
-  margin-block: 4px;
+  gap: var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-1, 4px);
   padding: 0;
   list-style: none;
 }
 .measurements li {
   min-width: 0;
-  padding-block: 8px;
+  padding-block: var(--ha-space-2, 8px);
   border-block-end: 1px solid var(--divider-color);
 }
 header {

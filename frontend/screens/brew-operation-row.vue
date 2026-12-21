@@ -39,7 +39,7 @@ defineEmits<{ toggle: [] }>();
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px;
   align-items: center;
-  gap: 12px;
+  gap: var(--ha-space-3, 12px);
   width: 100%;
   min-height: 48px;
   padding: 8px 12px;
@@ -61,7 +61,7 @@ defineEmits<{ toggle: [] }>();
   border-color: var(--primary-color);
 }
 .operation.compact {
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
   padding: 6px 4px;
   border: 0;
   background: transparent;
