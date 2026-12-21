@@ -538,7 +538,7 @@ function photo(name: string) {
 }
 
 .picker {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
   container-type: inline-size;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -547,7 +547,7 @@ function photo(name: string) {
 }
 .matrix {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
   align-items: center;
 }
@@ -580,14 +580,14 @@ function photo(name: string) {
     auto-fit,
     minmax(min(100%, max(11em, 42%, var(--ion-reading-width))), 1fr)
   );
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .tile {
   box-sizing: border-box;
   background: var(--secondary-background-color);
   color: var(--primary-text-color);
   border: 2px solid var(--divider-color);
-  border-radius: 8px;
+  border-radius: var(--ha-border-radius-md, 8px);
   min-height: 44px;
   min-width: 0;
   padding: 4px 6px;
@@ -668,7 +668,7 @@ function photo(name: string) {
 }
 .city {
   grid-template-columns: min(25%, 80px) minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .city-copy {
   display: grid;
@@ -677,7 +677,7 @@ function photo(name: string) {
 .thumbnail {
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--ha-border-radius-sm, 4px);
   background: var(--divider-color);
 }
 .thumbnail img {
@@ -687,9 +687,9 @@ function photo(name: string) {
   object-fit: cover;
 }
 .profile-summary {
-  margin-block-start: 8px;
+  margin-block-start: var(--ha-space-2, 8px);
   border-block-start: 1px solid var(--divider-color);
-  padding-block-start: 8px;
+  padding-block-start: var(--ha-space-2, 8px);
 }
 .summary-title,
 .summary-description {
@@ -706,7 +706,7 @@ function photo(name: string) {
 }
 .summary-description {
   min-block-size: 2lh;
-  margin-block: 4px;
+  margin-block: var(--ha-space-1, 4px);
 }
 .summary-description p {
   align-self: start;
@@ -741,7 +741,7 @@ dd {
 }
 .author {
   border-block-end: 1px solid var(--divider-color);
-  padding-block-end: 8px;
+  padding-block-end: var(--ha-space-2, 8px);
   overflow-anchor: none;
 }
 .save-reason {

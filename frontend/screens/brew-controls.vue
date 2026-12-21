@@ -1349,7 +1349,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 .stage h3 {
   margin: 0;
