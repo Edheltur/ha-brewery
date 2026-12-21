@@ -35,6 +35,7 @@ def main():
     )
     parser.add_argument("--port", type=int, default=4182)
     parser.add_argument("--numeric-rows", action="store_true")
+    parser.add_argument("--measurement-states", type=Path)
     args = parser.parse_args()
     fixture = Path(__file__).resolve().parent
     repo = fixture.parents[2]
@@ -55,6 +56,10 @@ def main():
             "locales": repo / "custom_components/brewery/data/locales",
         }.items():
             (root / name).symlink_to(target)
+        if args.measurement_states:
+            (root / "measurement-states.json").symlink_to(
+                args.measurement_states.resolve(strict=True)
+            )
         runtime = source.replace("o(54361);", "export const load=o;")
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
@@ -62,7 +67,7 @@ def main():
         # Load the real input, checkbox, generic/text/select selectors and radio controls.
         components = (
             (*_COMPONENTS, 41420, 14616, 7108, 15785, 66640, 59810, 29470)
-            if args.numeric_rows
+            if args.numeric_rows or args.measurement_states
             else _COMPONENTS
         )
         (root / "modules.js").write_text(
