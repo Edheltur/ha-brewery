@@ -132,7 +132,7 @@ const showPending = useDelayedPending(
   place-self: center;
 }
 .heading {
-  margin-bottom: 12px;
+  margin-bottom: var(--ha-space-3, 12px);
 }
 .navigation {
   display: flex;

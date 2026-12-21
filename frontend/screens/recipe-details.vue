@@ -296,8 +296,8 @@ function waterSaved(result: RecipeResult) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 8px;
-  margin-block: 12px;
+  gap: var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-3, 12px);
 }
 .planning-actions > ha-button {
   --ha-button-height: 44px;
