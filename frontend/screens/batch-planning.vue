@@ -517,6 +517,11 @@ const batchState = computed(() => {
   if (terminal.value?.to === "cancelled") return "cancelled";
   return brew.value && "recipe" in brew.value ? "active" : "planned";
 });
+const exportStart = computed(() => {
+  const current = brew.value;
+  if (batchState.value === "planned") return current?.planned_at;
+  return current && "started_at" in current ? current.started_at : undefined;
+});
 const canDelete = computed(
   () =>
     Boolean(id && batch.value && !reloadRequired.value) &&
@@ -1874,6 +1879,7 @@ function start(instruments: string[]) {
           ref="exporter"
           source="batch"
           :id="batch.batch.id"
+          :start="exportStart"
           :creation="recipeCreation"
           :completed="batch.completed_brew"
           :disabled="
