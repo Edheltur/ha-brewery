@@ -363,6 +363,21 @@
               "changed": "7px"
             }
           }
+        },
+        {
+          "selector": ".picker",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
         }
       ]
     },
@@ -431,6 +446,61 @@
               "token": "--ha-space-2",
               "initial": "8px",
               "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".special",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    },
+    "water-history": {
+      "requireBindings": true,
+      "bindings": [
+        {
+          "selector": ".cities",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    },
+    "spacing-author-preview": {
+      "requireBindings": true,
+      "bindings": [
+        {
+          "selector": ".author-preview",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            },
+            "column-gap": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
             }
           }
         }

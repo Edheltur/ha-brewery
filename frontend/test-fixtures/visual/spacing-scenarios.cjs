@@ -288,6 +288,17 @@ module.exports = {
       actions: target(".picker > .actions", "row-gap", "column-gap"),
     },
   },
+  "spacing-author-preview": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator(".author-preview > ha-button").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      preview: target(".author-preview", "row-gap", "column-gap"),
+    },
+  },
   "water-history": {
     async open(page, url, language, dark) {
       const card = await openPicker(page, url, language, dark);
