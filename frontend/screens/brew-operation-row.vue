@@ -39,10 +39,10 @@ defineEmits<{ toggle: [] }>();
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px;
   align-items: center;
-  gap: 12px;
+  gap: var(--ha-space-3, 12px);
   width: 100%;
   min-height: 48px;
-  padding: 8px 12px;
+  padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-card-border-radius, 12px);
   text-align: start;
@@ -61,8 +61,8 @@ defineEmits<{ toggle: [] }>();
   border-color: var(--primary-color);
 }
 .operation.compact {
-  gap: 8px;
-  padding: 6px 4px;
+  gap: var(--ha-space-2, 8px);
+  padding: 6px var(--ha-space-1, 4px);
   border: 0;
   background: transparent;
 }

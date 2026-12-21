@@ -34,7 +34,7 @@ const icons = {
 .message {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
   margin-block: 0.5em;
   color: var(--primary-text-color);
   overflow-wrap: anywhere;

@@ -227,7 +227,7 @@ h4 {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
 }
 h4 span {
   white-space: nowrap;
@@ -338,7 +338,7 @@ th {
 dl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 dd {
   margin: 0;

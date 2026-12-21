@@ -57,7 +57,7 @@ const amountParts = computed(() => {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   align-items: start;
-  gap: 8px;
+  gap: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
 }
 .addition-text {

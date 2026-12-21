@@ -1,0 +1,107 @@
+{
+  "requireA": true,
+  "mechanical": [
+    {
+      "id": "recipe-1",
+      "file": "frontend/screens/recipe-screen.vue",
+      "block": 0,
+      "rule": ".heading",
+      "property": "margin-bottom",
+      "selector": ".heading",
+      "value": "12px",
+      "token": "--ha-space-3"
+    },
+    {
+      "id": "recipe-2",
+      "file": "frontend/screens/recipe-details.vue",
+      "block": 0,
+      "rule": ".planning-actions",
+      "property": "gap",
+      "selector": ".planning-actions",
+      "value": "8px",
+      "token": "--ha-space-2"
+    },
+    {
+      "id": "recipe-3",
+      "file": "frontend/screens/recipe-details.vue",
+      "block": 0,
+      "rule": ".planning-actions",
+      "property": "margin-block",
+      "selector": ".planning-actions",
+      "value": "12px",
+      "token": "--ha-space-3"
+    },
+    {
+      "id": "sparge-4",
+      "file": "frontend/screens/brew-controls.vue",
+      "block": 0,
+      "rule": ".stage",
+      "property": "gap",
+      "selector": ".brew-controls > .stage",
+      "value": "8px",
+      "token": "--ha-space-2"
+    }
+  ],
+  "scenarios": {
+    "recipe": {
+      "mechanicalIds": ["recipe-1", "recipe-2", "recipe-3"],
+      "bindings": [
+        {
+          "selector": ".heading",
+          "roles": {
+            "margin-bottom": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        },
+        {
+          "selector": ".planning-actions",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        }
+      ]
+    },
+    "sparge": {
+      "mechanicalIds": ["sparge-4"],
+      "bindings": [
+        {
+          "selector": ".brew-controls > .stage",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

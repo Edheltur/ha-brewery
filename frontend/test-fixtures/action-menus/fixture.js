@@ -167,6 +167,54 @@ const measurementStates = params.has("measurements")
   : undefined;
 let state = measurementStates?.boil ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
+if (params.has("spacingJournal")) {
+  const common = { stage: state.stage, occurred_at: date };
+  const brix = { value: 13.987654321098764, unit: "brix" };
+  const fact = (entry, form = { schema: [], data: {} }) => ({
+    entry: { ...common, ...entry },
+    can_delete: true,
+    form,
+  });
+  const density = fact(
+    {
+      id: "legacy-density",
+      type: "measurement",
+      metric: "density",
+      instrument: "kegland_kl25072",
+      value: brix,
+      temperature: { value: 29, unit: "C" },
+    },
+    { schema: [numberField], data: { value: brix.value } },
+  );
+  density.density = { reason_key: "ui.density.temperature_outside_correction" };
+  state.journal = [
+    {
+      stage: state.stage,
+      entered_at: date,
+      entries: [
+        density,
+        fact({
+          id: "legacy-ph",
+          type: "measurement",
+          metric: "ph",
+          value: { value: 5.43, unit: "pH" },
+        }),
+        fact({
+          id: "volume",
+          type: "measurement",
+          metric: "volume",
+          value: { volume: { value: 29.5, unit: "l" }, temperature: { value: 100, unit: "C" } },
+        }),
+        fact({
+          id: "sample",
+          type: "sample",
+          refractometer: { instrument: "kegland_kl25072", value: brix },
+        }),
+      ],
+    },
+  ];
+}
+
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 let publish;
 let startProjection = {};
@@ -670,7 +718,24 @@ const callWS = async (msg) => {
           author: numericEditors
             ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
             : [],
-          catalog: [],
+          catalog: params.has("spacingProfiles")
+            ? [
+                {
+                  name: "pale_hoppy",
+                  kind: "functional",
+                  styles: [],
+                  values: { sulfate: 150, chloride: 50, calcium: 80 },
+                  matches_style: true,
+                },
+                {
+                  name: "dark_malty",
+                  kind: "functional",
+                  styles: [],
+                  values: { sulfate: 50, chloride: 100, calcium: 65 },
+                  matches_style: false,
+                },
+              ]
+            : [],
         },
       };
     case "brewery/recipes/diagnose_water_targets":

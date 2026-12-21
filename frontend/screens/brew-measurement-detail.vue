@@ -79,7 +79,7 @@ function readingParts(amount: string | undefined) {
 <style scoped>
 .measurement-detail {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   min-width: 0;
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
@@ -89,10 +89,10 @@ function readingParts(amount: string | undefined) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .results:not(.sample-results) {
-  column-gap: 16px;
+  column-gap: var(--ha-space-4, 16px);
 }
 .results:not(.sample-results) strong {
   font-size: var(--ha-font-size-l, 1.125em);
@@ -102,13 +102,13 @@ function readingParts(amount: string | undefined) {
 }
 .readings {
   display: grid;
-  row-gap: 4px;
+  row-gap: var(--ha-space-1, 4px);
   margin: 0;
 }
 @container (min-width: 34em) {
   .measurement-detail:not(.sample) .readings {
     grid-template-columns: fit-content(45%) minmax(0, 1fr);
-    column-gap: 12px;
+    column-gap: var(--ha-space-3, 12px);
   }
   .measurement-detail:not(.sample) .readings > div {
     display: contents;
@@ -120,7 +120,7 @@ function readingParts(amount: string | undefined) {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
-  column-gap: 8px;
+  column-gap: var(--ha-space-2, 8px);
 }
 .readings dd > span {
   white-space: nowrap;
@@ -140,7 +140,7 @@ function readingParts(amount: string | undefined) {
   align-items: baseline;
 }
 .sample-results {
-  gap: 4px 16px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-4, 16px);
   margin: 0;
 }
 .sample-results > div {
@@ -170,7 +170,7 @@ function readingParts(amount: string | undefined) {
   border-block-start: 1px solid var(--divider-color);
 }
 .sample .readings > div {
-  gap: 0 8px;
+  gap: 0 var(--ha-space-2, 8px);
 }
 .sample .readings dd {
   justify-content: flex-end;

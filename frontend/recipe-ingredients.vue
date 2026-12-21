@@ -163,7 +163,7 @@ const format = computed(() =>
 .recipe-style {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
 }
 .recipe-style > :last-child:not(:first-child) {
   color: var(--secondary-text-color, inherit);

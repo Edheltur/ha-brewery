@@ -140,7 +140,7 @@ const shared = computed(() => {
 
 <style scoped>
 ha-expansion-panel {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
 }
 h4,
 h5,

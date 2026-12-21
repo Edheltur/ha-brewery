@@ -103,7 +103,7 @@ const showPending = useDelayedPending(
 
 <style scoped>
 .card {
-  padding: 16px;
+  padding: var(--ha-space-4, 16px);
   overflow-wrap: anywhere;
 }
 .fill-panel {
@@ -138,7 +138,7 @@ const showPending = useDelayedPending(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 h2 {
   min-width: 0;
@@ -146,7 +146,7 @@ h2 {
   font-size: 1.25rem;
 }
 .status {
-  margin-block: 12px;
+  margin-block: var(--ha-space-3, 12px);
 }
 code {
   display: block;

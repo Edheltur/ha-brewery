@@ -1324,7 +1324,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 .kettle {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px 12px;
+  gap: 6px var(--ha-space-3, 12px);
 }
 .kettle dd {
   margin: 0;
@@ -1396,7 +1396,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .measurement-destination {
   display: grid;
-  gap: 4px;
+  gap: var(--ha-space-1, 4px);
   min-width: 0;
   overflow-wrap: anywhere;
 }
