@@ -78,7 +78,7 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         }
 
         // Both tabs use the same picker, language, theme and size. Return after restoring the token.
-        if (name === "water-history" && !names.length) {
+        if (name === "water-history") {
           const tiles = await scenarios["water-tiles"].select(state.card);
           await tiles.check();
           console.log("water-tiles", width, size, "passed");
@@ -86,15 +86,24 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
           await restored.check();
           await state.card.locator(".cities").waitFor();
           assert.equal(await state.card.locator(".matrix .cell:has(.star)").isVisible(), false);
+          console.log("water-history restored, functional matrix hidden");
         }
       },
     );
   }
   return http;
 }
-module.exports = { behavior };
+function validateChecks(names = []) {
+  const seen = new Set();
+  for (const name of names) {
+    assert.ok(!seen.has(name), "Duplicate check: " + name);
+    seen.add(name);
+  }
+}
+module.exports = { behavior, validateChecks };
 if (require.main === module) {
   const [sha, ...names] = process.argv.slice(2);
+  validateChecks(names);
   withCards([sha], async (browser, [card], inputs) => {
     const http = await behavior(browser, card, inputs, names);
     console.log(JSON.stringify({ build: card.manifest, http }));

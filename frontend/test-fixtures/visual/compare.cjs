@@ -3,7 +3,7 @@ const fs = require("node:fs");
 
 const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
-const { behavior } = require("./behavior.cjs");
+const { behavior, validateChecks } = require("./behavior.cjs");
 const { git, pixels } = require("@ha-brewery/visual-tools");
 const { withCards } = require("./fixture.cjs");
 const { observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
@@ -24,6 +24,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     behavior: { type: "boolean" },
+    check: multiple,
     strict: multiple,
     report: multiple,
     "head-only": multiple,
@@ -33,25 +34,11 @@ const { positionals, values } = parseArgs({
 const [base, head] = positionals;
 const output = path.resolve(values.output || "dist/visual-comparison");
 const selected = [];
-for (const mode of ["strict", "report", "head-only"]) {
-  for (const key of values[mode] ?? []) {
-    const [name, profile] = key.split("/");
-    assert.ok(
-      key === name + "/" + profile &&
-        Object.hasOwn(scenarios, name) &&
-        Object.hasOwn(profiles, profile),
-      "Unknown state/profile: " + key,
-    );
-    assert.ok(!selected.some((item) => item.key === key), "Duplicate: " + key);
-    selected.push({ key, mode, name, profile, variant: profiles[profile] });
-  }
-}
-assert.ok(selected.length, "Select at least one state/profile");
 const report = {
   base,
   head,
   selected,
-  expectedPairs: selected.filter((item) => item.mode !== "head-only").length,
+  expectedPairs: 0,
   actualPairs: 0,
   pairs: [],
   headOnly: [],
@@ -60,8 +47,9 @@ const report = {
 let fixtureInputs, ha;
 function writeReport() {
   const file = path.join(output, "report.json");
-  fs.writeFileSync(file + ".tmp", JSON.stringify(report, null, 2));
+  fs.writeFileSync(file + ".tmp", JSON.stringify(report));
   fs.renameSync(file + ".tmp", file);
+  require("./report.cjs")(output, report);
 }
 
 async function waitForIcons(page) {
@@ -226,40 +214,75 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
   try {
     await context.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
     const prefix = path.join(output, key.replace("/", "-"));
-    const result = { key, mode };
+    const result = { key, mode, status: "incomplete" };
+    (mode === "head-only" ? report.headOnly : report.pairs).push(result);
+    const sides = mode === "head-only" ? ["head"] : ["base", "head"];
     const images = [];
-    for (const index of mode === "head-only" ? [1] : [0, 1]) {
-      const side = index ? "head" : "base";
-      const { screenshot, ...details } = await capture(
-        context,
-        urls[index],
-        builds[index],
-        scenario,
-        variant,
-        prefix + "-" + side + ".png",
-        mode === "head-only",
-      );
-      result[side] = details;
-      images.push(screenshot);
+    for (const side of sides) {
+      const index = side === "head" ? 1 : 0;
+      const filename = prefix + "-" + side + ".png";
+      const record = (result[side] = { sha: builds[index].sha, file: null });
+      try {
+        const { screenshot, ...details } = await capture(
+          context,
+          urls[index],
+          builds[index],
+          scenario,
+          variant,
+          filename,
+          mode === "head-only",
+        );
+        Object.assign(record, details, { file: path.basename(filename) });
+        images.push(screenshot);
+      } catch (error) {
+        // A capture can fail after writing its first PNG. Retain every available side.
+        if (fs.existsSync(filename)) record.file = path.basename(filename);
+        for (const saved of [result.base, result.head]) {
+          if (!saved?.file) continue;
+          const { frames } = await pixels(
+            pixelPage,
+            fs.readFileSync(path.join(output, saved.file)),
+          );
+          Object.assign(saved, frames[0]);
+        }
+        throw error;
+      }
     }
-    if (mode === "head-only") report.headOnly.push(result);
-    else report.pairs.push(result);
-    for (const side of mode === "head-only" ? ["head"] : ["base", "head"]) {
+    const { frames, total, png } = await pixels(pixelPage, ...images);
+    for (const side of sides) Object.assign(result[side], frames.shift());
+    for (const side of sides) {
+      assert.equal(result[side].sha, report[side]);
       assert.deepEqual(
         result[side].actual,
         { ...variant, zone: "Europe/Riga", dpr },
         side + " environment mismatch",
       );
     }
-    if (mode === "head-only") return;
-    const { total, png } = await pixels(pixelPage, ...images);
-    fs.writeFileSync(prefix + "-diff.png", Buffer.from(png, "base64"));
+    if (mode === "head-only") {
+      result.status = "HEAD only";
+      return;
+    }
+    const a = result.base,
+      b = result.head;
     result.changedPixels = total;
-    result.geometryChanged = !isDeepStrictEqual(result.base.geometry, result.head.geometry);
+    result.geometryChanged = !isDeepStrictEqual(a.geometry, b.geometry);
     result.reviewRequired = mode === "report";
+    const different =
+      total ||
+      result.geometryChanged ||
+      a.width !== b.width ||
+      a.height !== b.height ||
+      a.rgba256 !== b.rgba256;
+    if (different) {
+      result.diff = path.basename(prefix) + "-diff.png";
+      fs.writeFileSync(path.join(output, result.diff), Buffer.from(png, "base64"));
+      if (mode === "strict") report.failures.push(key + " Strict difference");
+    } else {
+      fs.unlinkSync(path.join(output, b.file));
+      b.file = a.file;
+    }
+    result.status = different ? "different" : "equal";
     report.actualPairs++;
-    if (mode === "strict" && (total || result.geometryChanged))
-      report.failures.push(key + " Strict difference");
   } finally {
     await context.close();
   }
@@ -267,7 +290,30 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
 
 async function main() {
   try {
+    validateChecks(values.check);
     assert.equal(positionals.length, 2, "Supply the full base and head SHAs");
+    for (const mode of ["strict", "report", "head-only"]) {
+      for (const key of values[mode] ?? []) {
+        const [name, profile] = key.split("/");
+        assert.ok(
+          key === name + "/" + profile &&
+            Object.hasOwn(scenarios, name) &&
+            Object.hasOwn(profiles, profile),
+          "Unknown state/profile: " + key,
+        );
+
+        selected.push({ key, mode, name, profile, variant: profiles[profile] });
+      }
+    }
+    assert.ok(selected.length, "Select at least one state/profile");
+
+    report.expectedPairs = selected.filter((item) => item.mode !== "head-only").length;
+    const keys = new Set();
+    for (const { key } of selected) {
+      assert.ok(!keys.has(key), "Duplicate: " + key);
+      keys.add(key);
+    }
+    writeReport();
     await withCards(
       report.expectedPairs ? [base, head] : [head],
       async (browser, cards, inputs) => {
@@ -285,8 +331,14 @@ async function main() {
 
         report.builds = cards.map((card) => card.manifest);
         report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
-        if (values.behavior) report.behavior = await behavior(browser, right, inputs);
+        if (values.behavior || values.check)
+          report.behavior = await behavior(browser, right, inputs, values.check);
         const pixelPage = await browser.newPage();
+        // WebCrypto requires a secure context. Serve an empty loopback document without card scripts.
+        await pixelPage.route(right.url, (route) =>
+          route.fulfill({ contentType: "text/html", body: "<title>Pixels</title>" }),
+        );
+        await pixelPage.goto(right.url);
         for (const item of selected) {
           try {
             await compare(browser, pixelPage, urls, builds, item);
@@ -302,7 +354,12 @@ async function main() {
   } finally {
     if (
       report.actualPairs !== report.expectedPairs ||
-      report.actualPairs + report.headOnly.length !== selected.length
+      !isDeepStrictEqual(
+        [...report.pairs, ...report.headOnly]
+          .filter((r) => r.status !== "incomplete")
+          .map((r) => [r.key, r.mode]),
+        selected.map((r) => [r.key, r.mode]),
+      )
     )
       report.failures.push("Missing screenshot pairs or HEAD states");
     report.completed = true;

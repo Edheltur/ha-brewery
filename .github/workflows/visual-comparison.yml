@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/visual-comparison.yml'
-      - 'frontend/test-fixtures/visual/**'
-      - 'frontend/libs/visual-tools/**'
-      - 'frontend/test-fixtures/action-menus/**'
+      - 'frontend/**'
+      - '!frontend/**/*.md'
+      - 'package*.json'
+      - 'custom_components/brewery/data/locales/**'
+      - 'custom_components/brewery/data/process.json'
   workflow_dispatch:
     inputs:
       base:
@@ -15,6 +17,12 @@ on:
       head:
         description: Full candidate commit SHA
         required: true
+      checks:
+        description: Space-separated HEAD scenarios, or all
+        default: ''
+      head_only:
+        description: New states without BASE (state/profile)
+        default: ''
       strict:
         description: Space-separated state/profile pairs for Strict
         default: ''
@@ -46,39 +54,20 @@ jobs:
         run: |
           npm ci --ignore-scripts
           python -m pip install 'home-assistant-frontend==20261028.4'
-          npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
+
       - name: Run independent checks
         env:
           BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
           HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
+          CHECKS: ${{ inputs.checks }}
+          HEAD_ONLY: ${{ inputs.head_only }}
           STRICT: ${{ inputs.strict }}
           REPORT: ${{ inputs.report }}
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: |
-          set -euo pipefail
-          [[ "$BASE" =~ ^[a-f0-9]{40}$ && "$HEAD" =~ ^[a-f0-9]{40}$ ]]
-          export BREW_HA_FRONTEND BREW_CHROMIUM
-          BREW_CHROMIUM=$(command -v google-chrome)
+          export BREW_HA_FRONTEND
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
-          fixture=frontend/test-fixtures/visual
-          output=dist/visual-comparison
-          mkdir -p "$output"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            BASE=$(git merge-base "$BASE" "$HEAD")
-            export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
-          fi
-          node --test "$fixture/semantics-check.cjs"
-          node "$fixture/semantics.cjs" "$BASE" "$HEAD" > "$output/css.json"
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            node "$fixture/control.cjs" "$HEAD" "$output/controls"
-          else
-            read -ra strict <<< "$STRICT"
-            read -ra report <<< "$REPORT"
-            args=()
-            for pair in "${strict[@]}"; do args+=(--strict "$pair"); done
-            for pair in "${report[@]}"; do args+=(--report "$pair"); done
-            node "$fixture/compare.cjs" "$BASE" "$HEAD" --behavior "${args[@]}" --output "$output/candidate"
-          fi
+          bash frontend/test-fixtures/visual/ci.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
