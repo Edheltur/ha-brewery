@@ -2,60 +2,317 @@
   "requireA": true,
   "mechanical": [
     {
-      "id": "recipe-1",
-      "file": "frontend/screens/recipe-screen.vue",
+      "id": "12",
+      "file": "frontend/screens/batch-calendar.vue",
       "block": 0,
-      "rule": ".heading",
-      "property": "margin-bottom",
-      "selector": ".heading",
-      "value": "12px",
-      "token": "--ha-space-3"
-    },
-    {
-      "id": "recipe-2",
-      "file": "frontend/screens/recipe-details.vue",
-      "block": 0,
-      "rule": ".planning-actions",
+      "context": [],
+      "rule": ".batch-calendar",
       "property": "gap",
-      "selector": ".planning-actions",
       "value": "8px",
-      "token": "--ha-space-2"
+      "token": "--ha-space-2",
+      "selector": ".batches .batch-calendar"
     },
     {
-      "id": "recipe-3",
-      "file": "frontend/screens/recipe-details.vue",
-      "block": 0,
-      "rule": ".planning-actions",
-      "property": "margin-block",
-      "selector": ".planning-actions",
-      "value": "12px",
-      "token": "--ha-space-3"
-    },
-    {
-      "id": "sparge-4",
+      "id": "27",
       "file": "frontend/screens/brew-controls.vue",
       "block": 0,
+      "context": [],
       "rule": ".stage",
       "property": "gap",
-      "selector": ".brew-controls > .stage",
       "value": "8px",
-      "token": "--ha-space-2"
+      "token": "--ha-space-2",
+      "selector": ".stage"
+    },
+    {
+      "id": "47",
+      "file": "frontend/screens/recipe-catalog.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".catalog-heading",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".catalog-heading"
+    },
+    {
+      "id": "48",
+      "file": "frontend/screens/recipe-catalog.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".catalog-region + .catalog-region",
+      "property": "margin-block-start",
+      "value": "16px",
+      "token": "--ha-space-4",
+      "selector": ".screen-content > section.catalog-region + section.catalog-region"
+    },
+    {
+      "id": "50",
+      "file": "frontend/screens/recipe-details.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".planning-actions",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".planning-actions"
+    },
+    {
+      "id": "51",
+      "file": "frontend/screens/recipe-details.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".planning-actions",
+      "property": "margin-block",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": ".planning-actions"
+    },
+    {
+      "id": "55",
+      "file": "frontend/screens/recipe-import.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".selected-file",
+      "property": "column-gap",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": ".selected-file"
+    },
+    {
+      "id": "56",
+      "file": "frontend/screens/recipe-import.vue",
+      "block": 0,
+      "context": [],
+      "rule": "ha-radio-group",
+      "property": "margin-block",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": "ha-radio-group"
+    },
+    {
+      "id": "57",
+      "file": "frontend/screens/recipe-screen.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".card",
+      "property": "padding",
+      "value": "16px",
+      "token": "--ha-space-4",
+      "selector": "ha-card.card"
+    },
+    {
+      "id": "58",
+      "file": "frontend/screens/recipe-screen.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".heading",
+      "property": "margin-bottom",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": "ha-card.card > .heading"
+    },
+    {
+      "id": "61",
+      "file": "frontend/screens/recipe-shopping.vue",
+      "block": 0,
+      "context": [],
+      "rule": "ha-expansion-panel",
+      "property": "margin-block",
+      "value": "16px",
+      "token": "--ha-space-4",
+      "selector": "ha-expansion-panel:has(> .row)"
+    },
+    {
+      "id": "63",
+      "file": "frontend/screens/recipe-shopping.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".row",
+      "property": "margin-block",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": "ha-expansion-panel > .row:first-of-type"
+    },
+    {
+      "id": "69",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".picker",
+      "property": "margin-block",
+      "value": "12px",
+      "token": "--ha-space-3",
+      "selector": ".picker"
+    },
+    {
+      "id": "70",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".matrix",
+      "property": "gap",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": ".matrix"
+    },
+    {
+      "id": "72",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".concentrations",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".concentrations"
+    },
+    {
+      "id": "73",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".tile",
+      "property": "border-radius",
+      "value": "8px",
+      "token": "--ha-border-radius-md",
+      "selector": ".matrix .cell:has(.star)"
+    },
+    {
+      "id": "78",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".city",
+      "property": "gap",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".city"
+    },
+    {
+      "id": "79",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".thumbnail",
+      "property": "border-radius",
+      "value": "4px",
+      "token": "--ha-border-radius-sm",
+      "selector": ".thumbnail"
+    },
+    {
+      "id": "80",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".profile-summary",
+      "property": "margin-block-start",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".profile-summary"
+    },
+    {
+      "id": "81",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".profile-summary",
+      "property": "padding-block-start",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".profile-summary"
+    },
+    {
+      "id": "82",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".summary-description",
+      "property": "margin-block",
+      "value": "4px",
+      "token": "--ha-space-1",
+      "selector": ".summary-description"
+    },
+    {
+      "id": "87",
+      "file": "frontend/screens/water-profile-picker.vue",
+      "block": 0,
+      "context": [],
+      "rule": ".author",
+      "property": "padding-block-end",
+      "value": "8px",
+      "token": "--ha-space-2",
+      "selector": ".author"
     }
   ],
   "scenarios": {
-    "recipe": {
-      "mechanicalIds": ["recipe-1", "recipe-2", "recipe-3"],
+    "spacing-catalog": {
+      "mechanicalIds": ["12", "47", "48"],
       "bindings": [
         {
-          "selector": ".heading",
+          "selector": ".batches .batch-calendar",
           "roles": {
-            "margin-bottom": {
-              "token": "--ha-space-3",
-              "initial": "12px",
-              "changed": "15px"
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
             }
           }
         },
+        {
+          "selector": ".catalog-heading",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".screen-content > section.catalog-region + section.catalog-region",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            }
+          }
+        }
+      ]
+    },
+    "sparge": {
+      "mechanicalIds": ["27"],
+      "bindings": [
+        {
+          "selector": ".stage",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    },
+    "recipe": {
+      "mechanicalIds": ["50", "51", "57", "58"],
+      "bindings": [
         {
           "selector": ".planning-actions",
           "roles": {
@@ -80,14 +337,204 @@
               "changed": "15px"
             }
           }
+        },
+        {
+          "selector": "ha-card.card",
+          "roles": {
+            "padding-top": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            },
+            "padding-right": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            },
+            "padding-bottom": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            },
+            "padding-left": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            }
+          }
+        },
+        {
+          "selector": "ha-card.card > .heading",
+          "roles": {
+            "margin-bottom": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
         }
       ]
     },
-    "sparge": {
-      "mechanicalIds": ["sparge-4"],
+    "import-selected": {
+      "mechanicalIds": ["55", "56"],
       "bindings": [
         {
-          "selector": ".brew-controls > .stage",
+          "selector": ".selected-file",
+          "roles": {
+            "column-gap": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        },
+        {
+          "selector": "ha-radio-group",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        }
+      ]
+    },
+    "spacing-shopping": {
+      "mechanicalIds": ["61", "63"],
+      "bindings": [
+        {
+          "selector": "ha-expansion-panel:has(> .row)",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-4",
+              "initial": "16px",
+              "changed": "19px"
+            }
+          }
+        },
+        {
+          "selector": "ha-expansion-panel > .row:first-of-type",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        }
+      ]
+    },
+    "water-tiles": {
+      "mechanicalIds": ["69", "70", "73", "80", "81", "82"],
+      "bindings": [
+        {
+          "selector": ".picker",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px"
+            }
+          }
+        },
+        {
+          "selector": ".matrix",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            },
+            "column-gap": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        },
+        {
+          "selector": ".matrix .cell:has(.star)",
+          "roles": {
+            "border-top-left-radius": {
+              "token": "--ha-border-radius-md",
+              "initial": "8px",
+              "changed": "13px"
+            },
+            "border-top-right-radius": {
+              "token": "--ha-border-radius-md",
+              "initial": "8px",
+              "changed": "13px"
+            },
+            "border-bottom-right-radius": {
+              "token": "--ha-border-radius-md",
+              "initial": "8px",
+              "changed": "13px"
+            },
+            "border-bottom-left-radius": {
+              "token": "--ha-border-radius-md",
+              "initial": "8px",
+              "changed": "13px"
+            }
+          }
+        },
+        {
+          "selector": ".profile-summary",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "padding-block-start": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".summary-description",
+          "roles": {
+            "margin-block-start": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            },
+            "margin-block-end": {
+              "token": "--ha-space-1",
+              "initial": "4px",
+              "changed": "7px"
+            }
+          }
+        }
+      ]
+    },
+    "water-editor": {
+      "mechanicalIds": ["72", "87"],
+      "bindings": [
+        {
+          "selector": ".concentrations",
           "roles": {
             "row-gap": {
               "token": "--ha-space-2",
@@ -98,6 +545,61 @@
               "token": "--ha-space-2",
               "initial": "8px",
               "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".author",
+          "roles": {
+            "padding-block-end": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        }
+      ]
+    },
+    "water-history": {
+      "mechanicalIds": ["78", "79"],
+      "bindings": [
+        {
+          "selector": ".city",
+          "roles": {
+            "row-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            },
+            "column-gap": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
+            }
+          }
+        },
+        {
+          "selector": ".thumbnail",
+          "roles": {
+            "border-top-left-radius": {
+              "token": "--ha-border-radius-sm",
+              "initial": "4px",
+              "changed": "9px"
+            },
+            "border-top-right-radius": {
+              "token": "--ha-border-radius-sm",
+              "initial": "4px",
+              "changed": "9px"
+            },
+            "border-bottom-right-radius": {
+              "token": "--ha-border-radius-sm",
+              "initial": "4px",
+              "changed": "9px"
+            },
+            "border-bottom-left-radius": {
+              "token": "--ha-border-radius-sm",
+              "initial": "4px",
+              "changed": "9px"
             }
           }
         }

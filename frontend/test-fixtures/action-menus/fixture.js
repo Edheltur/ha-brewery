@@ -736,10 +736,23 @@ const callWS = async (msg) => {
                   values: { sulfate: 50, chloride: 100, calcium: 65 },
                   matches_style: false,
                 },
+                {
+                  name: "pilsen",
+                  kind: "historical",
+                  styles: [],
+                  values: { sulfate: 5, chloride: 5, calcium: 7 },
+                  matches_style: false,
+                },
               ]
             : [],
         },
       };
+    case "brewery/recipes/preview":
+      if (!params.has("spacingImport")) throw new Error("Unexpected recipe preview");
+      return [
+        { position: 0, name: "One" },
+        { position: 1, name: "Two" },
+      ];
     case "brewery/recipes/diagnose_water_targets":
       return {};
 

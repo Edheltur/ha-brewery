@@ -160,47 +160,12 @@
       "requireBindings": true,
       "bindings": [
         {
-          "selector": ".matrix",
+          "selector": ".matrix .cell:has(.star)",
           "roles": {
-            "row-gap": {
-              "token": "--ha-space-1",
-              "initial": "4px",
-              "changed": "7px"
-            },
-            "column-gap": {
-              "token": "--ha-space-1",
-              "initial": "4px",
-              "changed": "7px"
-            }
-          }
-        },
-        {
-          "selector": ".matrix .tile:first-of-type",
-          "roles": {
-            "border-top-left-radius": {
-              "token": "--ha-border-radius-md",
-              "initial": "8px",
-              "changed": "13px"
-            },
             "padding-block-end": {
               "token": "--ha-space-1",
               "initial": "4px",
               "changed": "7px"
-            }
-          }
-        },
-        {
-          "selector": ".picker",
-          "roles": {
-            "margin-block-start": {
-              "token": "--ha-space-3",
-              "initial": "12px",
-              "changed": "15px"
-            },
-            "margin-block-end": {
-              "token": "--ha-space-3",
-              "initial": "12px",
-              "changed": "15px"
             }
           }
         }
@@ -209,21 +174,6 @@
     "water-editor": {
       "requireBindings": true,
       "bindings": [
-        {
-          "selector": ".concentrations",
-          "roles": {
-            "row-gap": {
-              "token": "--ha-space-2",
-              "initial": "8px",
-              "changed": "11px"
-            },
-            "column-gap": {
-              "token": "--ha-space-2",
-              "initial": "8px",
-              "changed": "11px"
-            }
-          }
-        },
         {
           "selector": ".concentrations .decimal:first-child .heading",
           "roles": {
@@ -346,6 +296,33 @@
               "token": "--ha-space-3",
               "initial": "12px",
               "changed": "15px"
+            },
+            "row-gap": {
+              "token": "--ha-space-3",
+              "initial": "12px",
+              "changed": "15px",
+              "initialComputed": "6px",
+              "changedComputed": "6px"
+            }
+          }
+        }
+      ]
+    },
+    "import-frame": {
+      "requireBindings": true,
+      "bindings": [
+        {
+          "selector": ".drop-target",
+          "roles": {
+            "border-top-left-radius": {
+              "token": "--ha-border-radius-md",
+              "initial": "8px",
+              "changed": "13px"
+            },
+            "padding-block-start": {
+              "token": "--ha-space-2",
+              "initial": "8px",
+              "changed": "11px"
             }
           }
         }

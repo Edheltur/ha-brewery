@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - name: a
-            scenarios: recipe,sparge
+            scenarios: recipe,sparge,spacing-catalog,import-selected,spacing-shopping,water-tiles,water-history,water-editor
             plan: a
           - name: water-profiles
             scenarios: water-tiles,water-editor
@@ -29,10 +29,13 @@ jobs:
           - name: measurements
             scenarios: measurement-journal,kettle-volumes
             plan: b
+          - name: historical-and-import
+            scenarios: water-history,import-frame
+            plan: b
     uses: ./.github/workflows/visual-comparison.yml
     with:
       base: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
-      head: ${{ matrix.plan == 'a' && '24d4cbdeb240f779f81f91d178e00de99a6a93af' || github.event.pull_request.head.sha }}
+      head: ${{ matrix.plan == 'a' && '5d6cf54567ce4e2f8931c970192c6bdde71f1e5c' || github.event.pull_request.head.sha }}
       runner: ${{ github.event.pull_request.head.sha }}
       scenario: ${{ matrix.scenarios }}
       plan: frontend/test-fixtures/visual/brew-0201/${{ matrix.plan }}.json

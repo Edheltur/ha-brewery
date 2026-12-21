@@ -23,8 +23,7 @@ async function openPicker(page, url, language, dark) {
 }
 
 async function layout(page, { card, check }) {
-  await check?.(card);
-  return {};
+  return { geometryChecks: await check?.(card) };
 }
 
 const target = (selector, ...properties) => ({ selector, properties });
@@ -38,6 +37,112 @@ async function within(element) {
   assert.ok(
     await element.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
     "Unexpected horizontal overflow",
+  );
+}
+
+// Scroll the real control into view, then intersect its painted content with
+// every clipping ancestor, including hosts of shadow roots and slotted content.
+async function visibleGeometry(locator, options = {}) {
+  await locator.scrollIntoViewIfNeeded();
+  const evidence = await locator.evaluate((node, { kind, neighbors }) => {
+    const rect = ({ left, top, right, bottom }) => ({ left, top, right, bottom });
+    const ranges = () => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects(), rect);
+    };
+    const host = (element) =>
+      element.assignedSlot || element.parentElement || element.getRootNode().host;
+    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const clip = { ...viewport };
+    for (let ancestor = host(node); ancestor; ancestor = host(ancestor)) {
+      const css = getComputedStyle(ancestor);
+      const box = ancestor.getBoundingClientRect();
+      if (css.overflowX !== "visible") {
+        clip.left = Math.max(clip.left, box.left + ancestor.clientLeft);
+        clip.right = Math.min(clip.right, box.left + ancestor.clientLeft + ancestor.clientWidth);
+      }
+      if (css.overflowY !== "visible") {
+        clip.top = Math.max(clip.top, box.top + ancestor.clientTop);
+        clip.bottom = Math.min(clip.bottom, box.top + ancestor.clientTop + ancestor.clientHeight);
+      }
+    }
+    const box = rect(node.getBoundingClientRect());
+    let painted = kind === "text" ? ranges() : [box];
+    if (kind === "input") {
+      const css = getComputedStyle(node);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const metrics = canvas.measureText(node.value.at(-1));
+      const total = canvas.measureText(node.value).width;
+      const left = box.left + node.clientLeft + parseFloat(css.paddingLeft);
+      const contentWidth =
+        node.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      const endAligned =
+        css.textAlign === "right" || (css.textAlign === "end" && css.direction === "ltr");
+      const right = left + (endAligned ? Math.max(total, contentWidth) : total) - node.scrollLeft;
+      const y = (box.top + box.bottom + metrics.actualBoundingBoxAscent) / 2;
+      painted = [
+        {
+          left: right - metrics.width,
+          right,
+          top: y - metrics.actualBoundingBoxAscent,
+          bottom: y + metrics.actualBoundingBoxDescent,
+        },
+      ];
+      clip.left = Math.max(clip.left, left);
+      clip.right = Math.min(
+        clip.right,
+        box.left + node.clientLeft + node.clientWidth - parseFloat(css.paddingRight),
+      );
+    }
+    const actionHost = node.getRootNode().host;
+    const actions = actionHost?.closest(".picker > .actions");
+    const adjacentActions = actions
+      ? [...actions.querySelectorAll("ha-button")].filter((other) => other !== actionHost)
+      : [];
+    const peers = [
+      ...adjacentActions,
+      ...(neighbors ? Array.from(node.getRootNode().querySelectorAll(neighbors)) : []),
+    ]
+      .filter((element) => element !== node && !element.contains(node))
+      .map((element) => rect(element.getBoundingClientRect()));
+    return {
+      box,
+      clip,
+      painted,
+      peers,
+      visible: node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+    };
+  }, options);
+  const { painted, clip, peers } = evidence;
+  assert.ok(evidence.visible && painted.length, "Target is not painted");
+  for (const part of painted) {
+    assert.ok(part.right > part.left && part.bottom > part.top, "Empty painted rectangle");
+    assert.ok(
+      part.left >= clip.left - 1 &&
+        part.right <= clip.right + 1 &&
+        part.top >= clip.top - 1 &&
+        part.bottom <= clip.bottom + 1,
+      "Clipped target " + JSON.stringify(evidence),
+    );
+    assert.ok(
+      peers.every(
+        (peer) =>
+          Math.min(peer.right, part.right) - Math.max(peer.left, part.left) <= 1 ||
+          Math.min(peer.bottom, part.bottom) - Math.max(peer.top, part.top) <= 1,
+      ),
+      "Target intersects a neighbor",
+    );
+  }
+  return evidence;
+}
+
+async function narrowLarge(card) {
+  return card.evaluate(
+    (node) =>
+      node.getBoundingClientRect().width <= 360 &&
+      parseFloat(getComputedStyle(node).fontSize) === 28,
   );
 }
 
@@ -56,6 +161,59 @@ module.exports = {
             (node) => getComputedStyle(node).gridTemplateColumns,
           );
           assert.equal(columns.split(" ").length, 4);
+          const cell = matrix.locator(".cell:has(.star)");
+          return cell.evaluate(
+            (node, root) => {
+              const star = node.querySelector(".star");
+              const icon = node.querySelector("ha-icon");
+              const rect = (element) => {
+                const { left, top, right, bottom } = element.getBoundingClientRect();
+                return { left, top, right, bottom };
+              };
+              const read = () => ({
+                tile: rect(node),
+                star: rect(star),
+                icon: rect(icon),
+                starFont: getComputedStyle(star).fontSize,
+                radius: getComputedStyle(node).borderTopLeftRadius,
+                paddingStart: parseFloat(getComputedStyle(node).paddingBlockStart),
+                paddingEnd: parseFloat(getComputedStyle(node).paddingBlockEnd),
+              });
+              const token = "--ha-space-1";
+              const old = root.getAttribute("style");
+              const before = read();
+              try {
+                root.style.setProperty(token, "7px");
+                const after = read();
+                const { tile, star: badge, icon: glyph } = after;
+                if (
+                  badge.left < tile.left ||
+                  badge.right > tile.right ||
+                  badge.top < tile.top ||
+                  badge.bottom > tile.bottom ||
+                  badge.bottom > glyph.top ||
+                  before.starFont !== after.starFont ||
+                  before.radius !== after.radius ||
+                  Math.abs(
+                    after.paddingStart -
+                      before.paddingStart -
+                      (after.paddingEnd - before.paddingEnd),
+                  ) > 0.02 ||
+                  Math.abs(after.paddingStart - parseFloat(after.starFont) - after.paddingEnd) >
+                    0.02
+                ) {
+                  throw new Error(
+                    "Star clearance or size changed " + JSON.stringify({ before, after }),
+                  );
+                }
+                return { before, after };
+              } finally {
+                if (old === null) root.removeAttribute("style");
+                else root.setAttribute("style", old);
+              }
+            },
+            await card.elementHandle(),
+          );
         },
       };
     },
@@ -80,10 +238,16 @@ module.exports = {
         card,
         async check() {
           await within(card.locator(".concentrations"));
-          assert.equal(
-            await card.locator(".concentrations ha-input input").first().inputValue(),
-            "13.987654321098764",
-          );
+          const input = card.locator(".concentrations ha-input input").first();
+          assert.equal(await input.inputValue(), "13.987654321098764");
+          if (await narrowLarge(card)) {
+            const lastDigit = await visibleGeometry(input, { kind: "input" });
+            const actions = [];
+            for (const action of await card.locator(".picker > .actions > ha-button").all()) {
+              actions.push(await visibleGeometry(action.getByRole("button")));
+            }
+            return { lastDigit, actions };
+          }
         },
       };
     },
@@ -93,6 +257,80 @@ module.exports = {
       grid: target(".concentrations", "grid-template-columns", "row-gap", "column-gap"),
       firstField: target(".concentrations .decimal:first-child", "--field-gap", "--field-padding"),
       actions: target(".picker > .actions", "row-gap", "column-gap"),
+    },
+  },
+  "water-history": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator('ha-tab-group-tab[panel="historical"]').click();
+      await card.locator(".thumbnail img").scrollIntoViewIfNeeded();
+      await card.locator(".thumbnail img").evaluate((image) => image.decode());
+      return {
+        card,
+        async check() {
+          await within(card.locator(".cities"));
+          return visibleGeometry(card.locator(".thumbnail"), { neighbors: ".city-copy" });
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      screen,
+      thumbnail: target(".thumbnail", "border-radius", "overflow"),
+      neighbor: target(".city-copy", "row-gap"),
+    },
+    peers: [["thumbnail", "neighbor"]],
+  },
+  "spacing-catalog": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {});
+      await card.locator(".batches .batch-calendar").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "import-selected": {
+    async open(page, url, language, dark) {
+      const { card } = await module.exports["import-frame"].open(page, url, language, dark);
+      await card.locator("input[type=file]").setInputFiles({
+        name: "brew.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("{}"),
+      });
+      await card.locator("ha-radio-group").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      selected: target(".selected-file", "column-gap"),
+      recipes: target("ha-radio-group", "margin-block-start", "margin-block-end"),
+    },
+  },
+  "spacing-shopping": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { numericEditors: "" });
+      await card.locator(".recipes .recipe-row").click();
+      const panel = card.locator("ha-expansion-panel:has(> .row)");
+      await panel.getByRole("button").first().click();
+      await panel.locator(".row").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      panel: target("ha-expansion-panel:has(> .row)", "margin-block-start", "margin-block-end"),
+    },
+  },
+  "import-frame": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { spacingImport: "" });
+      await card.locator(".catalog-import-action").first().getByRole("button").click();
+      await card.locator(".drop-target").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      frame: target(".drop-target", "border-radius", "padding", "row-gap", "column-gap"),
     },
   },
   "water-planning": {
@@ -188,6 +426,17 @@ module.exports = {
           const suffix = await amount.locator("span:last-child").boundingBox();
           const edit = await row.locator("ha-icon-button").boundingBox();
           assert.ok(suffix.y >= edit.y + edit.height - 1, "The reading overlaps editing");
+          if (await narrowLarge(card)) {
+            return {
+              suffix: await visibleGeometry(amount.locator("span:last-child"), {
+                kind: "text",
+                neighbors: ".entry-content ha-icon-button, " + acidity + ", " + volume,
+              }),
+              edit: await visibleGeometry(row.locator("ha-icon-button").getByRole("button"), {
+                neighbors: ".entry .reading-amount",
+              }),
+            };
+          }
         },
       };
     },
