@@ -6382,9 +6382,11 @@ function brewFixture(
   card.hass = client;
   const root = card.shadowRoot!;
   const button = (label: string) =>
-    [...root.querySelectorAll<HTMLElement>("button, ha-button, ha-dropdown-item")].find(
-      (item) => (item.querySelector(".command-label") ?? item).textContent?.trim() === label,
-    );
+    [
+      ...root.querySelectorAll<HTMLElement>(
+        "button, ha-button, ha-dropdown-item, ha-checkbox.operation",
+      ),
+    ].find((item) => (item.querySelector(".command-label") ?? item).textContent?.trim() === label);
   async function click(label: string) {
     await vi.waitFor(() => expect(button(label), label).toBeDefined());
     const action = button(label)!;
@@ -8427,7 +8429,7 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   await observer.open();
   await fixture.open();
   const operationButton = () => fixture.button(operation.name)!;
-  await vi.waitFor(() => expect(operationButton()?.getAttribute("aria-pressed")).toBe("false"));
+  await vi.waitFor(() => expect(operationButton()).toHaveProperty("checked", false));
   const button = operationButton();
   expect(fixture.button("begin")).toHaveProperty("disabled", true);
   expect(
@@ -8438,9 +8440,9 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   const concurrent = { ...marked, revision: 3 };
   fixture.push(concurrent);
   observer.push(concurrent);
-  await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("true"));
+  await vi.waitFor(() => expect(button).toHaveProperty("checked", true));
   expect(operationButton()).toBe(button);
-  expect(observer.button(operation.name)?.getAttribute("aria-pressed")).toBe("true");
+  expect(observer.button(operation.name)).toHaveProperty("checked", true);
   expect(button.getAttribute("aria-busy")).toBe("true");
   fixture.button("begin")!.click();
   expect(requestCount).toBe(1);
@@ -8452,10 +8454,10 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   observer.push(concurrent);
   await fixture.click(operation.name);
   await vi.waitFor(() => expect(haptics).toEqual(["light", "failure"]));
-  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(button).toHaveProperty("checked", true);
   expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
   await fixture.click(operation.name);
-  await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("false"));
+  await vi.waitFor(() => expect(button).toHaveProperty("checked", false));
   expect(operationButton()).toBe(button);
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
@@ -8494,15 +8496,11 @@ it.each(["mark", "remove"] as const)(
     fixture.card.addEventListener("haptic", haptic);
     await fixture.open();
     const row = () => fixture.button(operation.name);
-    await vi.waitFor(() =>
-      expect(row()?.getAttribute("aria-pressed")).toBe(String(change === "remove")),
-    );
+    await vi.waitFor(() => expect(row()).toHaveProperty("checked", change === "remove"));
     const original = row();
     await fixture.click(operation.name);
     await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
-    await vi.waitFor(() =>
-      expect(row()?.getAttribute("aria-pressed")).toBe(String(change === "mark")),
-    );
+    await vi.waitFor(() => expect(row()).toHaveProperty("checked", change === "mark"));
     expect(row()).toBe(original);
     expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain("did not confirm");
     expect(
@@ -11852,7 +11850,7 @@ it("confirms identical boil additions independently from the active brew and rem
   });
   await fixture.open();
   const buttons = () => [
-    ...fixture.root.querySelectorAll<HTMLButtonElement>('button[aria-label*="Whirlfloc"]'),
+    ...fixture.root.querySelectorAll<HaCheckbox>('ha-checkbox[aria-label*="Whirlfloc"]'),
   ];
   for (const [index, revision] of [
     [0, 1],
@@ -11863,7 +11861,7 @@ it("confirms identical boil additions independently from the active brew and rem
     expect(button.getAttribute("aria-label")).toMatch(new RegExp(`^${index + 1}\\.`));
     button.click();
     button.click();
-    await vi.waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("true"));
+    await vi.waitFor(() => expect(button).toHaveProperty("checked", true));
     expect(fixture.callWS).toHaveBeenLastCalledWith({
       type: "brewery/brews/execute",
       batch_id: "batch-1",
@@ -11874,14 +11872,9 @@ it("confirms identical boil additions independently from the active brew and rem
   }
   buttons()[0]!.click();
   await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
-  expect(buttons().map((button) => button.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+  expect(buttons().map((button) => button.checked)).toEqual([true, true]);
   buttons()[0]!.click();
-  await vi.waitFor(() =>
-    expect(buttons().map((button) => button.getAttribute("aria-pressed"))).toEqual([
-      "false",
-      "true",
-    ]),
-  );
+  await vi.waitFor(() => expect(buttons().map((button) => button.checked)).toEqual([false, true]));
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
     batch_id: "batch-1",
@@ -12032,7 +12025,7 @@ it("keeps seconds in the reference table and active boil rows with regional form
     brewSnapshot({ stage: "boil", revision: snapshot.revision + 1, additions: [addition] }),
   );
   await vi.waitFor(() => {
-    const row = fixture.root.querySelector(".additions button.operation");
+    const row = fixture.root.querySelector(".additions ha-checkbox.operation");
     expect(normalize(row?.getAttribute("aria-label"))).toContain(
       "12,5 g · From start: 15 min 1 sec · To end: 59 min 59 sec",
     );
@@ -12094,7 +12087,7 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       }),
     );
     const rows = () =>
-      [...fixture.root.querySelectorAll<HTMLButtonElement>("button.operation")].filter((button) =>
+      [...fixture.root.querySelectorAll<HaCheckbox>("ha-checkbox.operation")].filter((button) =>
         additions.some(({ name }) => button.getAttribute("aria-label")?.includes(name)),
       );
     await vi.waitFor(() =>
@@ -12253,8 +12246,8 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       haptics.push((event as CustomEvent<string>).detail),
     );
     const yeastButton = (label: string, index = 2) =>
-      fixture.root.querySelector<HTMLButtonElement>(
-        `button[aria-label="Transfer ${index} · ${label}"]`,
+      fixture.root.querySelector<HaCheckbox>(
+        `ha-checkbox[aria-label="Transfer ${index} · ${label}"]`,
       );
     await fixture.open();
     expect(yeastButton("Not pitched")).toBeNull();
@@ -12296,11 +12289,11 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       expect(yeastButton("Not pitched")?.getAttribute("aria-busy")).toBe("true"),
     );
     expect(yeastButton("US-05", 1)?.getAttribute("aria-busy")).toBe("false");
-    expect(yeastButton("US-05", 1)?.getAttribute("aria-pressed")).toBe("true");
+    expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
     yeastButton("US-05", 1)!.click();
     expect(writes()).toHaveLength(2);
     delayed.resolve({ outcome: "applied", state: results[1]! });
-    await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-pressed")).toBe("true"));
+    await vi.waitFor(() => expect(yeastButton(strain)).toHaveProperty("checked", true));
     expect(writes()[1]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 2,
@@ -12309,12 +12302,10 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     yeastButton(strain)!.click();
     await vi.waitFor(() => expect(haptics).toEqual(["failure"]));
     await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-busy")).toBe("false"));
-    expect(yeastButton(strain)?.getAttribute("aria-pressed")).toBe("true");
+    expect(yeastButton(strain)).toHaveProperty("checked", true);
     expect(haptics).not.toContain("selection");
     yeastButton(strain)!.click();
-    await vi.waitFor(() =>
-      expect(yeastButton("Not pitched")?.getAttribute("aria-pressed")).toBe("false"),
-    );
+    await vi.waitFor(() => expect(yeastButton("Not pitched")).toHaveProperty("checked", false));
     expect(writes()[3]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 3,
@@ -12323,7 +12314,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     fixture.push(results[2]!);
     await nextTick();
     expect(haptics.filter((event) => event === "selection")).toEqual(["selection"]);
-    expect(yeastButton("US-05", 1)?.getAttribute("aria-pressed")).toBe("true");
+    expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
   },
 );
 

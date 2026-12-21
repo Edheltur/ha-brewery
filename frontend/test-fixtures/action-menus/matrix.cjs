@@ -692,7 +692,7 @@ async function directed(page) {
 async function additionGeometry(row) {
   return row.evaluate((button) => {
     const rect = button.getBoundingClientRect();
-    const indicator = button.querySelector(".indicator").getBoundingClientRect();
+    const indicator = button.shadowRoot.querySelector('[part~="control"]').getBoundingClientRect();
     const lines = [
       ...button.querySelectorAll(".addition-name, .addition-amount, .addition-detail"),
     ].flatMap((element) => {
@@ -752,7 +752,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
     ...(dark && { dark: "" }),
     ...(large && { large: "" }),
   });
-  const rows = card.locator("button.operation.compact");
+  const rows = card.locator("ha-checkbox.operation.compact");
   await card.locator(".transitions").waitFor();
   const checkRows = async (count) => {
     await rows.nth(count - 1).waitFor();
@@ -822,10 +822,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
   );
   const row = rows.nth(2);
   assert.match(await row.getAttribute("aria-label"), /3\. Cascade.*35/);
-  assert.equal(await row.getAttribute("aria-pressed"), "false");
-  const indicator = row.locator(".indicator ha-icon");
-  const indicatorIcon = () => indicator.evaluate((element) => element.icon);
-  assert.equal(await indicatorIcon(), "mdi:checkbox-blank-outline");
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
   await row.focus();
   const original = await row.elementHandle();
   const before = await additionGeometry(row);
@@ -850,23 +847,22 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await page.evaluate(() => window.fixture.refuse());
   await row.locator("ha-spinner").waitFor({ state: "detached" });
   await originalFocus(page, original);
-  assert.equal(await row.getAttribute("aria-pressed"), "false");
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
   await page.evaluate(() => window.fixture.advanceBrew(76 * 60));
   await page.keyboard.press("Enter");
   await row.locator("ha-spinner").waitFor();
   await page.evaluate(() => window.fixture.settle());
-  await indicator.waitFor();
-  assert.equal(await indicatorIcon(), "mdi:check");
-  assert.equal(await row.getAttribute("aria-pressed"), "true");
-  assert.equal(await rows.nth(1).getAttribute("aria-pressed"), "false");
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
+  assert.equal(await row.getByRole("checkbox").isChecked(), true);
+  assert.equal(await rows.nth(1).getByRole("checkbox").isChecked(), false);
   await page.keyboard.press("Enter");
   await row.locator("ha-spinner").waitFor();
   assert.equal((await mutations()).at(-1).entry_id, "addition-1");
   await page.evaluate(() => window.fixture.settle());
-  await indicator.waitFor();
-  assert.equal(await indicatorIcon(), "mdi:checkbox-blank-outline");
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
   await originalFocus(page, original);
   assert.deepEqual(await additionGeometry(row), before);
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
   assert.equal((await mutations()).length, 3);
   const longRow = rows.nth(4);
   await longRow.focus();
@@ -896,7 +892,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await page.evaluate(() => window.fixture.setAdditions("transfer", true));
   await rows.locator(".addition-detail").waitFor();
   await checkRows(1);
-  assert.equal(await rows.first().getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.first().getByRole("checkbox").isChecked(), true);
   assert.equal(await rows.locator(".addition-name").innerText(), "US-05");
   assert.equal(await rows.locator(".addition-amount").count(), 0);
   assert.match(await detail(rows.first()), /04:07|4:07/);
@@ -908,7 +904,9 @@ async function readOnlyAdditions(page) {
   const { card } = await openSurface(page, "brew", { viewer: "" });
   await card.locator(".transition-actions").waitFor();
   await page.evaluate(() => window.fixture.setAdditions("boil"));
-  const row = card.getByRole("button", { name: /3\. Cascade/ });
+  const row = card
+    .locator("ha-checkbox.operation")
+    .filter({ has: page.getByRole("checkbox", { name: /3\. Cascade/ }) });
   await row.waitFor();
   assert.equal(await row.getAttribute("aria-disabled"), "true");
   await row.focus();

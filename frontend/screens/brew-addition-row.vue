@@ -90,7 +90,7 @@ const amountParts = computed(() => {
   font-size: 0.875em;
 }
 .addition-detail,
-[aria-pressed="true"] .addition-name {
+.completed .addition-name {
   color: var(--secondary-text-color);
 }
 </style>

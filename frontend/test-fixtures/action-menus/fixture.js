@@ -5,6 +5,22 @@ const language = params.get("lang") || "en";
 document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
+// The standalone fixture has no HA theme provider. Supply the missing theme
+// inputs for both builds, without styling the controls or their shadow roots.
+if (params.has("operationRows")) {
+  document.body.style.cssText += `
+    --wa-border-style: solid;
+    --wa-focus-ring: 2px solid var(--primary-color);
+    --wa-focus-ring-offset: 2px;
+    --wa-color-brand-on-loud: white;
+    --ha-border-width-md: 2px;
+    --ha-color-border-neutral-normal: var(--secondary-text-color);
+    --ha-color-border-neutral-loud: var(--primary-text-color);
+    --ha-color-fill-primary-loud-resting: var(--primary-color);
+    --primary-color: #038aca;
+    --secondary-background-color: ${params.has("dark") ? "#303030" : "#efefef"};
+  `;
+}
 const buttonStyles = params.has("buttonStyles");
 const numericEditors = params.has("numericEditors");
 if (numericEditors) {
@@ -263,6 +279,7 @@ window.fixture = {
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);
+    return state.revision;
   },
   setAdditions(stage, pitched = false, linkedDevice = false) {
     const next = snapshot(stage);
@@ -801,18 +818,32 @@ const callWS = async (msg) => {
     case "brewery/brews/delete_entry":
       return new Promise((resolve, reject) => {
         window.fixture.refuse = () => reject({ code: "unauthorized" });
+        const before = state;
         window.fixture.settle = () => {
-          if (msg.values?.recipe_addition_index !== undefined) {
-            const row = state.additions.find(
+          let accepted = before;
+          if (msg.action === "prepare_grain") {
+            const entry = {
+              id: "grain-1",
+              type: "operation_completed",
+              action: msg.action,
+              occurred_at: date,
+            };
+            accepted = {
+              ...before,
+              revision: before.revision + 1,
+              journal: [{ stage: before.stage, entries: [{ entry, can_delete: true }] }],
+            };
+          } else if (msg.values?.recipe_addition_index !== undefined) {
+            const row = before.additions.find(
               ({ index, command }) =>
                 String(index) === msg.values.recipe_addition_index && command === msg.action,
             );
-            state = {
-              ...state,
-              revision: state.revision + 1,
+            accepted = {
+              ...before,
+              revision: before.revision + 1,
               journal: [
                 {
-                  stage: state.stage,
+                  stage: before.stage,
                   entries: [
                     {
                       entry: {
@@ -829,9 +860,10 @@ const callWS = async (msg) => {
               ],
             };
           } else if (msg.type === "brewery/brews/delete_entry") {
-            state = { ...state, revision: state.revision + 1, journal: [] };
+            accepted = { ...before, revision: before.revision + 1, journal: [] };
           }
-          resolve({ outcome: "applied", state });
+          if (accepted.revision > state.revision) state = accepted;
+          resolve({ outcome: "applied", state: accepted });
         };
       });
     case "brewery/recipes/get":

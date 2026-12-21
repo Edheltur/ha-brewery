@@ -517,10 +517,19 @@ module.exports = {
   },
   "spacing-preparation": {
     async open(page, url, language, dark) {
-      const card = await openBrew(page, url, language, dark);
-      await page.evaluate(() => window.fixture.setStage("preparation"));
+      const card = await openBrew(page, url, language, dark, { operationRows: "" });
+      const revision = await page.evaluate(() => window.fixture.setStage("preparation"));
       await card.locator(".operation:not(.compact)").first().waitFor();
-      return { card };
+      return {
+        card,
+        check: () =>
+          require("./operation-scenarios.cjs")(
+            page,
+            card.locator(".operations .operation:not(.compact)"),
+            false,
+            revision,
+          ),
+      };
     },
     behavior: layout,
     targets: {
@@ -529,10 +538,19 @@ module.exports = {
   },
   "spacing-additions": {
     async open(page, url, language, dark) {
-      const card = await openBrew(page, url, language, dark);
-      await page.evaluate(() => window.fixture.setAdditions("boil"));
+      const card = await openBrew(page, url, language, dark, { operationRows: "" });
+      const revision = await page.evaluate(() => window.fixture.setAdditions("boil"));
       await card.locator(".additions .operation.compact").first().waitFor();
-      return { card };
+      return {
+        card,
+        check: () =>
+          require("./operation-scenarios.cjs")(
+            page,
+            card.locator(".additions .operation.compact"),
+            true,
+            revision,
+          ),
+      };
     },
     behavior: layout,
     targets: {
@@ -707,3 +725,4 @@ module.exports = {
     },
   },
 };
+Object.assign(module.exports, require("./operation-scenarios.cjs").snapshots(module.exports));
