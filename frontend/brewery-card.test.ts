@@ -12896,7 +12896,10 @@ function planningReviewFixture(
         return {
           batch: {
             id: batchId,
-            brew: { planned_at: planned_at + "Z" },
+            brew: {
+              planned_at: planned_at + "Z",
+              ...(state.legacySalts && { recipe_id: "stout" }),
+            },
             recipe_scale: state.savedScale,
             ...(state.legacySalts
               ? {
@@ -12927,6 +12930,7 @@ function planningReviewFixture(
         };
       }
       case "brewery/batches/preview_draft_water_plan": {
+        request.id = waterPreviews.length + 1;
         const preview = Promise.withResolvers<unknown>();
         waterPreviews.push(preview);
         return preview.promise;

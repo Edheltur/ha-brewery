@@ -19,6 +19,7 @@ export type PlanningDraft = {
   scalePreview?: ScalePreview;
   grain?: GrainInput;
   mineralization?: MineralizationDraft | null;
+  removeSaltsContext?: string;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -70,6 +71,7 @@ function validDraft(value: unknown): value is PlanningDraft {
         draft === null ||
         (record(draft) && Array.isArray(draft.forms) && draft.forms.every(string)),
     ) &&
+    optional(value.removeSaltsContext, string) &&
     optional(value.focus, string) &&
     optional(value.restoreVolumes, (restore) => typeof restore === "boolean") &&
     optional(

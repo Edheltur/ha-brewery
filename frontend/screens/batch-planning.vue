@@ -409,7 +409,7 @@ const mineralizationTrigger = useTemplateRef<HTMLElement>("mineralizationTrigger
 const closeIcon =
   "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 let mineralizationGeneration = 0;
-const removeLegacySalts = ref(false);
+const selectedRemovalContext = ref<string>();
 let presentedMineralization = false;
 const mineralizationHeading = useTemplateRef<HTMLElement>("mineralizationHeading");
 
@@ -829,6 +829,30 @@ const waterDirty = computed(() => {
 const legacySalts = computed(
   () => !hasTargets.value && Object.keys(displayVolumes.value?.salt_additions ?? {}).length > 0,
 );
+const legacySaltContext = computed(() => {
+  const planned = batch.value?.batch.brew;
+  return legacySalts.value && planned && "recipe_id" in planned
+    ? JSON.stringify([planned.recipe_id, displayVolumes.value?.salt_additions])
+    : undefined;
+});
+
+const removeLegacySalts = computed(
+  () =>
+    selectedRemovalContext.value !== undefined &&
+    selectedRemovalContext.value === legacySaltContext.value,
+);
+
+function chooseLegacySaltRemoval(remove: boolean) {
+  selectedRemovalContext.value = remove ? legacySaltContext.value : undefined;
+  saveDraft({ removeSaltsContext: selectedRemovalContext.value });
+}
+
+function restoreLegacySaltRemoval() {
+  const saved = draft?.removeSaltsContext;
+  if (saved !== undefined && saved !== legacySaltContext.value) chooseLegacySaltRemoval(false);
+  else selectedRemovalContext.value = saved;
+}
+
 const calculation = computed(() => {
   const editor = mineralization.value;
   return hasTargets.value && editor ? { preferred_forms: editor.forms } : undefined;
@@ -921,7 +945,8 @@ watch(
     const previous = restored.value?.form;
     waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
     initialMineralization = mineralizationDraft(previous);
-    removeLegacySalts.value = false;
+    if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
+    else selectedRemovalContext.value = undefined;
     mineralization.value =
       formView.value &&
       planningVolumes.value &&
@@ -1494,7 +1519,8 @@ async function previewMineralization() {
   mineralizationFailure.value = undefined;
   mineralizationPending.value = true;
   try {
-    const preview = await callBreweryWS(client, request);
+    // HA attaches the message ID to the object it sends.
+    const preview = await callBreweryWS(client, { ...request });
     if (!current()) return;
     if (!presentedMineralization) animateSection("quote");
     presentedMineralization = true;
@@ -1571,7 +1597,7 @@ function submit(values: FormValues) {
           },
           expected_recipe_revision: reviewed.recipeRevision,
         }
-      : planningVolumes.value && legacySalts.value && removeLegacySalts.value
+      : planningVolumes.value && removeLegacySalts.value
         ? { mineralization: null }
         : {};
     if (current && entry.value === "date") {
@@ -1684,8 +1710,11 @@ function start(instruments: string[]) {
     if (startedId && !disposed) emit("openBrew", startedId, recipeName.value);
   });
 }
+watch(legacySaltContext, () => {
+  if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
+});
+
 watch(hasTargets, (available) => {
-  removeLegacySalts.value = false;
   if (!planningVolumes.value || !formView.value) return;
   setMineralization(available ? mineralizationDraft() : undefined);
 });
@@ -2237,7 +2266,7 @@ watch(
                           type="button"
                           appearance="plain"
                           :disabled.prop="pending || reloadRequired"
-                          @click="removeLegacySalts = !removeLegacySalts"
+                          @click="chooseLegacySaltRemoval(!removeLegacySalts)"
                         >
                           {{
                             i18n.t(

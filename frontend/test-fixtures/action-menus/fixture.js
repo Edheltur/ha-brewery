@@ -362,7 +362,7 @@ window.fixture = {
   },
 };
 const waterPlanning = params.get("waterPlanning");
-const waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
+let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
 const liters = {
   mash_water_volume: 23,
@@ -372,6 +372,10 @@ const liters = {
 let waterRevision = 5;
 let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
 const waterReplies = [];
+const quotedSalts = new Map();
+const scalingReplies = [];
+window.scalingReplies = scalingReplies;
+let waterMessageId = 0;
 window.waterReplies = waterReplies;
 function waterBatch() {
   return {
@@ -393,15 +397,19 @@ function waterBatch() {
     recipe_revision: 1,
     effective_recipe: recipe,
     water_targets: waterTargets,
+    original_water_volumes: { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
     edit_form: {
-      data: { ...liters },
-      schema: Object.keys(liters).map((field) => ({
-        name: field,
-        label_key: `batch.fields.${field}`,
-        required: true,
-        selector: { number: { mode: "box", step: "any" } },
-      })),
+      data: { ...liters, scale_recipe: false },
+      schema: [
+        ...Object.keys(liters).map((field) => ({
+          name: field,
+          label_key: `batch.fields.${field}`,
+          required: true,
+          selector: { number: { mode: "box", step: "any" } },
+        })),
+        { name: "scale_recipe", label_key: "ui.planning.scale_recipe", selector: { boolean: {} } },
+      ],
     },
   };
 }
@@ -423,7 +431,13 @@ const connection = Object.assign(new EventTarget(), {
     return async () => {};
   },
 });
+window.setWaterTargets = (targets) => {
+  waterTargets = targets;
+  waterRevision++;
+  connection.dispatchEvent(new Event("ready"));
+};
 const callWS = async (msg) => {
+  if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
   switch (msg.type) {
     case "brewery/recipes/list":
@@ -441,15 +455,38 @@ const callWS = async (msg) => {
             },
           ]
         : [];
+    case "brewery/batches/preview_scaling":
+      return new Promise((resolve) => {
+        scalingReplies.push(() => {
+          const scale = msg.volume / 23;
+          resolve({
+            recipe_revision: 1,
+            recipe_scale: scale,
+            volumes: { mash: msg.volume, sparge: 15 * scale },
+            original: {
+              ...recipe,
+              beerjson: { ...recipe.beerjson, batch_size: { value: 20, unit: "l" } },
+            },
+            effective: {
+              ...recipe,
+              beerjson: { ...recipe.beerjson, batch_size: { value: 20 * scale, unit: "l" } },
+            },
+          });
+        });
+      });
     case "brewery/batches/preview_draft_water_plan":
       return new Promise((resolve, reject) => {
         waterReplies.push({
           resolve(confirmation, mass) {
+            quotedSalts.set(
+              confirmation,
+              mass ? { [salt]: { mash: { value: mass, unit: "g" } } } : {},
+            );
             resolve({
               confirmation,
               doses_g_l: {},
               mash: {
-                masses_g: { [salt]: mass },
+                masses_g: mass ? { [salt]: mass } : {},
                 concentrations_mg_l: { sulfate: 0 },
                 deviations_mg_l: { sulfate: -50 },
               },
@@ -461,7 +498,10 @@ const callWS = async (msg) => {
       });
     case "brewery/batches/set_water_volumes":
       if (msg.mineralization === null) waterSalts = undefined;
-      else if (msg.mineralization) waterSalts = { [salt]: { mash: { value: 1.24, unit: "g" } } };
+      else if (msg.mineralization) {
+        waterSalts = quotedSalts.get(msg.mineralization.confirmation);
+        if (!waterSalts) throw new Error("Unrecognized water confirmation");
+      }
       for (const field of Object.keys(liters)) liters[field] = msg[field];
       waterRevision++;
       return waterBatch();
@@ -662,7 +702,7 @@ const client = {
   callWS,
   connection,
   language,
-  user: { is_admin: !params.has("viewer") },
+  user: { ...(waterPlanning && { id: "fixture-user" }), is_admin: !params.has("viewer") },
   config: { time_zone: "Europe/Riga" },
   themes: { darkMode: params.has("dark") },
 };
