@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,22 @@ _COMPONENTS = (
 )
 
 
+class ComparisonHandler(SimpleHTTPRequestHandler):
+    """Reuse immutable fixture assets between pages of a comparison."""
+
+    protocol_version = "HTTP/1.1"
+
+    def end_headers(self):
+        """Keep assets scoped to this temporary fixture server."""
+        resource = self.path.partition("?")[0]
+        observed = resource in ("/", "/index.html", "/fixture.js", "/process.json")
+        observed = observed or resource.startswith(("/card/", "/locales/"))
+        self.send_header(
+            "Cache-Control", "no-store" if observed else "public, max-age=3600"
+        )
+        super().end_headers()
+
+
 def main():
     """Start the local server with the pinned component factories."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -36,6 +53,7 @@ def main():
     parser.add_argument("--port", type=int, default=4182)
     parser.add_argument("--numeric-rows", action="store_true")
     parser.add_argument("--measurement-states", type=Path)
+    parser.add_argument("--card", type=Path, help="Override the built card directory")
     args = parser.parse_args()
     fixture = Path(__file__).resolve().parent
     repo = fixture.parents[2]
@@ -49,7 +67,7 @@ def main():
         for name, target in {
             "fixture.js": fixture / "fixture.js",
             "index.html": fixture / "index.html",
-            "card": repo / "dist/card",
+            "card": args.card.resolve(strict=True) if args.card else repo / "dist/card",
             "ha": assets,
             "static": assets.parent / "static",
             "process.json": repo / "custom_components/brewery/data/process.json",
@@ -79,8 +97,15 @@ def main():
             f"for (const id of {json.dumps(components)}) load(id);\n"
         )
         with ThreadingHTTPServer(
-            ("127.0.0.1", args.port), partial(SimpleHTTPRequestHandler, directory=root)
+            ("127.0.0.1", args.port),
+            partial(
+                ComparisonHandler if args.card else SimpleHTTPRequestHandler,
+                directory=root,
+            ),
         ) as server:
+            if args.port == 0:
+                sys.stdout.write(f"{server.server_port}\n")
+                sys.stdout.flush()
             server.serve_forever()
 
 
