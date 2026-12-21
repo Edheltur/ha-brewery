@@ -77,7 +77,7 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.3em 0.6em;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 .fermentation-label {
   min-width: 0;
@@ -90,8 +90,8 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
 dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4em;
-  margin: 0.3em 0;
+  gap: var(--ha-space-2, 8px);
+  margin: var(--ha-space-1, 4px) 0;
 }
 dl > div {
   display: grid;

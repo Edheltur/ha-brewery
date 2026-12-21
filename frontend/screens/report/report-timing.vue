@@ -42,9 +42,14 @@ const total = computed(() => segments.value.reduce((sum, segment) => sum + segme
     <dl>
       <template v-for="stage in segments" :key="stage.stage">
         <dt>
-          <span class="swatch" :style="{ background: stage.color }" aria-hidden="true" />{{
-            display.stage(stage.stage)
-          }}
+          <span
+            class="swatch"
+            :style="{
+              /* ha-lint-disable-next-line ha-colors -- Legend matches the stage series. */
+              background: stage.color,
+            }"
+            aria-hidden="true"
+          />{{ display.stage(stage.stage) }}
         </dt>
         <dd>
           {{
@@ -63,7 +68,7 @@ const total = computed(() => segments.value.reduce((sum, segment) => sum + segme
   display: inline-block;
   inline-size: 0.65em;
   block-size: 0.65em;
-  margin-inline-end: 0.45em;
+  margin-inline-end: var(--ha-space-2, 8px);
   border-radius: 50%;
 }
 </style>

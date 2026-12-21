@@ -40,6 +40,7 @@ lint-backend: generate
 
 # Check frontend lint and formatting.
 lint-frontend:
+    node frontend/libs/ha-css/cli.cjs
     npm exec --no -- oxlint --vue-plugin --deny-warnings frontend
     npm exec --no -- oxfmt --check frontend
 
@@ -68,6 +69,7 @@ test-backend: generate
 
 # Run frontend source tests.
 test-frontend:
+    node --test frontend/libs/ha-css/check.cjs
     npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend
 
 # Run all source checks.

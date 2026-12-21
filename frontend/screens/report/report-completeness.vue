@@ -89,7 +89,7 @@ ul {
   padding: 0;
 }
 li + li {
-  margin-block-start: 0.65rem;
+  margin-block-start: var(--ha-space-2, 8px);
 }
 .consequence {
   display: block;

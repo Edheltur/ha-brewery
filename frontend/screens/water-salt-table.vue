@@ -79,7 +79,7 @@ th:first-child {
 }
 th,
 td {
-  padding: 0.125em 0.25em;
+  padding: calc(var(--ha-space-1, 4px) / 2) var(--ha-space-1, 4px);
   text-align: end;
   vertical-align: top;
 }
@@ -121,7 +121,7 @@ small {
   }
   th,
   td {
-    padding-inline: 0.1em;
+    padding-inline: calc(var(--ha-space-1, 4px) / 2);
   }
   th:first-child {
     grid-column: 1 / -1;
@@ -148,7 +148,7 @@ small {
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
-    column-gap: 0.25em;
+    column-gap: var(--ha-space-1, 4px);
   }
   td span:last-child {
     margin-inline-start: auto;

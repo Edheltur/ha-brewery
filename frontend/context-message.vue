@@ -35,12 +35,12 @@ const icons = {
   display: flex;
   align-items: flex-start;
   gap: var(--ha-space-2, 8px);
-  margin-block: 0.5em;
+  margin-block: var(--ha-space-2, 8px);
   color: var(--primary-text-color);
   overflow-wrap: anywhere;
 }
 .message.inline {
-  gap: 0.3em;
+  gap: var(--ha-space-1, 4px);
   margin: 0;
 }
 .accessible {

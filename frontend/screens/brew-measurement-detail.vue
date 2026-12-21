@@ -95,7 +95,7 @@ function readingParts(amount: string | undefined) {
   column-gap: var(--ha-space-4, 16px);
 }
 .results:not(.sample-results) strong {
-  font-size: var(--ha-font-size-l, 1.125em);
+  font-size: max(var(--ha-font-size-l, 16px), var(--ha-font-size-m, 14px));
 }
 .results > span.density > span {
   color: var(--secondary-text-color);
@@ -126,12 +126,12 @@ function readingParts(amount: string | undefined) {
   white-space: nowrap;
 }
 .sample {
-  gap: 3px;
+  gap: calc(var(--ha-space-1, 4px) * 0.75);
   line-height: 1.25;
 }
 .sample .readings {
-  row-gap: 2px;
-  font-size: 0.875em;
+  row-gap: calc(var(--ha-space-1, 4px) / 2);
+  font-size: var(--ha-font-size-s, 12px);
 }
 .sample-results,
 .sample .readings > div {
@@ -153,7 +153,7 @@ function readingParts(amount: string | undefined) {
   margin: 0;
 }
 .sample-results strong {
-  font-size: var(--ha-font-size-l, 1.25em);
+  font-size: max(var(--ha-font-size-l, 16px), var(--ha-font-size-m, 14px));
 }
 .sample-results dd > * {
   white-space: nowrap;
@@ -162,11 +162,11 @@ function readingParts(amount: string | undefined) {
 .sample-results dd > span,
 .readings-heading {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .readings-heading {
-  margin-block-start: 2px;
-  padding-block-start: 2px;
+  margin-block-start: calc(var(--ha-space-1, 4px) / 2);
+  padding-block-start: calc(var(--ha-space-1, 4px) / 2);
   border-block-start: 1px solid var(--divider-color);
 }
 .sample .readings > div {
@@ -175,7 +175,7 @@ function readingParts(amount: string | undefined) {
 .sample .readings dd {
   justify-content: flex-end;
   margin-inline-start: auto;
-  column-gap: 0.25em;
+  column-gap: var(--ha-space-1, 4px);
 }
 .readings .reading-amount {
   min-width: 0;

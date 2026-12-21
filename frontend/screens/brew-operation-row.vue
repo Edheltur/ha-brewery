@@ -49,7 +49,7 @@ function change(event: Event) {
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-card-border-radius, 12px);
 }
-.operation::part(base) {
+:where(ha-checkbox).operation::part(base) {
   flex-direction: row-reverse;
   width: 100%;
   min-height: 46px; /* 48px including the two host borders */
@@ -57,14 +57,14 @@ function change(event: Event) {
   gap: var(--ha-space-3, 12px);
   padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
 }
-.operation::part(label) {
+:where(ha-checkbox).operation::part(label) {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
   font: inherit;
   color: var(--primary-text-color);
 }
-.operation[aria-disabled="true"]::part(base) {
+:where(ha-checkbox).operation[aria-disabled="true"]::part(base) {
   cursor: default;
 }
 .operation.completed {
@@ -77,7 +77,7 @@ function change(event: Event) {
   border: 0;
   background: transparent;
 }
-.compact::part(base) {
+:where(ha-checkbox).compact::part(base) {
   min-height: 48px;
   gap: var(--ha-space-2, 8px);
   padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
@@ -94,11 +94,11 @@ function change(event: Event) {
 .compact ha-spinner {
   margin-inline-end: var(--ha-space-2, 8px);
 }
-.operation[aria-busy="true"]::part(control) {
+:where(ha-checkbox).operation[aria-busy="true"]::part(control) {
   border: none;
   background: none;
 }
-.operation[aria-busy="true"]::part(checked-icon) {
+:where(ha-checkbox).operation[aria-busy="true"]::part(checked-icon) {
   visibility: hidden;
 }
 .sr {

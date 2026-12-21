@@ -491,7 +491,7 @@ function fermentationLine(batch: Batch) {
 }
 h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 .catalog-region + .catalog-region {
   margin-block-start: var(--ha-space-4, 16px);

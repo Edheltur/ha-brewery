@@ -250,7 +250,7 @@ const chartGroups = computed(() =>
 }
 .instrument-group + .instrument-group {
   border-block-start: 1px solid var(--divider-color);
-  margin-block-start: 1rem;
+  margin-block-start: var(--ha-space-4, 16px);
 }
 .instrument-group h4,
 .instrument-group dd {
@@ -264,18 +264,18 @@ const chartGroups = computed(() =>
 }
 .pairs li {
   border-block-start: 1px solid var(--divider-color);
-  padding-block: 0.35em;
+  padding-block: var(--ha-space-1, 4px);
 }
 .pair-heading {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 0.75em;
-  margin: 0 0 0.2em;
+  column-gap: var(--ha-space-3, 12px);
+  margin: 0 0 var(--ha-space-1, 4px);
 }
 .pair-values {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 0.75em;
+  gap: 0 var(--ha-space-3, 12px);
   text-align: start;
   margin: 0;
 }
@@ -286,18 +286,18 @@ const chartGroups = computed(() =>
   display: grid;
   grid-template-rows: subgrid;
   grid-row: span 3;
-  padding-block-end: 0.25em;
+  padding-block-end: var(--ha-space-1, 4px);
 }
 .pair-metric {
   grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  column-gap: 0.5em;
+  column-gap: var(--ha-space-2, 8px);
 }
 .pair-values dt {
   color: var(--secondary-text-color);
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .pair-value {
   color: var(--primary-text-color);
@@ -310,7 +310,7 @@ const chartGroups = computed(() =>
 .pair-method {
   border-block-start: 1px solid var(--divider-color);
   margin: 0;
-  padding-block-start: 0.35em;
+  padding-block-start: var(--ha-space-1, 4px);
 }
 .pairs {
   overflow-wrap: break-word;
@@ -324,7 +324,7 @@ const chartGroups = computed(() =>
     text-align: start;
   }
   .instrument-summary dd + dt {
-    margin-block-start: 0.45em;
+    margin-block-start: var(--ha-space-2, 8px);
   }
 }
 @container (inline-size < 17em) {

@@ -41,7 +41,7 @@ ha-icon {
 }
 .empty-heading {
   margin: 0;
-  font-size: 1.125em;
+  font-size: max(var(--ha-font-size-l, 16px), var(--ha-font-size-m, 14px));
 }
 p {
   margin: 0;

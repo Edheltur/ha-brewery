@@ -336,7 +336,7 @@ watch(
 <style scoped>
 fieldset {
   min-inline-size: 0;
-  margin: 0 0 0.75em;
+  margin: 0 0 var(--ha-space-3, 12px);
   padding: 0;
   border: 0;
 }
@@ -354,7 +354,7 @@ fieldset {
 }
 .grain-options .grain-option {
   min-height: 0;
-  padding-block: 0.125em;
+  padding-block: calc(var(--ha-space-1, 4px) / 2);
 }
 .grain-option > :last-child {
   text-align: end;
@@ -364,7 +364,7 @@ fieldset {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(45%);
   align-items: center;
-  gap: 0.5em;
+  gap: var(--ha-space-2, 8px);
   min-height: 44px;
   overflow-wrap: anywhere;
 }
@@ -372,7 +372,7 @@ fieldset {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 0.25em;
+  gap: var(--ha-space-1, 4px);
 }
 .grain-name ha-icon {
   --mdc-icon-size: 1em;

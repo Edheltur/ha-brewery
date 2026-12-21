@@ -56,12 +56,12 @@ const rows = computed(() => {
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
+  gap: var(--ha-space-2, 8px);
 }
 .summary-grid > div {
-  padding: 0.65rem;
+  padding: var(--ha-space-2, 8px);
   border: 1px solid var(--divider-color);
-  border-radius: 0.5rem;
+  border-radius: var(--ha-border-radius-md, 8px);
 }
 dt {
   font-weight: 500;
@@ -70,6 +70,6 @@ dt {
   text-align: start;
 }
 dd:first-of-type {
-  font-size: 1.35em;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 </style>

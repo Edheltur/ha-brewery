@@ -111,6 +111,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
               <div
                 aria-hidden="true"
                 :style="{
+                  /* ha-lint-disable-next-line ha-spacing -- Align the overlay with the measured time axis. */
                   marginLeft:
                     ((timeline.lid[0].from - domain.min) / (domain.max - domain.min)) * 100 + '%',
                   width:
@@ -186,17 +187,19 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
   background: var(--divider-color);
 }
 .closed {
+  /* ha-lint-disable-next-line ha-colors -- Lid timeline encodes open and closed intervals. */
   background: #d65c79;
 }
 .open {
+  /* ha-lint-disable-next-line ha-colors -- Lid timeline encodes open and closed intervals. */
   background: #359b80;
 }
 .lid-endpoints,
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  font-size: 0.875em;
+  gap: var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-s, 12px);
 }
 .lid-endpoints {
   justify-content: space-between;
@@ -206,7 +209,7 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
   display: inline-block;
   width: 0.7rem;
   height: 0.7rem;
-  margin-inline-end: 0.25rem;
+  margin-inline-end: var(--ha-space-1, 4px);
 }
 table {
   inline-size: 100%;
@@ -214,7 +217,7 @@ table {
 }
 th,
 td {
-  padding: 0.25rem;
+  padding: var(--ha-space-1, 4px);
   text-align: start;
   overflow-wrap: normal;
 }

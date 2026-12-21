@@ -263,7 +263,7 @@ let restored = false;
 }
 .measure-value {
   min-inline-size: 3ch;
-  padding-inline-end: 2px;
+  padding-inline-end: calc(var(--ha-space-1, 4px) / 2);
 }
 .heading,
 .native {
@@ -326,7 +326,7 @@ ha-input::part(wa-input) {
 .measure-value,
 .decimal input,
 ha-input::part(wa-input) {
-  font-size: var(--ha-font-size-m, 1rem);
+  font-size: var(--ha-font-size-m, 14px);
 }
 ha-input::part(wa-hint) {
   overflow-wrap: anywhere;
@@ -352,6 +352,7 @@ input {
 .stacked .native {
   gap: 0;
   /* Give the reading its measured width in a tighter, nested editor. */
+  /* ha-lint-disable-next-line ha-spacing -- Measured digits need a 3px minimum in nested editors at 320px. */
   padding-inline: clamp(
     3px,
     calc((100% - var(--decimal-reading-width) + 2 * var(--field-padding)) / 2),

@@ -146,12 +146,12 @@ h4,
 h5,
 dl,
 p {
-  margin-block: 0.5em;
+  margin-block: var(--ha-space-2, 8px);
 }
 .ions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.75em), 1fr));
-  gap: 0.25em;
+  gap: var(--ha-space-1, 4px);
   text-align: center;
 }
 dd {

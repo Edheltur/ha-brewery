@@ -118,7 +118,6 @@ const literal = mutate(
   ],
   "literal",
 );
-run("semantics", [literal, base]);
 const broad = [
   "recipe/wide",
   "sparge/mobile",
@@ -186,17 +185,6 @@ const [geometry] = compare(
 );
 assert.equal(geometry.changedPixels, 0);
 assert.ok(geometry.geometryChanged && geometry.diff);
-const wrong = mutate(
-  base,
-  [
-    edit(
-      "border-radius: 0.25rem;",
-      "--fixture-radius: var(--ha-space-2, 0.25rem);\n  border-radius: var(--fixture-radius);",
-    ),
-  ],
-  "alias",
-);
-run("semantics", [base, wrong], /incompatible token --ha-space-2 for border-radius/);
 const missing = mutate(base, [edit('v-if="spargeFill"', 'v-if="false && spargeFill"')], "missing");
 compare(
   "missing",

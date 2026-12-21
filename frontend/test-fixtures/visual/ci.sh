@@ -22,7 +22,6 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   if [[ -n "$files" ]]; then controls=true; fi
 fi
 echo "BASE=$BASE HEAD=$HEAD controls=$controls"
-node "$fixture/semantics.cjs" "$BASE" "$HEAD" > "$output/css.json"
 [[ "$CHECKS$STRICT$REPORT$HEAD_ONLY" != *$'\n'* ]]
 echo "checks=$CHECKS strict=$STRICT report=$REPORT head-only=$HEAD_ONLY"
 read -ra checks <<< "$CHECKS"
@@ -34,7 +33,7 @@ for pair in "${strict[@]}"; do args+=(--strict "$pair"); done
 for pair in "${report[@]}"; do args+=(--report "$pair"); done
 for pair in "${fresh[@]}"; do args+=(--head-only "$pair"); done
 if ! $controls && (( ${#args[@]} + ${#checks[@]} == 0 )); then
-  echo 'CSS only'
+  echo 'No visual checks requested'
   exit 0
 fi
 if [[ -z "${BREW_CHROMIUM:-}" ]]; then
@@ -46,7 +45,6 @@ export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
 if $controls; then
   # Reject a bad candidate plan before building even the control revisions.
   node -e 'require("./" + process.argv[1]).validateChecks(process.argv.slice(2))' "$fixture/behavior.cjs" "${checks[@]}"
-  node --test "$fixture/semantics-check.cjs"
   node "$fixture/control.cjs" "$HEAD" "$output/controls"
 fi
 if [[ "${checks[*]}" == all ]]; then checks=(); all=true; else all=false; fi

@@ -62,14 +62,14 @@ const amountParts = computed(() => {
 }
 .addition-text {
   display: grid;
-  gap: 2px;
+  gap: calc(var(--ha-space-1, 4px) / 2);
 }
 .addition-main {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  column-gap: 0.5em;
+  column-gap: var(--ha-space-2, 8px);
 }
 .addition-name {
   min-inline-size: 0;
@@ -87,7 +87,7 @@ const amountParts = computed(() => {
   white-space: nowrap;
 }
 .addition-detail {
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 .addition-detail,
 .completed .addition-name {

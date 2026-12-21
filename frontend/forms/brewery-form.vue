@@ -166,13 +166,12 @@ const rows = computed<FormRow[]>((previous) =>
   }),
 );
 function rowStyle(fields: FormRow[], compact: boolean) {
-  const columnGap = compact && props.shortPair ? "0.5em" : "0.75rem";
+  const columnGap = "var(--ha-space-3, 12px)";
   const width = Math.max(...fields.map(({ field }) => readingWidths[field.name] ?? 0));
   const minimum = props.shortPair ? "8em" : `max(8em, ${width}px)`;
   // Non-compact groups switch every field to a full line together.
   const row = `${fields.length} * 13rem + ${fields.length - 1} * ${columnGap}`;
   return {
-    columnGap,
     flexBasis: compact ? `min(100%, ${minimum})` : `clamp(0px, (${row} - 100%) * 1000, 100%)`,
   };
 }
@@ -506,7 +505,6 @@ function confirm() {
           { 'compact-row': group.compact, 'short-pair': group.compact && shortPair },
         ]"
         v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
-        :style="{ columnGap: group.sizing?.columnGap }"
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">
           <slot name="before-field" :field-name="group.fields[0].field.name" />
@@ -672,7 +670,7 @@ function confirm() {
   order: -1;
 }
 .number-field {
-  margin-bottom: 10px;
+  margin-bottom: calc(var(--ha-space-5, 20px) / 2);
 }
 label {
   display: block;
@@ -711,7 +709,7 @@ button {
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-border-radius-md, 8px);
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 var(--ha-space-3, 12px);
   font: inherit;
 }
 input {
@@ -751,7 +749,11 @@ form {
 .ungrouped {
   display: contents;
 }
+.short-pair.field-row {
+  column-gap: var(--ha-space-2, 8px);
+}
 .field-row {
+  column-gap: var(--ha-space-3, 12px);
   display: flex;
   flex-wrap: wrap;
 }

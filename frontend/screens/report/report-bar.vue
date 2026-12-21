@@ -12,6 +12,8 @@ defineProps<{
       class="fill"
       :style="{
         width: maximum > 0 ? `${(100 * segment.value) / maximum}%` : '0%',
+
+        /* ha-lint-disable-next-line ha-colors -- Bar segments follow the plotted quantities. */
         background: segment.color,
       }"
     />
@@ -22,7 +24,7 @@ defineProps<{
   position: relative;
   display: flex;
   height: 0.45rem;
-  margin-block: 0.3rem 0.55rem;
+  margin-block: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
   background: var(--divider-color);
 }
 .fill {

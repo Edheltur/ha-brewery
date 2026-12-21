@@ -51,6 +51,6 @@ const formatted = computed(() => {
 }
 .compact .calendar-status,
 .compact time {
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 </style>

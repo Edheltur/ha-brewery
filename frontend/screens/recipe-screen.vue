@@ -143,7 +143,7 @@ const showPending = useDelayedPending(
 h2 {
   min-width: 0;
   margin: 0;
-  font-size: 1.25rem;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 .status {
   margin-block: var(--ha-space-3, 12px);

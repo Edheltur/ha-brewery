@@ -80,11 +80,11 @@ const { i18n } = useRecipeScreenUi();
 table {
   inline-size: 100%;
   border-collapse: collapse;
-  font-size: 0.875em;
+  font-size: var(--ha-font-size-s, 12px);
 }
 th,
 td {
-  padding: 0.25rem;
+  padding: var(--ha-space-1, 4px);
   text-align: start;
   overflow-wrap: normal;
   vertical-align: top;

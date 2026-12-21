@@ -955,7 +955,13 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 
 <template>
   <div ref="surface" class="brew-controls" :aria-busy="!live">
-    <header class="stage" :style="{ color: stageColor }">
+    <header
+      class="stage"
+      :style="{
+        /* ha-lint-disable-next-line ha-colors -- Stage heading follows the report series. */
+        color: stageColor,
+      }"
+    >
       <ha-icon v-if="appearance" :icon="appearance.icon" aria-hidden="true" />
       <h3 ref="stageHeading" tabindex="-1">{{ display.stage(state.stage) }}</h3>
       <BrewClock v-slot="{ elapsed }">
@@ -1325,7 +1331,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 .kettle {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px var(--ha-space-3, 12px);
+  gap: calc(var(--ha-space-3, 12px) / 2) var(--ha-space-3, 12px);
 }
 .kettle dd {
   margin: 0;
@@ -1334,13 +1340,13 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 .commands {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 0.5rem;
+  gap: var(--ha-space-2, 8px);
 }
 .brew-controls,
 .operations,
 .transitions {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--ha-space-2, 8px);
 }
 .transfer-operation {
   min-width: 0;
@@ -1362,7 +1368,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
 }
 .mash-ph {
   display: grid;
-  gap: 0.25rem;
+  gap: var(--ha-space-1, 4px);
 }
 .mash-ph p,
 .readiness-count {
@@ -1376,11 +1382,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 0.5rem;
+  gap: var(--ha-space-2, 8px);
 }
 .transition {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--ha-space-2, 8px);
 }
 .transition ha-button {
   width: 100%;
@@ -1418,7 +1424,7 @@ ha-button ha-spinner {
 }
 .sparge-progress {
   display: grid;
-  gap: 0.25rem;
+  gap: var(--ha-space-1, 4px);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1427,7 +1433,7 @@ ha-button ha-spinner {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 0.5rem;
+  gap: 0 var(--ha-space-2, 8px);
 }
 .sparge-line,
 .sparge-line h4,
@@ -1436,7 +1442,7 @@ ha-button ha-spinner {
   margin: 0;
 }
 .sparge-total strong {
-  font-size: 1.35em;
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 .sparge-line dd {
   font-weight: 600;
@@ -1452,7 +1458,7 @@ ha-button ha-spinner {
 .sparge-track {
   block-size: 0.5rem;
   overflow: hidden;
-  border-radius: 0.25rem;
+  border-radius: var(--ha-border-radius-sm, 4px);
   background: var(--divider-color);
 }
 .sparge-fill {

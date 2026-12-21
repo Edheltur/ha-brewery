@@ -63,7 +63,7 @@ const mass = computed(() => {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.125em 0.5em;
+  gap: calc(var(--ha-space-1, 4px) / 2) var(--ha-space-2, 8px);
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -77,7 +77,7 @@ dd {
 .status {
   display: flex;
   align-items: center;
-  gap: 0.375em;
+  gap: calc(var(--ha-space-3, 12px) / 2);
   overflow-wrap: anywhere;
 }
 .status,

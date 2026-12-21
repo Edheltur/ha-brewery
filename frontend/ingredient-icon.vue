@@ -33,6 +33,7 @@ const appearance = computed(() =>
 
 <style scoped>
 ha-icon {
+  /* ha-lint-disable-next-line ha-colors -- Ingredient icon follows the ingredient and SRM palette. */
   color: var(--ingredient-color);
 }
 </style>
