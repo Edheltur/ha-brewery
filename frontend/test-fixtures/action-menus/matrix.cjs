@@ -631,7 +631,7 @@ async function directed(page) {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => typeof accept === "function");
   await page.evaluate(() => accept());
-  assert.equal((await download).suggestedFilename(), "Dry stout.json");
+  assert.equal((await download).suggestedFilename(), "Dry stout — 2026-10-25.json");
   await originalFocus(page, plannedOriginal);
   assert.deepEqual(
     await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
@@ -1129,17 +1129,53 @@ async function checkBlockerTransitions(page, dark) {
   console.log("PASS start and transition blockers, simulated WS", dark ? "dark" : "light");
 }
 
+async function exportDates(page) {
+  for (const [mode, expectedDate, options] of [
+    ["recipe", "", { viewer: "" }],
+    ["planned", "2026-10-24", {}],
+    ["completed", "2026-10-27", {}],
+    ["active", "2026-10-27", {}],
+    ["cancelled", "2026-10-27", {}],
+    ["active", "", { missingExportStart: "" }],
+  ]) {
+    const { card, menu } = await openSurface(page, mode, { ...options, exportDates: "" });
+    assert.equal(
+      await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+      "UTC",
+    );
+    if (mode === "completed") await card.getByText("Batch details", { exact: true }).click();
+
+    const trigger = await menu.locator(triggerSelector).elementHandle();
+    await openMenu(page, menu, "Enter");
+    await activeItem(menu, "export");
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => typeof accept === "function");
+    await page.evaluate(() => accept());
+    const filename = expectedDate ? `Dry stout — ${expectedDate}.json` : "Dry stout.json";
+    assert.equal((await download).suggestedFilename(), filename);
+    await originalFocus(page, trigger);
+    assert.deepEqual(
+      await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
+      mode === "recipe"
+        ? [{ type: "brewery/recipes/export", recipe_id: "stout" }]
+        : [{ type: "brewery/batches/export", batch_id: "batch-1" }],
+    );
+    console.log("PASS export filename", mode, filename);
+  }
+}
+
 async function main() {
   let browser;
   let context;
   const errors = [];
-  async function resetBrowser() {
+  async function resetBrowser(options = {}) {
     await browser?.close();
     browser = await chromium.launch({
       executablePath: process.env.BREW_CHROMIUM,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
     });
-    context = await browser.newContext({ hasTouch: true });
+    context = await browser.newContext({ hasTouch: true, ...options });
   }
   async function newPage() {
     const page = await context.newPage();
@@ -1193,6 +1229,12 @@ async function main() {
         }
       await resetBrowser();
       await readOnlyAdditions(await newPage());
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--export-dates")) {
+      await resetBrowser({ timezoneId: "UTC" });
+      await exportDates(await newPage());
       assert.deepEqual(errors, []);
       return;
     }

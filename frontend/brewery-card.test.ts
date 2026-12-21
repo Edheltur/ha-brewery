@@ -9777,7 +9777,7 @@ it("downloads once from the batch while a report read fails, then retries the re
   await vi.waitFor(() => expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(1));
   exported.resolve({ name: "Dry/stout", document: "{}" });
   await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
-  expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout.json" });
+  expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout — 2026-10-25.json" });
   expect(
     fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),
   ).toHaveLength(1);

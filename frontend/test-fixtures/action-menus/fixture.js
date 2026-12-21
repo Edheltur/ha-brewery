@@ -16,6 +16,10 @@ if (numericEditors) {
 const brew = params.has("brew");
 const batchStatus = params.get("batch") ?? "active";
 const date = "2026-10-25T02:00:00Z";
+const exportDates = params.has("exportDates");
+const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
+const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
+const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
 const recipe = {
   id: "stout",
   target_ions: { unit: "mg/l", values: { calcium: 55 } },
@@ -96,10 +100,10 @@ function snapshot(stage, finalPortion = false) {
     batch_id: "batch-1",
     revision: 5,
     stage,
-    stage_started_at: date,
-    started_at: date,
-    observed_at: date,
-    time_zone: "Europe/Riga",
+    stage_started_at: startedAt,
+    started_at: startedAt,
+    observed_at: exportDates ? endedAt : date,
+    time_zone: timeZone,
     sparge: finalPortion ? { added_l: 17.52, planned_l: 18.4, remaining_l: 0.88 } : null,
     transferred_l: null,
     residual_l: null,
@@ -520,14 +524,14 @@ const callWS = async (msg) => {
               : {
                   recipe,
                   planned_at: date,
-                  started_at: date,
+                  ...(!params.has("missingExportStart") && { started_at: startedAt }),
                   journal:
-                    batchStatus === "cancelled"
+                    batchStatus === "cancelled" || (exportDates && batchStatus === "completed")
                       ? [
                           ...(params.has("preparedFermentation")
                             ? [{ type: "transfer", fermentation_batch_id: "synthetic-request" }]
                             : []),
-                          { type: "transition", to: "cancelled", occurred_at: date },
+                          { type: "transition", to: batchStatus, occurred_at: endedAt },
                         ]
                       : [],
                 },
@@ -544,7 +548,7 @@ const callWS = async (msg) => {
                 selector: { datetime: {} },
               },
             ],
-            data: { planned_at: "2026-10-25T02:00:00" },
+            data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
           },
           start_form: { schema: [], data: {} },
           ...(blockerScenario && {
@@ -703,7 +707,7 @@ const client = {
   connection,
   language,
   user: { ...(waterPlanning && { id: "fixture-user" }), is_admin: !params.has("viewer") },
-  config: { time_zone: "Europe/Riga" },
+  config: { time_zone: timeZone },
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
