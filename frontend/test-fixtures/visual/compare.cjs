@@ -239,9 +239,6 @@ async function capture(
   const { width, language, dark, size } = variant;
   const page = await context.newPage();
   const received = observeResponses(page, url, build, fixtureInputs, language);
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Network.enable");
-  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await page.setViewportSize({ width: width + 24, height: 1100 });
   await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
   page.setDefaultTimeout(15000);

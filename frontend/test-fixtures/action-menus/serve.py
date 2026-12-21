@@ -35,7 +35,12 @@ class ComparisonHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         """Keep assets scoped to this temporary fixture server."""
-        self.send_header("Cache-Control", "public, max-age=3600")
+        resource = self.path.partition("?")[0]
+        observed = resource in ("/", "/index.html", "/fixture.js", "/process.json")
+        observed = observed or resource.startswith(("/card/", "/locales/"))
+        self.send_header(
+            "Cache-Control", "no-store" if observed else "public, max-age=3600"
+        )
         super().end_headers()
 
 
