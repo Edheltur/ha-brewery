@@ -83,6 +83,13 @@ async function checkOperation(page, rows, compact, revision) {
     assert.equal(await row.getAttribute("aria-busy"), "false");
     assert.equal(await box.isDisabled(), false);
     if (i === 1) {
+      const background = () =>
+        control.evaluate(async (node) => {
+          await new Promise(requestAnimationFrame);
+          await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+          return getComputedStyle(node).backgroundColor;
+        });
+      const original = await background();
       for (const [value, expected] of [
         ["initial", "rgb(56, 142, 60)"],
         ["#0d395b", "rgb(13, 57, 91)"],
@@ -91,16 +98,10 @@ async function checkOperation(page, rows, compact, revision) {
           (node, color) => node.style.setProperty("--success-color", color),
           value,
         );
-        await control.evaluate(async (node) => {
-          await new Promise(requestAnimationFrame);
-          await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
-        });
-        assert.equal(
-          await control.evaluate((node) => getComputedStyle(node).backgroundColor),
-          expected,
-        );
+        assert.equal(await background(), expected);
       }
       await row.evaluate((node) => node.style.removeProperty("--success-color"));
+      assert.equal(await background(), original);
     }
     await focused(row);
     const rect = await row.boundingBox();
