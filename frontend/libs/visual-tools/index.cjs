@@ -41,9 +41,10 @@ function build(sha, work, config, destination) {
   return path.join(checkout, destination);
 }
 
-async function pixels(page, before, after) {
+async function pixels(page, before, after, geometryChanged = false) {
+  const equal = after?.equals(before) ?? false;
   return page.evaluate(
-    async ({ before, after }) => {
+    async ({ before, after, equal, geometryChanged }) => {
       async function decode(data) {
         const image = new Image();
         image.src = "data:image/png;base64," + data;
@@ -72,26 +73,46 @@ async function pixels(page, before, after) {
         return { width, height, rgba256: new Uint8Array(digest).toHex() };
       }
       const first = await describe(left, a);
-      if (!after) return { frames: [first] };
-      const b = data(right);
-      const frames = [first, await describe(right, b)];
-      let total = 0;
-      const hidden = [0, 0, 0, 0];
-      const outsideColor = [255, 0, 86, 255];
-      for (let offset = 0; offset < a.data.length; offset += 4) {
-        const changed =
-          a.data[offset] !== b.data[offset] ||
-          a.data[offset + 1] !== b.data[offset + 1] ||
-          a.data[offset + 2] !== b.data[offset + 2] ||
-          a.data[offset + 3] !== b.data[offset + 3];
+      if (!after && !equal) return { frames: [first] };
 
-        if (changed) total++;
-        b.data.set(changed ? outsideColor : hidden, offset);
+      let frames = [first, first];
+      let total = 0;
+      let mask;
+      if (!equal) {
+        const b = data(right);
+        frames = [first, await describe(right, b)];
+        const leftWords = new Uint32Array(a.data.buffer, a.data.byteOffset, a.data.length / 4);
+        const rightWords = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length / 4);
+        let difference = 0;
+        while (difference < leftWords.length && leftWords[difference] === rightWords[difference])
+          difference++;
+        if (difference < leftWords.length) {
+          mask = ctx.createImageData(canvas.width, canvas.height);
+          const words = new Uint32Array(
+            mask.data.buffer,
+            mask.data.byteOffset,
+            mask.data.length / 4,
+          );
+          const [changed] = new Uint32Array(Uint8Array.of(255, 0, 86, 255).buffer);
+          for (let index = difference; index < words.length; index++) {
+            if (leftWords[index] !== rightWords[index]) {
+              words[index] = changed;
+              total++;
+            }
+          }
+        }
       }
-      ctx.putImageData(b, 0, 0);
+      if (!mask && !geometryChanged && left.width === right.width && left.height === right.height)
+        return { frames, total };
+      ctx.putImageData(mask ?? ctx.createImageData(canvas.width, canvas.height), 0, 0);
       return { frames, total, png: canvas.toDataURL().split(",")[1] };
     },
-    { before: before.toString("base64"), after: after?.toString("base64") },
+    {
+      before: before.toString("base64"),
+      after: equal ? undefined : after?.toString("base64"),
+      equal,
+      geometryChanged,
+    },
   );
 }
 

@@ -75,47 +75,49 @@ async function waitForIcons(page) {
 }
 
 async function measure(page, targets) {
-  const details = {};
-  for (const [name, { selector, properties }] of Object.entries(targets)) {
-    const target = page.locator("brewery-card").locator(selector);
-    details[name] = await target.evaluate((node, names) => {
-      const rect = (box) => [box.x, box.y, box.width, box.height];
-      const css = getComputedStyle(node);
-      const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      const lines = [];
-      while (text.nextNode()) {
-        if (!text.currentNode.textContent.trim()) continue;
-        const range = document.createRange();
-        range.selectNodeContents(text.currentNode);
-        lines.push(...Array.from(range.getClientRects(), rect));
-      }
-      return {
-        box: rect(node.getBoundingClientRect()),
-        styles: Object.fromEntries(names.map((name) => [name, css.getPropertyValue(name)])),
-        scroll: [
-          node.clientWidth,
-          node.scrollWidth,
-          node.clientHeight,
-          node.scrollHeight,
-          node.scrollLeft,
-          node.scrollTop,
-        ],
-        overflow: [css.overflowX, css.overflowY],
-        lines,
-        clippedLines: lines.filter(([x, y, width, height]) => {
-          // A scroll container may deliberately show only its current viewport.
-          const border = node.getBoundingClientRect();
-          return (
-            (["clip", "hidden"].includes(css.overflowX) &&
-              (x < border.left || x + width > border.right)) ||
-            (["clip", "hidden"].includes(css.overflowY) &&
-              (y < border.top || y + height > border.bottom))
-          );
-        }),
-      };
-    }, properties);
-  }
-  return details;
+  const measurements = await Promise.all(
+    Object.entries(targets).map(async ([name, { selector, properties }]) => {
+      const target = page.locator("brewery-card").locator(selector);
+      const details = await target.evaluate((node, names) => {
+        const rect = (box) => [box.x, box.y, box.width, box.height];
+        const css = getComputedStyle(node);
+        const border = node.getBoundingClientRect();
+        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const lines = [];
+        while (text.nextNode()) {
+          if (!text.currentNode.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(text.currentNode);
+          lines.push(...Array.from(range.getClientRects(), rect));
+        }
+        return {
+          box: rect(border),
+          styles: Object.fromEntries(names.map((name) => [name, css.getPropertyValue(name)])),
+          scroll: [
+            node.clientWidth,
+            node.scrollWidth,
+            node.clientHeight,
+            node.scrollHeight,
+            node.scrollLeft,
+            node.scrollTop,
+          ],
+          overflow: [css.overflowX, css.overflowY],
+          lines,
+          clippedLines: lines.filter(([x, y, width, height]) => {
+            // A scroll container may deliberately show only its current viewport.
+            return (
+              (["clip", "hidden"].includes(css.overflowX) &&
+                (x < border.left || x + width > border.right)) ||
+              (["clip", "hidden"].includes(css.overflowY) &&
+                (y < border.top || y + height > border.bottom))
+            );
+          }),
+        };
+      }, properties);
+      return [name, details];
+    }),
+  );
+  return Object.fromEntries(measurements);
 }
 
 function overlaps(geometry, peers) {
@@ -248,7 +250,9 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
         throw error;
       }
     }
-    const { frames, total, png } = await pixels(pixelPage, ...images);
+    const geometryChanged =
+      mode !== "head-only" && !isDeepStrictEqual(result.base.geometry, result.head.geometry);
+    const { frames, total, png } = await pixels(pixelPage, images[0], images[1], geometryChanged);
     for (const side of sides) Object.assign(result[side], frames.shift());
     for (const side of sides) {
       assert.equal(result[side].sha, report[side]);
@@ -265,7 +269,7 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
     const a = result.base,
       b = result.head;
     result.changedPixels = total;
-    result.geometryChanged = !isDeepStrictEqual(a.geometry, b.geometry);
+    result.geometryChanged = geometryChanged;
     result.reviewRequired = mode === "report";
     const different =
       total ||
