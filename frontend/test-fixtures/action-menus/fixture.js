@@ -424,7 +424,7 @@ const connection = Object.assign(new EventTarget(), {
   connected: true,
   subscribeMessage: async (cb, msg) => {
     if (msg.type === "brewery/brews/subscribe") {
-      if (blockerScenario) calls.push(msg);
+      if (blockerScenario || params.has("visualEvidence")) calls.push(msg);
       if (failBrewSubscription) {
         failBrewSubscription = false;
         throw { code: "unauthorized" };
@@ -711,6 +711,11 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+window.fixture.environment = () => ({
+  language: client.language,
+  dark: client.themes.darkMode,
+  zone: client.config.time_zone,
+});
 document.querySelector("main").append(el);
 el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
