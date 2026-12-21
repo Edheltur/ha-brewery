@@ -3,6 +3,31 @@ const path = require("node:path");
 const { babelParse, parse, walk } = require("vue/compiler-sfc");
 
 const code = /\.(?:[cm]?[jt]sx?|vue)$/;
+// Vite's default order, plus the existing Vue and explicit CJS/MTS/CTS support.
+const runtimeExtensions = [
+  ".mjs",
+  ".js",
+  ".mts",
+  ".ts",
+  ".jsx",
+  ".tsx",
+  ".json",
+  ".cts",
+  ".cjs",
+  ".vue",
+];
+const typeExtensions = [
+  ".ts",
+  ".tsx",
+  ".d.ts",
+  ...runtimeExtensions.filter((ext) => ![".ts", ".tsx"].includes(ext)),
+];
+const jsSubstitutions = {
+  ".js": [".ts", ".tsx", ".d.ts"],
+  ".jsx": [".tsx", ".ts", ".d.ts"],
+  ".mjs": [".mts", ".d.mts"],
+  ".cjs": [".cts", ".d.cts"],
+};
 const testFile = /\.(?:(?:test|fixture|mock)\.ts|typecheck\.(?:ts|vue))$/;
 const allowed = {
   app: ["app", "features", "shared", "domain", "websocket", "libs"],
@@ -156,10 +181,19 @@ function check(all, packages) {
             !exclusions.some((pattern) => path.matchesGlob(item, pattern)),
         );
       }
-      const candidates = [target, target.replace(/\.([cm]?)js$/, ".$1ts")];
-      for (const ext of [".ts", ".mts", ".cts", ".tsx", ".js", ".cjs", ".vue"]) {
-        candidates.push(target + ext, target + "/index" + ext);
-      }
+      const ext = path.posix.extname(target);
+      const substitutions = (Object.hasOwn(jsSubstitutions, ext) ? jsSubstitutions[ext] : []).map(
+        (replacement) => target.slice(0, -ext.length) + replacement,
+      );
+      // TS resolves type references to source/declarations first. For runtime edges,
+      // prefer the actual Vite file and keep declaration fallback behind value files.
+      const candidates = reference.typeOnly ? [...substitutions, target] : [target];
+      const extensions = reference.typeOnly ? typeExtensions : runtimeExtensions;
+      if (!reference.typeOnly) candidates.push(...substitutions.slice(0, -1));
+      for (const base of [target, target + "/index"])
+        candidates.push(...extensions.map((extension) => base + extension));
+      if (!reference.typeOnly)
+        candidates.push(...substitutions.slice(-1), target + ".d.ts", target + "/index.d.ts");
       return [candidates.find((item) => all.has(item))].filter(Boolean);
     }
     const [scope, name] = spec.split("/");

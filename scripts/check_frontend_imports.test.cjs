@@ -86,3 +86,66 @@ import "../tests/fixtures/example.json?raw";`,
   assert.equal(errors.length, 1);
   assert.match(errors[0], /production depends on test \(tests\/fixtures\/example.json\)/);
 });
+
+test("TS declaration imports check boundaries for files, indexes and JS specifiers", () => {
+  const errors = inspect({
+    "features/page.vue": vue(`
+      import type { First } from "./__tests__/first";
+      import type { Second } from "./__tests__/second";
+      import type { Third } from "./__tests__/third.js";
+      import type { Fourth } from "./__tests__/fourth.mjs";
+      import type { Fifth } from "./__tests__/fifth.cjs";
+      import type { Sixth } from "./__tests__/sixth.jsx";
+    `),
+    "features/__tests__/first.d.ts": "",
+    "features/__tests__/second/index.d.ts": "",
+    "features/__tests__/third.d.ts": "",
+    "features/__tests__/fourth.d.mts": "",
+    "features/__tests__/fifth.d.cts": "",
+    "features/__tests__/sixth.d.ts": "",
+    "domain/model.ts": 'import type { Contract } from "../shared/contract";',
+    "shared/contract.d.ts": "",
+  });
+  assert.equal(errors.filter((error) => error.includes("production depends on test")).length, 6);
+  assert.match(errors[6], /domain cannot depend on shared \(shared\/contract\.d\.ts\)/);
+});
+
+test("Vite extensionless fixture imports resolve in extension order before index fallback", () => {
+  const errors = inspect({
+    "features/page.vue": `
+      <script>
+      import data from "./__tests__/data";
+      import view from "./__tests__/view";
+      const other = import("./__tests__/other");
+      </script>
+    `,
+    "features/__tests__/data.json": "{}",
+    "features/__tests__/data/index.ts": "",
+    "features/__tests__/view/index.jsx": "",
+    "features/__tests__/other/index.mjs": "",
+  });
+  assert.deepEqual(
+    errors.map((error) => error.split(" (")[1]),
+    [
+      "features/__tests__/data.json)",
+      "features/__tests__/view/index.jsx)",
+      "features/__tests__/other/index.mjs)",
+    ],
+  );
+});
+
+test("ordinary imports pass and resolved JavaScript modules contribute value edges", () => {
+  const files = {
+    "features/page.ts": 'import "./helper.js"; import "../shared/view";',
+    "features/helper.tsx": "",
+    "shared/view/index.jsx": 'const helper = import("./helper");',
+    "shared/view/helper.mjs": "",
+  };
+  assert.deepEqual(inspect(files), []);
+  const errors = inspect({
+    ...files,
+    "shared/view/helper.mjs": 'import "./index";',
+  });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Runtime import cycle: .*view\/index.jsx.*view\/helper.mjs/);
+});
