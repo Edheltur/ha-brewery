@@ -33,6 +33,7 @@ const counts = { a: 0, b: 0 };
 let common;
 let reconstruction;
 const builds = {};
+let containerWitness = false;
 const names = matrix.map(({ name }) => "brew-0201-" + name);
 assert.deepEqual(
   fs.readdirSync(directory).sort(),
@@ -83,6 +84,18 @@ for (const part of matrix) {
         failures: pair.failures,
         assessment: pair.assessment,
       });
+    if (part.plan === "b" && pair.scenario === "spacing-current-measurements") {
+      const before = pair.before.behavior.geometryChecks;
+      const after = pair.after.behavior.geometryChecks;
+      assert.equal(after.applicable, before.applicable);
+      if (after.applicable) {
+        assert.equal(before.tokenized, false);
+        assert.equal(after.tokenized, true);
+        assert.equal(before.after.gap, "12px");
+        assert.equal(after.after.gap, "15px");
+        containerWitness = true;
+      }
+    }
     counts[part.plan]++;
   }
   assert.equal(expected.size, 0, "Missing pair");
@@ -94,6 +107,7 @@ for (const part of matrix) {
   }
 }
 
+assert.ok(containerWitness, "Missing a B pair with the container rule active");
 const registry = Object.fromEntries(
   reconstruction.replacements.map(({ token, definition }) => [token, definition]),
 );

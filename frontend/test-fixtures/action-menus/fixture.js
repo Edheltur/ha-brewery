@@ -788,7 +788,7 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/recipes/get":
-      if (params.has("spacingRecipeFailure")) throw { code: "recipe_not_found" };
+      if (params.has("spacingRecipeFailure")) throw { code: "unauthorized" };
       return {
         recipe,
         revision: 1,
@@ -817,7 +817,14 @@ const callWS = async (msg) => {
                   name: "west_coast_ipa",
                   kind: "functional",
                   styles: [],
-                  values: { sulfate: 170, chloride: 55, calcium: 100 },
+                  values: {
+                    calcium: 109,
+                    magnesium: 10,
+                    sodium: 11,
+                    chloride: 59,
+                    sulfate: 236,
+                    bicarbonate: 10,
+                  },
                   matches_style: false,
                 },
                 {

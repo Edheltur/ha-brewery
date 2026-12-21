@@ -518,7 +518,7 @@ module.exports = {
     behavior: layout,
     targets: {
       operation: target(".additions > .operation.compact:first-child", "padding", "gap"),
-      next: target(".additions > .operation.compact:nth-child(2)", "padding"),
+      next: target(".additions > .operation.compact:nth-of-type(2)", "padding"),
     },
     peers: [["operation", "next"]],
   },
