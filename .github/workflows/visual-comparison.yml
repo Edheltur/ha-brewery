@@ -1,0 +1,73 @@
+name: Chromium visual comparison
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/visual-comparison.yml'
+      - 'frontend/test-fixtures/visual/**'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Full base commit SHA
+        required: true
+      head:
+        description: Full candidate commit SHA
+        required: true
+      scenario:
+        description: Scenario name
+        default: sparge
+      plan:
+        description: Optional repository-relative comparison plan
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Set up the existing browser fixture
+        run: |
+          npm ci --ignore-scripts
+          python -m pip install 'home-assistant-frontend==20261028.4'
+          npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
+          "$RUNNER_TEMP/visual-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Compare two revisions
+        env:
+          REQUESTED_BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+          REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.head }}
+          SCENARIO: ${{ inputs.scenario || 'sparge' }}
+          PLAN: ${{ inputs.plan }}
+          BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_BASE" =~ ^[a-f0-9]{40}$ && "$REQUESTED_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          base="$REQUESTED_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base=$(git merge-base "$REQUESTED_BASE" "$REQUESTED_HEAD")
+          fi
+          export BREW_HA_FRONTEND
+          BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
+          args=(--scenario "$SCENARIO" --output dist/visual-comparison)
+          if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
+          node frontend/test-fixtures/visual/compare.cjs "$base" "$REQUESTED_HEAD" "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chromium-visual-comparison
+          path: dist/visual-comparison
+          retention-days: 7

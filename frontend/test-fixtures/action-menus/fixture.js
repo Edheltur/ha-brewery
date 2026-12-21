@@ -711,6 +711,11 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+window.fixture.environment = () => ({
+  language: client.language,
+  dark: client.themes.darkMode,
+  zone: client.config.time_zone,
+});
 document.querySelector("main").append(el);
 el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
