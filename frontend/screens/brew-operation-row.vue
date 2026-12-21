@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{
+const props = defineProps<{
   pressed: boolean;
   pending: boolean;
   disabled: boolean;
@@ -7,82 +7,101 @@ defineProps<{
   status?: string;
   compact?: boolean;
 }>();
-defineEmits<{ toggle: [] }>();
+const emit = defineEmits<{ toggle: [] }>();
+
+function toggle() {
+  if (!props.disabled && !props.pending) emit("toggle");
+}
+
+function change(event: Event) {
+  // HA toggles before change. Only the server snapshot can commit the fact.
+  (event.currentTarget as HTMLElement & { checked: boolean }).checked = props.pressed;
+  toggle();
+}
 </script>
 
 <template>
-  <button
-    type="button"
+  <ha-checkbox
     class="operation"
-    :class="{ compact }"
+    :class="{ compact, completed: pressed }"
     :aria-label="label"
-    :aria-pressed="pressed"
+    :checked.prop="pressed"
+    :disabled.prop="disabled && !pending"
     :aria-busy="pending"
     :aria-disabled="disabled"
-    @click="!disabled && $emit('toggle')"
+    @change="change"
+    @keydown.enter.prevent="!$event.repeat && toggle()"
   >
-    <span><slot /></span>
-    <span class="indicator" aria-hidden="true">
-      <ha-spinner v-if="pending" />
-      <ha-icon v-else-if="pressed" icon="mdi:check" />
-      <ha-icon v-else icon="mdi:checkbox-blank-outline" />
-    </span>
-  </button>
-  <span class="status" role="status">{{ pending ? status : "" }}</span>
+    <span class="sr command-label">{{ label }}</span>
+    <span aria-hidden="true"><slot /></span>
+    <ha-spinner v-if="pending" aria-hidden="true" />
+  </ha-checkbox>
+  <span class="sr" role="status">{{ pending ? status : "" }}</span>
 </template>
 
 <style scoped>
-.indicator ha-spinner {
-  --ha-spinner-size: 24px;
-}
 .operation {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
-  align-items: center;
-  gap: var(--ha-space-3, 12px);
-  width: 100%;
-  min-height: 48px;
-  padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+  position: relative;
+  display: block;
+  --ha-checkbox-size: 24px;
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-card-border-radius, 12px);
-  text-align: start;
+}
+.operation::part(base) {
+  flex-direction: row-reverse;
+  width: 100%;
+  min-height: 46px; /* 48px including the two host borders */
+  box-sizing: border-box;
+  gap: var(--ha-space-3, 12px);
+  padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+}
+.operation::part(label) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font: inherit;
   color: var(--primary-text-color);
-  background: transparent;
-  cursor: pointer;
 }
-.operation[aria-disabled="true"] {
+.operation[aria-disabled="true"]::part(base) {
   cursor: default;
 }
-.operation[aria-pressed="true"] {
+.operation.completed {
   background: var(--secondary-background-color);
 }
 .operation[aria-busy="true"] {
   border-color: var(--primary-color);
 }
 .operation.compact {
-  gap: var(--ha-space-2, 8px);
-  padding: 6px var(--ha-space-1, 4px);
   border: 0;
   background: transparent;
+  --ha-checkbox-checked-background-color: var(--success-color, #388e3c);
+  --ha-checkbox-checked-background-color-hover: var(--success-color, #388e3c);
 }
-.compact .indicator {
-  color: var(--secondary-text-color);
+.compact::part(base) {
+  min-height: 48px;
+  gap: var(--ha-space-2, 8px);
+  padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
-.compact[aria-pressed="true"] .indicator {
-  color: var(--success-color, #388e3c);
+.operation ha-spinner {
+  --ha-spinner-size: 24px;
+  position: absolute;
+  inset-inline-end: 0;
+  margin-inline-end: var(--ha-space-3, 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
 }
-.operation:focus-visible {
-  outline: 2px solid var(--primary-color);
-  outline-offset: 2px;
+.compact ha-spinner {
+  margin-inline-end: var(--ha-space-2, 8px);
 }
-.indicator {
-  display: grid;
-  place-items: center;
-  inline-size: 24px;
-  block-size: 24px;
+.operation[aria-busy="true"]::part(control) {
+  border: none;
+  background: none;
 }
-.status {
+.operation[aria-busy="true"]::part(checked-icon) {
+  visibility: hidden;
+}
+.sr {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
