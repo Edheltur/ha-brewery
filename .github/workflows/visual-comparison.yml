@@ -25,8 +25,13 @@ permissions:
 
 jobs:
   compare:
+    name: Compare (${{ matrix.check }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","equivalent","allowed"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,6 +57,7 @@ jobs:
           REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.head }}
           SCENARIO: ${{ inputs.scenario || 'sparge' }}
           PLAN: ${{ inputs.plan }}
+          CHECK: ${{ matrix.check }}
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: |
           set -euo pipefail
@@ -63,12 +69,23 @@ jobs:
           export BREW_HA_FRONTEND BREW_CHROMIUM
           BREW_CHROMIUM=$(command -v google-chrome)
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
+          head="$REQUESTED_HEAD"
+          case "$CHECK" in
+            recipe) SCENARIO=recipe ;;
+            equivalent|allowed)
+              base="$head"
+              control_dir=$(mktemp -d)
+              head=$(node frontend/test-fixtures/visual/positive-control.cjs "$CHECK" "$base" "$control_dir")
+              PLAN="$control_dir/plan.json"
+              export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
+              ;;
+          esac
           args=(--scenario "$SCENARIO" --output dist/visual-comparison)
           if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
-          node frontend/test-fixtures/visual/compare.cjs "$base" "$REQUESTED_HEAD" "${args[@]}"
+          node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: chromium-visual-comparison
+          name: chromium-visual-comparison-${{ matrix.check }}
           path: dist/visual-comparison
           retention-days: 7
