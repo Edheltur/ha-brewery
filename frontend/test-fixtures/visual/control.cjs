@@ -14,8 +14,24 @@ const equivalent = {
   file: recipeFile,
   name: "recipe",
   seed: [
-    { from: "gap: 4px 8px;", to: "gap: 12px;" },
-    { from: ".status {\n  margin-block: 12px;", to: ".status {\n  margin-bottom: 12px;" },
+    {
+      from: ["gap: 4px 8px;", "gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);"],
+      to: "gap: 12px;",
+    },
+    {
+      from: [
+        ".status {\n  margin-block: 12px;",
+        ".status {\n  margin-block: var(--ha-space-3, 12px);",
+      ],
+      to: ".status {\n  margin-bottom: 12px;",
+    },
+    {
+      from: [
+        ".heading {\n  margin-bottom: 12px;",
+        ".heading {\n  margin-bottom: var(--ha-space-3, 12px);",
+      ],
+      to: ".heading {\n  margin-bottom: 12px;",
+    },
   ],
   edits: [
     {
@@ -64,6 +80,17 @@ const stageGap = { token: "--ha-space-2", initial: "8px", changed: "11px" };
 const packageControl = {
   ...equivalent,
   names: ["recipe", "sparge"],
+  seed: [
+    ...equivalent.seed,
+    {
+      file: sparge,
+      from: [
+        "align-items: baseline;\n  gap: 8px;\n}\n.stage h3",
+        "align-items: baseline;\n  gap: var(--ha-space-2, 8px);\n}\n.stage h3",
+      ],
+      to: "align-items: baseline;\n  gap: 8px;\n}\n.stage h3",
+    },
+  ],
   edits: [
     ...equivalent.edits,
     {
@@ -222,8 +249,14 @@ function mutate(parent, mutations, label) {
   const sources = new Map();
   for (const { file: target = file, from, to } of mutations) {
     const source = sources.get(target) ?? git(["show", `${parent}:${target}`]);
-    assert.equal(source.split(from).length, 2, "Control must match exactly one declaration block");
-    sources.set(target, source.replace(from, to));
+    const matches = [from].flat().filter((literal) => source.includes(literal));
+    assert.equal(matches.length, 1, "Control must select one source spelling");
+    assert.equal(
+      source.split(matches[0]).length,
+      2,
+      "Control must match exactly one declaration block",
+    );
+    sources.set(target, source.replace(matches[0], to));
   }
   git(["read-tree", parent]);
   for (const [target, source] of sources) {

@@ -92,6 +92,11 @@ jobs:
           BREW_CHROMIUM=$(command -v google-chrome)
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
           head="$REQUESTED_HEAD"
+          spacing_plan=frontend/test-fixtures/visual/brew-0201/b.json
+          if [[ -z "$PLAN" && ( "$CHECK" == candidate || "$CHECK" == recipe ) && -f "$spacing_plan" ]] &&
+            ! git cat-file -e "$base:$spacing_plan"; then
+            PLAN="$spacing_plan"
+          fi
           output=dist/visual-comparison
           case "$CHECK" in
             candidate) ;;
