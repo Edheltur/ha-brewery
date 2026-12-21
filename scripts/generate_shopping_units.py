@@ -10,7 +10,9 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
     VolumeUnitType,
 )
 
-OUTPUT = Path(__file__).resolve().parents[1] / "frontend/shopping-units.json"
+OUTPUT = (
+    Path(__file__).resolve().parents[1] / "frontend/features/recipe/shopping-units.json"
+)
 
 
 def shopping_units() -> list[dict[str, float]]:

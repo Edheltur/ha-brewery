@@ -1,12 +1,16 @@
-import "./ha-button.css";
+import "./shared/ha/ha-button.css";
 import { createApp, h, shallowRef, type App } from "vue";
-import Card from "./brewery-card.vue";
-import { createCardNavigation } from "./card-navigation";
-import { connectNavigationHistory, type HistoryBinding } from "./navigation-history";
-import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
-import { sameLovelaceView } from "./lovelace-view";
-import { watchFrontendUpdate } from "./frontend-update";
-import { stylesheetUrl } from "./stylesheet-url";
+import Card from "./app/brewery-card.vue";
+import { createCardNavigation } from "./app/navigation/card-navigation";
+import { connectNavigationHistory, type HistoryBinding } from "./app/navigation/navigation-history";
+import {
+  openNavigationSession,
+  restoredNavigation,
+  sessionKey,
+} from "./app/navigation/navigation-session";
+import { sameLovelaceView } from "./app/navigation/lovelace-view";
+import { watchFrontendUpdate } from "./app/frontend-update";
+import { stylesheetUrl } from "./app/stylesheet-url";
 
 import type { HomeAssistant } from "./websocket/home-assistant";
 
@@ -463,4 +467,4 @@ if (!customCards.some((card) => card.type === currentBrewType)) {
   });
 }
 
-export { default as ReportChart } from "./charts/report-chart.vue";
+export { default as ReportChart } from "./shared/charts/report-chart.vue";

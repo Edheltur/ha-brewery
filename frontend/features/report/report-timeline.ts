@@ -1,0 +1,47 @@
+import { relativeSeconds } from "../../shared/formatting/date-time-format";
+import type { ChartPoint } from "../../shared/charts/pchip";
+import type { BrewReport } from "./use-brew-report";
+
+type Stage = Pick<BrewReport["stages"][number], "entered_at" | "elapsed_seconds">;
+type BoilCondition = Pick<
+  BrewReport["boil_conditions"][number],
+  "occurred_at" | "power_w" | "lid_open"
+>;
+type Temperature = BrewReport["cooling"][number];
+
+export function coolingPoints(enteredAt: string, readings: readonly Temperature[]): ChartPoint[] {
+  return readings.map(({ occurred_at, temperature_c }) => ({
+    x: relativeSeconds(enteredAt, occurred_at),
+    y: temperature_c,
+  }));
+}
+
+type LidInterval = { from: number; to: number; open: boolean | null };
+
+export function boilTimeline(stage: Stage, conditions: readonly BoilCondition[]) {
+  const records = conditions.map((condition) => ({
+    ...condition,
+    x: relativeSeconds(stage.entered_at, condition.occurred_at),
+  }));
+  // At a shared instant the last journal setting governs the subsequent interval.
+  const changes = [...new Map(records.map((record) => [record.x, record])).values()];
+  const power: ChartPoint[] = [];
+  const lid: LidInterval[] = [];
+  if (!changes.length) return { records, power, lid };
+
+  const first = changes[0];
+  if (first.x > 0) {
+    power.push({ x: 0, y: null });
+    lid.push({ from: 0, to: first.x, open: null });
+  }
+  for (const [index, change] of changes.entries()) {
+    power.push({ x: change.x, y: change.power_w });
+    const end = changes[index + 1]?.x ?? stage.elapsed_seconds;
+    if (end > change.x) lid.push({ from: change.x, to: end, open: change.lid_open });
+  }
+  const last = changes[changes.length - 1];
+  if (stage.elapsed_seconds > last.x) {
+    power.push({ x: stage.elapsed_seconds, y: last.power_w });
+  }
+  return { records, power, lid };
+}

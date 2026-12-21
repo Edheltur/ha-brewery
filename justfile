@@ -26,7 +26,7 @@ format-backend:
 
 # Apply frontend formatting.
 format-frontend:
-    npm exec --no -- oxfmt frontend
+    npm exec --no -- oxfmt frontend scripts/check_frontend_imports.cjs scripts/check_frontend_imports.test.cjs
 
 # Check lint, formatting and Python architecture.
 lint: lint-backend lint-frontend
@@ -41,8 +41,9 @@ lint-backend: generate
 # Check frontend lint and formatting.
 lint-frontend:
     node frontend/libs/ha-css/cli.cjs
-    npm exec --no -- oxlint --vue-plugin --deny-warnings frontend
-    npm exec --no -- oxfmt --check frontend
+    node scripts/check_frontend_imports.cjs
+    npm exec --no -- oxlint --vue-plugin --deny-warnings frontend scripts/check_frontend_imports.cjs scripts/check_frontend_imports.test.cjs
+    npm exec --no -- oxfmt --check frontend scripts/check_frontend_imports.cjs scripts/check_frontend_imports.test.cjs
 
 # Check Python and TypeScript types.
 typecheck: typecheck-backend typecheck-frontend
@@ -70,6 +71,7 @@ test-backend: generate
 # Run frontend source tests.
 test-frontend:
     node --test frontend/libs/ha-css/check.cjs
+    node --test scripts/check_frontend_imports.test.cjs
     npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend
 
 # Run all source checks.

@@ -1,0 +1,357 @@
+<script setup lang="ts">
+import IngredientIcon from "./ingredient-icon.vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
+import unitFactors from "./shopping-units.json";
+import type { ShoppingDraft } from "./shopping-draft";
+import DecimalInput from "../../shared/forms/decimal-input.vue";
+import { parseDecimal } from "../../shared/forms/form-values";
+import {
+  createQuantityFormatter,
+  createRegionalNumberFormatter,
+  quantityUnitLabel,
+} from "../../shared/formatting/quantity-format";
+import type { RecipeResult } from "../../websocket/models.jsonschema";
+import { wsErrorCode } from "../../websocket/home-assistant";
+import HaDestination from "../../shared/ha/ha-destination.vue";
+import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+
+const props = defineProps<{
+  recipe: RecipeResult["recipe"]["beerjson"];
+  sourceId: string;
+  draft?: ShoppingDraft;
+  disabled?: boolean;
+  stale?: boolean;
+}>();
+const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
+const { hass, onlineContext, i18n, formatting } = useRecipeScreenUi();
+const yeastTypes = new Set(["ale", "brett", "champagne", "kveik", "lager", "wheat", "wine"]);
+const unitFamilies: readonly Readonly<Record<string, number | undefined>>[] = [
+  ...unitFactors,
+  { each: 1, unit: 1 },
+];
+
+const decimal = computed(() =>
+  createRegionalNumberFormatter(formatting.value.language, formatting.value.numberFormat, {
+    useGrouping: false,
+    maximumSignificantDigits: 21,
+    numberingSystem: "latn",
+  }),
+);
+
+function initialRows() {
+  const ingredients = props.recipe.ingredients;
+  const groups = [
+    ["malt", ingredients.fermentable_additions?.filter((item) => item.type === "grain")],
+    ["hop", ingredients.hop_additions],
+    ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
+  ] as const;
+
+  const purchases = new Map<
+    string,
+    {
+      kind: ShoppingDraft["rows"][number]["kind"];
+      name: string;
+      unit: string;
+      alphaAcid: number | undefined;
+      value: number;
+    }
+  >();
+  for (const [kind, items] of groups) {
+    for (const ingredient of items ?? []) {
+      const { name, amount } = ingredient;
+      if (!amount || amount.value <= 0) continue;
+
+      const alphaAcid = "alpha_acid" in ingredient ? ingredient.alpha_acid?.value : undefined;
+      const family = unitFamilies.findIndex((units) => Object.hasOwn(units, amount.unit));
+      const key = JSON.stringify([kind, name, alphaAcid, family < 0 ? amount.unit : family]);
+      const purchase = purchases.get(key);
+      if (purchase) {
+        const units = unitFamilies[family];
+        purchase.value +=
+          purchase.unit === amount.unit
+            ? amount.value
+            : (amount.value * units[amount.unit]!) / units[purchase.unit]!;
+      } else {
+        purchases.set(key, { kind, name, unit: amount.unit, alphaAcid, value: amount.value });
+      }
+    }
+  }
+
+  return [...purchases.values()];
+}
+
+const source = computed(() => {
+  const purchases = initialRows();
+  return { purchases, key: JSON.stringify([props.sourceId, props.recipe.ingredients]) };
+});
+watch(
+  source,
+  ({ key, purchases }) => {
+    if (props.draft?.key === key) return;
+    emit("update:draft", {
+      key,
+      rows: purchases.map(({ value, ...purchase }) => ({
+        ...purchase,
+        quantity: decimal.value.format(value),
+        selected: true,
+      })),
+      sending: false,
+    });
+  },
+  { immediate: true },
+);
+
+const draft = computed(() => (props.draft?.key === source.value.key ? props.draft : undefined));
+const rows = computed(() => draft.value?.rows ?? []);
+const sending = computed(() => draft.value?.sending ?? false);
+let disposed = false;
+let submission: ShoppingDraft | undefined;
+onScopeDispose(() => {
+  disposed = true;
+  if (submission) submission.sending = false;
+});
+const result = computed(() => draft.value?.result);
+const shoppingListPath = computed(() => {
+  const target = draft.value?.destination;
+  const client = hass.value;
+  if (!target || !client?.user || client.user.id !== target.userId) return undefined;
+  const state = client.states?.[target.entityId];
+  if (state && state.state !== "unavailable") {
+    return `/todo?${new URLSearchParams({ entity_id: target.entityId })}`;
+  }
+  return undefined;
+});
+const unconfirmed = computed(() => rows.value.some((row) => row.unconfirmed));
+const unavailable = ref(false);
+watch(
+  () => source.value.key,
+  () => {
+    unavailable.value = false;
+  },
+);
+const selected = computed(() => rows.value.filter((row) => row.selected && !row.unconfirmed));
+const quantities = computed(() =>
+  selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
+);
+const invalidQuantities = computed(
+  () =>
+    new Map(
+      quantities.value
+        .filter(({ quantity }) => quantity === undefined || quantity <= 0)
+        .map(({ row, quantity }) => [row, quantity] as const),
+    ),
+);
+const canSend = computed(
+  () => !props.stale && quantities.value.length > 0 && invalidQuantities.value.size === 0,
+);
+function quantityError(row: (typeof rows.value)[number]) {
+  if (!invalidQuantities.value.has(row)) return;
+  const { t } = i18n.value;
+  if (!row.quantity.trim()) return t("ui.form.required");
+  if (invalidQuantities.value.get(row) === undefined) return t("ui.form.number_invalid");
+  const unit = quantityUnitLabel(i18n.value, row.unit);
+  const zero = decimal.value.format(0);
+  return t("ui.form.number_gt", { min: unit ? `${zero} ${unit}` : zero });
+}
+function alphaAcidSuffix(row: (typeof rows.value)[number]) {
+  return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
+}
+
+function rowLabel(row: (typeof rows.value)[number]) {
+  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name + alphaAcidSuffix(row) });
+}
+
+function ingredientLabel(row: (typeof rows.value)[number]) {
+  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+}
+
+function currentDisconnected() {
+  return hass.value?.connection?.connected === false;
+}
+
+async function send() {
+  const client = hass.value;
+  const submitted = draft.value;
+  if (
+    !onlineContext.value ||
+    !client ||
+    !submitted ||
+    props.disabled ||
+    submitted.sending ||
+    !canSend.value
+  )
+    return;
+
+  const format = createQuantityFormatter(i18n.value, client.language, client.locale?.number_format);
+  const items = quantities.value.map(({ row, quantity }) => ({
+    row,
+    item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
+  }));
+
+  submission = submitted;
+  submitted.sending = true;
+  unavailable.value = false;
+  submitted.result = undefined;
+  submitted.destination = undefined;
+  let disconnected = false;
+  const connection = client.connection;
+  const onDisconnect = () => (disconnected = true);
+  connection?.addEventListener("disconnected", onDisconnect);
+  const stop = watch(
+    onlineContext,
+    (attached) => {
+      if (!attached) onDisconnect();
+    },
+    { flush: "sync" },
+  );
+  const isCurrent = () => !disposed && draft.value === submitted;
+  try {
+    const entities = await client.callWS<
+      { entity_id: string; platform: string; disabled_by: string | null }[]
+    >({ type: "config/entity_registry/list" });
+    if (!isCurrent() || disconnected) return;
+    const target = entities.find(
+      ({ entity_id, platform, disabled_by }) =>
+        platform === "shopping_list" && entity_id.startsWith("todo.") && disabled_by === null,
+    );
+    if (!target) {
+      unavailable.value = true;
+      return;
+    }
+
+    let added = 0;
+    let failed = 0;
+    for (const { row, item } of items) {
+      if (!isCurrent() || disconnected || currentDisconnected()) break;
+      const current = hass.value;
+      const state = current?.states?.[target.entity_id];
+      if (!current || !state || state.state === "unavailable") {
+        unavailable.value = true;
+        break;
+      }
+      // A replacement may happen before the result arrives. Reserve this one row
+      // before writing, so a replacement cannot offer it as a known failed row.
+      submitted.destination = { entityId: target.entity_id, userId: client.user?.id };
+      row.unconfirmed = true;
+      try {
+        await current.callWS({
+          type: "call_service",
+          domain: "todo",
+          service: "add_item",
+          target: { entity_id: target.entity_id },
+          service_data: { item },
+        });
+        if (!isCurrent()) return;
+        row.unconfirmed = false;
+        row.selected = false;
+        added++;
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (disconnected || currentDisconnected() || wsErrorCode(error) === 3) break;
+        row.unconfirmed = false;
+        failed++;
+      }
+      submitted.result = { added, failed };
+    }
+  } catch {
+    // The entity lookup failed before any write was attempted.
+    if (isCurrent()) unavailable.value = true;
+  } finally {
+    stop();
+    connection?.removeEventListener("disconnected", onDisconnect);
+    if (!disposed) submitted.sending = false;
+    submission = undefined;
+  }
+}
+</script>
+
+<template>
+  <ha-expansion-panel
+    v-if="rows.length"
+    :key="source.key"
+    :header="i18n.t('ui.shopping.title') ?? ''"
+  >
+    <IngredientIcon slot="leading-icon" kind="shopping" />
+    <div
+      v-for="(row, index) in rows"
+      :key="index"
+      class="row"
+      :class="{ excluded: !row.selected }"
+      role="group"
+      :aria-label="rowLabel(row)"
+    >
+      <ha-checkbox
+        :checked.prop="row.selected"
+        :disabled.prop="Boolean(disabled || sending || row.unconfirmed)"
+        @change="row.selected = ($event.currentTarget as HTMLInputElement).checked"
+      >
+        <span>
+          <span>{{ ingredientLabel(row) }}</span>
+          <span v-if="row.alphaAcid !== undefined" class="aa">{{ alphaAcidSuffix(row) }}</span>
+        </span>
+      </ha-checkbox>
+      <DecimalInput
+        class="quantity"
+        fit-reading
+        :value="row.quantity"
+        :label="i18n.t('ui.fields.amount')"
+        :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
+        :unit="quantityUnitLabel(i18n, row.unit)"
+        :disabled="disabled || sending || row.unconfirmed || !row.selected"
+        :error="quantityError(row)"
+        @input="row.quantity = $event"
+      />
+    </div>
+    <ha-button :disabled="disabled || sending || !canSend" @click="send">
+      <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
+    </ha-button>
+    <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.open_shopping_list") }}
+    </HaDestination>
+    <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
+      {{ i18n.t("tasks.actions.check_todo") }}
+    </HaDestination>
+    <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
+    <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
+    <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
+    <p v-if="result?.failed" role="alert">{{ i18n.t("ui.shopping.failed", result) }}</p>
+    <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>
+  </ha-expansion-panel>
+</template>
+
+<style scoped>
+ha-expansion-panel {
+  margin-block: var(--ha-space-4, 16px);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-1, 4px);
+}
+ha-checkbox {
+  flex: 1 1 19ch;
+  max-width: 100%;
+  min-width: 0;
+}
+ha-checkbox::part(label) {
+  min-width: 0;
+  white-space: normal;
+}
+.aa {
+  color: var(--secondary-text-color);
+  font-size: var(--ha-font-size-s, 12px);
+}
+.excluded ha-checkbox > span,
+.excluded .aa {
+  color: var(--disabled-text-color);
+}
+.quantity {
+  margin-inline-start: auto;
+}
+.send-label {
+  white-space: normal;
+}
+</style>
