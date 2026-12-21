@@ -38,7 +38,7 @@ a { padding: 1px; padding: 2px; }
 p { padding: var(--other-space); }
 a { padding: 2px; padding: 1px; }
 b { --local: var(--ha-space-4); padding: calc(var(--local, var(--ha-space-4)) + 1px); }
-i { padding: calc(var(--ha-space-4, var(--ha-space-unknown)) + 1px); }
+i { padding: calc(var(--ha-space-4,var(--ha-space-unknown)) + 1px); }
 u { outline-color: var(--ha-border-radius-md); }
 </style>`,
     );

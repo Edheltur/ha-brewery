@@ -69,7 +69,9 @@ function functions(value) {
     } else if (type !== "space" && type !== "comment") {
       levels.at(-1).push({ type, text });
     }
-    word = type === "word" ? text : undefined;
+    // PostCSS can return commas and arithmetic separators inside a word
+    // (for example "--outer,var"). Only the final identifier can name a function.
+    word = type === "word" ? /(?:^|[,*/+])([a-z_-][\w-]*)$/i.exec(text)?.[1] : undefined;
   }
   if (levels.length !== 1) throw Error(`Unclosed CSS function: ${value}`);
   return roots;
