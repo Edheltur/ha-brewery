@@ -162,6 +162,22 @@ const unnamed = mutate(
   "name",
 );
 run("behavior", [unnamed, "sparge"], /Missing progress name/);
+const enabledWhilePending = mutate(
+  base,
+  [
+    edit(
+      ':disabled="disabled"',
+      ':disabled="disabled && !pending"',
+      "frontend/screens/brew-action-row.vue",
+    ),
+  ],
+  "pending",
+);
+run(
+  "behavior",
+  [enabledWhilePending, "sparge"],
+  /Wrong sparge command name or availability: pending/,
+);
 const extra = mutate(
   base,
   [

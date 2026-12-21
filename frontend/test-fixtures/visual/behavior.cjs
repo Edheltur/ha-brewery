@@ -14,7 +14,19 @@ async function main() {
     const url = await serve(build(sha, work), servers);
     for (const name of names.length
       ? names
-      : ["sparge", "recipe", "buttons", "water-tiles", "spacing-current-measurements"]) {
+      : [
+          "sparge",
+          "recipe",
+          "buttons",
+          "water-tiles",
+          "spacing-current-measurements",
+          "measurement-journal",
+          "water-editor",
+          "spacing-profile-invalid",
+          "water-history",
+          "water-planning",
+          "kettle-volumes",
+        ]) {
       console.log(sha, name);
       if (name === "buttons") {
         await require("../action-menus/button-styles.cjs")(url, {
@@ -27,44 +39,35 @@ async function main() {
       }
       const browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
       try {
+        const stress = name === "measurement-journal" || name === "water-editor";
+        const width = stress ? 320 : name === "spacing-current-measurements" ? 760 : 360;
+        const size = stress ? 28 : 14;
         const page = await browser.newPage({
-          viewport: { width: name === "spacing-current-measurements" ? 784 : 384, height: 1100 },
+          viewport: { width: width + 24, height: 1100 },
+          colorScheme: stress ? "light" : "dark",
           deviceScaleFactor: 2,
         });
         const errors = [];
         page.on("pageerror", (e) => errors.push(e.message));
         await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
         const scenario = scenarios[name];
-        const state = await scenario.open(page, url, "ru", true);
-        if (name === "sparge") {
-          const label = await page.evaluate(() =>
-            fixture.message("brew.fields.sparge_water_added"),
-          );
-          assert.equal(
-            await state.card.getByRole("progressbar", { name: label, exact: true }).count(),
-            1,
-            "Missing progress name",
-          );
-        }
-        if (state.check) {
-          console.log(await state.check(state.card));
+        const state = await scenario.open(page, url, "ru", !stress);
+        if (name === "recipe" || name === "sparge") {
+          await scenario.behavior(page, state);
         } else {
-          const { calls, expected, trace } = await scenario.behavior(page, state);
-          assert.deepEqual(calls, expected, "Unexpected WS command trace");
-          if (name === "sparge")
-            assert.deepEqual(
-              trace.filter((step) => step.phase).map((step) => [step.busy, step.value, step.alert]),
-              [
-                ["true", "2", 0],
-                ["false", "2", 1],
-                ["true", "2", 0],
-                ["false", "4", 0],
-                ["true", "4", 0],
-                ["true", "2", 0],
-                ["false", "2", 0],
-              ],
+          const actual = await state.card.evaluate(async (node, font) => {
+            document.documentElement.style.fontSize = node.style.fontSize = font;
+            node.style.setProperty("--ha-font-size-m", font);
+
+            await document.fonts.ready;
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
             );
-          console.log(JSON.stringify(trace));
+            return [node.getBoundingClientRect().width, getComputedStyle(node).fontSize];
+          }, size + "px");
+          assert.deepEqual(actual, [width, size + "px"], name);
+          await state.check(state.card);
+          console.log(name, ...actual, "passed");
         }
         assert.deepEqual(errors, []);
       } finally {
