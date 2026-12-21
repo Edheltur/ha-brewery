@@ -3,7 +3,7 @@ const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { parseArgs } = require("node:util");
+const { isDeepStrictEqual, parseArgs } = require("node:util");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 const { audit, git } = require("./semantics.cjs");
 const scenarios = require("./scenarios.cjs");
@@ -271,9 +271,9 @@ async function capture(context, url, scenario, variant, bindings, filename) {
   }
 }
 
-async function pixels(page, before, after, box) {
+async function pixels(page, before, after, boxes) {
   return page.evaluate(
-    async ({ before, after, box }) => {
+    async ({ before, after, boxes }) => {
       async function decode(data) {
         const image = new Image();
         image.src = "data:image/png;base64," + data;
@@ -281,11 +281,9 @@ async function pixels(page, before, after, box) {
         return image;
       }
       const [left, right] = await Promise.all([decode(before), decode(after)]);
-      if (left.width !== right.width || left.height !== right.height)
-        throw Error("Image dimensions differ");
       const canvas = document.createElement("canvas");
-      canvas.width = left.width;
-      canvas.height = left.height;
+      canvas.width = Math.max(left.width, right.width);
+      canvas.height = Math.max(left.height, right.height);
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       const data = (image) => {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -309,7 +307,11 @@ async function pixels(page, before, after, box) {
           a.data[offset + 2] !== b.data[offset + 2] ||
           a.data[offset + 3] !== b.data[offset + 3];
         const allowed =
-          box && x >= box[0] && y >= box[1] && x < box[0] + box[2] && y < box[1] + box[3];
+          changed &&
+          boxes.some(
+            ([left, top, width, height]) =>
+              x >= left && y >= top && x < left + width && y < top + height,
+          );
         if (changed) {
           total++;
           if (!allowed) outside++;
@@ -319,7 +321,7 @@ async function pixels(page, before, after, box) {
       ctx.putImageData(b, 0, 0);
       return { total, outside, png: canvas.toDataURL().split(",")[1] };
     },
-    { before: before.toString("base64"), after: after.toString("base64"), box },
+    { before: before.toString("base64"), after: after.toString("base64"), boxes },
   );
 }
 
@@ -367,24 +369,42 @@ async function compare(context, pixelPage, urls, name, variant) {
   }
   report.actualPairs++;
   const [before, after] = results.map((result) => result.value);
-  const change = options.change;
+  const changes = options.changes ?? (options.change ? [options.change] : []);
   const geometry = structuredClone(before.geometry);
-  let box;
-  if (change) {
+  const select = (value) =>
+    typeof value === "string" || Array.isArray(value)
+      ? value
+      : value[variant.dark ? "dark" : "light"];
+  for (const change of changes) {
     assert.ok(change.reason?.trim(), "Explain the allowed change");
-    assert.ok(
-      scenario.targets[change.target]?.properties.includes(change.property),
-      "Measure the allowed style",
-    );
-    const select = (value) =>
-      typeof value === "string" ? value : value[variant.dark ? "dark" : "light"];
-    if (geometry[change.target].styles[change.property] !== select(change.before)) {
-      failures.push("Base does not match the declared starting style");
+    assert.ok(Object.hasOwn(scenario.targets, change.target), "Unknown measurement target");
+    const planned = geometry[change.target];
+    const original = before.geometry[change.target];
+    if (change.property === "box") {
+      const expected = select(change.after);
+      assert.ok(
+        Array.isArray(expected) && expected.length === 4 && expected.every(Number.isFinite),
+      );
+      if (!isDeepStrictEqual(original.box, select(change.before))) {
+        failures.push("Base does not match the declared starting geometry");
+      }
+      planned.box = expected;
+    } else {
+      assert.ok(
+        scenario.targets[change.target].properties.includes(change.property),
+        "Measure the allowed style",
+      );
+      if (original.styles[change.property] !== select(change.before)) {
+        failures.push("Base does not match the declared starting style");
+      }
+      planned.styles[change.property] = select(change.after);
     }
-    geometry[change.target].styles[change.property] = select(change.after);
-    box = geometry[change.target].box;
   }
-  const difference = await pixels(pixelPage, before.screenshot, after.screenshot, box);
+  const boxes = changes.flatMap(({ target, region = target }) => {
+    assert.ok(Object.hasOwn(geometry, region), "Unknown scope of allowed pixel changes");
+    return [before.geometry[region].box, geometry[region].box];
+  });
+  const difference = await pixels(pixelPage, before.screenshot, after.screenshot, boxes);
   fs.writeFileSync(path.join(directory, "difference.png"), Buffer.from(difference.png, "base64"));
   function verify(actual, expected, label) {
     try {
@@ -394,7 +414,8 @@ async function compare(context, pixelPage, urls, name, variant) {
     }
   }
   verify(difference.outside, 0, "Pixels changed outside the allowed region");
-  if (change && difference.total === 0) failures.push("Expected visual change did not occur");
+  if (changes.length && difference.total === 0)
+    failures.push("Expected visual change did not occur");
   verify(after.geometry, geometry, "Geometry or computed styles differ");
   verify(after.accessibility, before.accessibility, "Accessibility differs");
   if (before.behavior.error || after.behavior.error) failures.push("Behavior assertion failed");
@@ -411,7 +432,7 @@ async function compare(context, pixelPage, urls, name, variant) {
   Object.assign(pair, {
     before: summary(before),
     after: summary(after),
-    change,
+    changes,
     pixels: { total: difference.total, outside: difference.outside },
   });
 }

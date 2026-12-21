@@ -45,7 +45,7 @@ jobs:
           npm ci --ignore-scripts
           python -m pip install 'home-assistant-frontend==20261028.4'
           npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
-          "$RUNNER_TEMP/visual-browser/node_modules/.bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/visual-browser/node_modules/.bin/playwright" install chromium
       - name: Compare two revisions
         env:
           REQUESTED_BASE: ${{ github.event.pull_request.base.sha || inputs.base }}

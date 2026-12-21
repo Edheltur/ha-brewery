@@ -126,10 +126,10 @@ module.exports = {
     },
     targets: {
       primary: {
-        selector: ".transitions .transition ha-button",
+        selector: ".planning-actions > ha-button[appearance=filled]",
         properties: ["padding", "color", "background-color"],
       },
-      block: { selector: ".transitions", properties: ["gap"] },
+      block: { selector: ".planning-actions", properties: ["gap"] },
     },
   },
   sparge: {
