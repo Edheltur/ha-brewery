@@ -145,8 +145,11 @@ function audit(base, head, registry = {}) {
       (files.get(file) ?? []).filter(({ property }) => property.startsWith("--"));
     const old = aliases(before);
     const current = aliases(after);
-    if (JSON.stringify(old.map(signature)) !== JSON.stringify(current.map(signature))) {
-      for (const { property } of [...old, ...current]) affected.add(property);
+    // Only declarations of the same custom property compete in the cascade.
+    for (const name of new Set([...old, ...current].map(({ property }) => property))) {
+      const definitions = (list) => list.filter(({ property }) => property === name).map(signature);
+      if (JSON.stringify(definitions(old)) !== JSON.stringify(definitions(current)))
+        affected.add(name);
     }
   }
   let size;

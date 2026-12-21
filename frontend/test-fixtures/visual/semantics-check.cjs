@@ -16,7 +16,10 @@ test("audits nested references, real tokens, removed cross-file aliases and casc
     git("config", "user.name", "CSS fixture");
     git("config", "user.email", "css@example.invalid");
     fs.mkdirSync("frontend");
-    fs.writeFileSync("frontend/aliases.css", ":root { --other-space: var(--ha-space-4); }");
+    fs.writeFileSync(
+      "frontend/aliases.css",
+      ":root { --other-space: var(--ha-space-4); --stable: 1px; } div { gap: var(--stable); }",
+    );
     fs.writeFileSync(
       "frontend/example.vue",
       `<template><p /></template>
@@ -31,7 +34,10 @@ a { padding: 1px; padding: 2px; }
       return git("rev-parse", "HEAD").trim();
     }
     const before = snapshot("before");
-    fs.unlinkSync("frontend/aliases.css");
+    fs.writeFileSync(
+      "frontend/aliases.css",
+      ":root { --stable: 1px; } div { gap: var(--stable); }",
+    );
     fs.writeFileSync(
       "frontend/example.vue",
       `<template><p /></template>
@@ -44,6 +50,7 @@ u { outline-color: var(--ha-border-radius-md); }
 </style>`,
     );
     const changed = audit(before, snapshot("after"), registry);
+    assert.ok(!changed.some((entry) => entry.value.includes("--stable")));
     assert.ok(
       changed.some(
         (entry) => entry.inheritedChange && entry.reasons.join().includes("--other-space"),
@@ -54,6 +61,7 @@ u { outline-color: var(--ha-border-radius-md); }
       2,
     );
     assert.ok(changed.some((entry) => entry.reasons.join().includes("--ha-space-unknown")));
+    assert.ok(!changed.some((entry) => entry.value.includes("--stable")));
     assert.ok(
       changed.some((entry) =>
         entry.reasons.join().includes("Unknown token role for outline-color"),

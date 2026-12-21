@@ -41,6 +41,7 @@ const props = defineProps<{
   confirmDescription?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  shortPair?: boolean;
   stackedActions?: boolean;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
@@ -164,6 +165,17 @@ const rows = computed<FormRow[]>((previous) =>
     return { ...row, control: "selector", config, group: selectorGroup(config) };
   }),
 );
+function rowStyle(fields: FormRow[], compact: boolean) {
+  const columnGap = compact && props.shortPair ? "0.5em" : "0.75rem";
+  const width = Math.max(...fields.map(({ field }) => readingWidths[field.name] ?? 0));
+  const minimum = props.shortPair ? "8em" : `max(8em, ${width}px)`;
+  // Non-compact groups switch every field to a full line together.
+  const row = `${fields.length} * 13rem + ${fields.length - 1} * ${columnGap}`;
+  return {
+    columnGap,
+    flexBasis: compact ? `min(100%, ${minimum})` : `clamp(0px, (${row} - 100%) * 1000, 100%)`,
+  };
+}
 const layout = computed(() => {
   const groups = new Map<string, string>();
   for (const names of props.definition.rows ?? []) {
@@ -186,6 +198,7 @@ const layout = computed(() => {
         key: row.field.name,
         grouped: false,
         compact: false,
+        sizing: undefined,
         fields: [row],
       }));
     }
@@ -194,7 +207,9 @@ const layout = computed(() => {
       group.fields.length === 2 &&
       group.fields.some(({ control }) => control === "number") &&
       group.fields.every((row) => row.control === "number" || row.field.name.endsWith("_unit"));
-    return [{ ...group, compact }];
+    return [
+      { ...group, compact, sizing: group.grouped ? rowStyle(group.fields, compact) : undefined },
+    ];
   });
 });
 const readingWidths = shallowReactive<Record<string, number>>({});
@@ -486,16 +501,12 @@ function confirm() {
       <div
         v-for="group in layout"
         :key="group.key"
-        :class="[group.grouped ? 'field-row' : 'ungrouped', { 'compact-row': group.compact }]"
+        :class="[
+          group.grouped ? 'field-row' : 'ungrouped',
+          { 'compact-row': group.compact, 'short-pair': group.compact && shortPair },
+        ]"
         v-bind="{ 'data-form-row': group.grouped ? group.key : undefined }"
-        :style="
-          group.grouped
-            ? {
-                '--field-count': group.fields.length,
-                '--reading-width': `${group.compact ? Math.max(...group.fields.map(({ field }) => readingWidths[field.name] ?? 0)) : 0}px`,
-              }
-            : undefined
-        "
+        :style="{ columnGap: group.sizing?.columnGap }"
       >
         <div v-if="group.grouped && $slots['before-field']" class="row-intro">
           <slot name="before-field" :field-name="group.fields[0].field.name" />
@@ -505,6 +516,7 @@ function confirm() {
           :key="`${row.field.name}:${row.revision}`"
           v-bind="{ 'data-form-field': row.field.name }"
           :inert="pending ?? false"
+          :style="{ flexBasis: group.sizing?.flexBasis }"
           :class="['field', { 'number-field': row.control === 'number' }]"
         >
           <slot
@@ -697,7 +709,7 @@ button {
   background: var(--secondary-background-color);
   color: var(--primary-text-color);
   border: 1px solid var(--divider-color);
-  border-radius: 8px;
+  border-radius: var(--ha-border-radius-md, 8px);
   min-height: 44px;
   padding: 0 12px;
   font: inherit;
@@ -742,24 +754,14 @@ form {
 .field-row {
   display: flex;
   flex-wrap: wrap;
-  --field-gap: 0.75rem;
-  --field-min-width: 13rem;
-  column-gap: var(--field-gap);
 }
-.field-row.compact-row {
-  --field-min-width: max(8em, var(--reading-width));
+.short-pair > .field {
+  margin-bottom: var(--ha-space-2, 8px);
 }
 .field-row .field {
-  /* Switch every field to a full line when the whole row cannot fit. */
-  --row-min-width: calc(
-    var(--field-count) * (var(--field-min-width) + var(--field-gap)) - var(--field-gap)
-  );
-  flex: 1 1 clamp(0px, (var(--row-min-width) - 100%) * 1000, 100%);
+  flex-grow: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.compact-row .field {
-  flex: 1 1 min(100%, var(--field-min-width));
 }
 .row-help {
   color: var(--secondary-text-color);

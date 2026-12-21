@@ -10,6 +10,8 @@ const props = defineProps<{
   label?: string;
   accessibleLabel?: string;
   unit?: string;
+  fitReading?: boolean;
+  headingHeight?: number;
   stackLabel?: boolean;
   helper?: string;
   describedBy?: string;
@@ -136,7 +138,10 @@ let restored = false;
     ref="frame"
     class="decimal"
     :class="{ stacked, invalid: error, disabled }"
-    :style="{ '--decimal-reading-width': `${readingWidth}px` }"
+    :style="{
+      '--decimal-reading-width': `${readingWidth}px`,
+      flexBasis: fitReading ? `min(100%, max(16ch, ${readingWidth}px))` : undefined,
+    }"
     v-bind="$attrs"
   >
     <div class="measurement" aria-hidden="true">
@@ -146,7 +151,12 @@ let restored = false;
         <span v-if="unit">{{ unit }}</span>
       </div>
     </div>
-    <div v-if="stacked" class="heading" @click="control?.focus()">
+    <div
+      v-if="stacked"
+      class="heading"
+      :style="{ minBlockSize: headingHeight ? headingHeight + 'px' : undefined }"
+      @click="control?.focus()"
+    >
       <span ref="stackedLabel" aria-hidden="true">{{ label }}</span>
       <span v-if="unit" class="unit">{{ unit }}</span>
     </div>
@@ -217,10 +227,8 @@ let restored = false;
   position: relative;
   min-inline-size: 0;
   --field-padding: var(--ha-space-2, 8px);
-  --field-gap: var(--ha-space-2, 8px);
   --field-border: var(--ha-color-border-neutral-quiet, var(--divider-color));
   --field-background: var(--card-background-color);
-  --field-radius: var(--ha-border-radius-md, 8px);
   --field-value-color: var(--primary-text-color);
   --field-label-color: var(--secondary-text-color);
 }
@@ -247,14 +255,13 @@ let restored = false;
 }
 .measure {
   display: flex;
-  gap: var(--field-gap);
+  gap: var(--ha-space-2, 8px);
   width: max-content;
   padding-inline: var(--field-padding);
   border-inline: 1px solid transparent;
   white-space: pre;
 }
 .measure-value {
-  font-size: var(--decimal-value-font-size, inherit);
   min-inline-size: 3ch;
   padding-inline-end: 2px;
 }
@@ -263,10 +270,10 @@ let restored = false;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--field-gap);
+  gap: var(--ha-space-2, 8px);
   padding-inline: var(--field-padding);
   border: 1px solid var(--field-border);
-  border-radius: var(--field-radius);
+  border-radius: var(--ha-border-radius-md, 8px);
   background: var(--field-background);
 }
 .heading,
@@ -277,7 +284,6 @@ let restored = false;
 }
 .heading {
   box-sizing: content-box;
-  min-block-size: var(--decimal-heading-label-height, 0px);
   align-items: start;
   border-bottom: 0;
   border-end-start-radius: 0;
@@ -305,19 +311,22 @@ ha-input::part(wa-base),
 .native {
   min-height: 44px;
   border-color: var(--field-border);
-  background: var(--field-background);
 }
 ha-input::part(wa-base) {
   padding-inline: var(--field-padding);
-  gap: var(--field-gap);
+  gap: var(--ha-space-2, 8px);
 }
 ha-input::part(wa-input) {
   color: var(--field-value-color);
   font: inherit;
-  font-size: var(--decimal-value-font-size, inherit);
   text-align: end;
   min-inline-size: 0;
   padding-inline: 0;
+}
+.measure-value,
+.decimal input,
+ha-input::part(wa-input) {
+  font-size: var(--ha-font-size-m, 1rem);
 }
 ha-input::part(wa-hint) {
   overflow-wrap: anywhere;
@@ -333,7 +342,6 @@ input {
   min-height: 42px;
   padding: 0;
   font: inherit;
-  font-size: var(--decimal-value-font-size, inherit);
   text-align: end;
   color: var(--field-value-color);
   background: transparent;

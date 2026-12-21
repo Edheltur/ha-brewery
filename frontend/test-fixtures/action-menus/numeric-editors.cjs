@@ -36,6 +36,7 @@ async function geometry(grid, description, size, columns) {
         fragments,
         valueWidth: context.measureText(input.value).width,
         labelSize: parseFloat(getComputedStyle(label).fontSize),
+        probeSize: parseFloat(getComputedStyle(row.querySelector(".measure-value")).fontSize),
         inputSize: parseFloat(getComputedStyle(input).fontSize),
         inputWidth: input.clientWidth,
         readingWidth: row.style.getPropertyValue("--decimal-reading-width"),
@@ -56,6 +57,7 @@ async function geometry(grid, description, size, columns) {
     font,
     viewport,
     labelSize,
+    probeSize,
     inputSize,
   } of rows) {
     const field = `${description}, ${label}`;
@@ -76,6 +78,7 @@ async function geometry(grid, description, size, columns) {
     );
     assert.equal(labelSize, size, field);
     assert.equal(inputSize, size, field);
+    assert.equal(probeSize, inputSize, field);
     assert.ok(
       inputWidth + 1 >= valueWidth,
       `Number clipping: ${field} (${inputWidth}/${valueWidth}, probe ${readingWidth}, ${font})`,
@@ -173,6 +176,15 @@ async function scenario(page, lang, size, dark) {
   assert.equal(await quantity.inputValue(), lang === "ru" ? "62,5" : "62.5");
   const initialUnit = await unit();
   assert.equal(initialUnit, lang === "ru" ? "г" : "g");
+  if (size === 14 && lang === "en" && !dark) {
+    await quantity.fill("123456789012345678.5");
+    await quantity.evaluate(async (input) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (input.scrollWidth > input.clientWidth + 1) throw Error("Shopping quantity clipped");
+    });
+    assert.equal(await quantity.inputValue(), "123456789012345678.5");
+    assert.equal(await unit(), initialUnit);
+  }
   await quantity.fill("65");
   const selectedColors = await colors();
   assert.notEqual(selectedColors[2], selectedColors[3]);
@@ -213,7 +225,8 @@ async function resizeColumns(page) {
     [320, 1],
     [760, 2],
   ]) {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width: width + 24, height: 900 });
+    assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
     // Sample at frame boundaries until both visible contours and their shared
     // measurements stop changing after the resize.
     await grid.evaluate(async (grid, columns) => {
@@ -236,7 +249,7 @@ async function resizeColumns(page) {
         const current = JSON.stringify([
           tracks,
           style.getPropertyValue("--ion-reading-width"),
-          style.getPropertyValue("--decimal-heading-label-height"),
+          getComputedStyle(grid.querySelector(".heading")).minBlockSize,
           bounds,
         ]);
         stable = tracks.length === columns && current === previous ? stable + 1 : 0;
