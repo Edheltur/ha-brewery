@@ -221,6 +221,7 @@ if (batchStatus === "completed") state = { ...state, stage: "completed", command
 let publish;
 let startProjection = {};
 let failBatchRead = false;
+let failRecipeRead = false;
 let failBrewSubscription = false;
 const blockerScenario = params.has("blockers");
 window.fixture = {
@@ -230,6 +231,10 @@ window.fixture = {
     connection.connected = false;
     connection.dispatchEvent(new Event("disconnected"));
     connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  },
+  refuseRecipeRefresh() {
+    failRecipeRead = true;
     connection.dispatchEvent(new Event("ready"));
   },
   setAdmin(is_admin) {
@@ -788,7 +793,7 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/recipes/get":
-      if (params.has("spacingRecipeFailure")) throw { code: "unauthorized" };
+      if (failRecipeRead) throw { code: "unauthorized" };
       return {
         recipe,
         revision: 1,

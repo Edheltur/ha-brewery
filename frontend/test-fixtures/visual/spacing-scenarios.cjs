@@ -621,8 +621,10 @@ module.exports = {
   },
   "spacing-recipe-error": {
     async open(page, url, language, dark) {
-      const card = await open(page, url, language, dark, { spacingRecipeFailure: "" });
+      const card = await open(page, url, language, dark);
       await card.locator(".recipes .recipe-row").click();
+      await card.locator(".planning-actions").waitFor();
+      await page.evaluate(() => window.fixture.refuseRecipeRefresh());
       await card.locator("ha-card.card > .status[role=alert]").waitFor();
       return { card };
     },
