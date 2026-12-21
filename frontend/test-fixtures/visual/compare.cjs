@@ -165,6 +165,19 @@ async function measure(page, targets) {
   return details;
 }
 
+function overlaps(geometry, peers) {
+  return peers.filter(([first, second]) => {
+    const [left, top, width, height] = geometry[first].box;
+    const [otherLeft, otherTop, otherWidth, otherHeight] = geometry[second].box;
+    return (
+      left < otherLeft + otherWidth &&
+      otherLeft < left + width &&
+      top < otherTop + otherHeight &&
+      otherTop < top + height
+    );
+  });
+}
+
 async function probe(card, bindings) {
   const results = [];
   for (const { selector, roles } of bindings) {
@@ -417,6 +430,13 @@ async function compare(context, pixelPage, urls, name, variant) {
   if (changes.length && difference.total === 0)
     failures.push("Expected visual change did not occur");
   verify(after.geometry, geometry, "Geometry or computed styles differ");
+  const overlap = {
+    before: overlaps(before.geometry, scenario.peers ?? []),
+    after: overlaps(after.geometry, scenario.peers ?? []),
+  };
+  if (overlap.after.some((pair) => !overlap.before.includes(pair))) {
+    failures.push("Previously separate elements overlap");
+  }
   verify(after.accessibility, before.accessibility, "Accessibility differs");
   if (before.behavior.error || after.behavior.error) failures.push("Behavior assertion failed");
   verify(after.behavior, before.behavior, "Keyboard, focus or WS behavior differs");
@@ -433,6 +453,7 @@ async function compare(context, pixelPage, urls, name, variant) {
     before: summary(before),
     after: summary(after),
     changes,
+    overlap,
     pixels: { total: difference.total, outside: difference.outside },
   });
 }

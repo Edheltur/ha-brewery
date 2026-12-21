@@ -134,6 +134,7 @@ module.exports = {
   },
   sparge: {
     open: sparge,
+    peers: [["track", "neighbor"]],
     behavior: spargeBehavior,
     targets: {
       track: {
