@@ -1,7 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { prepareMechanical, finishMechanical } = require("../mechanical-plan.cjs");
 const a = require("./a.json");
 const b = require("./b.json");
 
@@ -22,6 +21,7 @@ if (process.argv[2] === "matrix") {
   return;
 }
 
+const { prepareMechanical, finishMechanical } = require("../mechanical-plan.cjs");
 const [directory, runner, base, aHead] = process.argv.slice(2);
 const variants = [320, 360, 760].flatMap((width) =>
   ["ru", "en"].flatMap((language) =>

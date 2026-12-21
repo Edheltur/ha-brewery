@@ -27,7 +27,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - id: matrix
-        run: echo "value=$(node frontend/test-fixtures/visual/brew-0201/package.cjs matrix)" >> "$GITHUB_OUTPUT"
+        run: |
+          matrix=$(node frontend/test-fixtures/visual/brew-0201/package.cjs matrix)
+          printf 'value=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   compare:
     name: Spacing (${{ matrix.name }})
     needs: plan
@@ -77,6 +79,6 @@ jobs:
             "$RUNNER_SHA" "$SPACING_BASE" "$SPACING_A" | tee spacing-package.json
       - uses: actions/upload-artifact@v7
         with:
-          name: brew-0201-package
+          name: spacing-package-report
           path: spacing-package.json
           retention-days: 7
