@@ -10,6 +10,51 @@ const captures = new WeakMap();
 const output = process.env.BREW_BUTTON_OUTPUT || "dist/button-styles";
 const modifiers = { animations: "disabled", caret: "hide" };
 
+async function waitForIcons(page) {
+  await page.waitForFunction(() => {
+    const card = document.querySelector("brewery-card");
+    function ready(root) {
+      for (const icon of root.querySelectorAll('ha-icon[icon^="mdi:"]')) {
+        const { top, bottom, width, height } = icon.getBoundingClientRect();
+        if (
+          width &&
+          height &&
+          bottom > 0 &&
+          top < innerHeight &&
+          getComputedStyle(icon).visibility === "visible" &&
+          !icon.shadowRoot?.querySelector("ha-svg-icon")?.path
+        )
+          return false;
+      }
+      return [...root.querySelectorAll("*")].every(
+        (element) => !element.shadowRoot || ready(element.shadowRoot),
+      );
+    }
+    return card?.shadowRoot && ready(card.shadowRoot);
+  });
+}
+
+async function captureFrame(page) {
+  const offset = await page.evaluate(() => {
+    const current = [scrollX, scrollY];
+    scrollTo(0, 0);
+    return current;
+  });
+  try {
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await waitForIcons(page);
+    let previous;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const current = await page.screenshot({ ...modifiers, fullPage: true });
+      if (previous?.equals(current)) return current;
+      previous = current;
+    }
+    assert.fail("Card did not settle to a stable frame");
+  } finally {
+    await page.evaluate(([x, y]) => scrollTo(x, y), offset);
+  }
+}
+
 async function buttonGeometry(
   button,
   { disabled = false, clipped = false, blocked = disabled } = {},
@@ -196,7 +241,7 @@ async function buttonGeometry(
   }
   const images = captures.get(button.page());
   if (images) {
-    const image = await button.page().screenshot(modifiers);
+    const image = await captureFrame(button.page());
     let expected = image;
     if (clipped) {
       expected = await button.evaluateHandle((host) => {
@@ -209,7 +254,7 @@ async function buttonGeometry(
       });
       const restore = expected;
       try {
-        expected = await button.page().screenshot(modifiers);
+        expected = await captureFrame(button.page());
       } finally {
         await restore.evaluate(({ base, label, prior }) => {
           base.style.cssText = prior[0];
@@ -323,6 +368,8 @@ async function recipeAndWater(page, origin, { width, lang, size, dark }) {
 
   await use.getByRole("button").click();
   assert.equal(Number((await calcium.inputValue()).replace(",", ".")), 13.987654321098764);
+  const reachable = await page.evaluate(() => fixture.message("water.messages.reachable"));
+  await picker.locator(".diagnosis").getByText(reachable, { exact: true }).waitFor();
   result.cancel = await capture("cancel", cancel);
   result.save = await capture("save", save);
   await save.getByRole("button").click();
@@ -550,7 +597,7 @@ async function inBrowser(run, errors, images) {
       args: ["--no-sandbox", "--disable-gpu", "--disable-lcd-text"],
     });
     try {
-      const page = await browser.newPage({ reducedMotion: "reduce" });
+      const page = await browser.newPage({ reducedMotion: "reduce", deviceScaleFactor: 2 });
       await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
       captures.set(page, images);
       page.setDefaultTimeout(20000);
@@ -558,7 +605,11 @@ async function inBrowser(run, errors, images) {
       return await run(page);
     } catch (error) {
       // A renderer crash yields no evidence. Repeat the whole surface once on a fresh browser.
-      if (attempt || !String(error.message).includes("Page crashed")) throw error;
+      if (
+        attempt ||
+        !/Page crashed|Target page, context or browser has been closed/.test(error.message)
+      )
+        throw error;
       if (images) images.length = start;
       errors.length = startErrors;
       console.error("Chromium renderer crashed. Repeating the current surface.");
