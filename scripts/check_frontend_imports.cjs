@@ -3,7 +3,7 @@ const path = require("node:path");
 const { babelParse, parse, walk } = require("vue/compiler-sfc");
 
 const code = /\.(?:[cm]?[jt]sx?|vue)$/;
-const testFile = /\.(?:test|typecheck|fixture|mock)\.(?:ts|vue)$/;
+const testFile = /\.(?:(?:test|fixture|mock)\.ts|typecheck\.(?:ts|vue))$/;
 const allowed = {
   app: ["app", "features", "shared", "domain", "websocket", "libs"],
   features: ["features", "shared", "domain", "websocket", "libs"],

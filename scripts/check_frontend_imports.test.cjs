@@ -76,8 +76,10 @@ test("cycles use files and value edges, including Vue and literal dynamic import
 test("Vite queries resolve to their files and glob exclusions apply before checking", () => {
   const files = {
     "shared/view.ts": `const files = import.meta.glob(["./state*.ts", "!./state.mock.ts"]);
+      import "./view.fixture.vue";
 import "../tests/fixtures/example.json?raw";`,
     "shared/state.mock.ts": "",
+    "shared/view.fixture.vue": vue("const ready = true;"),
     "tests/fixtures/example.json": "{}",
   };
   const errors = inspect(files);

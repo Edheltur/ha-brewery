@@ -18,7 +18,7 @@ function* files(dir) {
         yield* files(path);
     } else if (
       /\.(vue|css|[cm]?[jt]s)$/.test(path) &&
-      !/(?:\.(?:test|typecheck|fixture|mock)\.(?:[cm]?[jt]s|vue)|^frontend\/(?:vite\.config\.ts))$/.test(
+      !/(?:\.(?:test|typecheck)\.[cm]?[jt]s|\.(?:fixture|mock)\.ts|\.typecheck\.vue|^frontend\/vite\.config\.ts)$/.test(
         path,
       )
     )
