@@ -132,7 +132,10 @@ jobs:
                 trap 'kill "$base_server" "$head_server" 2>/dev/null || true' EXIT
                 curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4183/ >/dev/null
                 curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4182/ >/dev/null
-                BREW_BUTTON_BASE_URL=http://127.0.0.1:4183/ BREW_ACTIONS_URL=http://127.0.0.1:4182/ \
+                printf '{"base":"%s","head":"%s","haFrontend":"20261028.4","chromium":"%s"}\n' \
+                  "$base" "$head" "$(google-chrome --product-version)" > "$output/button-revisions.json"
+                BREW_BUTTON_OUTPUT="$output/button-states" \
+                  BREW_BUTTON_BASE_URL=http://127.0.0.1:4183/ BREW_ACTIONS_URL=http://127.0.0.1:4182/ \
                   node "$fixture/button-styles.cjs" | tee "$output/button-styles.jsonl"
               fi
               exit "$status"

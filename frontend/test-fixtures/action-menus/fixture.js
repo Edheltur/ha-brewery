@@ -175,6 +175,10 @@ let failBatchRead = false;
 let failBrewSubscription = false;
 const blockerScenario = params.has("blockers");
 window.fixture = {
+  disconnect() {
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+  },
   reconnect({ fail = false } = {}) {
     failBatchRead = fail && batchStatus === "planned";
     failBrewSubscription = fail && brew;
@@ -609,12 +613,13 @@ const callWS = async (msg) => {
       return { options: [], grain: { has_grain: false } };
     case "brewery/batches/send_preparation":
       if (!buttonStyles) throw Error(msg.type);
-      return new Promise((resolve) => {
-        window.acceptPreparation = () =>
+      return new Promise((resolve, reject) => {
+        window.rejectPreparation = () => reject({ code: "planning_conflict" });
+        window.acceptPreparation = (failed = []) =>
           resolve({
             entity_id: "todo.brewery",
-            added: msg.selected,
-            failed: [],
+            added: msg.selected.filter((kind) => !failed.includes(kind)),
+            failed,
           });
       });
     case "brewery/batches/start":
@@ -721,6 +726,11 @@ const callWS = async (msg) => {
       });
     case "brewery/brews/fermentation":
       if (buttonStyles && msg.action === "status") return { status: "new" };
+      if (buttonStyles && msg.action === "open") {
+        return new Promise((resolve) => {
+          window.acceptFermentation = () => resolve({ status: "unavailable" });
+        });
+      }
       throw Error(msg.type);
     case "fermentation/batches":
       if (buttonStyles) {
@@ -751,8 +761,10 @@ if (blockerScenario) {
   el.style.setProperty("--ha-font-size-m", "28px");
 }
 if (buttonStyles) {
-  el.style.setProperty("--wa-focus-ring", "2px solid currentColor");
-  el.style.setProperty("--wa-focus-ring-offset", "2px");
+  // Load the focus declarations verbatim from the pinned HA frontend bundle.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(await fetch("./ha-focus.css").then((response) => response.text()));
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 if (numericEditors || buttonStyles) {
   const size = params.get("size");

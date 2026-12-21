@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -78,6 +79,22 @@ def main():
             (root / "measurement-states.json").symlink_to(
                 args.measurement_states.resolve(strict=True)
             )
+        focus_tokens = (
+            "ha-color-neutral-60",
+            "ha-color-focus",
+            "wa-focus-ring-color",
+            "wa-focus-ring-style",
+            "wa-focus-ring-width",
+            "wa-focus-ring-offset",
+            "wa-focus-ring",
+        )
+        declarations = []
+        for token in focus_tokens:
+            values = set(re.findall(rf"(?<![\w-])--{token}:([^;}}]+)", source))
+            if len(values) != 1:
+                raise ValueError(f"Expected one HA declaration for --{token}: {values}")
+            declarations.append(f"--{token}:{values.pop()};")
+        (root / "ha-focus.css").write_text("html{" + "".join(declarations) + "}")
         runtime = source.replace("o(54361);", "export const load=o;")
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
