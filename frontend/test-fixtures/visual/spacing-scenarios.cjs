@@ -30,6 +30,9 @@ async function layout(page, { card, check }) {
 const target = (selector, ...properties) => ({ selector, properties });
 const screen = target("ha-card.card", "padding");
 const density = '.entry:has([data-code="ui.density.temperature_outside_correction"])';
+const acidity =
+  '.entry:has(.instrument-detail):not(:has([data-code="ui.density.temperature_outside_correction"]))';
+const volume = ".entry:has(.facts > .measurement-detail)";
 
 async function within(element) {
   assert.ok(
@@ -69,6 +72,10 @@ module.exports = {
       const card = await openPicker(page, url, language, dark);
       await card.locator(".author-preview ha-button").press("Enter");
       await card.locator(".author-preview ha-button").waitFor({ state: "hidden" });
+      await card
+        .locator(".diagnosis")
+        .getByText(language === "ru" ? "В допусках" : "Within tolerance", { exact: true })
+        .waitFor();
       return {
         card,
         async check() {
@@ -155,8 +162,10 @@ module.exports = {
         .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
         .click();
       const menu = card.locator(".brew-controls ha-dropdown");
-      await menu.locator('ha-icon-button[slot="trigger"]').getByRole("button").click();
-      await menu.locator('ha-dropdown-item[value="journal"]').click();
+      await menu.locator('ha-icon-button[slot="trigger"]').getByRole("button").press("Enter");
+      await menu
+        .getByText(language === "ru" ? "Открыть журнал" : "Open log", { exact: true })
+        .click();
       await card.locator(".entry .reading-amount").first().waitFor();
       return {
         card,
@@ -170,11 +179,12 @@ module.exports = {
             "4 °Bx",
           );
           await within(row);
-          const entries = card.locator(".entry");
-          const ph = language === "ru" ? "5,43" : "5.43";
-          const volume = language === "ru" ? "29,5" : "29.5";
-          await within(entries.filter({ hasText: ph }));
-          await within(entries.filter({ hasText: volume }));
+          await within(
+            card.locator(acidity).filter({ hasText: language === "ru" ? "5,43" : "5.43" }),
+          );
+          await within(
+            card.locator(volume).filter({ hasText: language === "ru" ? "29,5" : "29.5" }),
+          );
           const suffix = await amount.locator("span:last-child").boundingBox();
           const edit = await row.locator("ha-icon-button").boundingBox();
           assert.ok(suffix.y >= edit.y + edit.height - 1, "The reading overlaps editing");
@@ -185,7 +195,9 @@ module.exports = {
     targets: {
       density: target(density, "row-gap", "column-gap"),
       amount: target(density + " .reading-amount", "white-space", "overflow-wrap"),
-      sample: target(".sample-detail .readings", "row-gap", "column-gap"),
+      acidity: target(acidity + " .results", "row-gap", "column-gap"),
+      volume: target(volume + " .results", "row-gap", "column-gap"),
+      sample: target(".sample-results", "row-gap", "column-gap"),
     },
   },
 };
