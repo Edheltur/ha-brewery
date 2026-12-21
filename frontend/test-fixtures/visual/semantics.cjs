@@ -1,5 +1,6 @@
 const { execFileSync } = require("node:child_process");
-const { parse: parseCss } = require("postcss");
+const tokenize = require("postcss/lib/tokenize");
+const { Input, parse: parseCss } = require("postcss");
 const { parse: parseVue } = require("vue/compiler-sfc");
 
 function git(...args) {
@@ -50,21 +51,49 @@ function role(property) {
   return null;
 }
 
-function references(value) {
-  return [
-    ...value
-      .replace(/\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'/g, "")
-      .matchAll(/\bvar\(\s*(--[\w-]+)(?=\s*[,)]|$)/gi),
-  ].map((match) => match[1]);
+function functions(value) {
+  const lexer = tokenize(new Input(value));
+  const roots = [];
+  const levels = [roots];
+  let word;
+  while (!lexer.endOfFile()) {
+    const [type, text] = lexer.nextToken();
+    if (type === "(" || type === "brackets") {
+      const node = { name: word, children: [] };
+      levels.at(-1).push(node);
+      if (type === "(") levels.push(node.children);
+      else node.children.push(...functions(text.slice(1, -1)));
+    } else if (type === ")") {
+      if (levels.length === 1) throw Error(`Unexpected closing parenthesis: ${value}`);
+      levels.pop();
+    } else if (type !== "space" && type !== "comment") {
+      levels.at(-1).push({ type, text });
+    }
+    word = type === "word" ? text : undefined;
+  }
+  if (levels.length !== 1) throw Error(`Unclosed CSS function: ${value}`);
+  return roots;
 }
 
-function inspect(decl, all) {
+function references(value) {
+  function walk(nodes) {
+    return nodes.flatMap(({ name, children }) => {
+      if (!children) return [];
+      if (name?.toLowerCase() !== "var") return walk(children);
+      const token = children[0]?.text?.split(",")[0];
+      return [/^--[\w-]+$/.test(token ?? "") ? token : "<unresolved var()>", ...walk(children)];
+    });
+  }
+  return walk(functions(value));
+}
+
+function inspect(decl, all, registry) {
   const expected = role(decl.property);
-  if (!expected)
-    return /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size))$/.test(decl.property) &&
-      references(decl.value).length
-      ? ["Confirm the component's public size API"]
+  if (!expected) {
+    return references(decl.value).length || /^(?:outline|box-shadow)/.test(decl.property)
+      ? [`Unknown token role for ${decl.property}`]
       : [];
+  }
   function resolve(value, visited) {
     return references(value).flatMap((token) => {
       if (visited.includes(token)) return [`Cyclic alias ${token}`];
@@ -73,6 +102,7 @@ function inspect(decl, all) {
         const [alias] = definitions;
         if (
           definitions.length !== 1 ||
+          alias.path !== decl.path ||
           alias.scope !== decl.scope ||
           !references(alias.value).length
         ) {
@@ -80,7 +110,7 @@ function inspect(decl, all) {
         }
         return resolve(alias.value, [...visited, token]).map((reason) => `${token} → ${reason}`);
       }
-      return expected.test(token)
+      return expected.test(token) && Object.hasOwn(registry, token)
         ? []
         : [`Unresolved or incompatible token ${token} for ${decl.property}`];
     });
@@ -95,70 +125,115 @@ function inspect(decl, all) {
   return resolve(decl.value, []);
 }
 
-function audit(base, head, exceptions = []) {
-  const paths = git(
-    "diff",
-    "--name-only",
-    "--diff-filter=AM",
-    "--no-renames",
-    "-z",
-    base,
-    head,
-    "--",
-    "frontend",
-  )
-    .split("\0")
-    .filter((path) => /\.(css|vue)$/.test(path) && !path.includes("/test-fixtures/"));
-  const added = new Set(
-    git("diff", "--name-only", "--diff-filter=A", "--no-renames", "-z", base, head).split("\0"),
+const signature = ({ scope, property, value, important }) =>
+  JSON.stringify([scope, property, value, important]);
+
+function inventory(sha) {
+  return new Map(
+    git("ls-tree", "-r", "--name-only", "-z", sha, "--", "frontend")
+      .split("\0")
+      .filter((file) => /\.(css|vue)$/.test(file) && !file.includes("/test-fixtures/"))
+      .map((file) => [file, declarations(file, git("show", `${sha}:${file}`))]),
   );
-  const changed = [];
-  for (const path of paths) {
-    const before = declarations(path, added.has(path) ? null : git("show", `${base}:${path}`));
-    const after = declarations(path, git("show", `${head}:${path}`));
-    const signature = ({ scope, property, value, important }) =>
-      JSON.stringify([scope, property, value, important]);
-    const old = before.map(signature);
-    const isAlias = (decl) => decl.property.startsWith("--");
-    const oldAliases = before.filter(isAlias);
-    const newAliases = after.filter(isAlias);
-    const affectedAliases = new Set(
-      [
-        ...oldAliases.filter(
-          (decl) => !newAliases.some((next) => signature(next) === signature(decl)),
-        ),
-        ...newAliases.filter(
-          (decl) => !oldAliases.some((prior) => signature(prior) === signature(decl)),
-        ),
-      ].map(({ property }) => property),
-    );
-    while (true) {
-      const size = affectedAliases.size;
-      for (const alias of newAliases) {
-        if (references(alias.value).some((token) => affectedAliases.has(token))) {
-          affectedAliases.add(alias.property);
-        }
-      }
-      if (size === affectedAliases.size) break;
+}
+
+function audit(base, head, exceptions = [], registry = {}) {
+  const before = inventory(base);
+  const after = base === head ? before : inventory(head);
+  const all = [...after.values()].flat();
+  const affected = new Set();
+  for (const file of new Set([...before.keys(), ...after.keys()])) {
+    const aliases = (files) =>
+      (files.get(file) ?? []).filter(({ property }) => property.startsWith("--"));
+    const old = aliases(before);
+    const current = aliases(after);
+    if (JSON.stringify(old.map(signature)) !== JSON.stringify(current.map(signature))) {
+      for (const { property } of [...old, ...current]) affected.add(property);
     }
-    for (const decl of after) {
-      const index = old.indexOf(signature(decl));
-      if (index >= 0) old.splice(index, 1);
-      if (index >= 0 && !references(decl.value).some((token) => affectedAliases.has(token)))
-        continue;
-      const reasons = inspect(decl, after);
+  }
+  let size;
+  do {
+    size = affected.size;
+    for (const { property, value } of all) {
+      if (property.startsWith("--") && references(value).some((token) => affected.has(token))) {
+        affected.add(property);
+      }
+    }
+  } while (affected.size !== size);
+
+  const changed = [];
+  for (const [file, current] of after) {
+    const old = before.get(file) ?? [];
+    const key = ({ scope, property }) => JSON.stringify([scope, property]);
+    const oldKeys = old.map(key);
+    const currentKeys = current.map(key);
+    const retained = new Set(currentKeys.filter((item) => oldKeys.includes(item)));
+    const common = new Set(
+      current.map(signature).filter((entry) => old.some((decl) => signature(decl) === entry)),
+    );
+    const reordered =
+      JSON.stringify(old.map(signature).filter((entry) => common.has(entry))) !==
+        JSON.stringify(current.map(signature).filter((entry) => common.has(entry))) ||
+      JSON.stringify(oldKeys.filter((item) => retained.has(item))) !==
+        JSON.stringify(currentKeys.filter((item) => retained.has(item)));
+    const previous = old.map(signature);
+    for (const decl of current) {
+      const index = previous.indexOf(signature(decl));
+      if (index >= 0) previous.splice(index, 1);
+      const inheritedChange = references(decl.value).some((token) => affected.has(token));
+      if (index >= 0 && !reordered && !inheritedChange) continue;
+      const reasons = decl.property.startsWith("--") ? [] : inspect(decl, all, registry);
+      if (reordered && !decl.property.startsWith("--"))
+        reasons.push("Declaration order changed; review cascade");
       const exception = exceptions.find(
         (item) =>
-          item.path === path &&
+          item.path === file &&
           item.line === decl.line &&
           item.property === decl.property &&
           item.value === decl.value &&
           item.reason?.trim(),
       );
-      changed.push({ ...decl, reasons, ...(exception && { exception: exception.reason }) });
+      changed.push({
+        ...decl,
+        reasons,
+        reordered,
+        inheritedChange,
+        ...(exception && { exception: exception.reason }),
+      });
     }
   }
   return changed;
 }
 
-module.exports = { audit, git };
+function mechanical(base, head, spec, registry) {
+  const definition = registry[spec.token];
+  const changed = git("diff", "--name-only", base, head)
+    .trim()
+    .split("\n")
+    .filter(
+      (file) =>
+        !file.includes("/test-fixtures/") &&
+        !file.startsWith("docs/") &&
+        !file.startsWith(".github/workflows/"),
+    );
+  const old = git("show", `${base}:${spec.file}`);
+  const next = git("show", `${head}:${spec.file}`);
+  const literal = `${spec.property}: ${spec.value};`;
+  const replacement = `${spec.property}: var(${spec.token}, ${spec.value});`;
+  const sameStructure =
+    old.split(literal).length === 2 && old.replace(literal, replacement) === next;
+  return {
+    ...spec,
+    definition,
+    changed,
+    sameStructure,
+    eligible:
+      changed.length === 1 &&
+      changed[0] === spec.file &&
+      sameStructure &&
+      definition?.value === spec.value &&
+      !!role(spec.property)?.test(spec.token),
+  };
+}
+
+module.exports = { audit, git, mechanical };

@@ -5,7 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
-const { audit, git } = require("./semantics.cjs");
+const { audit, git, mechanical } = require("./semantics.cjs");
+const { buildEvidence, observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
 const scenarios = require("./scenarios.cjs");
 
 const dpr = 2;
@@ -224,9 +225,23 @@ async function probe(card, bindings) {
   return results;
 }
 
-async function capture(context, url, scenario, variant, bindings, filename) {
+async function capture(
+  context,
+  url,
+  build,
+  scenario,
+  variant,
+  bindings,
+  filename,
+  changes,
+  assessment,
+) {
   const { width, language, dark, size } = variant;
   const page = await context.newPage();
+  const received = observeResponses(page, url, build, fixtureInputs, language);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await page.setViewportSize({ width: width + 24, height: 1100 });
   await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
   page.setDefaultTimeout(15000);
@@ -235,6 +250,21 @@ async function capture(context, url, scenario, variant, bindings, filename) {
   try {
     const state = await scenario.open(page, url, language, dark);
     const { card } = state;
+    if (assessment) {
+      await page.evaluate(
+        (tokens) => {
+          for (const sheet of document.styleSheets) {
+            for (const rule of sheet.cssRules) {
+              if (rule.selectorText === "body" || rule.selectorText === "body.dark") {
+                for (const token of tokens) rule.style.removeProperty(token);
+              }
+            }
+          }
+        },
+        Object.keys(ha.registry).filter((token) => /^--ha-(?:space|border-radius)-/.test(token)),
+      );
+      await page.addStyleTag({ content: ha.css });
+    }
     await card.evaluate((node, font) => {
       document.documentElement.style.fontSize = `${font}px`;
       node.style.fontSize = `${font}px`;
@@ -278,6 +308,68 @@ async function capture(context, url, scenario, variant, bindings, filename) {
       "Geometry changed during screenshot",
     );
     const accessibility = await card.ariaSnapshot();
+    const consumerDOM =
+      assessment &&
+      (await card.locator(assessment.selector).evaluate((node) => {
+        const structure = (element) => [
+          element.localName,
+          element.getAttribute("role"),
+          Array.from(element.children, structure),
+          element.shadowRoot ? Array.from(element.shadowRoot.children, structure) : null,
+        ];
+        return structure(node);
+      }));
+    const mechanicalValue =
+      assessment &&
+      (await card.locator(assessment.selector).evaluate((node, spec) => {
+        const css = getComputedStyle(node);
+        return {
+          tokenAtRoot: getComputedStyle(document.documentElement)
+            .getPropertyValue(spec.token)
+            .trim(),
+          tokenAtConsumer: css.getPropertyValue(spec.token).trim(),
+          property: css.getPropertyValue(spec.property),
+        };
+      }, assessment));
+    let expectedScreenshot;
+    if (changes.length) {
+      const restorers = [];
+      try {
+        for (const change of changes) {
+          assert.ok(
+            !change.region || change.region === change.target,
+            "Allowed region must be the affected consumer",
+          );
+          assert.ok(
+            ["color", "background-color"].includes(change.property),
+            "Unsupported visual effect; use a scenario that can replay the declared effect",
+          );
+          const target = card.locator(scenario.targets[change.target].selector);
+          const oldStyle = await target.evaluate(
+            (node, [property, value]) => {
+              const old = node.getAttribute("style");
+              node.style.setProperty(property, value, "important");
+              return old;
+            },
+            [change.property, selected(change.after, variant)],
+          );
+          restorers.push(async () =>
+            target.evaluate((node, old) => {
+              if (old === null) node.removeAttribute("style");
+              else node.setAttribute("style", old);
+            }, oldStyle),
+          );
+        }
+        expectedScreenshot = await page.screenshot({
+          path: filename.replace("before.png", "expected.png"),
+          animations: "disabled",
+          caret: "hide",
+          fullPage: true,
+        });
+      } finally {
+        for (const restore of restorers.reverse()) await restore();
+      }
+    }
     const tokens = await probe(card, bindings);
     // Keep visual evidence even if the interaction fails.
     let behavior;
@@ -287,7 +379,26 @@ async function capture(context, url, scenario, variant, bindings, filename) {
       behavior = { error: error.message };
     }
     assert.deepEqual(errors, [], "Card errors");
-    return { actual, geometry: previous, screenshot, accessibility, tokens, behavior };
+    return {
+      actual,
+      geometry: previous,
+      screenshot,
+      expectedScreenshot,
+      accessibility,
+      tokens,
+      behavior,
+      mechanicalValue,
+      consumerDOM,
+      http: await received(),
+    };
+  } catch (error) {
+    // A missing screen can still prove which bundle reached its browser.
+    try {
+      error.http = await received();
+    } catch (provenanceError) {
+      error.provenanceError = provenanceError.message;
+    }
+    throw error;
   } finally {
     await page.close();
   }
@@ -347,9 +458,19 @@ async function pixels(page, before, after, boxes) {
   );
 }
 
-async function compare(context, pixelPage, urls, name, variant) {
+function selected(value, variant) {
+  return typeof value === "string" || Array.isArray(value)
+    ? value
+    : value[variant.dark ? "dark" : "light"];
+}
+
+let ha;
+let fixtureInputs;
+async function compare(context, pixelPage, urls, builds, name, variant) {
   const scenario = scenarios[name];
   const options = plan.scenarios?.[name] ?? {};
+  const changes = options.changes ?? (options.change ? [options.change] : []);
+  const assessment = options.mechanical && mechanical(base, head, options.mechanical, ha.registry);
   const nameParts = [
     name,
     variant.width,
@@ -367,10 +488,13 @@ async function compare(context, pixelPage, urls, name, variant) {
       const value = await capture(
         context,
         url,
+        builds[index],
         scenario,
         variant,
         index ? (options.bindings ?? []) : [],
         path.join(directory, screenshots[index]),
+        index ? [] : changes,
+        assessment,
       );
       results.push({ status: "fulfilled", value });
     } catch (reason) {
@@ -381,6 +505,12 @@ async function compare(context, pixelPage, urls, name, variant) {
   const pair = { scenario: name, variant, directory: path.basename(directory), failures };
   report.pairs.push(pair);
   if (results.some((result) => result.status === "rejected")) {
+    pair.http = results.map((result) =>
+      result.status === "fulfilled"
+        ? result.value.http
+        : { received: result.reason.http, error: result.reason.provenanceError },
+    );
+
     failures.push(
       ...results.flatMap((result, index) =>
         result.status === "rejected" ? [`${screenshots[index]}: ${result.reason.message}`] : [],
@@ -391,43 +521,20 @@ async function compare(context, pixelPage, urls, name, variant) {
   }
   report.actualPairs++;
   const [before, after] = results.map((result) => result.value);
-  const changes = options.changes ?? (options.change ? [options.change] : []);
   const geometry = structuredClone(before.geometry);
-  const select = (value) =>
-    typeof value === "string" || Array.isArray(value)
-      ? value
-      : value[variant.dark ? "dark" : "light"];
   for (const change of changes) {
     assert.ok(change.reason?.trim(), "Explain the allowed change");
-    assert.ok(Object.hasOwn(scenario.targets, change.target), "Unknown measurement target");
-    const planned = geometry[change.target];
-    const original = before.geometry[change.target];
-    if (change.property === "box") {
-      const expected = select(change.after);
-      assert.ok(
-        Array.isArray(expected) && expected.length === 4 && expected.every(Number.isFinite),
-      );
-      if (!isDeepStrictEqual(original.box, select(change.before))) {
-        failures.push("Base does not match the declared starting geometry");
-      }
-      planned.box = expected;
-    } else {
-      assert.ok(
-        scenario.targets[change.target].properties.includes(change.property),
-        "Measure the allowed style",
-      );
-      if (original.styles[change.property] !== select(change.before)) {
-        failures.push("Base does not match the declared starting style");
-      }
-      planned.styles[change.property] = select(change.after);
-    }
-  }
-  const boxes = changes.flatMap(({ target, region = target }) => {
-    assert.ok(Object.hasOwn(geometry, region), "Unknown scope of allowed pixel changes");
-    return [before.geometry[region].box, geometry[region].box].map((box) =>
-      box.map((value) => value * dpr),
+    assert.ok(
+      scenario.targets[change.target]?.properties.includes(change.property),
+      "Measure the allowed style",
     );
-  });
+    if (before.geometry[change.target].styles[change.property] !== selected(change.before, variant))
+      failures.push("Base does not match the declared starting style");
+    geometry[change.target].styles[change.property] = selected(change.after, variant);
+  }
+  // An exact counterfactual frame is narrower than a bounding box: even a
+  // second change on the same element must match the declared paint effect.
+  const boxes = changes.map(({ target }) => geometry[target].box.map((value) => value * dpr));
   const difference = await pixels(pixelPage, before.screenshot, after.screenshot, boxes);
   fs.writeFileSync(path.join(directory, "difference.png"), Buffer.from(difference.png, "base64"));
   function verify(actual, expected, label) {
@@ -438,6 +545,33 @@ async function compare(context, pixelPage, urls, name, variant) {
     }
   }
   verify(difference.outside, 0, "Pixels changed outside the allowed region");
+  let effect;
+  if (before.expectedScreenshot) {
+    const actualEffect = await pixels(pixelPage, before.expectedScreenshot, after.screenshot, []);
+    effect = actualEffect.total;
+    fs.writeFileSync(
+      path.join(directory, "effect-difference.png"),
+      Buffer.from(actualEffect.png, "base64"),
+    );
+    verify(effect, 0, "Pixels differ from the declared effect");
+  }
+  const levelA =
+    assessment &&
+    assessment.eligible &&
+    isDeepStrictEqual(before.consumerDOM, after.consumerDOM) &&
+    [before, after].every(({ mechanicalValue }) =>
+      Object.values(mechanicalValue).every((value) => value === assessment.value),
+    ) &&
+    after.tokens.some(
+      ({ token, selector, actual, expected }) =>
+        token === assessment.token &&
+        selector === assessment.selector &&
+        isDeepStrictEqual(actual, expected),
+    );
+  if (options.requireA && !levelA) failures.push("Level A evidence is incomplete; evaluate as B/C");
+  if (options.requireBindings && !(options.bindings?.length && after.tokens.length))
+    failures.push("Required token binding is missing");
+
   if (changes.length && difference.total === 0)
     failures.push("Expected visual change did not occur");
   verify(after.geometry, geometry, "Geometry or computed styles differ");
@@ -450,10 +584,47 @@ async function compare(context, pixelPage, urls, name, variant) {
   }
   verify(after.accessibility, before.accessibility, "Accessibility differs");
   if (before.behavior.error || after.behavior.error) failures.push("Behavior assertion failed");
-  verify(after.behavior, before.behavior, "Keyboard, focus or WS behavior differs");
+  if (before.behavior.unexpectedWS || after.behavior.unexpectedWS)
+    failures.push("Unexpected WS command trace");
+  const focusTarget = (target) => {
+    if (!target) return target;
+    const { nodeId: _nodeId, ...semantic } = target;
+    return semantic;
+  };
+  const phaseComparison = (behavior) =>
+    (behavior.trace ?? []).map((item) => {
+      if (typeof item === "string") return item;
+      const { focusLost: _focusLost, target, ...phase } = item;
+      return phase.phase ? phase : { ...phase, target: focusTarget(target) };
+    });
+  verify(
+    phaseComparison(after.behavior),
+    phaseComparison(before.behavior),
+    "Keyboard or phase state differs",
+  );
+  verify(after.behavior.calls, before.behavior.calls, "WS command trace differs");
+  const focusLimitations = [];
+  for (const [index, original] of (before.behavior.trace ?? []).entries()) {
+    if (!original.phase) continue;
+    const candidate = after.behavior.trace?.[index];
+    if (original.focusLost) {
+      focusLimitations.push({
+        phase: original.phase,
+        baseLost: true,
+        headLost: candidate?.focusLost,
+      });
+    } else {
+      verify(
+        focusTarget(candidate?.target),
+        focusTarget(original.target),
+        `Focus regressed in ${original.phase}`,
+      );
+    }
+  }
   for (const token of after.tokens)
     verify(token.actual, token.expected, `Token probe failed: ${token.token}`);
-  const summary = ({ screenshot: _screenshot, ...rest }) => rest;
+  const summary = ({ screenshot: _screenshot, expectedScreenshot: _expectedScreenshot, ...rest }) =>
+    rest;
   if (failures.length)
     console.error(
       pair.directory,
@@ -464,6 +635,14 @@ async function compare(context, pixelPage, urls, name, variant) {
     before: summary(before),
     after: summary(after),
     changes,
+    assessment: assessment && {
+      ...assessment,
+      level: levelA ? "A" : "B",
+      before: before.mechanicalValue,
+      after: after.mechanicalValue,
+    },
+    effect,
+    focusLimitations,
     overlap,
     pixels: { total: difference.total, outside: difference.outside },
   });
@@ -485,7 +664,27 @@ async function main() {
         names.every((name) => Object.hasOwn(scenarios, name)),
       "Unknown or repeated scenario",
     );
-    report.semantics = audit(base, head, plan.exceptions);
+    ha = haTokens(process.env.BREW_HA_FRONTEND);
+    report.ha = { file: ha.file, sha256: ha.sha256 };
+    const fixtureFiles = {
+      "fixture.js": "../action-menus/fixture.js",
+      "index.html": "../action-menus/index.html",
+      "process.json": "../../../custom_components/brewery/data/process.json",
+      "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",
+      "locales/en.json": "../../../custom_components/brewery/data/locales/en.json",
+    };
+    fixtureInputs = Object.fromEntries(
+      Object.entries(fixtureFiles).map(([url, file]) => [
+        url,
+        fileDigest(path.resolve(__dirname, file)),
+      ]),
+    );
+    report.fixture = {
+      inputs: fixtureInputs,
+      server: fileDigest(path.resolve(__dirname, "../action-menus/serve.py")),
+      runner: git("rev-parse", "HEAD").trim(),
+    };
+    report.semantics = audit(base, head, plan.exceptions, ha.registry);
     if (
       report.semantics.some((declaration) => declaration.reasons.length && !declaration.exception)
     ) {
@@ -494,6 +693,8 @@ async function main() {
     const left = build(base, work);
     const right = base === head ? left : build(head, work);
     const urls = [await serve(left, servers), await serve(right, servers)];
+    const builds = [buildEvidence(base, left), buildEvidence(head, right)];
+    report.builds = builds;
     comparison: for (const name of names) {
       for (const width of [320, 360, 760]) {
         // Release Chromium's renderers and decoded HA assets between widths.
@@ -518,7 +719,7 @@ async function main() {
           let timedOut = false;
           try {
             await Promise.race([
-              compare(contexts[variant.language], pixelPage, urls, name, variant),
+              compare(contexts[variant.language], pixelPage, urls, builds, name, variant),
               new Promise((_, reject) => {
                 timer = setTimeout(() => {
                   timedOut = true;

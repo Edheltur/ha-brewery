@@ -424,7 +424,7 @@ const connection = Object.assign(new EventTarget(), {
   connected: true,
   subscribeMessage: async (cb, msg) => {
     if (msg.type === "brewery/brews/subscribe") {
-      if (blockerScenario) calls.push(msg);
+      if (blockerScenario || params.has("visualEvidence")) calls.push(msg);
       if (failBrewSubscription) {
         failBrewSubscription = false;
         throw { code: "unauthorized" };

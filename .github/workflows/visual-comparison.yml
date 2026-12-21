@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/visual-comparison.yml'
       - 'frontend/test-fixtures/visual/**'
+      - 'frontend/test-fixtures/action-menus/**'
   workflow_dispatch:
     inputs:
       base:
@@ -31,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","equivalent","allowed"]' || '["candidate"]') }}
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["candidate","recipe","self","equivalent","allowed","shift","missing","aliases","name","ws","neighbor"]' || '["candidate"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,20 +71,42 @@ jobs:
           BREW_CHROMIUM=$(command -v google-chrome)
           BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
           head="$REQUESTED_HEAD"
+          output=dist/visual-comparison
           case "$CHECK" in
+            candidate) ;;
             recipe) SCENARIO=recipe ;;
-            equivalent|allowed)
-              if [[ "$CHECK" == equivalent ]]; then SCENARIO=recipe; fi
+            self)
+              base="$head"
+              node --test frontend/test-fixtures/visual/semantics.test.cjs
+              ;;
+            *)
               base="$head"
               control_dir=$(mktemp -d)
-              head=$(node frontend/test-fixtures/visual/positive-control.cjs "$CHECK" "$base" "$control_dir")
+              head=$(node frontend/test-fixtures/visual/control.cjs "$CHECK" "$base" "$control_dir")
               PLAN="$control_dir/plan.json"
+              SCENARIO=$(node -p 'require(process.argv[1]).name' "$control_dir/control.json")
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
               ;;
           esac
-          args=(--scenario "$SCENARIO" --output dist/visual-comparison)
+          args=(--scenario "$SCENARIO" --output "$output")
           if [[ -n "$PLAN" ]]; then args+=(--plan "$PLAN"); fi
-          node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}"
+          case "$CHECK" in
+            shift|missing|aliases|name|ws|neighbor)
+              status=0
+              node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" --fail-fast || status=$?
+              mkdir -p "$output"
+              cp "$control_dir"/{plan,control}.json "$output/"
+              node frontend/test-fixtures/visual/check-control.cjs "$output" "$status" "$REQUESTED_HEAD"
+              ;;
+            *)
+              status=0
+              node frontend/test-fixtures/visual/compare.cjs "$base" "$head" "${args[@]}" || status=$?
+              if [[ -n "${control_dir:-}" ]]; then
+                cp "$control_dir"/{plan,control}.json "$output/"
+              fi
+              exit "$status"
+              ;;
+          esac
       - uses: actions/upload-artifact@v7
         if: always()
         with:
