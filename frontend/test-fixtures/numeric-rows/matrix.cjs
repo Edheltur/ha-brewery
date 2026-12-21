@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
+const { launch } = require("@ha-brewery/visual-tools");
 
 const url = "http://127.0.0.1:4158/frontend/test-fixtures/numeric-rows/";
 const input = "ha-input, .native input";
@@ -297,10 +297,7 @@ async function descriptions(page, mode) {
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox"],
-  });
+  const browser = await launch(["--no-sandbox"]);
   try {
     const page = await browser.newPage({ viewport: { width: 320, height: 1100 } });
     page.on("pageerror", (error) => console.error(error));

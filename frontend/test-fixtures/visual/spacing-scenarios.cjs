@@ -173,7 +173,9 @@ async function narrowLarge(card) {
 module.exports = {
   "water-tiles": {
     async open(page, url, language, dark) {
-      const card = await openPicker(page, url, language, dark);
+      return this.select(await openPicker(page, url, language, dark));
+    },
+    async select(card) {
       await card.locator('ha-tab-group-tab[panel="functional"]').click();
       await card.locator(".matrix .cell:has(.star)").click();
       await card.locator(".summary-description").waitFor();
@@ -301,7 +303,9 @@ module.exports = {
   },
   "water-history": {
     async open(page, url, language, dark) {
-      const card = await openPicker(page, url, language, dark);
+      return this.select(await openPicker(page, url, language, dark));
+    },
+    async select(card) {
       await card.locator('ha-tab-group-tab[panel="historical"]').click();
       await card.locator(".thumbnail img").scrollIntoViewIfNeeded();
       await card.locator(".thumbnail img").evaluate((image) => image.decode());

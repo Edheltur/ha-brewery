@@ -95,12 +95,10 @@ const broad = [
   "water-editor/light",
   "spacing-batch-overview/large",
 ];
-const pairs = compare(
-  "equivalent",
-  literal,
-  base,
-  broad.flatMap((key) => ["--strict", key]),
-);
+const pairs = compare("equivalent", literal, base, [
+  "--behavior",
+  ...broad.flatMap((key) => ["--strict", key]),
+]);
 assert.equal(pairs.length, broad.length);
 assert.equal(new Set(pairs.map((pair) => pair.key.split("/")[1])).size, 6);
 const color = mutate(

@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/visual-comparison.yml'
       - 'frontend/test-fixtures/visual/**'
+      - 'frontend/libs/visual-tools/**'
       - 'frontend/test-fixtures/action-menus/**'
   workflow_dispatch:
     inputs:
@@ -68,7 +69,6 @@ jobs:
           fi
           node --test "$fixture/semantics-check.cjs"
           node "$fixture/semantics.cjs" "$BASE" "$HEAD" > "$output/css.json"
-          node "$fixture/behavior.cjs" "$HEAD" | tee "$output/behavior.log"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             node "$fixture/control.cjs" "$HEAD" "$output/controls"
           else
@@ -77,7 +77,7 @@ jobs:
             args=()
             for pair in "${strict[@]}"; do args+=(--strict "$pair"); done
             for pair in "${report[@]}"; do args+=(--report "$pair"); done
-            node "$fixture/compare.cjs" "$BASE" "$HEAD" "${args[@]}" --output "$output/candidate"
+            node "$fixture/compare.cjs" "$BASE" "$HEAD" --behavior "${args[@]}" --output "$output/candidate"
           fi
       - uses: actions/upload-artifact@v7
         if: always()

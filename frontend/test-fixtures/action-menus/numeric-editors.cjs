@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
+const { launch } = require("@ha-brewery/visual-tools");
 
 const url = process.env.BREW_ACTIONS_URL || "http://127.0.0.1:4182/";
 const near = (a, b, description) => assert.ok(Math.abs(a - b) <= 1, `${description}: ${a} vs ${b}`);
@@ -275,10 +275,7 @@ async function resizeColumns(page) {
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox"],
-  });
+  const browser = await launch(["--no-sandbox"]);
   try {
     let sawWrap = false;
     for (const width of [320, 360]) {

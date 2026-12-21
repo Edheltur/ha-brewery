@@ -1,55 +1,62 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const os = require("node:os");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 const scenarios = require("./scenarios.cjs");
-const { build, serve } = require("./fixture.cjs");
-async function main() {
-  const [sha, ...names] = process.argv.slice(2);
-  assert.match(sha, /^[a-f0-9]{40}$/);
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "behavior-"));
-  const servers = [];
-  try {
-    const url = await serve(build(sha, work), servers);
-    for (const name of names.length
-      ? names
-      : [
-          "sparge",
-          "recipe",
-          "buttons",
-          "water-tiles",
-          "spacing-current-measurements",
-          "measurement-journal",
-          "water-editor",
-          "spacing-profile-invalid",
-          "water-history",
-          "water-planning",
-          "kettle-volumes",
-        ]) {
-      console.log(sha, name);
-      if (name === "buttons") {
-        await require("../action-menus/button-styles.cjs")(url, {
+const { withCards } = require("./fixture.cjs");
+const { observeResponses } = require("./evidence.cjs");
+
+async function behavior(browser, { url, manifest }, inputs, names = []) {
+  const http = [];
+  async function withPage(options, run) {
+    const page = await browser.newPage({ deviceScaleFactor: 2, ...options });
+    const received = observeResponses(page, url, manifest, inputs, "ru");
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+      await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
+      const result = await run(page);
+      http.push(await received());
+      assert.deepEqual(errors, []);
+      return result;
+    } finally {
+      await page.close();
+    }
+  }
+  for (const name of names.length
+    ? names
+    : [
+        "sparge",
+        "recipe",
+        "buttons",
+        "spacing-current-measurements",
+        "measurement-journal",
+        "water-editor",
+        "spacing-profile-invalid",
+        "water-history",
+        "water-planning",
+        "kettle-volumes",
+      ]) {
+    console.log(manifest.sha, name);
+    if (name === "buttons") {
+      await require("../action-menus/button-styles.cjs")(
+        url,
+        {
           width: 360,
           lang: "ru",
           size: 14,
           dark: true,
-        });
-        continue;
-      }
-      const browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
-      try {
-        const stress = name === "measurement-journal" || name === "water-editor";
-        const width = stress ? 320 : name === "spacing-current-measurements" ? 760 : 360;
-        const size = stress ? 28 : 14;
-        const page = await browser.newPage({
-          viewport: { width: width + 24, height: 1100 },
-          colorScheme: stress ? "light" : "dark",
-          deviceScaleFactor: 2,
-        });
-        const errors = [];
-        page.on("pageerror", (e) => errors.push(e.message));
-        await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
+        },
+        withPage,
+      );
+      continue;
+    }
+    const stress = name === "measurement-journal" || name === "water-editor";
+    const width = stress ? 320 : name === "spacing-current-measurements" ? 760 : 360;
+    const size = stress ? 28 : 14;
+    await withPage(
+      {
+        viewport: { width: width + 24, height: 1100 },
+        colorScheme: stress ? "light" : "dark",
+      },
+      async (page) => {
         const scenario = scenarios[name];
         const state = await scenario.open(page, url, "ru", !stress);
         if (name === "recipe" || name === "sparge") {
@@ -69,14 +76,27 @@ async function main() {
           await state.check(state.card);
           console.log(name, ...actual, "passed");
         }
-        assert.deepEqual(errors, []);
-      } finally {
-        await browser.close();
-      }
-    }
-  } finally {
-    for (const server of servers) server.kill();
-    fs.rmSync(work, { recursive: true, force: true });
+
+        // Both tabs use the same picker, language, theme and size. Return after restoring the token.
+        if (name === "water-history" && !names.length) {
+          const tiles = await scenarios["water-tiles"].select(state.card);
+          await tiles.check();
+          console.log("water-tiles", width, size, "passed");
+          const restored = await scenario.select(state.card);
+          await restored.check();
+          await state.card.locator(".cities").waitFor();
+          assert.equal(await state.card.locator(".matrix .cell:has(.star)").isVisible(), false);
+        }
+      },
+    );
   }
+  return http;
 }
-main();
+module.exports = { behavior };
+if (require.main === module) {
+  const [sha, ...names] = process.argv.slice(2);
+  withCards([sha], async (browser, [card], inputs) => {
+    const http = await behavior(browser, card, inputs, names);
+    console.log(JSON.stringify({ build: card.manifest, http }));
+  });
+}

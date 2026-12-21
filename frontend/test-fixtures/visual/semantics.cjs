@@ -1,11 +1,7 @@
-const { execFileSync } = require("node:child_process");
+const { git } = require("@ha-brewery/visual-tools");
 const tokenize = require("postcss/lib/tokenize");
 const { Input, parse: parseCss } = require("postcss");
 const { parse: parseVue } = require("vue/compiler-sfc");
-
-function git(...args) {
-  return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-}
 
 function declarations(path, source) {
   if (source === null) return [];
@@ -193,7 +189,7 @@ function audit(base, head, registry = {}) {
   return changed;
 }
 
-module.exports = { audit, git };
+module.exports = { audit };
 if (require.main === module) {
   const [base, head] = process.argv.slice(2);
   for (const sha of [base, head]) require("node:assert/strict").match(sha, /^[a-f0-9]{40}$/);
