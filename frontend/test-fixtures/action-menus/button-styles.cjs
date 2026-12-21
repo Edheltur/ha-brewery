@@ -55,7 +55,7 @@ async function captureFrame(page) {
 
 async function buttonGeometry(
   button,
-  { disabled = false, clipped = false, blocked = disabled } = {},
+  { disabled = false, clipped = false, blocked = disabled, check = (probe) => probe() } = {},
 ) {
   if (!blocked) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -212,7 +212,7 @@ async function buttonGeometry(
   assert.equal(result.overflow, false, JSON.stringify(result));
   assert.equal(result.overlap, false, JSON.stringify(result));
   assert.ok(result.lineCount && result.size[1] >= 40, JSON.stringify(result));
-  assert.equal(result.linesFit, !clipped, JSON.stringify(result));
+  check(() => assert.equal(result.linesFit, !clipped, JSON.stringify(result)));
   assert.equal(result.disabled, disabled, JSON.stringify(result));
   if (clipped) assert.ok(result.hitSamples >= 2, JSON.stringify(result));
   else if (!blocked || disabled)
@@ -261,7 +261,13 @@ async function buttonGeometry(
         await restore.dispose();
       }
     }
-    images.push({ image, expected, state: images.state, geometry: result });
+    images.push({
+      image,
+      expected,
+      state: images.state,
+      geometry: result,
+      environment: environments.get(button.page()),
+    });
   }
   return result;
 }
@@ -294,17 +300,34 @@ async function openPanel(panel) {
   );
 }
 
-async function emptyCatalog(page, origin, { width, lang, size, dark }, baseline) {
+const environments = new WeakMap();
+
+async function openSurface(page, url, card, { width, lang, size, dark }) {
+  // The fixture's main element has 12 CSS px margins on each side.
+  await page.setViewportSize({ width: width + 24, height: 900 });
+  await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+  await page.goto(url);
+  const actual = await card.evaluate((node) => ({
+    width: node.getBoundingClientRect().width,
+    ...window.fixture.environment(),
+    size: parseFloat(getComputedStyle(node).fontSize),
+    dpr: devicePixelRatio,
+  }));
+  assert.deepEqual(actual, { width, language: lang, size, dark, zone: "Europe/Riga", dpr: 2 });
+  environments.set(page, actual);
+}
+
+async function emptyCatalog(page, origin, profile, baseline, check) {
+  const { width, lang, size, dark } = profile;
   const params = new URLSearchParams({ buttonStyles: "", lang, size: String(size) });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
   const button = card.locator(".catalog-import-action");
   const result = {};
-  await page.goto(`${origin}?${params}&empty`);
+  await openSurface(page, `${origin}?${params}&empty`, card, profile);
   await focusButton(page, button);
   const clipped = baseline && lang === "ru" && size === 28 && width < 760;
-  result.empty = await capture("empty", button, { clipped });
+  result.empty = await capture("empty", button, { clipped, check });
   assert.ok(result.empty.icon && result.empty.focus);
   result.emptyPeers = await card.locator(".catalog-empty .content").evaluate((content) => {
     const rects = [...content.children].map((element) => element.getBoundingClientRect());
@@ -323,7 +346,8 @@ async function emptyCatalog(page, origin, { width, lang, size, dark }, baseline)
   return result;
 }
 
-async function recipeAndWater(page, origin, { width, lang, size, dark }) {
+async function recipeAndWater(page, origin, profile) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({
     buttonStyles: "",
     numericEditors: "",
@@ -331,11 +355,10 @@ async function recipeAndWater(page, origin, { width, lang, size, dark }) {
     size: String(size),
   });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
   const button = card.locator(".catalog-import-action");
   const result = {};
-  await page.goto(`${origin}?${params}`);
+  await openSurface(page, `${origin}?${params}`, card, profile);
   result.filled = await capture("filled", button);
   await button.getByRole("button").click();
   await card.locator('input[type="file"]').waitFor({ state: "attached" });
@@ -424,12 +447,12 @@ function compare(before, after, { width, lang, size }) {
   return growth;
 }
 
-async function brewActions(page, origin, { width, lang, size, dark }) {
+async function brewActions(page, origin, profile) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({ buttonStyles: "", brew: "", lang, size: String(size) });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
-  await page.goto(`${origin}?${params}`);
+  await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
   const active = await capture("batch-active", card.locator(".batch-actions > ha-button"));
   await card.locator(".batch-actions > ha-button").click();
@@ -492,7 +515,8 @@ async function brewActions(page, origin, { width, lang, size, dark }) {
   };
 }
 
-async function plannedActions(page, origin, { width, lang, size, dark }) {
+async function plannedActions(page, origin, profile) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({
     buttonStyles: "",
     batch: "planned",
@@ -500,9 +524,8 @@ async function plannedActions(page, origin, { width, lang, size, dark }) {
     size: String(size),
   });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
-  await page.goto(`${origin}?${params}`);
+  await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
   const start = await capture("start", card.locator(".batch-actions > ha-button"));
   const tasks = card.locator("ha-expansion-panel").filter({ has: page.locator("ul.tasks") });
@@ -528,12 +551,12 @@ async function plannedActions(page, origin, { width, lang, size, dark }) {
   return { start, taskButton, taskPending, taskRetry, taskRetryBlocked, taskStale };
 }
 
-async function completedActions(page, origin, { width, lang, size, dark }) {
+async function completedActions(page, origin, profile) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({ buttonStyles: "", batch: "completed", lang, size });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
-  await page.goto(`${origin}?${params}`);
+  await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
   const details = await page.evaluate(() => fixture.message("brew.report.batch_details"));
   await card.getByText(details, { exact: true }).click();
@@ -544,7 +567,8 @@ async function completedActions(page, origin, { width, lang, size, dark }) {
   return geometry;
 }
 
-async function mineralActions(page, origin, { width, lang, size, dark }, mode) {
+async function mineralActions(page, origin, profile, mode) {
+  const { lang, size, dark } = profile;
   const params = new URLSearchParams({
     buttonStyles: "",
     numericEditors: "",
@@ -554,9 +578,8 @@ async function mineralActions(page, origin, { width, lang, size, dark }, mode) {
     size,
   });
   if (dark) params.set("dark", "");
-  await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
-  await page.goto(`${origin}?${params}`);
+  await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   const edit = await page.evaluate(() => fixture.message("ui.planning.edit_volumes"));
@@ -619,9 +642,9 @@ async function inBrowser(run, errors, images) {
   }
 }
 
-async function collect(origin, profile, errors, baseline, images) {
+async function collect(origin, profile, errors, baseline, images, check) {
   const empty = await inBrowser(
-    (page) => emptyCatalog(page, origin, profile, baseline),
+    (page) => emptyCatalog(page, origin, profile, baseline, check),
     errors,
     images,
   );
@@ -743,6 +766,7 @@ async function compareImages(page, before, after, profile) {
       unexpectedPixels: effect.count,
       before: left.geometry,
       after: right.geometry,
+      environments: { base: left.environment, head: right.environment },
     };
     fs.writeFileSync(
       path.join(directory, "measurements.json"),
@@ -767,8 +791,9 @@ async function compareImages(page, before, after, profile) {
             continue;
           const beforeImages = [],
             afterImages = [];
-          const before = baseUrl && (await collect(baseUrl, profile, errors, true, beforeImages));
-          const after = await collect(url, profile, errors, false, afterImages);
+          const before =
+            baseUrl && (await collect(baseUrl, profile, errors, true, beforeImages, check));
+          const after = await collect(url, profile, errors, false, afterImages, check);
           const images = before
             ? await inBrowser(
                 (page) => compareImages(page, beforeImages, afterImages, profile),

@@ -105,13 +105,15 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:4182/ >/dev/null
           printf '{"base":"%s","head":"%s","haFrontend":"20261028.4","chromium":"%s"}\n' \
             "$base" "$head" "$(google-chrome --product-version)" > "$output/button-revisions.json"
+          failed=0
           for lang in ru en; do
             for size in 28 14; do
               BREW_BUTTON_PROFILE="$WIDTH,$lang,$size,$DARK" BREW_BUTTON_OUTPUT="$output/button-states" \
                 BREW_BUTTON_BASE_URL=http://127.0.0.1:4183/ BREW_ACTIONS_URL=http://127.0.0.1:4182/ \
-                node "$fixture/button-styles.cjs" | tee -a "$output/button-styles.jsonl"
+                node "$fixture/button-styles.cjs" | tee -a "$output/button-styles.jsonl" || failed=1
             done
           done
+          exit "$failed"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

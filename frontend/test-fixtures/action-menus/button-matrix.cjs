@@ -66,6 +66,14 @@ function verifyMatrix(root, base, head) {
       );
       const directory = path.join(images, name);
       verifySet(fs.readdirSync(directory), states, `${name} state directories`);
+      const environment = {
+        width: row.width,
+        language: row.lang,
+        dark: row.dark,
+        zone: "Europe/Riga",
+        size: row.size,
+        dpr: 2,
+      };
       for (const result of row.images) {
         const { state, changedPixels, unexpectedPixels } = result;
         const label = `${name}/${state}`;
@@ -94,12 +102,18 @@ function verifyMatrix(root, base, head) {
           label,
         );
         assert.ok(measurement.before && measurement.after, label);
+        assert.deepEqual(
+          measurement.environments,
+          { base: environment, head: environment },
+          `${label} measured environment`,
+        );
       }
       profiles.push({
         artifact,
         profile: name,
         chromium: revisions.chromium,
         growth,
+        environments: { base: environment, head: environment },
         images: row.images,
       });
     }

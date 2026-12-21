@@ -24,6 +24,7 @@ function fixture(t) {
       for (const lang of ["ru", "en"]) {
         for (const size of [14, 28]) {
           const growth = width < 760 && lang === "ru" && size === 28 ? 20 : 0;
+          const environment = { width, language: lang, dark, zone: "Europe/Riga", size, dpr: 2 };
           const images = states.map((state) => {
             const changedPixels = growth > 0 && state === "empty" ? 1 : 0;
             const result = { state, changedPixels, unexpectedPixels: 0 };
@@ -40,7 +41,12 @@ function fixture(t) {
             if (changedPixels) fs.writeFileSync(path.join(dir, "expected.png"), png);
             fs.writeFileSync(
               path.join(dir, "measurements.json"),
-              JSON.stringify({ ...result, before: {}, after: {} }),
+              JSON.stringify({
+                ...result,
+                before: {},
+                after: {},
+                environments: { base: environment, head: environment },
+              }),
             );
             return result;
           });
@@ -93,6 +99,20 @@ test("rejects absent part, mixed revisions, duplicate profile and lost evidence"
   fs.writeFileSync(log, rows.join("\n"));
   assert.throws(() => verifyMatrix(root, base, head), /comparison rows/);
   fs.writeFileSync(log, originalLog);
+
+  const measurement = path.join(
+    part,
+    "button-states",
+    "320-ru-28-light",
+    "empty",
+    "measurements.json",
+  );
+  const originalMeasurement = fs.readFileSync(measurement, "utf8");
+  const mismatched = JSON.parse(originalMeasurement);
+  mismatched.environments.head.width = 296;
+  fs.writeFileSync(measurement, JSON.stringify(mismatched));
+  assert.throws(() => verifyMatrix(root, base, head), /empty measured environment/);
+  fs.writeFileSync(measurement, originalMeasurement);
 
   fs.unlinkSync(
     path.join(part, "button-states", "320-ru-28-light", "empty", "effect-difference.png"),
