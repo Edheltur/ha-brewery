@@ -694,10 +694,9 @@ const callWS = async (msg) => {
         revision: 1,
         water: {
           targets: { calcium: 55 },
-          author:
-            numericEditors || buttonStyles
-              ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
-              : [],
+          author: numericEditors
+            ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
+            : [],
           catalog: [],
         },
       };

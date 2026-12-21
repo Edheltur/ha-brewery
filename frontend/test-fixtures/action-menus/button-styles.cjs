@@ -144,7 +144,12 @@ async function emptyCatalog(page, origin, { width, lang, size, dark }, baseline)
 }
 
 async function recipeAndWater(page, origin, { width, lang, size, dark }) {
-  const params = new URLSearchParams({ buttonStyles: "", lang, size: String(size) });
+  const params = new URLSearchParams({
+    buttonStyles: "",
+    numericEditors: "",
+    lang,
+    size: String(size),
+  });
   if (dark) params.set("dark", "");
   await page.setViewportSize({ width, height: 900 });
   const card = page.locator("brewery-card");
@@ -324,7 +329,7 @@ async function collect(origin, profile, errors, baseline) {
 (async () => {
   const errors = [];
   for (const width of [320, 360, 760])
-    for (const lang of ["en", "ru"])
+    for (const lang of ["ru", "en"])
       for (const size of [28, 14])
         for (const dark of [false, true]) {
           const profile = { width, lang, size, dark };
