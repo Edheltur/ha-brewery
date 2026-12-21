@@ -16,6 +16,19 @@ async function buttonGeometry(
 ) {
   if (!blocked) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
+  await button.page().evaluate(
+    () =>
+      new Promise((resolve) => {
+        const fallback = setTimeout(resolve, 100);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            clearTimeout(fallback);
+            resolve();
+          }),
+        );
+      }),
+  );
+  await button.page().mouse.move(0, 0);
   const { hitPoints, ...result } = await button.evaluate((host) => {
     const shadow = host.shadowRoot;
     const base = shadow.querySelector('[part~="base"]');
@@ -231,7 +244,11 @@ async function focusButton(page, button) {
 
 async function openPanel(panel) {
   await panel.getByRole("button").first().click();
-  await panel.locator('[role="region"][style*="overflow: initial"]').waitFor();
+  const region = panel.locator('[role="region"][style*="overflow: initial"]');
+  await region.waitFor();
+  await region.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))),
+  );
 }
 
 async function emptyCatalog(page, origin, { width, lang, size, dark }, baseline) {
