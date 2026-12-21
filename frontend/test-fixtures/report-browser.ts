@@ -2,7 +2,11 @@ import { createApp, h, shallowRef } from "vue";
 import Apex from "../charts/apex";
 import { samplePchip, type ChartPoint } from "../charts/pchip";
 import Card from "../brewery-card.vue";
-import { stageAppearance } from "../screens/brew-stage-appearance";
+import ReportChemistry from "../screens/report/report-chemistry.vue";
+import { createBreweryLocalization } from "../localization";
+import ContextMessage from "../context-message.vue";
+import BrewReadinessGroup from "../screens/brew-readiness-group.vue";
+import { seriesColor, stageAppearance } from "../screens/brew-stage-appearance";
 import BrewControls from "../screens/brew-controls.vue";
 import BrewJournal from "../screens/brew-journal.vue";
 import BrewCooling from "../screens/brew-cooling.vue";
@@ -538,15 +542,18 @@ function relativeLuminance(color: string) {
     .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0);
 }
 
-function expectStageContrast(colors: readonly string[]) {
+function expectContrast(colors: readonly string[]) {
   const background = relativeLuminance(getComputedStyle(card).backgroundColor);
   for (const color of colors) {
     const foreground = relativeLuminance(color);
     check(
       (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05) >= 3,
-      "Insufficient stage contrast: " + color,
+      "Insufficient contrast: " + color,
     );
   }
+}
+function expectStageContrast(colors: readonly string[]) {
+  expectContrast(colors);
   const channels = colors.map((color) => color.match(/\d+/g)!.slice(0, 3).map(Number));
   check(
     Math.hypot(...channels[0]!.map((value, index) => value - channels[1]![index]!)) >= 40,
@@ -737,12 +744,18 @@ async function run() {
   const { state: baseState, report: baseReport } = reportPair();
   const { state: revisedState, report: newer } = reportPair(true);
   const verifyFormatting = settings.has("formatting");
-  const chartGeometry = settings.has("chart-geometry");
+  const chartColors = settings.has("chart-colors");
+  const chartGeometry = chartColors || settings.has("chart-geometry");
   const boilDuration = 3593.25;
   const firstBoilReading = 11.5;
   if (chartGeometry) {
     card.style.fontSize = settings.has("large") ? "28px" : "14px";
     card.style.backgroundColor = "var(--card-background-color)";
+    if (chartColors) {
+      // Give cooling a visible timing segment in the compact comparison.
+      baseReport.stages.find(({ stage }) => stage === "cooling")!.finished = true;
+      baseReport.stage = baseState.stage = "completed";
+    }
     const boil = baseReport.stages.find(({ stage }) => stage === "boil")!;
     boil.elapsed_seconds = boilDuration;
     const mash = baseReport.stages.find(({ stage }) => stage === "mashing")!;
@@ -1040,6 +1053,126 @@ async function run() {
       () => figures.every((figure) => rendered.has(figure)),
       "Charts did not finish drawing",
     );
+
+    // Composite SVG paint over the card before measuring contrast.
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    function expectSeries(
+      figure: Element,
+      quantity: Parameters<typeof seriesColor>[0],
+      isDark: boolean,
+    ) {
+      const probe = document.createElement("span");
+      probe.style.color = seriesColor(quantity, isDark);
+      const color = probe.style.color;
+      const lines = [...figure.querySelectorAll(".apexcharts-line")];
+      const markers = [...figure.querySelectorAll(".apexcharts-series .apexcharts-marker")].filter(
+        (node) => getComputedStyle(node).fill !== "rgba(0, 0, 0, 0)",
+      );
+      if (!figures.includes(figure)) {
+        const index = quantity === "ph" ? 0 : quantity === "density" ? 1 : 3;
+        check(
+          figure.getAttribute("aria-label") === initialNames[index],
+          "Standalone chart label " + quantity,
+        );
+      }
+      check(quantity === "difference" || lines.length, "Missing line " + quantity);
+      check(markers.length, "Missing markers " + quantity);
+      for (const actual of [
+        ...lines.map((node) => getComputedStyle(node).stroke),
+        ...markers.map((node) => getComputedStyle(node).fill),
+      ]) {
+        check(
+          actual === color || actual === color.replace("rgb(", "rgba(").replace(")", ", 0.85)"),
+          quantity + ": " + actual + " expected " + color,
+        );
+        canvas.fillStyle = getComputedStyle(card).backgroundColor;
+        canvas.fillRect(0, 0, 1, 1);
+        canvas.fillStyle = actual;
+        canvas.fillRect(0, 0, 1, 1);
+        expectContrast(["rgb(" + canvas.getImageData(0, 0, 1, 1).data.slice(0, 3).join(",") + ")"]);
+      }
+    }
+    async function expectNames(locale: string, scale: "°P" | "SG") {
+      const localization = createBreweryLocalization();
+      await localization.setLocale(locale);
+      const { t } = localization.state.get();
+      const brew = t("brew.report.time_axis.brew_hours");
+      const stage = t("brew.report.time_axis.stage_minutes");
+      const labels = [
+        [t("brew.measurements.ph.title"), "pH", brew],
+        [t("brew.measurements.density.title"), scale, brew],
+        [t("brew.journal.fields.power_w"), t("units.power.W"), stage],
+        [t("brew.measurements.temperature.title"), "°C", stage],
+        [
+          t("brew.report.metrology.chart"),
+          t("brew.report.metrology.difference"),
+          t("brew.report.metrology.mean_density"),
+        ],
+      ];
+      return labels.map((parts, index) => {
+        const name = parts.join(" · ");
+        check(
+          parts.every(Boolean) && figures[index]!.getAttribute("aria-label") === name,
+          "Expected figure: " + name,
+        );
+        return name;
+      });
+    }
+    const initialNames = await expectNames(language, "°P");
+    function expectSeriesColors(isDark: boolean) {
+      const band = ph!.querySelector<SVGPathElement>("path.apexcharts-rangeArea");
+      check(band && band.getBoundingClientRect().height > 0, "Missing pH band");
+      const paint = getComputedStyle(band);
+      const probe = document.createElement("span");
+      probe.style.color = seriesColor("ph", isDark) + "33"; // 51 / 255 = 0.2
+      check(
+        paint.fill === probe.style.color && paint.fillOpacity === "1" && paint.opacity === "1",
+        "Unexpected pH band fill or opacity: " + paint.fill,
+      );
+      (["ph", "density", "power", "temperature", "difference"] as const).forEach(
+        (quantity, index) => expectSeries(figures[index]!, quantity, isDark),
+      );
+    }
+    const statuses = ["success", "warning", "error"] as const;
+    const host = root.appendChild(document.createElement("div"));
+    const messages = createApp({
+      setup() {
+        provideRecipeScreenUi(() => hass.value);
+        return () => [
+          ...statuses.map((severity) => h(ContextMessage, { severity }, () => severity)),
+          h(BrewReadinessGroup, { label: "Ready", checked: true, pending: false, disabled: false }),
+        ];
+      },
+    });
+    messages.mount(host);
+    await new Promise(requestAnimationFrame);
+    const fallback = ["rgb(56, 142, 60)", "rgb(184, 95, 0)", "rgb(198, 40, 40)"];
+    function expectStatuses(changed?: string) {
+      statuses.forEach((name, index) => {
+        const color = name === changed ? "rgb(13, 57, 91)" : fallback[index]!;
+        check(getComputedStyle(host.querySelector("." + name + " ha-icon")!).color === color, name);
+        if (name === "success")
+          check(
+            getComputedStyle(host.querySelector(".readiness-icon")!).color === color,
+            "Readiness mismatch " +
+              getComputedStyle(host.querySelector(".readiness-icon")!).color +
+              " expected " +
+              color,
+          );
+      });
+      expectSeriesColors(dark);
+    }
+    expectContrast(fallback);
+    expectStatuses();
+    for (const name of statuses) {
+      const token = "--" + name + "-color";
+      card.style.setProperty(token, "rgb(13, 57, 91)");
+      expectStatuses(name);
+      card.style.removeProperty(token);
+      expectStatuses();
+    }
+    messages.unmount();
+    host.remove();
     const swatches = [...report.querySelectorAll<HTMLElement>(".swatch")];
     const timingSection = swatches[0]!.closest("section")!;
     const expectedColor = (stage: string, isDark: boolean) => {
@@ -1049,8 +1182,12 @@ async function run() {
     };
     const stages = ["pre_boil", "boil"] as const;
     function expectReportColors(isDark: boolean) {
-      const colors = stages.map((stage, offset) => {
-        const index = offset + 1;
+      const total = baseReport.stages.reduce(
+        (sum, item) => sum + (item.finished ? item.elapsed_seconds : 0),
+        0,
+      );
+      const colors = [...stages, "cooling"].map((stage) => {
+        const index = baseReport.stages.findIndex((item) => item.stage === stage);
         const segment = timingSection.querySelectorAll<HTMLElement>(".track .fill")[index]!;
         const color = expectedColor(stage, isDark);
         check(
@@ -1058,10 +1195,22 @@ async function run() {
             getComputedStyle(swatches[index]!).backgroundColor === color,
           "Timing colors disagree with the stage palette",
         );
+        if (stage !== "pre_boil") {
+          const plot = stage === "boil" ? boil! : cooling!;
+          const stroke = getComputedStyle(plot.querySelector(".apexcharts-line")!).stroke;
+          check(
+            stroke === color.replace("rgb(", "rgba(").replace(")", ", 0.85)"),
+            stage + " line disagrees with legend",
+          );
+          if (chartColors)
+            check(segment.getBoundingClientRect().width > 0, "Invisible segment " + stage);
+        }
         check(
           Math.abs(
             parseFloat(segment.style.width) -
-              (100 * baseReport.stages[index]!.elapsed_seconds) / (1800 + boilDuration),
+              (baseReport.stages[index]!.finished
+                ? (100 * baseReport.stages[index]!.elapsed_seconds) / total
+                : 0),
           ) < 0.001,
           "Timing proportions changed",
         );
@@ -1070,6 +1219,7 @@ async function run() {
       expectStageContrast(colors);
     }
     expectReportColors(dark);
+    if (chartColors) return;
     const timing = () => {
       const phTicks = expectTimeGeometry(ph!, baseReport.elapsed_seconds, true);
       const densityTicks = expectTimeGeometry(density!, baseReport.elapsed_seconds, true);
@@ -1316,6 +1466,8 @@ async function run() {
     expectTimeGeometry(boil!, boilDuration, false, oppositeLanguage);
     expectTimeGeometry(cooling!, 90, false, oppositeLanguage);
     expectReportColors(nextDark);
+    expectSeriesColors(nextDark);
+    await expectNames(oppositeLanguage, "SG");
     check(
       stableCharts() &&
         ws === beforeTheme &&
@@ -1427,12 +1579,36 @@ async function run() {
         "Cooling report did not switch between single, missing and charted measurements",
       );
       expectTemperatureTable(reportCooling, readings);
+      if (count > 1) expectSeries(reportCooling.querySelector("figure")!, "temperature", dark);
       if (count === 1)
         check(reportCooling.querySelector("dd")?.textContent === "0 °C", "Zero disappeared");
       if (count === 0)
         check(reportCooling.querySelector("dd")?.textContent === "—", "Missing became zero");
     }
     app.unmount();
+    const chemistryHost = root.appendChild(document.createElement("div"));
+    for (const quantity of ["ph", "density"] as const) {
+      const report = {
+        ...baseReport,
+        ph: quantity === "ph" ? baseReport.ph : [],
+        density: quantity === "density" ? baseReport.density : [],
+      };
+      const state = { ...baseState };
+      delete state.mash_ph_target;
+      const single = createApp({
+        setup() {
+          provideRecipeScreenUi(() => hass.value);
+          return () => h(ReportChemistry, { report, state });
+        },
+      });
+      single.mount(chemistryHost);
+      await until(() => chemistryHost.querySelector(".apexcharts-marker"), "Missing single series");
+      const plots = chemistryHost.querySelectorAll("figure");
+      check(plots.length === 1, "Expected only " + quantity);
+      expectSeries(plots[0]!, quantity, dark);
+      single.unmount();
+    }
+    chemistryHost.remove();
     const activeStateCooling = shallowRef(baseState);
     const coolingApp = createApp({
       setup() {
@@ -1460,6 +1636,7 @@ async function run() {
         "Active cooling did not switch between single, missing and charted measurements",
       );
       expectTemperatureTable(coolingHost, readings);
+      if (count > 1) expectSeries(coolingHost.querySelector("figure")!, "temperature", dark);
       if (count === 1) check(coolingHost.textContent?.includes("0 °C"), "Active zero disappeared");
       if (count === 0)
         check(!coolingHost.textContent?.trim(), "Missing active temperature became zero");

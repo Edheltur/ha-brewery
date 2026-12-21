@@ -59,7 +59,7 @@ ha-icon {
   color: var(--secondary-text-color);
 }
 .success ha-icon {
-  color: var(--success-color, #2e7d32);
+  color: var(--success-color, #388e3c);
 }
 .warning ha-icon {
   color: var(--warning-color, #b85f00);

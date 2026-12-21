@@ -276,6 +276,18 @@ window.fixture = {
     state = measurementStates[stage];
     publish(state);
   },
+  setCooling() {
+    state = {
+      ...snapshot("cooling"),
+      revision: state.revision + 1,
+      observed_at: afterStart(300),
+      cooling: [92, 75, 58, 44, 32].map((temperature_c, index) => ({
+        occurred_at: afterStart(index * 60),
+        temperature_c,
+      })),
+    };
+    publish(state);
+  },
   setStage(stage) {
     state = { ...snapshot(stage), revision: state.revision + 1 };
     publish(state);

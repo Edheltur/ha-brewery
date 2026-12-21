@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { seriesColor } from "./brew-stage-appearance";
 import { computed } from "vue";
 import CoolingMeasurements from "./report/cooling-measurements.vue";
 import ReportChart from "../charts/report-chart.vue";
@@ -64,7 +65,7 @@ function age(elapsed: number | undefined) {
       :values-label="text('brew.report.chart_values')"
       :unavailable-label="text('ui.states.unavailable')"
       :x-min="0"
-      color="#38BBD5"
+      :color="seriesColor('temperature', dark)"
       :show-values="false"
       :point-details="
         state.cooling?.map((reading, index) =>

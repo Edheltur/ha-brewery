@@ -515,6 +515,33 @@ module.exports = {
     },
     peers: [["field", "neighbor"]],
   },
+  cooling: {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setCooling());
+      await card.locator(".report-chart .apexcharts-line").first().waitFor();
+      return {
+        card,
+        async check(card) {
+          const color = dark ? "rgba(113, 134, 222, 0.85)" : "rgba(59, 81, 169, 0.85)";
+          const plot = card.locator(".report-chart");
+          assert.equal(
+            await plot
+              .locator(".apexcharts-line")
+              .first()
+              .evaluate((node) => getComputedStyle(node).stroke),
+            color,
+          );
+          await within(plot);
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      plot: target(".report-chart", "width", "height"),
+      line: target(".report-chart .apexcharts-line", "stroke"),
+    },
+  },
   "spacing-preparation": {
     async open(page, url, language, dark) {
       const card = await openBrew(page, url, language, dark, { operationRows: "" });
