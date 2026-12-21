@@ -22,6 +22,30 @@ async function openPicker(page, url, language, dark) {
   return card;
 }
 
+async function openBrew(page, url, language, dark, params = {}) {
+  const card = await open(page, url, language, dark, { brew: "", ...params });
+  await card.locator(".batches ha-list-item-button").click();
+  await card.getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true }).click();
+  await card.locator(".brew-controls").waitFor();
+  return card;
+}
+
+async function openWaterPlanning(page, url, language, dark, params = {}) {
+  const card = await open(page, url, language, dark, {
+    batch: "planned",
+    waterPlanning: "target",
+    ...params,
+  });
+  await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
+  await card
+    .getByText(language === "ru" ? "Изменить водоподготовку" : "Edit water preparation", {
+      exact: true,
+    })
+    .click();
+  return card;
+}
+
 async function layout(page, { card, check }) {
   return { geometryChecks: await check?.(card) };
 }
@@ -370,17 +394,7 @@ module.exports = {
   },
   "water-planning": {
     async open(page, url, language, dark) {
-      const card = await open(page, url, language, dark, {
-        batch: "planned",
-        waterPlanning: "target",
-      });
-      await card.locator(".batches ha-list-item-button").click();
-      await card.locator("#batch-tab-technology").click();
-      await card
-        .getByText(language === "ru" ? "Изменить водоподготовку" : "Edit water preparation", {
-          exact: true,
-        })
-        .click();
+      const card = await openWaterPlanning(page, url, language, dark);
       await page.waitForFunction(() => window.waterReplies.length === 1);
       await page.evaluate(() => window.waterReplies[0].resolve("first", 1.2));
       await card
@@ -425,6 +439,208 @@ module.exports = {
     behavior: layout,
     targets: {
       kettle: target(".kettle", "grid-template-columns", "row-gap", "column-gap"),
+    },
+  },
+  "spacing-creation": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { spacingCreation: "" });
+      await card.locator(".recipes .recipe-row").click();
+      await card
+        .getByRole("button", {
+          name: language === "ru" ? "Запланировать партию" : "Plan a batch",
+          exact: true,
+        })
+        .click();
+      await card.locator(".creation-heading").waitFor();
+      await card.locator("form .confirm").getByRole("button").click();
+      await card.locator('[data-form-field="mash_water_volume"] .helper').waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { screen },
+  },
+  "spacing-no-scale": {
+    async open(page, url, language, dark) {
+      const card = await openWaterPlanning(page, url, language, dark, { spacingNoScale: "" });
+      await card.locator(".scale-unavailable").waitFor();
+      await page.waitForFunction(() => window.waterReplies.length === 1);
+      await page.evaluate(() => window.waterReplies[0].resolve("first", 1.2));
+      await card.locator(".mineralization .water-warning").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { scale: target(".scale-unavailable", "gap") },
+  },
+  "spacing-mash-ph": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        waterPlanning: "target",
+        spacingPh: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-technology").click();
+      await card
+        .getByText(language === "ru" ? "Изменить целевой pH" : "Edit mash pH target", {
+          exact: true,
+        })
+        .click();
+      await card.locator('[data-form-row="mash_ph_lower"] .row-help').waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      row: target('[data-form-row="mash_ph_lower"]', "column-gap"),
+      field: target('[data-form-field="mash_ph_lower"]', "margin-bottom"),
+      neighbor: target('[data-form-field="mash_ph_upper"]', "margin-bottom"),
+    },
+    peers: [["field", "neighbor"]],
+  },
+  "spacing-preparation": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setStage("preparation"));
+      await card.locator(".operation:not(.compact)").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      operation: target(".operations > .operation:first-child", "row-gap", "column-gap", "padding"),
+    },
+  },
+  "spacing-additions": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setAdditions("boil"));
+      await card.locator(".additions .operation.compact").first().waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      operation: target(".additions > .operation.compact:first-child", "padding", "gap"),
+      next: target(".additions > .operation.compact:nth-child(2)", "padding"),
+    },
+    peers: [["operation", "next"]],
+  },
+  "spacing-current-measurements": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark, { spacingJournal: "" });
+      await card.locator(".measurements > li:first-child").waitFor();
+      return {
+        card,
+        async check() {
+          const detail = card.locator(".measurements > li:first-child .measurement-detail");
+          return detail.evaluate(
+            (node, root) => {
+              const readings = node.querySelector(".readings");
+              const property = "--ha-space-3";
+              const old = root.getAttribute("style");
+              const read = () => {
+                const css = getComputedStyle(readings);
+                return { columns: css.gridTemplateColumns, gap: css.columnGap };
+              };
+              const before = read();
+              const style = getComputedStyle(node);
+              const applicable = parseFloat(style.width) >= 34 * parseFloat(style.fontSize);
+              try {
+                root.style.setProperty(property, "15px");
+                const after = read();
+                // A source-literal base keeps 12px. A tokenized active rule follows the probe.
+                const rootNode = node.getRootNode();
+                const tokenized = [...rootNode.styleSheets, ...rootNode.adoptedStyleSheets].some(
+                  (sheet) =>
+                    [...sheet.cssRules].some(
+                      (rule) =>
+                        rule.conditionText?.includes("34em") &&
+                        [...rule.cssRules].some(
+                          (child) =>
+                            child.selectorText &&
+                            readings.matches(child.selectorText) &&
+                            child.style.columnGap.includes(property),
+                        ),
+                    ),
+                );
+                if (
+                  before.gap !== (applicable ? "12px" : "normal") ||
+                  after.gap !== (applicable ? (tokenized ? "15px" : "12px") : "normal")
+                ) {
+                  throw new Error(JSON.stringify({ applicable, tokenized, before, after }));
+                }
+                return { applicable, tokenized, before, after };
+              } finally {
+                if (old === null) root.removeAttribute("style");
+                else root.setAttribute("style", old);
+              }
+            },
+            await card.elementHandle(),
+          );
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      first: target(".measurements > li:first-child", "padding-block-start"),
+      second: target(".measurements > li:nth-child(2)", "padding-block-start"),
+      header: target(".measurements > li:first-child header", "row-gap", "column-gap"),
+      readings: target(".measurements > li:first-child .readings", "column-gap"),
+    },
+    peers: [["first", "second"]],
+  },
+  "spacing-measurement-form": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setActionDetails("boil"));
+      const button = card.getByRole("button", {
+        name: language === "ru" ? "Измерить сусло" : "Measure wort",
+        exact: true,
+      });
+      await button.waitFor();
+      await page.waitForFunction(
+        () => customElements.get("ha-radio-group") && customElements.get("ha-radio-option"),
+      );
+      await button.click();
+      await card.locator("ha-radio-group.measurement-destination").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { destinations: target(".measurement-destination", "gap") },
+  },
+  "spacing-program": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark);
+      await page.evaluate(() => window.fixture.setActionDetails("mashing", "spacingProgram"));
+      await card.locator(".brew-controls > h4").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: {
+      program: target(".brew-controls > dl", "row-gap", "column-gap"),
+      rests: target(".brew-controls > table", "width"),
+    },
+    peers: [["program", "rests"]],
+  },
+  "spacing-recipe-error": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { spacingRecipeFailure: "" });
+      await card.locator(".recipes .recipe-row").click();
+      await card.locator("ha-card.card > .status[role=alert]").waitFor();
+      return { card };
+    },
+    behavior: layout,
+    targets: { alert: target("ha-card.card > .status[role=alert]", "margin-block-start") },
+  },
+  "spacing-profile-invalid": {
+    async open(page, url, language, dark) {
+      const card = await openPicker(page, url, language, dark);
+      await card.locator(".concentrations ha-input input").first().fill("invalid");
+      await card.locator('ha-tab-group-tab[panel="functional"]').click();
+      await card.locator(".save-reason").waitFor();
+      return { card, check: () => within(card.locator(".save-reason")) };
+    },
+    behavior: layout,
+    targets: {
+      reason: target(".save-reason", "row-gap", "column-gap"),
+      actions: target(".picker > .actions", "row-gap", "column-gap"),
     },
   },
   "measurement-journal": {

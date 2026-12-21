@@ -43,6 +43,9 @@ on:
       compare_minutes:
         type: number
         default: 20
+      a_part:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,6 +86,7 @@ jobs:
           PLAN: ${{ inputs.plan }}
           CHECK: ${{ matrix.check }}
           FIXED_PAIR: ${{ inputs.head != '' }}
+          A_PART: ${{ inputs.a_part || false }}
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: |
           set -euo pipefail
@@ -118,6 +122,12 @@ jobs:
               export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
               ;;
           esac
+          if [[ "$A_PART" == true ]]; then
+            # A part reports raw evidence. The package gate alone awards level A.
+            part_plan=$(mktemp)
+            jq '.requireA = false' "$PLAN" > "$part_plan"
+            PLAN="$part_plan"
+          fi
           args=(--output "$output")
           IFS=, read -ra scenarios <<< "$SCENARIO"
           for scenario in "${scenarios[@]}"; do args+=(--scenario "$scenario"); done

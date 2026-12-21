@@ -10,34 +10,73 @@ on:
 permissions:
   contents: read
 
+env:
+  SPACING_BASE: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
+  SPACING_A: 547b6605bd48936e31412fbc262ef857b62f7339
+
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+      base: ${{ env.SPACING_BASE }}
+      a: ${{ env.SPACING_A }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - id: matrix
+        run: echo "value=$(node frontend/test-fixtures/visual/brew-0201/package.cjs matrix)" >> "$GITHUB_OUTPUT"
   compare:
     name: Spacing (${{ matrix.name }})
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: a
-            scenarios: recipe,sparge,spacing-catalog,import-selected,spacing-shopping,water-tiles,water-history,water-editor,spacing-batch-overview,spacing-start,water-planning
-            plan: a
-          - name: water-profiles
-            scenarios: water-tiles,water-editor
-            plan: b
-          - name: water-planning
-            scenarios: water-planning,recipe
-            plan: b
-          - name: measurements
-            scenarios: measurement-journal,kettle-volumes
-            plan: b
-          - name: historical-and-import
-            scenarios: water-history,import-frame
-            plan: b
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/visual-comparison.yml
     with:
-      base: 1dbea0eada7471f6e9473f2d487fd61977a5fb72
-      head: ${{ matrix.plan == 'a' && '4beb6473f4018c6ec67cd8b92f13626be9404903' || github.event.pull_request.head.sha }}
+      base: ${{ needs.plan.outputs.base }}
+      head: ${{ matrix.plan == 'a' && needs.plan.outputs.a || github.event.pull_request.head.sha }}
       runner: ${{ github.event.pull_request.head.sha }}
       scenario: ${{ matrix.scenarios }}
       plan: frontend/test-fixtures/visual/brew-0201/${{ matrix.plan }}.json
       artifact: brew-0201-${{ matrix.name }}
-      compare_minutes: ${{ matrix.plan == 'a' && 36 || 20 }}
+      a_part: ${{ matrix.plan == 'a' }}
+  package:
+    name: Complete spacing evidence
+    if: always()
+    needs: [plan, compare]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require each comparison job to finish successfully
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          COMPARE_RESULT: ${{ needs.compare.result }}
+        run: test "$PLAN_RESULT:$COMPARE_RESULT" = success:success
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: brew-0201-*
+          path: spacing-evidence
+      - name: Verify the complete A and B packages
+        env:
+          RUNNER_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          node frontend/test-fixtures/visual/brew-0201/package.cjs spacing-evidence \
+            "$RUNNER_SHA" "$SPACING_BASE" "$SPACING_A" | tee spacing-package.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: brew-0201-package
+          path: spacing-package.json
+          retention-days: 7

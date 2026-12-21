@@ -302,6 +302,18 @@ window.fixture = {
       next.stage_program = { mash_water: { value: 40, unit: "l" } };
       if (stage === "mashing") next.stage_program.mash_water_source = "plan";
     }
+    if (scenario === "spacingProgram") {
+      next.stage_program = {
+        mash_water: { value: 21, unit: "l" },
+        mash_water_source: "plan",
+        mash: {
+          seconds: 3600,
+          rests: [
+            { name: "Saccharification", seconds: 3600, temperature: { value: 66, unit: "C" } },
+          ],
+        },
+      };
+    }
     for (const command of next.commands) {
       switch (command.name) {
         case "measure_pre_boil_sample":
@@ -454,7 +466,11 @@ function waterBatch() {
     original_water_volumes: { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
     edit_form: {
-      data: { ...liters, scale_recipe: false },
+      data: {
+        ...liters,
+        scale_recipe: false,
+        ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
+      },
       schema: [
         ...Object.keys(liters).map((field) => ({
           name: field,
@@ -462,7 +478,23 @@ function waterBatch() {
           required: true,
           selector: { number: { mode: "box", step: "any" } },
         })),
-        { name: "scale_recipe", label_key: "ui.planning.scale_recipe", selector: { boolean: {} } },
+        ...(!params.has("spacingNoScale")
+          ? [
+              {
+                name: "scale_recipe",
+                label_key: "ui.planning.scale_recipe",
+                selector: { boolean: {} },
+              },
+            ]
+          : []),
+        ...(params.has("spacingPh")
+          ? ["lower", "upper"].map((side) => ({
+              name: "mash_ph_" + side,
+              label_key: "ui.planning.active_mash_ph_target",
+              ...(side === "lower" && { helper_key: "ui.planning.volume_input_needed" }),
+              selector: { number: { mode: "box", step: "any" } },
+            }))
+          : []),
       ],
     },
   };
@@ -509,6 +541,29 @@ const callWS = async (msg) => {
             },
           ]
         : [];
+    case "brewery/batches/create_form":
+      if (!params.has("spacingCreation")) throw new Error("Unexpected batch creation form");
+      return {
+        form: {
+          schema: [
+            { name: "planned_at", label_key: "brew.fields.planned_at", selector: { datetime: {} } },
+            {
+              ...volumeField,
+              name: "mash_water_volume",
+              required: true,
+              selector: {
+                number: { mode: "box", min: 0.1, step: "any", unit_of_measurement: "l" },
+              },
+            },
+          ],
+          data: { planned_at: "2026-10-25T02:00:00" },
+        },
+        recipe_name: recipe.beerjson.name,
+        recipe_heading: { id: recipe.id, name: recipe.beerjson.name, revision: 1, glass: "pint" },
+        batch_size: { value: 20, unit: "l" },
+        recipe_revision: 1,
+        water_targets: {},
+      };
     case "brewery/batches/preview_scaling":
       return new Promise((resolve) => {
         scalingReplies.push(() => {
@@ -733,6 +788,7 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/recipes/get":
+      if (params.has("spacingRecipeFailure")) throw { code: "recipe_not_found" };
       return {
         recipe,
         revision: 1,
@@ -755,6 +811,13 @@ const callWS = async (msg) => {
                   kind: "functional",
                   styles: [],
                   values: { sulfate: 50, chloride: 100, calcium: 65 },
+                  matches_style: false,
+                },
+                {
+                  name: "west_coast_ipa",
+                  kind: "functional",
+                  styles: [],
+                  values: { sulfate: 170, chloride: 55, calcium: 100 },
                   matches_style: false,
                 },
                 {
