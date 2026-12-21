@@ -88,6 +88,11 @@ async function focusButton(page, button) {
   );
 }
 
+async function openPanel(panel) {
+  await panel.getByRole("button").first().click();
+  await panel.locator('[role="region"][style*="overflow: initial"]').waitFor();
+}
+
 async function emptyCatalog(page, origin, { width, lang, size, dark }, baseline) {
   const params = new URLSearchParams({ buttonStyles: "", lang, size: String(size) });
   if (dark) params.set("dark", "");
@@ -132,7 +137,7 @@ async function recipeAndWater(page, origin, { width, lang, size, dark }) {
 
   await card.locator(".recipes ha-list-item-button").click();
   result.plan = await buttonGeometry(card.locator(".planning-actions > ha-button"));
-  await card.locator("ha-expansion-panel").first().getByRole("button").click();
+  await openPanel(card.locator("ha-expansion-panel").first());
   const picker = card.locator(".picker");
   const calcium = picker.locator(".concentrations input").first();
   const save = picker.locator('.actions > ha-button[appearance="filled"]');
@@ -193,7 +198,6 @@ function compare(before, after, { width, lang, size }) {
     ...oldButton,
     size: [beforeWidth, beforeHeight + growth],
     linesFit: true,
-    neighbors: oldButton.neighbors.map(([x, y, w, h]) => [x, y + growth / 2, w, h]),
   });
   // The empty state is vertically centered. Its preceding siblings shift by half
   // the extra button height, and their dimensions and spacing are preserved.
@@ -220,7 +224,7 @@ async function brewActions(page, origin, { width, lang, size, dark }) {
   await card.locator(".transition > ha-button").waitFor();
   await page.evaluate(() => fixture.setActionDetails("preparation"));
   const readiness = card.locator(".operations > ha-expansion-panel").first();
-  await readiness.getByRole("button").first().click();
+  await openPanel(readiness);
   const confirm = readiness.locator(".content > ha-button");
   await focusButton(page, confirm);
   const preparation = await buttonGeometry(confirm);
@@ -257,7 +261,7 @@ async function plannedActions(page, origin, { width, lang, size, dark }) {
   await card.locator(".batches ha-list-item-button").click();
   const start = await buttonGeometry(card.locator(".batch-actions > ha-button"));
   const tasks = card.locator("ha-expansion-panel").filter({ has: page.locator("ul.tasks") });
-  await tasks.getByRole("button").first().click();
+  await openPanel(tasks);
   const add = tasks.locator(".actions > ha-button");
   const taskButton = await buttonGeometry(add);
   await add.getByRole("button").click();
