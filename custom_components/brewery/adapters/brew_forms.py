@@ -210,6 +210,13 @@ def _dose(acid: str) -> FormField:
 
 
 def _wort_observation(form: FormDefinition, params: Mapping[str, object]) -> None:
+    form["schema"].append(
+        {
+            **_number("value", "l", "units.volume.l"),
+            "label_key": "brew.journal.fields.volume",
+            "required": False,
+        }
+    )
     default = cast("TemperatureType | None", params.get("default_temperature"))
     _quantity(
         form,
@@ -218,14 +225,7 @@ def _wort_observation(form: FormDefinition, params: Mapping[str, object]) -> Non
         "C",
         "units.temperature",
     )
-    form["schema"].append(
-        {
-            **_number("value", "l", "units.volume.l"),
-            "label_key": "brew.journal.fields.volume",
-            "required": False,
-        }
-    )
-    form["rows"] = [["temperature", "value"]]
+    _volume_temperature_rows(form, "value", edit=False)
 
 
 def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinition:
