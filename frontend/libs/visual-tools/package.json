@@ -1,0 +1,5 @@
+{
+  "name": "@ha-brewery/visual-tools",
+  "private": true,
+  "main": "index.cjs"
+}

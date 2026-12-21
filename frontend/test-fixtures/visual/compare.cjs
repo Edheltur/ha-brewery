@@ -1,12 +1,12 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
+
 const path = require("node:path");
 const { isDeepStrictEqual, parseArgs } = require("node:util");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
-const { git } = require("./semantics.cjs");
-const { build, serve } = require("./fixture.cjs");
-const { buildEvidence, observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
+const { behavior } = require("./behavior.cjs");
+const { git, pixels } = require("@ha-brewery/visual-tools");
+const { withCards } = require("./fixture.cjs");
+const { observeResponses, fileDigest, haTokens } = require("./evidence.cjs");
 const scenarios = require("./scenarios.cjs");
 
 const dpr = 2;
@@ -23,6 +23,7 @@ const multiple = { type: "string", multiple: true };
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    behavior: { type: "boolean" },
     strict: multiple,
     report: multiple,
     "head-only": multiple,
@@ -215,47 +216,6 @@ async function capture(context, url, build, scenario, variant, filename, headOnl
     await page.close();
   }
 }
-async function pixels(page, before, after) {
-  return page.evaluate(
-    async ({ before, after }) => {
-      async function decode(data) {
-        const image = new Image();
-        image.src = "data:image/png;base64," + data;
-        await image.decode();
-        return image;
-      }
-      const [left, right] = await Promise.all([decode(before), decode(after)]);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(left.width, right.width);
-      canvas.height = Math.max(left.height, right.height);
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      const data = (image) => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(image, 0, 0);
-        return ctx.getImageData(0, 0, canvas.width, canvas.height);
-      };
-      const a = data(left);
-      const b = data(right);
-      let total = 0;
-      const hidden = [0, 0, 0, 0];
-      const outsideColor = [255, 0, 86, 255];
-      for (let offset = 0; offset < a.data.length; offset += 4) {
-        const changed =
-          a.data[offset] !== b.data[offset] ||
-          a.data[offset + 1] !== b.data[offset + 1] ||
-          a.data[offset + 2] !== b.data[offset + 2] ||
-          a.data[offset + 3] !== b.data[offset + 3];
-
-        if (changed) total++;
-        b.data.set(changed ? outsideColor : hidden, offset);
-      }
-      ctx.putImageData(b, 0, 0);
-      return { total, png: canvas.toDataURL().split(",")[1] };
-    },
-    { before: before.toString("base64"), after: after.toString("base64") },
-  );
-}
-
 async function compare(browser, pixelPage, urls, builds, { key, name, mode, variant }) {
   const scenario = scenarios[name];
   const context = await browser.newContext({
@@ -306,57 +266,37 @@ async function compare(browser, pixelPage, urls, builds, { key, name, mode, vari
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "brew-visual-"));
-  const servers = [];
-  let browser;
   try {
     assert.equal(positionals.length, 2, "Supply the full base and head SHAs");
-    for (const sha of positionals) {
-      assert.match(sha, /^[0-9a-f]{40}$/);
-      assert.equal(git("rev-parse", `${sha}^{commit}`).trim(), sha);
-    }
-    ha = haTokens(process.env.BREW_HA_FRONTEND);
-    report.ha = { file: ha.file, sha256: ha.sha256 };
-    const fixtureFiles = {
-      "fixture.js": "../action-menus/fixture.js",
-      "index.html": "../action-menus/index.html",
-      "process.json": "../../../custom_components/brewery/data/process.json",
-      "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",
-      "locales/en.json": "../../../custom_components/brewery/data/locales/en.json",
-    };
-    fixtureInputs = Object.fromEntries(
-      Object.entries(fixtureFiles).map(([url, file]) => [
-        url,
-        fileDigest(path.resolve(__dirname, file)),
-      ]),
-    );
-    report.fixture = {
-      inputs: fixtureInputs,
-      server: fileDigest(path.resolve(__dirname, "../action-menus/serve.py")),
-      runner: git("rev-parse", "HEAD").trim(),
-    };
+    await withCards(
+      report.expectedPairs ? [base, head] : [head],
+      async (browser, cards, inputs) => {
+        fixtureInputs = inputs;
+        const right = cards.at(-1);
+        const urls = [cards[0].url, right.url];
+        const builds = [cards[0].manifest, right.manifest];
+        ha = haTokens(process.env.BREW_HA_FRONTEND);
+        report.ha = { file: ha.file, sha256: ha.sha256 };
+        report.fixture = {
+          inputs: fixtureInputs,
+          server: fileDigest(path.resolve(__dirname, "../action-menus/serve.py")),
+          runner: git("rev-parse", "HEAD").trim(),
+        };
 
-    const left = build(base, work);
-    const right = base === head ? left : build(head, work);
-    const urls = [await serve(left, servers), await serve(right, servers)];
-    const builds = [buildEvidence(base, left), buildEvidence(head, right)];
-    report.builds = builds;
-    for (const item of builds)
-      item.lockfile = git("rev-parse", item.sha + ":package-lock.json").trim();
-    browser = await chromium.launch({
-      executablePath: process.env.BREW_CHROMIUM,
-      args: ["--disable-gpu", "--disable-lcd-text"],
-    });
-    report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
-    const pixelPage = await browser.newPage();
-    for (const item of selected) {
-      try {
-        await compare(browser, pixelPage, urls, builds, item);
-      } catch (error) {
-        report.failures.push(item.key + " " + error.stack);
-      }
-      writeReport();
-    }
+        report.builds = cards.map((card) => card.manifest);
+        report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
+        if (values.behavior) report.behavior = await behavior(browser, right, inputs);
+        const pixelPage = await browser.newPage();
+        for (const item of selected) {
+          try {
+            await compare(browser, pixelPage, urls, builds, item);
+          } catch (error) {
+            report.failures.push(item.key + " " + error.stack);
+          }
+          writeReport();
+        }
+      },
+    );
   } catch (error) {
     report.failures.push(error.stack);
   } finally {
@@ -369,9 +309,6 @@ async function main() {
     writeReport();
     console.log(report.actualPairs + "/" + report.expectedPairs, "pairs", report.failures, output);
     if (report.failures.length) process.exitCode = 1;
-    for (const server of servers) server.kill();
-    await browser?.close();
-    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 fs.mkdirSync(output, { recursive: true });

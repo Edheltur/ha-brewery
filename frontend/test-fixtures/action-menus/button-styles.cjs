@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
+
 async function capture(state, button, { disabled = false, blocked = disabled } = {}) {
   if (!blocked) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -485,37 +485,22 @@ async function mineralActions(page, origin, profile, mode) {
   return { retry, confirm, cancel, preference };
 }
 
-async function run(origin, profile) {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--disable-gpu", "--disable-lcd-text"],
-  });
-  const errors = [];
-  async function surface(fn, ...args) {
-    const page = await browser.newPage({ reducedMotion: "reduce", deviceScaleFactor: 2 });
-    await page.clock.setFixedTime(new Date("2026-10-25T02:05:00Z"));
-    page.setDefaultTimeout(20000);
-    page.on("pageerror", (error) => errors.push(error.message));
-    try {
-      return await fn(page, origin, profile, ...args);
-    } finally {
-      await page.close();
-    }
+async function run(origin, profile, withPage) {
+  function surface(fn, ...args) {
+    return withPage({ reducedMotion: "reduce" }, (page) => {
+      page.setDefaultTimeout(20000);
+      return fn(page, origin, profile, ...args);
+    });
   }
-  try {
-    const empty = await surface(emptyCatalog);
-    const recipe = await surface(recipeAndWater);
-    assert.equal(recipe.filled.name, empty.empty.name);
-    await surface(brewActions);
-    await surface(completedActions);
-    await surface(mineralActions, "target");
-    await surface(mineralActions, "legacy");
-    await surface(plannedActions);
-    profile.size = 28;
-    await surface(emptyCatalog);
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
+  const empty = await surface(emptyCatalog);
+  const recipe = await surface(recipeAndWater);
+  assert.equal(recipe.filled.name, empty.empty.name);
+  await surface(brewActions);
+  await surface(completedActions);
+  await surface(mineralActions, "target");
+  await surface(mineralActions, "legacy");
+  await surface(plannedActions);
+  profile.size = 28;
+  await surface(emptyCatalog);
 }
 module.exports = run;

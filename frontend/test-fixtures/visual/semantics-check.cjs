@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { audit, git } = require("./semantics.cjs");
+const { git } = require("@ha-brewery/visual-tools");
+const { audit } = require("./semantics.cjs");
 
 test("audits nested references, real tokens, removed cross-file aliases and cascade order", () => {
   const parent = process.cwd();

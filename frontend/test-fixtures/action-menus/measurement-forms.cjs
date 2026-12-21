@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
+const { launch } = require("@ha-brewery/visual-tools");
 
 const url = process.env.BREW_ACTIONS_URL || "http://127.0.0.1:4182/";
 const focused = (locator) => locator.evaluate((element) => element.matches(":focus"));
@@ -186,10 +186,7 @@ async function scenario(page, width) {
 }
 
 async function main() {
-  const browser = await chromium.launch({
-    executablePath: process.env.BREW_CHROMIUM,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"],
-  });
+  const browser = await launch(["--no-sandbox", "--disable-dev-shm-usage"]);
   const errors = [];
   try {
     for (const width of [760, 320]) {
