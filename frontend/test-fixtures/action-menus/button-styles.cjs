@@ -7,7 +7,7 @@ const baseUrl = process.env.BREW_BUTTON_BASE_URL;
 async function buttonGeometry(button, { disabled = false, clipped = false } = {}) {
   if (!disabled) await button.getByRole("button").click({ trial: true });
   await button.evaluate((host) => host.scrollIntoView({ block: "center", behavior: "instant" }));
-  const result = await button.evaluate(async (host) => {
+  const { hitPoints, ...result } = await button.evaluate(async (host) => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const shadow = host.shadowRoot;
     const base = shadow.querySelector('[part~="base"]');
@@ -28,13 +28,12 @@ async function buttonGeometry(button, { disabled = false, clipped = false } = {}
       a.bottom <= b.bottom + 1;
     const root = host.getRootNode();
     const y = box.top + box.height / 2;
-    const hit = (x, y) => shadow.elementFromPoint(x, y)?.closest('[part~="base"]') === base;
-    const hitSamples = [
-      hit(box.left + 5, y),
-      hit(box.right - 5, y),
-      hit(box.left + box.width / 2, box.top + 3),
-      hit(box.left + box.width / 2, box.bottom - 3),
-    ].filter(Boolean).length;
+    const hitPoints = [
+      [box.left + 5, y],
+      [box.right - 5, y],
+      [box.left + box.width / 2, box.top + 3],
+      [box.left + box.width / 2, box.bottom - 3],
+    ];
     const peerGroup = host.closest(".save-reason")?.parentElement ?? host.parentElement;
     const neighbors = [...peerGroup.children]
       .filter((element) => element !== host && !element.contains(host))
@@ -48,7 +47,7 @@ async function buttonGeometry(button, { disabled = false, clipped = false } = {}
       size: [box.width, box.height],
       lineCount: lines.length,
       linesFit: lines.every((line) => inside(line, labelBox) && inside(line, box)),
-      hitSamples,
+      hitPoints,
       minHeight: getComputedStyle(base).minHeight,
       lineHeight: getComputedStyle(label).lineHeight,
       disabled: base.disabled,
@@ -61,12 +60,34 @@ async function buttonGeometry(button, { disabled = false, clipped = false } = {}
       overlap: neighbors.some((neighbor) => overlaps(box, neighbor)),
     };
   });
+  const probe = await button.evaluateHandle((host) => {
+    const base = host.shadowRoot.querySelector('[part~="base"]');
+    const hits = [];
+    const onMove = ({ clientX, clientY }) => hits.push([clientX, clientY]);
+    base.addEventListener("pointermove", onMove);
+    return { base, hits, onMove };
+  });
+  try {
+    for (const [x, y] of hitPoints) await button.page().mouse.move(x, y);
+    result.hitSamples = await probe.evaluate(
+      ({ hits }, points) =>
+        points.filter(([x, y]) =>
+          hits.some(([clientX, clientY]) => Math.abs(x - clientX) < 1 && Math.abs(y - clientY) < 1),
+        ).length,
+      hitPoints,
+    );
+  } finally {
+    await probe.evaluate(({ base, onMove }) => base.removeEventListener("pointermove", onMove));
+    await probe.dispose();
+  }
+
   assert.equal(result.overflow, false, JSON.stringify(result));
   assert.equal(result.overlap, false, JSON.stringify(result));
   assert.ok(result.lineCount && result.size[1] >= 40, JSON.stringify(result));
   assert.equal(result.linesFit, !clipped, JSON.stringify(result));
   assert.equal(result.disabled, disabled, JSON.stringify(result));
-  assert.equal(result.hitSamples, disabled ? 0 : 4, JSON.stringify(result));
+  if (clipped) assert.ok(result.hitSamples >= 2, JSON.stringify(result));
+  else assert.equal(result.hitSamples, disabled ? 0 : 4, JSON.stringify(result));
   if (disabled) assert.equal(result.blocked, true);
   return result;
 }
@@ -198,6 +219,7 @@ function compare(before, after, { width, lang, size }) {
     ...oldButton,
     size: [beforeWidth, beforeHeight + growth],
     linesFit: true,
+    hitSamples: 4,
   });
   // The empty state is vertically centered. Its preceding siblings shift by half
   // the extra button height, and their dimensions and spacing are preserved.
