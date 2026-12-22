@@ -471,9 +471,20 @@ module.exports = {
         })
         .click();
       await card.locator(".creation-heading").waitFor();
-      await card.locator("form .confirm").getByRole("button").click();
-      await card.locator('[data-form-field="mash_water_volume"] .helper').waitFor();
-      return { card };
+      const confirm = card.locator("form .confirm").getByRole("button");
+      const field = card.locator('[data-form-field="mash_water_volume"]');
+      const input = field.locator("input");
+      await input.fill("20");
+      await page.waitForFunction(
+        () =>
+          document.querySelector("brewery-card").shadowRoot.querySelector("form .confirm")
+            .disabled === false,
+      );
+      await input.fill("");
+      // BASE displays the error on submit. HEAD validates on clearing the field.
+      if (await confirm.isEnabled()) await confirm.click();
+      await field.locator(".helper").waitFor();
+      return { card, check: async () => assert.ok(await confirm.isDisabled()) };
     },
     behavior: layout,
     targets: { screen },
