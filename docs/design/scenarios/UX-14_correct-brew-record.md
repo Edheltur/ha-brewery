@@ -1,6 +1,6 @@
 # UX-14 · Исправить ошибочную запись варки
 
-[Реестр сценариев](README.md) · [Первичная приёмка и интервью](../acceptance-2026-12.md) · [Макет](../wireframes/brew-journal.svg)
+[Реестр сценариев](README.md) · [Макет](../wireframes/brew-journal.svg)
 
 ## 1. Цель
 
