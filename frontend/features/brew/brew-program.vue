@@ -95,7 +95,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
           ><IngredientIcon :kind="addition.kind" /><span>{{ addition.name }}</span></span
         >
       </dt>
-      <dd>{{ display.quantity(addition.amount) }}</dd>
+      <dd>{{ display.quantity(addition.amount, "ingredientDose") }}</dd>
     </template>
   </dl>
   <p class="hint" v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
@@ -162,7 +162,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               >
             </th>
             <td role="cell" class="quantity">
-              {{ display.quantity(addition.amount)?.replace(/ (?=\S+$)/, " ") }}
+              {{ display.quantity(addition.amount, "ingredientDose")?.replace(/ (?=\S+$)/, " ") }}
             </td>
             <template
               v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
@@ -191,7 +191,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
           <span class="ingredient-name"
             ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
               >{{ addition.number }}. {{ addition.name }} ·
-              {{ display.quantity(addition.amount) }} ·
+              {{ display.quantity(addition.amount, "ingredientDose") }} ·
               {{ display.additionCondition(addition) }}</span
             ></span
           >

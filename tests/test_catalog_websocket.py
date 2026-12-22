@@ -4340,6 +4340,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
             self.assertTrue(response["success"], response)
             await changed()
+            detail = await self._command("get", recipe_id=recipe_id)
+            self.assertEqual(detail["result"].get("glass", "pint"), glass)
             self.assertEqual(
                 await listed(), self._recipe_entry(response["result"], glass)
             )

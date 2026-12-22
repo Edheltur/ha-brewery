@@ -36,7 +36,7 @@ const emit = defineEmits<{
   open: [id: string];
   openBatch: [recipeId: string, batchId: string];
 }>();
-const { hass, i18n, admin, onlineContext } = useRecipeScreenUi();
+const { opening, hass, i18n, admin, onlineContext } = useRecipeScreenUi();
 
 const active = ref(false);
 onActivated(() => (active.value = true));
@@ -320,7 +320,6 @@ function fermentationLine(batch: Batch) {
       :fill-panel="panel && empty && !deleteUncertain"
       :requires="recipes.length || batches.length ? ['lists'] : []"
       :pending="loadingCatalog"
-      :inline-pending="Boolean(recipes.length || batches.length)"
       :initial-pending="
         !recipesRead &&
         !batchesRead &&
@@ -410,7 +409,12 @@ function fermentationLine(batch: Batch) {
                 {{ index || entry.style ? " · " : "" }}{{ metric }}
               </span>
             </span>
-            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
+            <ha-spinner
+              v-if="opening?.name === 'recipe' && opening.id === entry.id"
+              slot="end"
+              aria-hidden="true"
+            />
+            <ha-icon v-else slot="end" icon="mdi:chevron-right" aria-hidden="true" />
           </ha-list-item-button>
         </ha-list-base>
         <BreweryEmptyState
@@ -464,7 +468,12 @@ function fermentationLine(batch: Batch) {
                 </div>
               </BatchCalendar>
             </div>
-            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
+            <ha-spinner
+              v-if="opening?.name === 'planning' && opening.id === batch.batch_id"
+              slot="end"
+              aria-hidden="true"
+            />
+            <ha-icon v-else slot="end" icon="mdi:chevron-right" aria-hidden="true" />
           </ha-list-item-button>
         </ha-list-base>
         <BreweryEmptyState
@@ -480,6 +489,10 @@ function fermentationLine(batch: Batch) {
 </template>
 
 <style scoped>
+ha-spinner[slot="end"] {
+  --ha-spinner-size: 24px;
+  flex: none;
+}
 .catalog-empty {
   flex: 1;
 }

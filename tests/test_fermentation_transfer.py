@@ -12,7 +12,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.loader import IntegrationNotFound
 from test_brew_report import _batch
 
-from custom_components.brewery.adapters.fermentation import async_transfer_flow
+from custom_components.brewery.adapters.fermentation import (
+    _proposals,
+    async_transfer_flow,
+)
 from custom_components.brewery.adapters.storage import BreweryStorage
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import (
@@ -24,6 +27,13 @@ from custom_components.brewery.domain.storage.sqlite import DocumentStore
 
 
 class FermentationTransferTest(IsolatedAsyncioTestCase):
+    def test_default_and_distinct_transfer_names(self) -> None:
+        brew = DocumentLoader().batch_payload(_batch())["brew"]
+        assert "journal" in brew
+        name = brew["recipe"]["beerjson"]["name"]
+        self.assertEqual(_proposals(brew, name)["name"], name)
+        self.assertEqual(_proposals(brew, "Tank 2")["name"], f"{name} — Tank 2")
+
     async def test_resumes_original_form_then_preserves_confirmed_entry(self) -> None:
         directory = Path(self.enterContext(TemporaryDirectory()))
         hass = HomeAssistant(str(directory))

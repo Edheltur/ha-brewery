@@ -321,7 +321,7 @@
     },
     "stage_exit": {
       "title": "Finish this stage?",
-      "warning": "Some applicable operations are incomplete",
+      "warning": "Some actions are still incomplete",
       "confirm": "Finish stage"
     },
     "recipe_addition": {

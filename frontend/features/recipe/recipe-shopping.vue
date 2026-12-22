@@ -300,7 +300,7 @@ async function send() {
         :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
         :unit="quantityUnitLabel(i18n, row.unit)"
         :disabled="disabled || sending || row.unconfirmed || !row.selected"
-        :error="quantityError(row)"
+        :deferred-error="quantityError(row)"
         @input="row.quantity = $event"
       />
     </div>

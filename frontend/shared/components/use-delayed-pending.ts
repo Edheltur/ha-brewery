@@ -1,14 +1,12 @@
 import { ref, watch } from "vue";
 
-export function useDelayedPending(pending: () => boolean) {
+export function useDelayedPending(pending: () => boolean | object | undefined) {
   const visible = ref(false);
   watch(
     pending,
     (active, _, onCleanup) => {
-      if (!active) {
-        visible.value = false;
-        return;
-      }
+      visible.value = false;
+      if (!active) return;
       const timer = setTimeout(() => (visible.value = true), 400);
       onCleanup(() => clearTimeout(timer));
     },
