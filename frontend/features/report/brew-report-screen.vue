@@ -293,8 +293,10 @@ const duration = computed(() => {
 .report header {
   color: var(--secondary-text-color);
 }
+.report header .recipe-heading {
+  margin-block-end: var(--ha-space-3, 12px);
+}
 .report header h3 {
-  margin: 0 0 var(--ha-space-1, 4px);
   color: var(--primary-text-color);
 }
 .report > :deep(section) {

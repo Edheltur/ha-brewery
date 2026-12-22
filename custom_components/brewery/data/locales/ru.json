@@ -881,7 +881,7 @@
       "kettle_gravity_target": "Цель плотности",
       "kettle_volume_target": "Цель объёма в котле",
       "last_wort_reading": "Последний замер: {time}",
-      "checkpoint_skipped": "Выход без этих замеров ограничит расчёты в отчёте",
+      "checkpoint_skipped": "Остались незавершённые действия. Без некоторых данных расчёты в отчёте будут ограничены.",
       "recommended_top_up": "Рекомендуемый долив: {amount}",
       "remaining_ingredients": "{count, plural, one {Остался # ингредиент} few {Осталось # ингредиента} many {Осталось # ингредиентов} other {Осталось # ингредиента}}",
       "stale_measurement": "Замер мог устареть",

@@ -167,6 +167,7 @@ const format = computed(() =>
 
 <style scoped>
 .recipe-style {
+  margin-block-start: 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px);

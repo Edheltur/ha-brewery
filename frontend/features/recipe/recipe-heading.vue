@@ -14,10 +14,17 @@ defineProps<{ glass?: RecipeResult["glass"]; color?: { unit: string; value: numb
 <style scoped>
 .recipe-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--ha-space-3, 12px);
   overflow-wrap: anywhere;
   color: var(--primary-text-color);
+}
+:slotted(h2),
+:slotted(h3) {
+  margin: 0;
+}
+:slotted(h2) {
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 svg {
   flex: none;

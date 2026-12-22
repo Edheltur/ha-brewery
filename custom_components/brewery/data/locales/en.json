@@ -881,7 +881,7 @@
       "kettle_gravity_target": "Gravity target",
       "kettle_volume_target": "Kettle volume target",
       "last_wort_reading": "Last reading: {time}",
-      "checkpoint_skipped": "Skipping these measurements limits the calculations in the report",
+      "checkpoint_skipped": "Some actions are still incomplete. Missing data will limit calculations in the report.",
       "recommended_top_up": "Recommended top-up: {amount}",
       "remaining_ingredients": "{count, plural, one {# ingredient remaining} other {# ingredients remaining}}",
       "stale_measurement": "The measurement may be out of date",

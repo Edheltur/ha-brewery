@@ -2665,13 +2665,12 @@ watch(
 </template>
 
 <style scoped>
-.creation-heading {
+.recipe-heading.creation-heading {
+  align-items: flex-start;
   margin-block-end: var(--ha-space-4, 16px);
   color: var(--secondary-text-color);
 }
 .creation-heading h2 {
-  margin: 0;
-  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
   color: var(--primary-text-color);
 }
 .visually-hidden {
@@ -2770,6 +2769,9 @@ watch(
   vertical-align: middle;
 }
 
+.batch-style {
+  margin-block-start: 0;
+}
 .historical-date,
 .batch-style,
 .water-volumes,
