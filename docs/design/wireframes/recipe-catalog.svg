@@ -15,7 +15,7 @@
   </style>
   <defs><path id="import-icon" fill="#007a9e" d="M5 2h11v2H5zM10 6h2v7l3-3 1.4 1.4L11 17l-5.4-5.6L7 10l3 3z"/><g id="calendar-clock" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="18" height="16" rx="2"/><path d="M5 1V5M15 1V5M1 8H19"/><circle cx="17" cy="17" r="6" fill="#fff"/><path d="M17 14V17L19 18"/></g></defs>
   <rect width="714" height="704" fill="#fafafa"/>
-  <text x="16" y="23" class="muted">Обычный каталог · 360</text>
+  <text x="16" y="23" class="muted">Каталог · открывается вторая партия · 360</text>
   <text x="394" y="23" class="muted">Узкий каталог · 320 · ошибка обновления</text>
   <g transform="translate(8 34)">
     <rect width="362" height="440" rx="12" fill="#fff" stroke="#e0e0e0"/>
@@ -28,8 +28,8 @@
     <g transform="translate(0 206)"><svg x="16" y="3" width="32" height="40" viewBox="0 0 40 48" aria-hidden="true"><defs><clipPath id="bowl3"><path d="M11 4H29Q29 12 35 20Q42 35 20 37Q-2 35 5 20Q11 12 11 4Z"/></clipPath></defs><g clip-path="url(#bowl3)"><path d="M0 10H40V48H0Z" fill="#26130d"/><path d="M0 5H40V12Q30 14 20 11Q10 9 0 12Z" fill="#f4ead6"/></g><path d="M11 4H29Q29 12 35 20Q42 35 20 37Q-2 35 5 20Q11 12 11 4Z" class="glass"/><path d="M20 37V43M10 44H30" class="glass"/></svg><text x="60" y="19" class="value">Имперский стаут</text><text x="60" y="37" class="muted">Imperial Stout · 75 IBU · 10,5%</text><path d="M334 17l5 6-5 6" class="chevron"/></g>
     <path d="M16 266H346" class="rule"/>
     <text x="16" y="293" class="group">Партии</text>
-    <use href="#calendar-clock" x="20" y="322"/><text x="60" y="324" class="value">Завтрак Декабриста</text><text x="60" y="342" class="muted">19 декабря, суббота · 10:00</text><text x="60" y="358" class="muted">Запланирована</text><path d="M334 333l5 6-5 6" class="chevron"/>
-    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">12 декабря, суббота · 18:42</text><text x="60" y="425" style="fill:#00883c;font-size:12px">Завершена</text><text x="60" y="441" class="muted">Ожидание старта брожения</text><path d="M334 405l5 6-5 6" class="chevron"/>
+    <use href="#calendar-clock" x="20" y="322"/><text x="60" y="324" class="value">Завтрак Декабриста</text><text x="60" y="342" class="muted">суббота, 19 декабря в 10:00</text><text x="60" y="358" class="muted">Запланирована</text><path d="M334 333l5 6-5 6" class="chevron"/>
+    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">суббота, 12 декабря в 18:42</text><text x="60" y="425" class="muted">Завершена</text><text x="60" y="441" class="muted">Ожидание старта брожения</text><g aria-label="Открывается отчёт"><circle cx="337" cy="411" r="10" stroke="#ccc" stroke-width="3" fill="none"/><path d="M337 401a10 10 0 1 1-9 14" stroke="#009ac7" stroke-width="3" fill="none"/></g>
     </g>
   </g>
   <g transform="translate(386 34)">
@@ -46,7 +46,7 @@
     <g transform="translate(0 232)"><svg x="16" y="3" width="32" height="40" viewBox="0 0 40 48" aria-hidden="true"><defs><clipPath id="bowl5"><path d="M5 3H35L30 43Q20 46 10 43Z"/></clipPath></defs><path d="M5 3H35L30 43Q20 46 10 43Z" class="glass"/></svg><text x="60" y="19" class="value">Экспериментальный эль</text><text x="60" y="37" class="muted">4,8%</text><path d="M292 17l5 6-5 6" class="chevron"/></g>
     <path d="M16 292H304" class="rule"/>
     <text x="16" y="319" class="group">Партии</text>
-    <use href="#calendar-clock" x="20" y="348"/><text x="60" y="350" class="value">Завтрак Декабриста</text><text x="60" y="368" class="muted">12 декабря, суббота · 18:42</text><text x="60" y="384" class="muted">Завершена</text><text x="60" y="400" class="muted">Наблюдение · 1 ч 41 мин</text><path d="M292 367l5 6-5 6" class="chevron"/>
+    <use href="#calendar-clock" x="20" y="348"/><text x="60" y="350" class="value">Завтрак Декабриста</text><text x="60" y="368" class="muted">суббота, 12 декабря в 18:42</text><text x="60" y="384" class="muted">Завершена</text><text x="60" y="400" class="muted">Наблюдение · 1 ч 41 мин</text><path d="M292 367l5 6-5 6" class="chevron"/>
     </g>
   </g>
   <text x="16" y="539" class="group">Девять форм бокалов · ориентир для реализации</text>
