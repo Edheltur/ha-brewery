@@ -534,7 +534,7 @@
       "extract": "Эффективность",
       "partial": "Промежуточный отчёт",
       "batch_details": "Детали партии",
-      "snapshot_updating": "Отчёт обновляется",
+      "export_pending": "Экспорт BeerJSON…",
       "snapshot_stale": "Отчёт устарел",
       "revision_mismatch": "Варка изменилась во время загрузки. Повторите чтение отчёта.",
       "metric": "Показатель",

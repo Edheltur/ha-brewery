@@ -2036,7 +2036,11 @@ watch(
               <MoreActions
                 :disabled="menuDisabled"
                 :pending="exportPending"
-                :immediate="opening?.name === 'journal'"
+                :immediate="
+                  opening?.name === 'journal' ||
+                  opening?.name === 'recipe' ||
+                  (batchState === 'cancelled' && opening?.name === 'report')
+                "
                 delay-pending
                 @select="
                   (action, trigger) =>
