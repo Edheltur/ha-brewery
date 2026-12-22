@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
 import { computed, onScopeDispose, ref, watch } from "vue";
-import unitFactors from "./shopping-units.json";
+import unitFactors from "../../shared/formatting/shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../shared/forms/form-values";

@@ -1,3 +1,4 @@
+import unitFactors from "./shopping-units.json";
 import type { BreweryLocalization } from "../localization/localization";
 
 const regionalLocales: ReadonlyMap<string, string | undefined> = new Map([
@@ -58,15 +59,15 @@ const roundingIncrements: Readonly<Record<number, 10 | 100 | 1000>> = {
 type QuantityContext = keyof typeof fractionDigits;
 type Quantity = Readonly<{ value: number; unit: string }>;
 
+const massFactors: Readonly<Record<string, number | undefined>> = unitFactors[0]!;
+
+export function massInGrams(amount: Quantity): number | undefined {
+  const factor = massFactors[amount.unit];
+  return typeof factor === "number" ? amount.value * factor : undefined;
+}
+
 export function grainAmount(amount: Quantity): Quantity {
-  const grams =
-    amount.unit === "kg"
-      ? amount.value * 1000
-      : amount.unit === "mg"
-        ? amount.value / 1000
-        : amount.unit === "g"
-          ? amount.value
-          : undefined;
+  const grams = massInGrams(amount);
   if (grams === undefined) return amount;
   return grams < 1000
     ? { value: grams, unit: "g" }

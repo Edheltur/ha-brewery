@@ -47,6 +47,18 @@ it("distinguishes missing, unusable, and zero readings in the active brew", asyn
   expect(reading.value).toBe(1.05003);
 });
 
+it.each([
+  [1, "lb", "453.6 g"],
+  [5, "lb", "2.268 kg"],
+  [1, "oz", "28.3 g"],
+  [36, "oz", "1.021 kg"],
+  [999.99, "g", "1,000 g"],
+  [1000, "g", "1 kg"],
+] as const)("selects the grain unit before rounding %s %s", async (value, unit, expected) => {
+  const formatter = createQuantityFormatter(await localization("en"), "en");
+  expect(formatter.quantity(Object.freeze({ value, unit }), "fermentable")).toBe(expected);
+});
+
 it("uses the display step for the context and keeps the supplied unit", async () => {
   const formatter = createQuantityFormatter(await localization("en"), "en");
   const amount = { value: 1.23456, unit: "kg" };

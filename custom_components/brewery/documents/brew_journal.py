@@ -33,6 +33,7 @@ from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import TransferHandler, transfers
+from ..domain.quantities import temperature_c
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch
     from ..models.generated.brew import StartedBrew, Transfer
+    from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
     from .schema_loader import DocumentLoader
 
 _BATCH = "batch"
@@ -341,7 +343,9 @@ class BrewJournal:
                 occurred_at=occurred_at,
                 planned_dose=recipe_dose(brew, previous),
             )
-            if previous.get("automatic"):
+            if previous.get("automatic") and temperature_c(
+                cast("TemperatureType", entry["value"])
+            ) != temperature_c(cast("TemperatureType", previous["value"])):
                 entry.pop("automatic", None)
             if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
