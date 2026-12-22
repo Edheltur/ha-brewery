@@ -123,7 +123,7 @@ def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> Temperat
         return latest
     latest_time: datetime | None = None
     for entry in brew["journal"]:
-        if entry["stage"] not in {"cooling", "transfer"}:
+        if entry["stage"] not in {"cooling", "transfer"} or entry.get("automatic"):
             continue
         if entry["type"] == "transfer":
             temperature = (

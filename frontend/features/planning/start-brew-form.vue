@@ -115,6 +115,7 @@ function confirm() {
     <template #before-actions>
       <fieldset v-if="options.length" class="instruments" :disabled="pending">
         <legend>{{ i18n.t("ui.planning.instruments") }}</legend>
+        <p class="notice">{{ i18n.t("ui.planning.instruments_notice") }}</p>
         <template v-if="mountLists">
           <ha-expansion-panel
             v-for="group in groups"
@@ -164,6 +165,9 @@ function confirm() {
 </template>
 
 <style scoped>
+.notice {
+  color: var(--secondary-text-color);
+}
 .instruments {
   min-inline-size: 0;
   margin: 0 0 var(--ha-space-3, 12px);

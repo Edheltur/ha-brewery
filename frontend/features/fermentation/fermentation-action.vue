@@ -382,6 +382,7 @@ async function act(action: Action) {
   min-inline-size: 0;
 }
 .flow-feedback {
+  padding-inline-start: var(--ha-space-3, 12px);
   display: flex;
   align-items: baseline;
   gap: var(--ha-space-2, 8px);

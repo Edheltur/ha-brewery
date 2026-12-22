@@ -165,7 +165,7 @@ it("recalculates the grain plan and preserves the draft through HA loss", async 
   });
   option()!.checked = false;
   option()!.dispatchEvent(new Event("change"));
-  await vi.waitFor(() => expect(mass()).toBe("0 of 4.9 kg"));
+  await vi.waitFor(() => expect(mass()).toBe("0 g of 4.9 kg"));
   expect(water()).toBeUndefined();
   expect(conditioning().value).toBe("2.0");
 

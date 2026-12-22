@@ -299,7 +299,7 @@
       "type": "object",
       "properties": {
         "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 30},
-        "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness"], "maxProperties": 23, "additionalProperties": {"$ref": "#/$defs/message"}},
+        "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "chiller_installed", "automatic_temperature", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness"], "maxProperties": 25, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
           "properties": {
@@ -1350,6 +1350,7 @@
           "type": "object",
           "properties": {
             "reimport_target": { "$ref": "#/$defs/message" },
+            "reimport_snapshot": { "$ref": "#/$defs/message" },
             "reimport_effect": { "$ref": "#/$defs/message" },
             "reimport_conflict": { "$ref": "#/$defs/message" },
             "import_uncertain": { "$ref": "#/$defs/message" },
@@ -1388,7 +1389,7 @@
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_snapshot", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {

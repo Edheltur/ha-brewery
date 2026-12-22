@@ -169,6 +169,7 @@ class MeasurementHandler:
         return any(
             entry["type"] == "measurement"
             and entry["stage"] == state.stage
+            and not entry.get("automatic")
             and entry["metric"] in metrics
             and entry.get("checkpoint") == parameters.get("checkpoint")
             for entry in brew["journal"]

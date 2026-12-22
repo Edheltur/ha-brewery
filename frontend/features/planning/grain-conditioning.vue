@@ -26,7 +26,7 @@ const waterVolume = computed(() =>
     <div class="percentage">
       <slot>
         {{ i18n.t("batch.fields.grain_conditioning") }} ·
-        {{ formatter.quantity(percentage, "source") }}
+        {{ formatter.quantity(percentage, "source")?.replace(/ (?!.* )/, "\u00a0") }}
       </slot>
     </div>
     <p v-if="waterVolume" :class="{ outdated }" class="water-instruction">

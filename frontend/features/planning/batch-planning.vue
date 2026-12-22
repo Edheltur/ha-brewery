@@ -807,6 +807,14 @@ const scaling = shallowRef<Scaling>();
 const scaleError = shallowRef<CatalogFailure>();
 const failedScale = ref<ScaleIntent | "invalid">();
 const activeScale = ref<ScaleIntent>();
+const waterNumber = computed(
+  () =>
+    createRegionalNumberFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format, {
+      maximumFractionDigits: 2,
+      useGrouping: false,
+      numberingSystem: "latn",
+    }).format,
+);
 const scaleWaiting = computed(() => activeScale.value !== undefined);
 const scaleRequired = ref(
   Boolean(draft?.scalePreview || draft?.restoreVolumes || draft?.form?.edits?.scale_recipe),
@@ -1853,6 +1861,8 @@ watch(
         v-show="!uncertainCreate"
         :key="creationFields.key"
         :definition="creationFields.definition"
+        disable-invalid
+        hide-date-marker
         :initial-draft="restored?.form ?? {}"
         :restore-focus="restored?.focus"
         :hass="hass"
@@ -1920,7 +1930,6 @@ watch(
         <template
           v-if="entry === 'start' && startDraft && batch.start_form && hass?.user?.is_admin"
         >
-          <p>{{ i18n.t("ui.planning.instruments_notice") }}</p>
           <StartBrewForm
             :definition="batch.start_form"
             :draft="startDraft"
@@ -2147,6 +2156,8 @@ watch(
             <BreweryForm
               v-if="form && hass?.user?.is_admin"
               ref="formView"
+              :format-number="waterNumber"
+              :aria-busy="scaleWaiting"
               :key="entry ?? 'create'"
               :definition="form"
               :initial-draft="drafts ? (restored?.form ?? {}) : undefined"
@@ -2197,8 +2208,7 @@ watch(
               </template>
               <template #before-actions>
                 <div class="planning-group water-editor">
-                  <p v-if="scaleWaiting" role="status">{{ i18n.t("ui.states.loading") }}</p>
-                  <p v-else-if="scaleError" role="alert">
+                  <p v-if="scaleError && !scaleWaiting" role="alert">
                     {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
                   </p>
                   <ha-button
@@ -2403,7 +2413,7 @@ watch(
             >
               {{
                 i18n.t(
-                  displayVolumes?.salt_additions
+                  displayVolumes?.sparge_water_reserve_volume || displayVolumes?.salt_additions
                     ? "ui.planning.edit_volumes"
                     : "ui.planning.add_water_preparation",
                 )

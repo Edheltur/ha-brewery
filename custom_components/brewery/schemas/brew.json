@@ -339,6 +339,7 @@
             "metric": {
               "const": "temperature"
             },
+            "automatic": {"const": true, "description": "Условная точка начала охлаждения."},
             "value": {
               "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
               "description": "Фактическая температура сусла."
