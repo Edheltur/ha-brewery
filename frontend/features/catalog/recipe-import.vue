@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { useStore } from "@nanostores/vue";
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "./recipe-catalog-api";
@@ -60,6 +61,7 @@ const attempts = useStore(props.operation.active);
 const pending = computed(
   () => state.value.phase === "previewing" || props.operation.pending(attempts.value),
 );
+const saving = useDelayedPending(() => props.operation.pending(attempts.value));
 const fileDisabled = computed(() => pending.value || state.value.phase === "verify");
 const failure = computed(() => ("failure" in state.value ? state.value.failure : undefined));
 const selected = computed({
@@ -305,12 +307,17 @@ defineExpose({ pending });
           >
         </ha-radio-group>
         <p v-if="target && draft.planned !== undefined">
-          {{ i18n.t("ui.catalog.reimport_effect", { count: draft.planned }) }}
+          {{
+            draft.planned === 0
+              ? i18n.t("ui.catalog.reimport_snapshot")
+              : i18n.t("ui.catalog.reimport_effect", { count: draft.planned })
+          }}
         </p>
         <ha-button
           appearance="filled"
           variant="brand"
           :disabled="selected === undefined || pending || state.phase === 'verify'"
+          :loading.prop="saving"
           @click="importSelected"
           >{{
             i18n.t(target ? "recipe.actions.reimport_recipe" : "ui.catalog.import_recipe")

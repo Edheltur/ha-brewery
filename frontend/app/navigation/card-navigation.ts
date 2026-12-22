@@ -223,12 +223,18 @@ export function createCardNavigation(
         },
       };
     },
-    recipeCreation(batchId: string, origin: number): RecipeCreation {
+    recipeCreation(
+      batchId: string,
+      origin: number,
+      requestOpen: (id: string, opened: () => void) => void,
+    ): RecipeCreation {
       function open() {
         const attempt = recipeCreations.get()[batchId];
         if (attempt?.phase !== "created" || navigation.state.get().key !== origin) return;
-        navigation.push({ name: "recipe", id: attempt.id });
-        if (navigation.state.get().key !== origin) recipeCreations.setKey(batchId, undefined);
+        requestOpen(attempt.id, () => {
+          if (recipeCreations.get()[batchId] === attempt)
+            recipeCreations.setKey(batchId, undefined);
+        });
       }
 
       return {

@@ -242,7 +242,7 @@
             "title": "Add spices"
           },
           "prepare_fermenter": {
-            "title": "Confirm fermenter readiness"
+            "title": "Fermenter ready"
           },
           "finish_cooling": {
             "title": "Finish cooling"
@@ -321,7 +321,7 @@
     },
     "stage_exit": {
       "title": "Finish this stage?",
-      "warning": "Some applicable operations are incomplete",
+      "warning": "Some actions are still incomplete",
       "confirm": "Finish stage"
     },
     "recipe_addition": {
@@ -485,7 +485,9 @@
       "instrument_hint": "Check cleanliness and operation. Calibrate if needed.",
       "common_instruments": "Thermometer and scales",
       "initial_grain": "Initial grain charge",
-      "heating_hint": "Add the initial grain charge once the water is ready. Start the stirrer if you use one.",
+      "chiller_installed": "Immersion chiller installed",
+      "automatic_temperature": "Initial temperature (automatic)",
+      "heating_hint": "Add the grain after heating. Start the stirrer if using one",
       "incomplete_additions": "Some recipe additions have no supported phase. Check the original recipe.",
       "milling_selected": "Grain selected for milling"
     },
@@ -532,7 +534,7 @@
       "extract": "Efficiency",
       "partial": "Interim report",
       "batch_details": "Batch details",
-      "snapshot_updating": "Updating report",
+      "export_pending": "Exporting BeerJSON…",
       "snapshot_stale": "Report is out of date",
       "revision_mismatch": "The brew changed while the report was loading. Reload to read the current revision.",
       "metric": "Metric",
@@ -879,7 +881,7 @@
       "kettle_gravity_target": "Gravity target",
       "kettle_volume_target": "Kettle volume target",
       "last_wort_reading": "Last reading: {time}",
-      "checkpoint_skipped": "Skipping these measurements limits the calculations in the report",
+      "checkpoint_skipped": "Some actions are still incomplete. Missing data will limit calculations in the report.",
       "recommended_top_up": "Recommended top-up: {amount}",
       "remaining_ingredients": "{count, plural, one {# ingredient remaining} other {# ingredients remaining}}",
       "stale_measurement": "The measurement may be out of date",
@@ -967,7 +969,7 @@
       "water_plan": "Water plan",
       "clarifications": "Recipe clarifications",
       "use_prechiller": "Use a pre-chiller",
-      "grain_conditioning": "Condition the grain",
+      "grain_conditioning": "Moistening",
       "chiller_type": "Chiller type",
       "milling_indices": "Grain selected for milling",
       "mash_water_volume": "Mash water volume",
@@ -1264,7 +1266,7 @@
         "cancelled": "Cancelled"
       },
       "recipe_targets": "Recipe targets",
-      "mash_ph_target": "Mash pH target",
+      "mash_ph_target": "Target pH",
       "mash_ph_lower": "Minimum",
       "mash_ph_upper": "Maximum",
       "edit_mash_ph": "Edit mash pH target",
@@ -1361,7 +1363,7 @@
         "ph_meter": "pH meters",
         "count": "{count} of {total}"
       },
-      "instruments_notice": "The selected instruments are fixed for this brew. Without instruments, wort samples are unavailable.",
+      "instruments_notice": "Choose instruments for the entire brew. You need them to take samples",
       "started": "Brew started",
       "status": {
         "volumes_required": "Enter all three water volumes",
@@ -1456,6 +1458,7 @@
       "batch_cancelled": "Cancelled",
       "batch_planned": "Planned",
       "reimport_target": "Replace recipe {name}",
+      "reimport_snapshot": "Started brews keep their snapshots.",
       "reimport_effect": "Planned batches: {count}. Their plans may need to be updated. Started brews keep their snapshots.",
       "reimport_conflict": "The recipe changed. Open its card again before replacing it.",
       "import_uncertain": "The save result is unknown. Check the recipe in the catalog before repeating the import.",

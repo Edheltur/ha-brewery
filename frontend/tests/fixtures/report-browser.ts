@@ -899,7 +899,7 @@ async function run() {
     return label?.checkVisibility({ visibilityProperty: true }) ? label.textContent : undefined;
   };
   const stale = language === "ru" ? "Отчёт устарел" : "Report is out of date";
-  const updating = language === "ru" ? "Отчёт обновляется" : "Updating report";
+  const busy = () => get(".report").closest("ha-card")?.getAttribute("aria-busy") === "true";
   const reportRequests = (count: number) =>
     until(() => reports.length === count, "Expected " + count + " report requests");
 
@@ -1868,7 +1868,7 @@ async function run() {
   await reportRequests(2);
   await frame();
   check(
-    status()?.startsWith(updating) && context() && maxShift() === 0,
+    !status() && busy() && context() && maxShift() === 0,
     "Deferred revision lost report context",
   );
   check(time() === originalTime, "Deferred revision mixed new state with an old report");
@@ -1892,7 +1892,10 @@ async function run() {
       get(".report") === report,
     "Revision lost report DOM",
   );
-  check(sg.getAttribute("aria-pressed") === "true" && !status(), "Revision did not retain SG");
+  check(
+    sg.getAttribute("aria-pressed") === "true" && !status() && !busy(),
+    "Revision did not retain SG",
+  );
   check(time() !== originalTime, "Associated state was not installed with the new report");
   expectPlots(true);
   expectFacts(true);
@@ -1937,7 +1940,7 @@ async function run() {
   await reportRequests(5);
   reports[4]!.resolve({ ...newer, revision: 4 });
   recipes[1]!.resolve(pinned(batchA, "Pinned A"));
-  await until(() => !status(), "Retry failed");
+  await until(() => !busy() && !status(), "Retry failed");
   check(
     get(".report") === report && details.open && sg.getAttribute("aria-pressed") === "true",
     "Retry replaced report",
@@ -1966,7 +1969,7 @@ async function run() {
   get("ha-alert[role=alert] + ha-button").click();
   await reportRequests(7);
   reports[6]!.resolve({ ...newer, revision: 6 });
-  await until(() => !status(), "Mismatch retry did not read fresh state");
+  await until(() => !busy() && !status(), "Mismatch retry did not read fresh state");
 
   publish(7);
   await reportRequests(8);

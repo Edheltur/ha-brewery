@@ -57,7 +57,7 @@ const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
 const attached = () => props.attached?.value ?? true;
 const hass = computed(() => (props.client ? props.client.value : props.hass));
-const { i18n } = provideRecipeScreenUi(
+const { i18n, opening: indicator } = provideRecipeScreenUi(
   () => hass.value,
   attached,
   () => {
@@ -130,10 +130,25 @@ type PlanningRead =
   | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
 type BrewTarget = Extract<Screen, { batchId: string; name: "brew" | "journal" | "report" }>;
 type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }> | BrewTarget;
-type Destination = { target: ReadTarget; mode?: "replace" | "reuse-forward" | "from-planning" };
+type Destination = {
+  opened?: () => void;
+  target: ReadTarget;
+  mode?: "replace" | "reuse-forward" | "from-planning";
+};
 type Opening = { destination: Destination; reading: boolean; failure?: CatalogFailure };
 const opening = shallowRef<Opening>();
-const showOpening = useDelayedPending(() => opening.value?.reading === true);
+const showOpening = useDelayedPending(() => opening.value?.reading && opening.value);
+watch(
+  showOpening,
+  (visible) => {
+    const target = opening.value?.destination.target;
+    indicator.value =
+      visible && target
+        ? { name: target.name, id: target.name === "recipe" ? target.id : target.batchId }
+        : undefined;
+  },
+  { flush: "sync" },
+);
 let seed:
   | { screen: ReadTarget; recipe: RecipeResult }
   | { screen: ReadTarget; planning: PlanningRead }
@@ -150,15 +165,12 @@ const brewSeed = (target: Screen) =>
 const reportSeed = (target: Screen) =>
   seed?.screen === target && "report" in seed ? seed.report : undefined;
 
-const reportExport = ref(false);
 const reportExportFailure = shallowRef<CatalogFailure>();
 watch(screen, () => (reportExportFailure.value = undefined), { flush: "sync" });
+const exporting = shallowRef(false);
+const showExport = useDelayedPending(() => exporting.value);
 let cancelExport: (() => void) | undefined;
 onScopeDispose(() => cancelExport?.());
-const showReportExport = useDelayedPending(
-  () => reportExport.value && screen.value.name === "report",
-);
-
 function batchExportLease(batchId: string) {
   cancelExport?.();
   const origin = screen.value;
@@ -166,12 +178,13 @@ function batchExportLease(batchId: string) {
   const connection = client?.connection;
   let destination: Screen | undefined;
   let valid = true;
-  reportExport.value = true;
+
   function release() {
     if (!valid) return;
     valid = false;
+    exporting.value = false;
     cancelExport = undefined;
-    reportExport.value = false;
+
     connection?.removeEventListener("disconnected", release);
     stop();
   }
@@ -199,6 +212,7 @@ function batchExportLease(batchId: string) {
     },
     { flush: "sync" },
   );
+  exporting.value = true;
   cancelExport = release;
   connection?.addEventListener("disconnected", release);
   const current = () => valid && inView() && connection?.connected !== false;
@@ -254,6 +268,10 @@ onScopeDispose(() => {
   opening.value = undefined;
 });
 
+function openCreatedRecipe(id: string, opened: () => void) {
+  void openDestination({ target: { name: "recipe", id }, opened });
+}
+
 function openObject(target: ReadTarget) {
   return openDestination({ target });
 }
@@ -287,6 +305,7 @@ async function openDestination(destination: Destination) {
       if (!valid()) return;
       seed = { screen: target, recipe };
       navigation.push(target);
+      if (screen.value === target) destination.opened?.();
     } else if (target.name === "planning") {
       const planning: PlanningRead = target.batchId
         ? {
@@ -511,7 +530,9 @@ provide(missingBatchRoute, leaveMissingBatch);
     :start-session="startSession"
     :report-on-open="screen.reportOnOpen"
     :recipe-creation="
-      screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
+      screen.batchId
+        ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)
+        : undefined
     "
     :deletion="navigation.deletion(screen)"
     :can-back="current.canBack"
@@ -540,6 +561,8 @@ provide(missingBatchRoute, leaveMissingBatch);
     :batch-id="screen.batchId"
     :recipe-name="screen.recipeName"
     :initial-snapshot="reportSeed(screen)"
+    :exporting="exporting"
+    :show-export="showExport"
     :can-back="current.canBack"
     :can-open-batch="Boolean(screen.recipeId)"
     @back="back()"
@@ -557,14 +580,6 @@ provide(missingBatchRoute, leaveMissingBatch);
     <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
     <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
   </ha-alert>
-  <div v-if="showReportExport" role="status">
-    <ha-spinner aria-hidden="true" />
-    {{ i18n.t("ui.export.completed_batch") }}
-  </div>
-  <div v-if="showOpening" role="status">
-    <ha-spinner aria-hidden="true" />
-    {{ i18n.t("ui.states.loading") }}
-  </div>
   <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
     {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
     <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{

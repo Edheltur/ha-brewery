@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../components/use-delayed-pending";
 import { vDescribe } from "../ha/ha-button-description";
 import {
   computed,
@@ -38,6 +39,10 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   confirmDisabled?: boolean;
+  disableInvalid?: boolean;
+  hideDateMarker?: boolean;
+  sample?: boolean;
+  acid?: boolean;
   confirmDescription?: string;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -88,7 +93,9 @@ function numberText(name: string) {
   return typeof value === "number" ? (props.formatNumber ?? decimal.value)(value) : "";
 }
 
+const showSaving = useDelayedPending(() => props.pending === true);
 const attempted = shallowRef(false);
+const acidGrams = computed(() => props.acid && draft.value.ingredient === "citric_acid");
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
 type FormRow = {
   field: FormField;
@@ -136,7 +143,7 @@ const rows = computed<FormRow[]>((previous) =>
       return {
         ...row,
         control: "number",
-        unit,
+        unit: acidGrams.value && field.name === "amount" ? t("units.mass.g") : unit,
         inputMode,
         label: hydrometerTemperature ? t("brew.journal.fields.temperature") : label,
         accessibleLabel: hydrometerTemperature ? label : undefined,
@@ -241,9 +248,19 @@ function leaveActions(event: FocusEvent) {
   if (!actions.contains(event.relatedTarget as Node | null)) fallbackFocused.value = false;
 }
 const ready = computed(() => props.i18n.status === "ready" && components.value === "ready");
-const result = computed(() =>
-  collectValues(props.definition.schema, draft.value, numericInput.value),
-);
+const result = computed(() => {
+  const collected = collectValues(props.definition.schema, draft.value, numericInput.value);
+  const amount = collected.values.amount;
+  if (props.acid && typeof amount === "number") {
+    // The journal contract for citric acid is mg. Shift the decimal only at submission.
+    const dose = acidGrams.value
+      ? Number(numericInput.value.amount?.trim().replace(",", ".") + "e3")
+      : amount;
+    if (dose <= 0 || !Number.isFinite(dose)) collected.errors.amount = "range";
+    else collected.values.amount = dose;
+  }
+  return collected;
+});
 
 function change(name: string, value: FormValues[string] | undefined) {
   const previous = Object.hasOwn(draft.value, name) ? draft.value[name] : undefined;
@@ -258,6 +275,7 @@ function change(name: string, value: FormValues[string] | undefined) {
     if ("depends_on" in field && field.depends_on === name) replaced.add(field.name);
   }
   if (replaced.size) {
+    if (props.acid) attempted.value = false;
     const updated = { ...revisions.value };
     for (const target of replaced) updated[target] = revision(target) + 1;
     revisions.value = updated;
@@ -360,17 +378,24 @@ const fieldErrors = computed(() => {
   for (const row of rows.value) {
     const { name, selector } = row.field;
     const key = props.errors?.[name];
-    const code = attempted.value && result.value.errors[name];
+    const code =
+      (attempted.value ||
+        row.control === "number" ||
+        (props.disableInvalid &&
+          (Object.hasOwn(edits, name) || Boolean(numericInput.value[name])))) &&
+      result.value.errors[name];
     const message = key
       ? translateDynamic(key)
       : code
-        ? fieldErrorMessage(
-            t,
-            decimal.value,
-            selector,
-            code,
-            row.control === "number" ? row.unit : undefined,
-          )
+        ? props.acid && name === "amount" && code === "range"
+          ? t("ui.form.number_gt", { min: "0" })
+          : fieldErrorMessage(
+              t,
+              decimal.value,
+              selector,
+              code,
+              row.control === "number" ? row.unit : undefined,
+            )
         : undefined;
     if (message) messages.set(name, message);
   }
@@ -390,8 +415,26 @@ function dateDescription(row: FormRow, grouped: boolean) {
   );
 }
 
+const invalid = computed(() => {
+  if (!props.disableInvalid) return false;
+  const { values, errors } = result.value;
+  if (Object.keys(errors).length) return true;
+  if (props.sample) {
+    const { hydrometer, hydrometer_temperature, refractometer, ph } = values;
+    return (
+      (hydrometer === undefined) !== (hydrometer_temperature === undefined) ||
+      (hydrometer === undefined && refractometer === undefined && ph === undefined)
+    );
+  }
+  return false;
+});
 const canConfirm = computed(
-  () => !props.pending && !props.confirmDisabled && validDefinition.value && ready.value,
+  () =>
+    !props.pending &&
+    !props.confirmDisabled &&
+    !invalid.value &&
+    validDefinition.value &&
+    ready.value,
 );
 let focusRequest: AbortController | undefined;
 
@@ -465,8 +508,8 @@ async function focusFirstError(element: HTMLFormElement, names: ReadonlySet<stri
 function confirm() {
   if (!canConfirm.value) return;
   cancelErrorFocus();
-  attempted.value = true;
   const errors = Object.keys(result.value.errors);
+  attempted.value = errors.length > 0;
   if (!errors.length) emit("confirm", result.value.values);
   else if (form.value) void focusFirstError(form.value, new Set(errors));
 }
@@ -532,9 +575,12 @@ function confirm() {
             :label="row.label"
             :accessible-label="row.accessibleLabel"
             :unit="row.unit"
-            :helper="group.grouped ? undefined : row.helper"
-            :described-by="group.grouped ? describedBy(row, group.fields) : undefined"
-            :error="errorMessage(row.field.name)"
+            :helper="group.grouped || sample ? undefined : row.helper"
+            :described-by="group.grouped || sample ? describedBy(row, group.fields) : undefined"
+            :error="
+              attempted || errors?.[row.field.name] ? errorMessage(row.field.name) : undefined
+            "
+            :deferred-error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
             :signed="row.inputMode !== 'decimal'"
@@ -545,7 +591,10 @@ function confirm() {
             <label
               :class="{ 'visually-hidden': row.field.name === visuallyHiddenDateLabel }"
               :for="`${id}-${row.field.name}`"
-              >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
+              >{{ row.label
+              }}<span v-if="row.field.required && !hideDateMarker" aria-hidden="true"
+                >*</span
+              ></label
             >
             <div class="input">
               <input
@@ -562,7 +611,12 @@ function confirm() {
               />
             </div>
           </template>
-          <div v-else class="selector-field">
+          <div
+            v-else
+            class="selector-field"
+            :role="acid && row.field.name === 'ingredient' ? 'group' : undefined"
+            :aria-label="acid && row.field.name === 'ingredient' ? row.label : undefined"
+          >
             <ha-selector
               v-if="stateOf('selector') === 'ready'"
               v-selector-error="errorMessage(row.field.name)"
@@ -571,7 +625,7 @@ function confirm() {
               :name.prop="row.field.name"
               :selector.prop="row.config"
               :value.prop="draft[row.field.name]"
-              :label.prop="row.label"
+              :label.prop="acid && row.field.name === 'ingredient' ? undefined : row.label"
               :helper.prop="row.helper"
               :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
               :required.prop="row.field.required ?? false"
@@ -596,6 +650,12 @@ function confirm() {
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
+          <small
+            v-if="sample && !group.grouped && row.control === 'number' && row.helper"
+            :id="helperId(row)"
+            class="row-help"
+            >{{ row.helper }}</small
+          >
           <slot name="after-field" :field-name="row.field.name" />
         </div>
         <template v-if="group.grouped">
@@ -608,6 +668,11 @@ function confirm() {
           >
         </template>
         <slot name="after-group" :field-name="group.key" />
+      </div>
+      <div v-if="acid && !draft.ingredient" class="ungrouped">
+        <div class="field number-field" v-bind="{ 'data-form-field': 'amount' }">
+          <DecimalInput disabled value="" :label="t('brew.journal.fields.amount')" />
+        </div>
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
@@ -632,8 +697,9 @@ function confirm() {
           v-if="action === 'confirm' && validDefinition"
           :type="nativeActions ? 'submit' : 'button'"
           class="confirm"
+          :loading.prop="!nativeActions && showSaving"
           v-describe="confirmDescription ?? ''"
-          :disabled.prop="!ready || pending || confirmDisabled"
+          :disabled.prop="!ready || pending || confirmDisabled || invalid"
           @click="!nativeActions && confirm()"
         >
           {{ confirmLabel ?? t("ui.actions.confirm") }}
@@ -766,6 +832,7 @@ form {
   overflow-wrap: anywhere;
 }
 .row-help {
+  display: block;
   color: var(--secondary-text-color);
   margin-block-end: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;

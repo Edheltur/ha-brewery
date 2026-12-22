@@ -256,7 +256,7 @@ watch(
         <span class="grain-name"
           ><IngredientIcon kind="malt" :color="option.color" /><span>{{ option.name }}</span></span
         >
-        <span>{{ formatter.quantity(option.mass, "source") }}</span>
+        <span>{{ formatter.quantity(option.mass, "fermentable") }}</span>
       </li>
     </ul>
     <fieldset v-if="editing && options.length" :disabled="disabled">
@@ -273,7 +273,7 @@ watch(
                 option.name
               }}</span></span
             >
-            <span>{{ formatter.quantity(option.mass, "source") }}</span>
+            <span>{{ formatter.quantity(option.mass, "fermentable") }}</span>
           </span>
         </ha-checkbox>
       </template>
@@ -305,7 +305,7 @@ watch(
         :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
         :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
-        :error="
+        :deferred-error="
           validPercentage || selection?.length === 0 || (preview && !checked.length)
             ? undefined
             : i18n.t('ui.form.invalid')

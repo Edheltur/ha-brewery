@@ -75,12 +75,14 @@ function change(event: Event) {
 }
 .operation.compact {
   border: 0;
+  border-inline-end: 1px solid transparent;
   background: transparent;
 }
 :where(ha-checkbox).compact::part(base) {
   min-height: 48px;
   gap: var(--ha-space-2, 8px);
   padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+  padding-inline-end: var(--ha-space-3, 12px);
 }
 .operation ha-spinner {
   --ha-spinner-size: 24px;
@@ -90,9 +92,6 @@ function change(event: Event) {
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
-}
-.compact ha-spinner {
-  margin-inline-end: var(--ha-space-2, 8px);
 }
 :where(ha-checkbox).operation[aria-busy="true"]::part(control) {
   border: none;

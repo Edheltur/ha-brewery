@@ -25,7 +25,7 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
 
 <template>
   <div class="fermentation-summary">
-    <div class="fermentation-heading">
+    <div class="fermentation-heading" :class="{ anchored: anchor }">
       <div class="fermentation-label">
         <HaDestination
           v-if="anchor && admin && value.device"
@@ -78,6 +78,10 @@ function metric(value: number | null | undefined, unit: "%" | "plato", signed = 
   justify-content: space-between;
   align-items: center;
   gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+}
+.fermentation-heading.anchored {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .fermentation-label {
   min-width: 0;

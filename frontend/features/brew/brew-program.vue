@@ -50,7 +50,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               }}</span></span
             >
           </td>
-          <td class="quantity">{{ display.quantity(grain.mass) }}</td>
+          <td class="quantity">{{ display.quantity(grain.mass, "fermentable") }}</td>
         </tr>
       </tbody>
     </table>
@@ -84,7 +84,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
-      <dd>{{ display.quantity(program.initial_grain) }}</dd>
+      <dd>{{ display.quantity(program.initial_grain, "fermentable") }}</dd>
     </template>
     <template
       v-for="addition in program.initial_other_additions"
@@ -95,10 +95,10 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
           ><IngredientIcon :kind="addition.kind" /><span>{{ addition.name }}</span></span
         >
       </dt>
-      <dd>{{ display.quantity(addition.amount) }}</dd>
+      <dd>{{ display.quantity(addition.amount, "ingredientDose") }}</dd>
     </template>
   </dl>
-  <p v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
+  <p class="hint" v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
 
   <dl v-if="!section && program.mash_water && program.mash_water_source">
     <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
@@ -162,7 +162,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               >
             </th>
             <td role="cell" class="quantity">
-              {{ display.quantity(addition.amount)?.replace(/ (?=\S+$)/, " ") }}
+              {{ display.quantity(addition.amount, "ingredientDose")?.replace(/ (?=\S+$)/, " ") }}
             </td>
             <template
               v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
@@ -191,7 +191,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
           <span class="ingredient-name"
             ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
               >{{ addition.number }}. {{ addition.name }} ·
-              {{ display.quantity(addition.amount) }} ·
+              {{ display.quantity(addition.amount, "ingredientDose") }} ·
               {{ display.additionCondition(addition) }}</span
             ></span
           >
@@ -216,6 +216,9 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 </template>
 
 <style scoped>
+.hint {
+  color: var(--secondary-text-color);
+}
 h4,
 dl,
 p,

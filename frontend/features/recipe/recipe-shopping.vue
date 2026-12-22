@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
 import { computed, onScopeDispose, ref, watch } from "vue";
-import unitFactors from "./shopping-units.json";
+import unitFactors from "../../shared/formatting/shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../shared/forms/form-values";
@@ -9,6 +9,7 @@ import {
   createQuantityFormatter,
   createRegionalNumberFormatter,
   quantityUnitLabel,
+  grainAmount,
 } from "../../shared/formatting/quantity-format";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { wsErrorCode } from "../../websocket/home-assistant";
@@ -77,7 +78,9 @@ function initialRows() {
     }
   }
 
-  return [...purchases.values()];
+  return [...purchases.values()].map((row) =>
+    row.kind === "malt" ? { ...row, ...grainAmount(row) } : row,
+  );
 }
 
 const source = computed(() => {
@@ -294,11 +297,10 @@ async function send() {
         class="quantity"
         fit-reading
         :value="row.quantity"
-        :label="i18n.t('ui.fields.amount')"
         :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
         :unit="quantityUnitLabel(i18n, row.unit)"
         :disabled="disabled || sending || row.unconfirmed || !row.selected"
-        :error="quantityError(row)"
+        :deferred-error="quantityError(row)"
         @input="row.quantity = $event"
       />
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecipeHeading from "../recipe/recipe-heading.vue";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "../catalog/recipe-catalog-api";
 import {
@@ -33,7 +34,7 @@ const emit = defineEmits<{
   catalog: [uncertain?: boolean];
   reimport: [target: ReimportTarget];
 }>();
-const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
+const { opening, hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 
 type Load =
   | { phase: "idle" | "loading" }
@@ -198,6 +199,11 @@ function waterSaved(result: RecipeResult) {
     :back-disabled="pending"
     @back="emit('back')"
   >
+    <template v-if="displayed && displayed.recipe.beerjson.name" #heading>
+      <RecipeHeading :glass="displayed.glass" :color="displayed.recipe.beerjson.color_estimate"
+        ><h2>{{ displayed.recipe.beerjson.name }}</h2></RecipeHeading
+      >
+    </template>
     <RecipeIngredients
       v-if="displayed"
       :recipe="displayed.recipe.beerjson"
@@ -240,6 +246,7 @@ function waterSaved(result: RecipeResult) {
             appearance="filled"
             variant="brand"
             :disabled="!recipe || pending"
+            :loading.prop="opening?.name === 'planning'"
             @click="emit('plan')"
           >
             {{ i18n.t("ui.planning.create") }}

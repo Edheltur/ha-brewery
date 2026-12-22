@@ -4340,6 +4340,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
             self.assertTrue(response["success"], response)
             await changed()
+            detail = await self._command("get", recipe_id=recipe_id)
+            self.assertEqual(detail["result"].get("glass", "pint"), glass)
             self.assertEqual(
                 await listed(), self._recipe_entry(response["result"], glass)
             )
@@ -5503,7 +5505,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         early_at = state["journal"][-1]["entries"][-1]["entry"]["occurred_at"]
         state = await execute("observe_wort", temperature=25, value=12)
         self.assertEqual(
-            [point["temperature_c"] for point in state["cooling"]], [18, 25]
+            [point["temperature_c"] for point in state["cooling"]], [100, 18, 25]
         )
         self.assertEqual(
             state["journal"][-1]["entries"][-1]["entry"]["metric"], "volume"
@@ -5527,9 +5529,13 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]["state"]
         revision = tied["revision"]
         self.assertEqual(
-            [point["temperature_c"] for point in tied["cooling"]], [18, 25]
+            [point["temperature_c"] for point in tied["cooling"]], [100, 18, 25]
         )
-        self.assertIsNone(tied["cooling_c_per_minute"])
+        elapsed = (
+            datetime.fromisoformat(early_at)
+            - datetime.fromisoformat(tied["cooling"][0]["occurred_at"])
+        ).total_seconds()
+        self.assertAlmostEqual(tied["cooling_c_per_minute"], 75 * 60 / elapsed)
 
         await execute("prepare_fermenter")
         await execute("finish_cooling")
@@ -5707,7 +5713,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             if action["name"] == "record_transfer"
         )
         self.assertEqual(
-            transfer_form["data"], {"temperature": 18, "yeast_index": "none"}
+            transfer_form["data"],
+            {"name": recipe["name"], "temperature": 18, "yeast_index": "none"},
         )
         self.assertEqual(transfer_form["rows"], [["volume", "temperature"]])
 

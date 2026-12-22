@@ -51,6 +51,7 @@ from custom_components.brewery.domain.efsm.sparge import sparge_progress
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     transferred_volume_l,
+    wort_temperature_default,
 )
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -939,6 +940,13 @@ class BrewJournalTest(TestCase):
                     **recorded,
                     "stage": "cooling",
                     "metric": "temperature",
+                    "automatic": True,
+                    "value": {"value": 100, "unit": "C"},
+                },
+                {
+                    **recorded,
+                    "stage": "cooling",
+                    "metric": "temperature",
                     **temperature,
                 },
                 {
@@ -1661,6 +1669,62 @@ class BrewJournalTest(TestCase):
             addition = self._read_brew()["journal"][-1]
             self.assertEqual(addition["type"], "top_up_water_added")
             self.assertEqual(addition["volume"], volume)
+
+    def test_cooling_origin_survives_comment_until_temperature_changes(self) -> None:
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            for revision, name in enumerate(
+                ("start_mash", "start_boil", "finish_boil"), 1
+            ):
+                cooling = journal.execute(
+                    self.batch_id,
+                    name,
+                    {},
+                    expected_revision=revision,
+                    occurred_at=_SECOND,
+                    confirm_skips=True,
+                )
+            point = cooling.payload["brew"]["journal"][-1]
+            self.assertTrue(point["automatic"])
+            commented = journal.correct_entry(
+                self.batch_id,
+                point["id"],
+                {"text": "start", "value": point["value"]},
+                expected_revision=cooling.revision,
+                observed_at=_SECOND,
+            )
+            self.assertTrue(commented.payload["brew"]["journal"][-1]["automatic"])
+            converted = journal.correct_entry(
+                self.batch_id,
+                point["id"],
+                {"value": {"value": 212, "unit": "F"}},
+                expected_revision=commented.revision,
+                observed_at=_SECOND,
+            )
+            self.assertTrue(converted.payload["brew"]["journal"][-1]["automatic"])
+            transfer = journal.execute(
+                self.batch_id,
+                "finish_cooling",
+                {},
+                expected_revision=converted.revision,
+                occurred_at=_FIRST,
+            )
+            self.assertEqual(
+                wort_temperature_default(transfer.payload, observed_at=_FIRST),
+                {"value": 20, "unit": "C"},
+            )
+            actual = {"value": 94, "unit": "C"}
+            corrected = journal.correct_entry(
+                self.batch_id,
+                point["id"],
+                {"value": actual},
+                expected_revision=transfer.revision,
+                observed_at=_FIRST,
+            )
+            self.assertNotIn("automatic", corrected.payload["brew"]["journal"][-2])
+            self.assertEqual(
+                wort_temperature_default(corrected.payload, observed_at=_FIRST), actual
+            )
 
     def test_rejected_measurements_do_not_prevent_finishing_cooling(self) -> None:
         with open_document_store(self.path) as store:

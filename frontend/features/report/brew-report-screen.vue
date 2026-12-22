@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecipeHeading from "../recipe/recipe-heading.vue";
 import FermentationAction from "../fermentation/fermentation-action.vue";
 import FermentationSummary from "../fermentation/fermentation-summary.vue";
 import { hasFermentation, useFermentations } from "../fermentation/fermentation-data";
@@ -21,7 +22,6 @@ import ReportMetrology from "./report-metrology.vue";
 import ReportSummary from "./report-summary.vue";
 import ReportTiming from "./report-timing.vue";
 import ReportVolumes from "./report-volumes.vue";
-import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { useBrewReport, type ReportSnapshot } from "./use-brew-report";
 
 const props = defineProps<{
@@ -30,16 +30,17 @@ const props = defineProps<{
   canBack: boolean;
   initialSnapshot?: ReportSnapshot;
   canOpenBatch: boolean;
+  exporting?: boolean;
+  showExport?: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
-const { hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
+const { opening, hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
 const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
   hass,
   props.batchId,
   onlineContext,
   props.initialSnapshot,
 );
-const updating = useDelayedPending(() => Boolean(snapshot.value && loading.value));
 const readError = computed(
   () =>
     failure.value ??
@@ -85,7 +86,13 @@ const transfers = computed(
     ) ?? [],
 );
 const fermentationData = useFermentations(() => transfers.value);
-const recipe = shallowRef<{ name: string; style?: string; bjcp?: RecipeResult["bjcp_style"] }>();
+const recipe = shallowRef<{
+  name: string;
+  glass?: RecipeResult["glass"];
+  color?: { unit: string; value: number };
+  style?: string;
+  bjcp?: RecipeResult["bjcp_style"];
+}>();
 const styleName = computed(() => {
   const bjcp = recipe.value?.bjcp;
   return bjcp ? bjcpStyleWithOriginal(i18n.value, bjcp) : recipe.value?.style;
@@ -114,7 +121,13 @@ watch(
         return;
       }
       const { name, style } = brew.recipe.beerjson;
-      recipe.value = { name, style: style?.name, bjcp: result.bjcp_style };
+      recipe.value = {
+        name,
+        glass: result.glass,
+        color: brew.recipe.beerjson.color_estimate,
+        style: style?.name,
+        bjcp: result.bjcp_style,
+      };
     } catch {
       if (!disposed) recipeFailure.value = true;
     }
@@ -140,15 +153,31 @@ const duration = computed(() => {
     :can-back="canBack"
     :initial-pending="loading && !snapshot"
     :scroll-ready="Boolean(snapshot)"
-    :pending="loading && !snapshot"
+    :pending="loading"
     :failure="snapshot ? undefined : readError"
     :retain-content="Boolean(snapshot)"
     :requires="['expansion', 'dropdown']"
     @back="emit('back')"
   >
+    <template #heading>
+      <h2 class="report-title">
+        {{ i18n.t("brew.report.title")
+        }}<span
+          class="report-export"
+          role="status"
+          :aria-busy="Boolean(exporting)"
+          :aria-label="exporting ? i18n.t('brew.report.export_pending') : undefined"
+          ><ha-spinner v-if="showExport" aria-hidden="true"
+        /></span>
+      </h2>
+    </template>
     <article v-if="snapshot && display" class="report">
       <header>
-        <h3 ref="reportHeading" tabindex="-1">{{ recipe?.name ?? recipeName ?? batchId }}</h3>
+        <RecipeHeading :glass="recipe?.glass" :color="recipe?.color"
+          ><h3 ref="reportHeading" tabindex="-1">
+            {{ recipe?.name ?? recipeName ?? batchId }}
+          </h3></RecipeHeading
+        >
         <div v-if="styleName">
           {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
         </div>
@@ -161,10 +190,8 @@ const duration = computed(() => {
           :time-zone="snapshot.state.time_zone"
         />
         <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
-          <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>
-          <span v-if="updating">{{ i18n.t("brew.report.snapshot_updating") }}</span>
-          <span v-else-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
+          <span v-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
         </div>
         <ha-alert v-if="recipeFailure && !recipe" alert-type="error" role="status">
           {{ i18n.t("brew.report.recipe_unavailable") }}
@@ -208,12 +235,19 @@ const duration = computed(() => {
         <BrewJournal :state="snapshot.state" read-only />
       </section>
       <footer>
-        <ha-button appearance="plain" @click="emit('openJournal')">{{
-          i18n.t("brew.journal.title")
-        }}</ha-button>
-        <ha-button v-if="canOpenBatch" appearance="plain" @click="emit('openBatch')">{{
-          i18n.t("brew.report.batch_details")
-        }}</ha-button>
+        <ha-button
+          appearance="plain"
+          :loading.prop="opening?.name === 'journal'"
+          @click="emit('openJournal')"
+          >{{ i18n.t("brew.journal.title") }}</ha-button
+        >
+        <ha-button
+          v-if="canOpenBatch"
+          appearance="plain"
+          :loading.prop="opening?.name === 'planning'"
+          @click="emit('openBatch')"
+          >{{ i18n.t("brew.report.batch_details") }}</ha-button
+        >
       </footer>
     </article>
     <template #after-status>
@@ -229,6 +263,20 @@ const duration = computed(() => {
 </template>
 
 <style scoped>
+.report-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+}
+.report-export {
+  flex: 0 0 24px;
+  height: 24px;
+}
+.report-export ha-spinner {
+  display: block;
+  --ha-spinner-size: 24px;
+}
 .report-status {
   display: grid;
   font-size: var(--ha-font-size-s, 12px);
@@ -245,8 +293,10 @@ const duration = computed(() => {
 .report header {
   color: var(--secondary-text-color);
 }
+.report header .recipe-heading {
+  margin-block-end: var(--ha-space-3, 12px);
+}
 .report header h3 {
-  margin: 0 0 var(--ha-space-1, 4px);
   color: var(--primary-text-color);
 }
 .report > :deep(section) {

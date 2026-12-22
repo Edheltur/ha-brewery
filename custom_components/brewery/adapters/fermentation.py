@@ -24,8 +24,9 @@ if TYPE_CHECKING:
 
 
 def _proposals(brew: StartedBrew, name: str) -> dict[str, object]:
+    batch_name = brew["recipe"]["beerjson"]["name"]
     result: dict[str, object] = {
-        "name": f"{brew['recipe']['beerjson']['name']} — {name}",
+        "name": batch_name if name == batch_name else f"{batch_name} — {name}",
         "start_delay_minutes": 10,
     }
     if selected := transfer_observation(brew):

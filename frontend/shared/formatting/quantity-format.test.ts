@@ -47,12 +47,29 @@ it("distinguishes missing, unusable, and zero readings in the active brew", asyn
   expect(reading.value).toBe(1.05003);
 });
 
+it.each([
+  [1, "lb", "453.6 g"],
+  [5, "lb", "2.268 kg"],
+  [1, "oz", "28.3 g"],
+  [36, "oz", "1.021 kg"],
+  [999.99, "g", "1,000 g"],
+  [1000, "g", "1 kg"],
+] as const)("selects the grain unit before rounding %s %s", async (value, unit, expected) => {
+  const formatter = createQuantityFormatter(await localization("en"), "en");
+  expect(formatter.quantity(Object.freeze({ value, unit }), "fermentable")).toBe(expected);
+});
+
 it("uses the display step for the context and keeps the supplied unit", async () => {
   const formatter = createQuantityFormatter(await localization("en"), "en");
   const amount = { value: 1.23456, unit: "kg" };
-  expect(formatter.quantity(amount, "fermentable")).toBe("1.23 kg");
+  expect(formatter.quantity(amount, "fermentable")).toBe("1.235 kg");
   expect(formatter.quantity(amount, "ingredientDose")).toBe("1.2346 kg");
   expect(amount.value).toBe(1.23456);
+  expect(
+    [0.0405, 0.378, 0.765, 0.9999, 1, 1.005, 4.05, 5.2335].map((value) =>
+      formatter.quantity({ value, unit: "kg" }, "fermentable"),
+    ),
+  ).toEqual(["40.5 g", "378 g", "765 g", "999.9 g", "1 kg", "1.005 kg", "4.05 kg", "5.234 kg"]);
   expect(formatter.quantity({ value: 15, unit: "mg" }, "saltDose")).toBe("20 mg");
   expect(formatter.quantity({ value: 1.25, unit: "l" }, "measuredVolume")).toBe("1.3 L");
   expect(formatter.quantity({ value: 0.01234, unit: "l" }, "source")).toBe("0.01234 L");
@@ -107,7 +124,7 @@ it("formats report results without confusing a rounded small result with zero", 
   expect(result(0.03, "l")).toBe("< 0,1 л");
   expect(result(1.05, "sg")).toBe("1,050 SG");
   expect(result(5.2, "ph")).toBe("5,20");
-  expect(result(1.1, "wcf")).toBe("1,10");
+  expect(result(1.1, "wcf")).toBe("1,100");
   expect(result(20.24, "C")).toBe("20,2 °C");
   expect(result(3.24, "l_per_hour")).toBe("3,2 л/ч");
   expect(format.quantity({ value: 12.345, unit: "brix" }, "source")).toBe("12,345 °Bx");

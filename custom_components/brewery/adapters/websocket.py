@@ -226,6 +226,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             if "official_url" in match:
                 confirmed["official_url"] = match["official_url"]
             result["bjcp_style"] = confirmed
+            result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     result["water"] = _water_options(document.payload, style_code, edition)
     if match is not None:
         ranges = recipe_style_ranges(beerjson, match)
@@ -686,7 +687,13 @@ async def _async_planning(
     try:
         result = await storage.async_run(
             lambda store: run_planning_command(
-                store, _loader(), msg, time_zone, _bjcp_catalog, _create_recipe_heading
+                store,
+                _loader(),
+                msg,
+                time_zone,
+                _bjcp_catalog,
+                _glassware,
+                _create_recipe_heading,
             )
         )
     except UnscalableIngredientError as error:

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
+import { createQuantityFormatter, grainAmount } from "../../shared/formatting/quantity-format";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 type Quantity = Readonly<{ value: number; unit: string }>;
@@ -18,9 +18,10 @@ const formatter = computed(() =>
 const mass = computed(() => {
   const total = formatter.value.quantity(props.total, "fermentable") ?? "—";
   if (!props.milling) return total;
+  const selected = grainAmount(props.milling);
   const milling =
-    props.milling.unit === props.total?.unit
-      ? formatter.value.number(props.milling.value, props.milling.unit, "fermentable")
+    props.total && selected.unit === grainAmount(props.total).unit
+      ? formatter.value.number(selected.value, selected.unit, "fermentable")
       : (formatter.value.quantity(props.milling, "fermentable") ?? "—");
   return i18n.value.t("ui.planning.grain_mass_fraction", { milling, total });
 });
