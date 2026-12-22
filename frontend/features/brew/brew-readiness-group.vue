@@ -25,8 +25,12 @@ watch(
       const panel = group.value;
       const root = panel.getRootNode() as Document | ShadowRoot;
       const returnFocus = root.activeElement === actionButton.value;
-      panel.expanded = false;
-      if (returnFocus) panel.shadowRoot?.querySelector<HTMLElement>('[part="summary"]')?.focus();
+      const summary = panel.shadowRoot?.querySelector<HTMLElement>('[part="summary"]');
+      // HA measures the outgoing content in its summary toggle handler.
+      if (summary && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+        summary.click();
+      else panel.expanded = false;
+      if (returnFocus) summary?.focus();
     }
   },
 );
@@ -76,7 +80,7 @@ ha-expansion-panel {
   color: var(--success-color, #388e3c);
 }
 ha-button {
-  justify-self: start;
+  justify-self: end;
   max-inline-size: 100%;
 }
 .status {

@@ -28,7 +28,7 @@ from ..domain.efsm.journal_corrections import (
     validate_note,
     validate_timeline,
 )
-from ..domain.efsm.measurement import MeasurementHandler
+from ..domain.efsm.measurement import BOIL_TEMPERATURE_C, MeasurementHandler
 from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
@@ -303,7 +303,20 @@ class BrewJournal:
                 "stage": state.stage,
                 "occurred_at": occurred_at.isoformat(),
             }
-            return self._save(batch, brew, [*brew["journal"], entry], expected_revision)
+            journal = [*brew["journal"], entry]
+            if fields.get("type") == "transition" and fields.get("to") == "cooling":
+                journal.append(
+                    {
+                        "id": str(uuid4()),
+                        "stage": "cooling",
+                        "occurred_at": occurred_at.isoformat(),
+                        "type": "measurement",
+                        "metric": "temperature",
+                        "automatic": True,
+                        "value": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
+                    }
+                )
+            return self._save(batch, brew, journal, expected_revision)
 
     def correct_entry(
         self,
@@ -328,6 +341,8 @@ class BrewJournal:
                 occurred_at=occurred_at,
                 planned_dose=recipe_dose(brew, previous),
             )
+            if previous.get("automatic"):
+                entry.pop("automatic", None)
             if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
                 executor.validate_measurement_context(

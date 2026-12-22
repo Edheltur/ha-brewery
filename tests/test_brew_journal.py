@@ -939,6 +939,13 @@ class BrewJournalTest(TestCase):
                     **recorded,
                     "stage": "cooling",
                     "metric": "temperature",
+                    "automatic": True,
+                    "value": {"value": 100, "unit": "C"},
+                },
+                {
+                    **recorded,
+                    "stage": "cooling",
+                    "metric": "temperature",
                     **temperature,
                 },
                 {

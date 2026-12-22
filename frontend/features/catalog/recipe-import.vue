@@ -305,7 +305,11 @@ defineExpose({ pending });
           >
         </ha-radio-group>
         <p v-if="target && draft.planned !== undefined">
-          {{ i18n.t("ui.catalog.reimport_effect", { count: draft.planned }) }}
+          {{
+            draft.planned === 0
+              ? i18n.t("ui.catalog.reimport_snapshot")
+              : i18n.t("ui.catalog.reimport_effect", { count: draft.planned })
+          }}
         </p>
         <ha-button
           appearance="filled"

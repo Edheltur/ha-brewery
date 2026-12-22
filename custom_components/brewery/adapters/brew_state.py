@@ -72,6 +72,8 @@ def started(batch: Batch) -> StartedBrew:
 def action_view(action: AvailableAction, stage: str, brew: StartedBrew) -> ActionView:
     """Expose the offered action and its typed form."""
     form = action_form(action, stage)
+    if action.action_type == "wort_transfer":
+        form["data"]["name"] = brew["recipe"]["beerjson"]["name"]
     if action.action_type == "recipe_addition":
         for control in form["schema"]:
             if "selector" not in control or "select" not in control["selector"]:

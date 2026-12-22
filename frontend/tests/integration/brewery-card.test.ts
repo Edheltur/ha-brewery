@@ -3755,15 +3755,15 @@ it("shows the effective pH for a legacy plan and retries an edited range only on
       .filter(({ type }) => type === "brewery/batches/set_mash_ph_target");
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-  const summary = () => root.querySelector('section[aria-label="Mash pH target"]');
+  const summary = () => root.querySelector('section[aria-label="Target pH"]');
   await vi.waitFor(() => expect(summary()?.textContent).toContain("5.234567–5.678901"));
   expect(writes()).toEqual([]);
   const headings = [...root.querySelectorAll("section h3")].map((node) => node.textContent?.trim());
   expect(
     headings.filter((text) =>
-      ["Water preparation", "Grain preparation", "Mash pH target", "Cooling"].includes(text ?? ""),
+      ["Water preparation", "Grain preparation", "Target pH", "Cooling"].includes(text ?? ""),
     ),
-  ).toEqual(["Water preparation", "Grain preparation", "Mash pH target", "Cooling"]);
+  ).toEqual(["Water preparation", "Grain preparation", "Target pH", "Cooling"]);
   await click("Edit mash pH target");
   expect(input("lower").value).toBe("5.234567");
   expect(restore().disabled).toBe(true);
@@ -4391,7 +4391,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await confirm();
   await vi.waitFor(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
   expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
-  await calculateAndAccept("Add water preparation", true);
+  await calculateAndAccept("Edit water preparation", true);
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
     batch_id: "batch-1",
@@ -4499,7 +4499,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   checkMineralization("refreshed");
 
   await click("Start brew");
-  expect(root.textContent).toContain("The selected instruments are fixed");
+  expect(root.textContent).toContain("Choose instruments for the entire brew");
   type InstrumentList = HTMLElement & {
     value: string[];
     selector: {
@@ -4825,7 +4825,7 @@ async function openBatchCreation(
   if (options.history) card.setConfig({ navigation_history: true });
   await openPlanFromCatalog(root);
   const confirm = () => root.querySelector<HTMLButtonElement>("form .confirm")!;
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+  await vi.waitFor(() => expect(confirm()).toBeTruthy());
   return { card, root, confirm, callWS };
 }
 
@@ -4942,8 +4942,20 @@ it.each([
         row.textContent?.trim(),
       ),
     ).toEqual(reasons);
-    expect(action(savedPlan ? "Edit water preparation" : "Add water preparation")).toBeDefined();
-    expect(action(savedPlan ? "Add water preparation" : "Edit water preparation")).toBeUndefined();
+    expect(
+      action(
+        status !== "volumes_required" || savedPlan
+          ? "Edit water preparation"
+          : "Add water preparation",
+      ),
+    ).toBeDefined();
+    expect(
+      action(
+        status !== "volumes_required" || savedPlan
+          ? "Add water preparation"
+          : "Edit water preparation",
+      ),
+    ).toBeUndefined();
   },
 );
 
@@ -6636,7 +6648,7 @@ it("saves the mash reading without showing a draft pH status", async () => {
         kind: "action",
         name: "measure_sample",
         action_type: "measurement",
-        parameters: {},
+        parameters: { metric: "sample" },
         timing: [],
         hints: [],
         form: {
@@ -6665,6 +6677,14 @@ it("saves the mash reading without showing a draft pH status", async () => {
   await fixture.open();
   await fixture.click("Measure sample");
   await vi.waitFor(() => expect(fixture.input("ph")).toBeTruthy());
+  const submit = () => fixture.root.querySelector<HTMLButtonElement>("form .confirm")!;
+  expect(submit().disabled).toBe(true);
+  fixture.enter("ph", "5.39");
+  await nextTick();
+  expect(submit().disabled).toBe(false);
+  fixture.enter("ph", "");
+  await nextTick();
+  expect(submit().disabled).toBe(true);
   fixture.enter("ph", "5.4");
   await vi.waitFor(() =>
     expect(fixture.root.querySelector("form")?.textContent).not.toContain("Within range"),
@@ -10423,11 +10443,11 @@ it("renders each paired reading and invalidates only the broken link in a new re
   const [first, other] = groups();
   expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
   expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
-  expect(stats(first!)).toEqual(["1.04", "1.07", "1.06–1.09", "2"]);
-  expect(stats(other!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
+  expect(stats(first!)).toEqual(["1.040", "1.074", "1.060–1.089", "2"]);
+  expect(stats(other!)).toEqual(["1.030", "1.020", "1.020–1.020", "1"]);
   expect(rows(first!)[0]).toMatchObject({
     heading: "Пара #1",
-    values: ["12.4 °P", "12.9 °Bx", "1.09", "> -0.1 °P"],
+    values: ["12.4 °P", "12.9 °Bx", "1.089", "> -0.1 °P"],
     sources: ["12.345 % · 20 °C", "13.987 °Bx · 22 °C"],
   });
   const distinctContexts = rows(first!)[0]!.context;
@@ -10459,19 +10479,21 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return row;
   });
   fixture.push(state(2, revised));
-  await vi.waitFor(() => expect(stats(groups()[0]!)).toEqual(["1.04", "1.06", "1.06–1.06", "1"]));
+  await vi.waitFor(() =>
+    expect(stats(groups()[0]!)).toEqual(["1.040", "1.060", "1.060–1.060", "1"]),
+  );
   expect(groups()).toHaveLength(2);
   const [updated, unaffected] = groups();
   expect(rows(updated!)).toHaveLength(1);
   expect(rows(updated!)[0]).toMatchObject({
     heading: "Пара #1",
-    values: ["10.2 °P", "10.6 °Bx", "1.06", "0 °P"],
+    values: ["10.2 °P", "10.6 °Bx", "1.060", "0 °P"],
     sources: ["10.123 % · 20 °C", "22 °C"],
   });
   expect(updated!.querySelector("ha-expansion-panel")).toBe(details);
   expect(details.expanded).toBe(true);
   expect(details.shadowRoot?.activeElement).toBe(summary);
-  expect(stats(unaffected!)).toEqual(["1.03", "1.02", "1.02–1.02", "1"]);
+  expect(stats(unaffected!)).toEqual(["1.030", "1.020", "1.020–1.020", "1"]);
   expect(rows(unaffected!)).toHaveLength(1);
   expect(rows(unaffected!)[0]?.values.at(-1)).toBe("< +0.1 °P");
 
@@ -10492,7 +10514,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
   fixture.push(state(3, observations.map(unlink)));
   await vi.waitFor(() => expect(groups()).toHaveLength(1));
   expect(rows(groups()[0]!)[0]).toMatchObject({
-    values: ["14.5 °P", "15.1 °Bx", "1.02", "+0.2 °P"],
+    values: ["14.5 °P", "15.1 °Bx", "1.020", "+0.2 °P"],
     sources: ["14.456 % · 20 °C", "—"],
   });
 
@@ -11503,11 +11525,11 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
   group.shadowRoot!.querySelector("button")!.click();
   expect([...group.querySelectorAll("tbody .quantity")].map((cell) => cell.textContent)).toEqual([
-    "1,23456 kg",
-    "3,66544 kg",
-    "12,34567890123456 g",
+    "1,235 kg",
+    "3,665 kg",
+    "12,3 g",
   ]);
-  expect(group.querySelector(".grain-summary")?.textContent).toContain("4,91 kg");
+  expect(group.querySelector(".grain-summary")?.textContent).toContain("4,912 kg");
   expect(group.querySelector(".water-instruction")?.textContent?.trim()).toBe("Add 98 mL of water");
   expect(
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
@@ -11773,7 +11795,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     [...fixture.root.querySelectorAll("dt")].find(
       (item) => item.textContent === "Initial grain charge",
     )?.nextElementSibling?.textContent,
-  ).toBe("1.23456 kg");
+  ).toBe("1.235 kg");
 
   const charge = [...fixture.root.querySelectorAll("dt")].find(
     (item) => item.textContent === "Mash Cascade",
@@ -13053,7 +13075,7 @@ it.each([
   const edit = plan.button("Add water preparation") ?? plan.button("Edit water preparation");
   edit!.click();
   await vi.waitFor(() =>
-    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
+    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(summary)),
   );
   expect(plan.writes()).toHaveLength(0);
   if (mash !== 16) return;
@@ -13093,7 +13115,7 @@ it.each([
   });
   (plan.button("Add water preparation") ?? plan.button("Edit water preparation"))!.click();
   await vi.waitFor(() =>
-    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(sparge)),
+    expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(summary)),
   );
 });
 
@@ -14402,10 +14424,10 @@ it("retains the fermenter blocker on refusal and clears it only when the server 
     expect(fixture.root.querySelector(".transition [data-code]")).toBeNull();
   };
   await vi.waitFor(blocked);
-  await fixture.click("Confirm fermenter readiness");
+  await fixture.click("Fermenter ready");
   await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
   blocked();
-  await fixture.click("Confirm fermenter readiness");
+  await fixture.click("Fermenter ready");
   blocked();
   expect(writes).toHaveBeenCalledTimes(2);
   reply.resolve({

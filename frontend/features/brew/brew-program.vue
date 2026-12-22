@@ -50,7 +50,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               }}</span></span
             >
           </td>
-          <td class="quantity">{{ display.quantity(grain.mass) }}</td>
+          <td class="quantity">{{ display.quantity(grain.mass, "fermentable") }}</td>
         </tr>
       </tbody>
     </table>
@@ -84,7 +84,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
-      <dd>{{ display.quantity(program.initial_grain) }}</dd>
+      <dd>{{ display.quantity(program.initial_grain, "fermentable") }}</dd>
     </template>
     <template
       v-for="addition in program.initial_other_additions"
@@ -98,7 +98,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <dd>{{ display.quantity(addition.amount) }}</dd>
     </template>
   </dl>
-  <p v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
+  <p class="hint" v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
 
   <dl v-if="!section && program.mash_water && program.mash_water_source">
     <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
@@ -216,6 +216,9 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 </template>
 
 <style scoped>
+.hint {
+  color: var(--secondary-text-color);
+}
 h4,
 dl,
 p,

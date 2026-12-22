@@ -319,7 +319,8 @@ function fermentationLine(batch: Batch) {
     <RecipeScreen
       :fill-panel="panel && empty && !deleteUncertain"
       :requires="recipes.length || batches.length ? ['lists'] : []"
-      :pending="starting || recipesLoading || batchesLoading"
+      :pending="loadingCatalog"
+      :inline-pending="Boolean(recipes.length || batches.length)"
       :initial-pending="
         !recipesRead &&
         !batchesRead &&

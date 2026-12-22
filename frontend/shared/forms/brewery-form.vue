@@ -38,6 +38,10 @@ const props = defineProps<{
   i18n: BreweryLocalization;
   pending?: boolean;
   confirmDisabled?: boolean;
+  disableInvalid?: boolean;
+  hideDateMarker?: boolean;
+  sample?: boolean;
+  acid?: boolean;
   confirmDescription?: string;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -360,7 +364,11 @@ const fieldErrors = computed(() => {
   for (const row of rows.value) {
     const { name, selector } = row.field;
     const key = props.errors?.[name];
-    const code = attempted.value && result.value.errors[name];
+    const code =
+      (attempted.value ||
+        (props.disableInvalid &&
+          (Object.hasOwn(edits, name) || Boolean(numericInput.value[name])))) &&
+      result.value.errors[name];
     const message = key
       ? translateDynamic(key)
       : code
@@ -390,8 +398,26 @@ function dateDescription(row: FormRow, grouped: boolean) {
   );
 }
 
+const invalid = computed(() => {
+  if (!props.disableInvalid) return false;
+  const { values, errors } = result.value;
+  if (Object.keys(errors).length) return true;
+  if (props.sample) {
+    const { hydrometer, hydrometer_temperature, refractometer, ph } = values;
+    return (
+      (hydrometer === undefined) !== (hydrometer_temperature === undefined) ||
+      (hydrometer === undefined && refractometer === undefined && ph === undefined)
+    );
+  }
+  return false;
+});
 const canConfirm = computed(
-  () => !props.pending && !props.confirmDisabled && validDefinition.value && ready.value,
+  () =>
+    !props.pending &&
+    !props.confirmDisabled &&
+    !invalid.value &&
+    validDefinition.value &&
+    ready.value,
 );
 let focusRequest: AbortController | undefined;
 
@@ -532,8 +558,8 @@ function confirm() {
             :label="row.label"
             :accessible-label="row.accessibleLabel"
             :unit="row.unit"
-            :helper="group.grouped ? undefined : row.helper"
-            :described-by="group.grouped ? describedBy(row, group.fields) : undefined"
+            :helper="group.grouped || sample ? undefined : row.helper"
+            :described-by="group.grouped || sample ? describedBy(row, group.fields) : undefined"
             :error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
@@ -545,7 +571,10 @@ function confirm() {
             <label
               :class="{ 'visually-hidden': row.field.name === visuallyHiddenDateLabel }"
               :for="`${id}-${row.field.name}`"
-              >{{ row.label }}<span v-if="row.field.required" aria-hidden="true">*</span></label
+              >{{ row.label
+              }}<span v-if="row.field.required && !hideDateMarker" aria-hidden="true"
+                >*</span
+              ></label
             >
             <div class="input">
               <input
@@ -562,7 +591,12 @@ function confirm() {
               />
             </div>
           </template>
-          <div v-else class="selector-field">
+          <div
+            v-else
+            class="selector-field"
+            :role="acid && row.field.name === 'ingredient' ? 'group' : undefined"
+            :aria-label="acid && row.field.name === 'ingredient' ? row.label : undefined"
+          >
             <ha-selector
               v-if="stateOf('selector') === 'ready'"
               v-selector-error="errorMessage(row.field.name)"
@@ -571,7 +605,7 @@ function confirm() {
               :name.prop="row.field.name"
               :selector.prop="row.config"
               :value.prop="draft[row.field.name]"
-              :label.prop="row.label"
+              :label.prop="acid && row.field.name === 'ingredient' ? undefined : row.label"
               :helper.prop="row.helper"
               :disabled.prop="pending === true || stateOf(row.group) !== 'ready'"
               :required.prop="row.field.required ?? false"
@@ -596,6 +630,12 @@ function confirm() {
               {{ errorMessage(row.field.name) }}
             </div>
           </div>
+          <small
+            v-if="sample && !group.grouped && row.control === 'number' && row.helper"
+            :id="helperId(row)"
+            class="row-help"
+            >{{ row.helper }}</small
+          >
           <slot name="after-field" :field-name="row.field.name" />
         </div>
         <template v-if="group.grouped">
@@ -633,7 +673,7 @@ function confirm() {
           :type="nativeActions ? 'submit' : 'button'"
           class="confirm"
           v-describe="confirmDescription ?? ''"
-          :disabled.prop="!ready || pending || confirmDisabled"
+          :disabled.prop="!ready || pending || confirmDisabled || invalid"
           @click="!nativeActions && confirm()"
         >
           {{ confirmLabel ?? t("ui.actions.confirm") }}
@@ -766,6 +806,7 @@ form {
   overflow-wrap: anywhere;
 }
 .row-help {
+  display: block;
   color: var(--secondary-text-color);
   margin-block-end: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;

@@ -24,6 +24,7 @@ import BrewOperationRow from "./brew-operation-row.vue";
 import BrewProgram from "./brew-program.vue";
 import BrewReadinessGroup from "./brew-readiness-group.vue";
 import { stageAppearance } from "./brew-stage-appearance";
+import ExpandableSection from "../../shared/components/expandable-section.vue";
 import BreweryForm from "../../shared/forms/brewery-form.vue";
 import type { FormValues } from "../../shared/forms/models.jsonschema";
 import { breweryWsError, wsErrorCode } from "../../websocket/home-assistant";
@@ -1091,71 +1092,8 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           />
         </li>
       </ol>
-      <p v-else>{{ i18n.t("brew.journal.empty") }}</p>
     </template>
 
-    <template v-if="draft">
-      <h4 ref="draftHeading" tabindex="-1">
-        {{
-          draft.row && (destinations.length > 1 || draft.action.action_type === "wort_transfer")
-            ? rowTitle(draft.row, draft.stage)
-            : display.command(draft.stage, draft.action.name)
-        }}
-        <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
-      </h4>
-      <template v-if="destinations.length > 1">
-        <ha-radio-group
-          v-if="draft.useRadio"
-          class="measurement-destination"
-          :label="i18n.t('brew.measurement_actions.destination')"
-          orientation="vertical"
-          :value.prop="draft.action.name"
-          :disabled.prop="disabledDraft"
-          @change="selectDestination($event.currentTarget.value)"
-        >
-          <ha-radio-option v-for="action in destinations" :key="action.name" :value="action.name">
-            {{ destinationTitle(action, draft.stage) }}
-          </ha-radio-option>
-        </ha-radio-group>
-        <select
-          v-else
-          class="measurement-destination"
-          :aria-label="i18n.t('brew.measurement_actions.destination')"
-          :value="draft.action.name"
-          :disabled="disabledDraft"
-          @change="selectDestination(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="action in destinations" :key="action.name" :value="action.name">
-            {{ destinationTitle(action, draft.stage) }}
-          </option>
-        </select>
-      </template>
-      <BrewFormContext retain-on-disconnect v-slot="{ hass }">
-        <BreweryForm
-          :key="draft.action.name"
-          ref="draftForm"
-          :definition="draft.action.form"
-          :initial-draft="draft.inputs && (draft.inputs.get(draft.action.name) ?? emptyFormDraft)"
-          @draft-change="saveDraftInput"
-          :hass="hass"
-          :i18n="i18n"
-          :pending="pending"
-          :errors="
-            failure?.path && failure.fieldMessageKey
-              ? { [failure.path]: failure.fieldMessageKey }
-              : undefined
-          "
-          @change="failure = undefined"
-          @number-text-change="failure = undefined"
-          :confirm-disabled="!admin || !live || draft.revision !== state.revision"
-          @confirm="submitDraft"
-          @cancel="cancelDraft"
-        />
-      </BrewFormContext>
-      <p v-if="draft.revision !== state.revision" role="status">
-        {{ i18n.t("brew.messages.revision_conflict") }}
-      </p>
-    </template>
     <div v-if="!draft && state.stage === 'preparation' && state.stage_program" class="operations">
       <p class="readiness-count" role="status">
         {{
@@ -1239,31 +1177,98 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       @toggle="toggleAddition"
     />
     <BrewMeasurements :state="state" />
-    <div v-if="!draft && commandRows.length" class="commands">
-      <BrewActionRow
-        v-for="row in commandRows"
-        :key="row.key"
-        :id="commandRowId(row.key)"
-        :label="rowTitle(row)"
-        :accessible-label="
-          row.portion
-            ? i18n.t('brew.messages.volume_at_reference', {
-                volume: rowTitle(row) ?? '',
-                temperature: display.quantity(row.portion.temperature) ?? '',
-              })
-            : undefined
-        "
-        :icon="actionIcon(row.actions[0])"
-        :details="rowDetails(row)"
-        :temperature="row.portion && display.quantity(row.portion.temperature)"
-        :sparge="row.sparge"
-        :admin="admin"
-        :disabled="disabled || !row.actions.some(availableAction)"
-        :pending="row.actions.some(({ name }) => name === inFlight)"
-        :indicator="!row.actions[0].form.schema.length"
-        @activate="openRow(row, $event.currentTarget)"
-      />
-    </div>
+    <ExpandableSection :open="Boolean(draft)" animate swap>
+      <template v-if="draft">
+        <h4 ref="draftHeading" tabindex="-1">
+          {{
+            draft.row && (destinations.length > 1 || draft.action.action_type === "wort_transfer")
+              ? rowTitle(draft.row, draft.stage)
+              : display.command(draft.stage, draft.action.name)
+          }}
+          <template v-if="draft.transfer"> · {{ draft.transfer.label }}</template>
+        </h4>
+        <template v-if="destinations.length > 1">
+          <ha-radio-group
+            v-if="draft.useRadio"
+            class="measurement-destination"
+            :label="i18n.t('brew.measurement_actions.destination')"
+            orientation="vertical"
+            :value.prop="draft.action.name"
+            :disabled.prop="disabledDraft"
+            @change="selectDestination($event.currentTarget.value)"
+          >
+            <ha-radio-option v-for="action in destinations" :key="action.name" :value="action.name">
+              {{ destinationTitle(action, draft.stage) }}
+            </ha-radio-option>
+          </ha-radio-group>
+          <select
+            v-else
+            class="measurement-destination"
+            :aria-label="i18n.t('brew.measurement_actions.destination')"
+            :value="draft.action.name"
+            :disabled="disabledDraft"
+            @change="selectDestination(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="action in destinations" :key="action.name" :value="action.name">
+              {{ destinationTitle(action, draft.stage) }}
+            </option>
+          </select>
+        </template>
+        <BrewFormContext retain-on-disconnect v-slot="{ hass }">
+          <BreweryForm
+            :key="draft.action.name"
+            ref="draftForm"
+            :definition="draft.action.form"
+            disable-invalid
+            :sample="draft.action.parameters.metric === 'sample'"
+            :acid="draft.action.action_type === 'acid_addition'"
+            :initial-draft="draft.inputs && (draft.inputs.get(draft.action.name) ?? emptyFormDraft)"
+            @draft-change="saveDraftInput"
+            :hass="hass"
+            :i18n="i18n"
+            :pending="pending"
+            :errors="
+              failure?.path && failure.fieldMessageKey
+                ? { [failure.path]: failure.fieldMessageKey }
+                : undefined
+            "
+            @change="failure = undefined"
+            @number-text-change="failure = undefined"
+            :confirm-disabled="!admin || !live || draft.revision !== state.revision"
+            @confirm="submitDraft"
+            @cancel="cancelDraft"
+          />
+        </BrewFormContext>
+        <p v-if="draft.revision !== state.revision" role="status">
+          {{ i18n.t("brew.messages.revision_conflict") }}
+        </p>
+      </template>
+      <div v-if="!draft && commandRows.length" class="commands">
+        <BrewActionRow
+          v-for="row in commandRows"
+          :key="row.key"
+          :id="commandRowId(row.key)"
+          :label="rowTitle(row)"
+          :accessible-label="
+            row.portion
+              ? i18n.t('brew.messages.volume_at_reference', {
+                  volume: rowTitle(row) ?? '',
+                  temperature: display.quantity(row.portion.temperature) ?? '',
+                })
+              : undefined
+          "
+          :icon="actionIcon(row.actions[0])"
+          :details="rowDetails(row)"
+          :temperature="row.portion && display.quantity(row.portion.temperature)"
+          :sparge="row.sparge"
+          :admin="admin"
+          :disabled="disabled || !row.actions.some(availableAction)"
+          :pending="row.actions.some(({ name }) => name === inFlight)"
+          :indicator="!row.actions[0].form.schema.length"
+          @activate="openRow(row, $event.currentTarget)"
+        />
+      </div>
+    </ExpandableSection>
     <ha-alert
       v-if="failure && !failure.fieldMessageKey && !confirmation"
       alert-type="error"
