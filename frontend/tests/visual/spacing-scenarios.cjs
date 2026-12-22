@@ -481,8 +481,14 @@ module.exports = {
             .disabled === false,
       );
       await input.fill("");
-      // BASE displays the error on submit. HEAD validates on clearing the field.
-      if (await confirm.isEnabled()) await confirm.click();
+      // BASE can submit the empty field. HEAD blocks it immediately and reports on blur.
+      if (await confirm.isEnabled()) {
+        await confirm.click();
+      } else {
+        assert.ok(await input.evaluate((element) => element.matches(":focus")));
+        assert.ok(await field.locator(".helper").isHidden());
+        await input.blur();
+      }
       await field.locator(".helper").waitFor();
       return { card, check: async () => assert.ok(await confirm.isDisabled()) };
     },
