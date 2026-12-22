@@ -130,7 +130,11 @@ type PlanningRead =
   | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
 type BrewTarget = Extract<Screen, { batchId: string; name: "brew" | "journal" | "report" }>;
 type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }> | BrewTarget;
-type Destination = { target: ReadTarget; mode?: "replace" | "reuse-forward" | "from-planning" };
+type Destination = {
+  opened?: () => void;
+  target: ReadTarget;
+  mode?: "replace" | "reuse-forward" | "from-planning";
+};
 type Opening = { destination: Destination; reading: boolean; failure?: CatalogFailure };
 const opening = shallowRef<Opening>();
 const showOpening = useDelayedPending(() => opening.value?.reading && opening.value);
@@ -163,6 +167,8 @@ const reportSeed = (target: Screen) =>
 
 const reportExportFailure = shallowRef<CatalogFailure>();
 watch(screen, () => (reportExportFailure.value = undefined), { flush: "sync" });
+const exporting = shallowRef(false);
+const showExport = useDelayedPending(() => exporting.value);
 let cancelExport: (() => void) | undefined;
 onScopeDispose(() => cancelExport?.());
 function batchExportLease(batchId: string) {
@@ -176,6 +182,7 @@ function batchExportLease(batchId: string) {
   function release() {
     if (!valid) return;
     valid = false;
+    exporting.value = false;
     cancelExport = undefined;
 
     connection?.removeEventListener("disconnected", release);
@@ -205,6 +212,7 @@ function batchExportLease(batchId: string) {
     },
     { flush: "sync" },
   );
+  exporting.value = true;
   cancelExport = release;
   connection?.addEventListener("disconnected", release);
   const current = () => valid && inView() && connection?.connected !== false;
@@ -260,6 +268,10 @@ onScopeDispose(() => {
   opening.value = undefined;
 });
 
+function openCreatedRecipe(id: string, opened: () => void) {
+  void openDestination({ target: { name: "recipe", id }, opened });
+}
+
 function openObject(target: ReadTarget) {
   return openDestination({ target });
 }
@@ -293,6 +305,7 @@ async function openDestination(destination: Destination) {
       if (!valid()) return;
       seed = { screen: target, recipe };
       navigation.push(target);
+      if (screen.value === target) destination.opened?.();
     } else if (target.name === "planning") {
       const planning: PlanningRead = target.batchId
         ? {
@@ -517,7 +530,9 @@ provide(missingBatchRoute, leaveMissingBatch);
     :start-session="startSession"
     :report-on-open="screen.reportOnOpen"
     :recipe-creation="
-      screen.batchId ? navigation.recipeCreation(screen.batchId, current.key) : undefined
+      screen.batchId
+        ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)
+        : undefined
     "
     :deletion="navigation.deletion(screen)"
     :can-back="current.canBack"
@@ -546,6 +561,8 @@ provide(missingBatchRoute, leaveMissingBatch);
     :batch-id="screen.batchId"
     :recipe-name="screen.recipeName"
     :initial-snapshot="reportSeed(screen)"
+    :exporting="exporting"
+    :show-export="showExport"
     :can-back="current.canBack"
     :can-open-batch="Boolean(screen.recipeId)"
     @back="back()"

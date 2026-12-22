@@ -534,7 +534,7 @@
       "extract": "Efficiency",
       "partial": "Interim report",
       "batch_details": "Batch details",
-      "snapshot_updating": "Updating report",
+      "export_pending": "Exporting BeerJSON…",
       "snapshot_stale": "Report is out of date",
       "revision_mismatch": "The brew changed while the report was loading. Reload to read the current revision.",
       "metric": "Metric",

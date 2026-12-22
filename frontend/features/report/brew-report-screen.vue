@@ -22,7 +22,6 @@ import ReportMetrology from "./report-metrology.vue";
 import ReportSummary from "./report-summary.vue";
 import ReportTiming from "./report-timing.vue";
 import ReportVolumes from "./report-volumes.vue";
-import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { useBrewReport, type ReportSnapshot } from "./use-brew-report";
 
 const props = defineProps<{
@@ -31,6 +30,8 @@ const props = defineProps<{
   canBack: boolean;
   initialSnapshot?: ReportSnapshot;
   canOpenBatch: boolean;
+  exporting?: boolean;
+  showExport?: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
 const { opening, hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
@@ -40,7 +41,6 @@ const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
   onlineContext,
   props.initialSnapshot,
 );
-const updating = useDelayedPending(() => Boolean(snapshot.value && loading.value));
 const readError = computed(
   () =>
     failure.value ??
@@ -153,12 +153,24 @@ const duration = computed(() => {
     :can-back="canBack"
     :initial-pending="loading && !snapshot"
     :scroll-ready="Boolean(snapshot)"
-    :pending="loading && !snapshot"
+    :pending="loading"
     :failure="snapshot ? undefined : readError"
     :retain-content="Boolean(snapshot)"
     :requires="['expansion', 'dropdown']"
     @back="emit('back')"
   >
+    <template #heading>
+      <h2 class="report-title">
+        {{ i18n.t("brew.report.title")
+        }}<span
+          class="report-export"
+          role="status"
+          :aria-busy="Boolean(exporting)"
+          :aria-label="exporting ? i18n.t('brew.report.export_pending') : undefined"
+          ><ha-spinner v-if="showExport" aria-hidden="true"
+        /></span>
+      </h2>
+    </template>
     <article v-if="snapshot && display" class="report">
       <header>
         <RecipeHeading :glass="recipe?.glass" :color="recipe?.color"
@@ -178,10 +190,8 @@ const duration = computed(() => {
           :time-zone="snapshot.state.time_zone"
         />
         <div ref="reportStatus" class="report-status" role="status" tabindex="-1">
-          <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_updating") }}</span>
           <span aria-hidden="true">{{ i18n.t("brew.report.snapshot_stale") }}</span>
-          <span v-if="updating">{{ i18n.t("brew.report.snapshot_updating") }}</span>
-          <span v-else-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
+          <span v-if="readError">{{ i18n.t("brew.report.snapshot_stale") }}</span>
         </div>
         <ha-alert v-if="recipeFailure && !recipe" alert-type="error" role="status">
           {{ i18n.t("brew.report.recipe_unavailable") }}
@@ -253,6 +263,20 @@ const duration = computed(() => {
 </template>
 
 <style scoped>
+.report-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+}
+.report-export {
+  flex: 0 0 24px;
+  height: 24px;
+}
+.report-export ha-spinner {
+  display: block;
+  --ha-spinner-size: 24px;
+}
 .report-status {
   display: grid;
   font-size: var(--ha-font-size-s, 12px);
