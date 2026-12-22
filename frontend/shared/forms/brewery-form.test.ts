@@ -647,3 +647,98 @@ it("focuses local errors only on confirmation and keeps the raw draft across reg
   expect(document.activeElement).toBe(count);
   expect(confirm).toHaveBeenCalledOnce();
 });
+
+it("defers acid errors until blur, resets the dose and sends journal units", async ({
+  onTestFinished,
+}) => {
+  for (const tag of ["ha-selector", "ha-selector-select"])
+    if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
+  const root = document.createElement("div");
+  const { state, setLocale } = createBreweryLocalization();
+  await setLocale("en");
+  const confirm = vi.fn();
+  const acids = ["citric_acid", "lactic_acid_80_percent"];
+  const alternative = (i: number) => ({
+    value: acids[i]!,
+    field: {
+      name: "amount",
+      label_key: "brew.journal.fields.amount",
+      selector: {
+        number: {
+          mode: "box" as const,
+          step: "any" as const,
+          unit_of_measurement: i ? "ml" : "mg",
+          unit_label_key: i ? "units.volume.ml" : "units.mass.mg",
+        },
+      },
+      required: true,
+    },
+  });
+  const definition: FormDefinition = {
+    schema: [
+      {
+        name: "ingredient",
+        label_key: "brew.journal.fields.ingredient",
+        selector: {
+          select: {
+            options: acids.map((value) => ({ value, label_key: "brew.acids." + value + ".title" })),
+          },
+        },
+        required: true,
+      },
+      { name: "amount", depends_on: "ingredient", alternatives: [alternative(0), alternative(1)] },
+    ],
+    resets: [{ field: "ingredient", targets: ["amount"] }],
+    data: {},
+  };
+  const app = createApp(BreweryForm, {
+    definition,
+    acid: true,
+    disableInvalid: true,
+    i18n: state.get(),
+    hass: { language: "en", callWS: vi.fn() },
+    onConfirm: confirm,
+  });
+  document.body.append(root);
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const field = () => root.querySelector("input")!;
+  const button = () => root.querySelector<HTMLButtonElement>(".confirm")!;
+  const choose = async (i: number) => {
+    root
+      .querySelector("ha-selector")!
+      .dispatchEvent(new CustomEvent("value-changed", { detail: { value: acids[i] } }));
+    await nextTick();
+  };
+  const type = async (value: string) => {
+    field().focus();
+    field().value = value;
+    field().dispatchEvent(new Event("input"));
+    await nextTick();
+  };
+  await vi.waitFor(() => expect(field()?.disabled).toBe(true));
+  await choose(0);
+  expect(field().disabled).toBe(false);
+  expect(root.querySelector(".decimal")?.textContent?.trim().endsWith("g")).toBe(true);
+  await type("5.");
+  expect(button().disabled).toBe(true);
+  expect(root.querySelector("[role=alert]")).toBeNull();
+  field().blur();
+  await nextTick();
+  expect(root.textContent).toContain("Enter a number");
+  await type("0,1055");
+  expect(root.querySelector("[role=alert]")).toBeNull();
+  button().click();
+  expect(confirm).toHaveBeenCalledWith({ ingredient: acids[0], amount: 105.5 });
+  await choose(1);
+  expect(field().value).toBe("");
+  expect(root.querySelector("[role=alert]")).toBeNull();
+  await type("0");
+  expect(button().disabled).toBe(true);
+  await type("1.2");
+  button().click();
+  expect(confirm).toHaveBeenLastCalledWith({ ingredient: acids[1], amount: 1.2 });
+});

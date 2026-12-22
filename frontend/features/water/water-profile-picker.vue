@@ -440,7 +440,7 @@ function photo(name: string) {
             :label="i18n.t(`water.concentration_labels.${ion}`)"
             :value="draft[ion] ?? ''"
             :disabled="disabled"
-            :error="inputError(ion)"
+            :deferred-error="inputError(ion)"
             :restore-focus="focusError === ion"
             :described-by="`${id}-unit`"
             @input="edit(ion, $event)"

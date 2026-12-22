@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from ..domain.calculations.mineralization import Mineralization
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, Clarifications, MashPhTarget
+    from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
     from ..models.generated.recipe import Recipe
@@ -240,6 +241,7 @@ def _get(
     batch_id: str,
     time_zone: str,
     bjcp_catalog: Callable[[], BjcpCatalog],
+    glassware: Callable[[], dict[str, BeerGlass]],
 ) -> BatchPlanningResult:
     with store.read_transaction():
         if (document := planning.read(batch_id)) is None:
@@ -263,6 +265,7 @@ def _get(
             recipe is not None
             or match["name"].casefold() == style["name"].strip().casefold()
         ):
+            result["glass"] = glassware()[f"{match['code']}:{match['name']}"]
             result["bjcp_style"] = {
                 "edition": catalog["edition"],
                 "code": match["code"],
@@ -536,6 +539,7 @@ def run_planning_command(
     msg: dict[str, Any],
     time_zone: str,
     bjcp_catalog: Callable[[], BjcpCatalog],
+    glassware: Callable[[], dict[str, BeerGlass]],
     recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
 ) -> object:
     """Execute a validated planning request on the storage worker."""
@@ -547,7 +551,13 @@ def run_planning_command(
             return _list(store)
         case "brewery/batches/get":
             return _get(
-                store, loader, planning, msg["batch_id"], time_zone, bjcp_catalog
+                store,
+                loader,
+                planning,
+                msg["batch_id"],
+                time_zone,
+                bjcp_catalog,
+                glassware,
             )
         case "brewery/batches/preview_grain":
             return _preview_grain(planning, msg)

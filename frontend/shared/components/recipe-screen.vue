@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { useDelayedPending } from "./use-delayed-pending";
 import { computed, useTemplateRef } from "vue";
 import { useHaComponents, type HaComponentGroup } from "../ha/ha-components";
 import { useRecipeScreenUi, type CatalogFailure } from "./recipe-screen-ui";
 
 const props = defineProps<{
   pending: boolean;
-  inlinePending?: boolean;
+
   initialPending?: boolean;
   scrollReady?: boolean;
   title?: string;
@@ -21,7 +20,7 @@ const props = defineProps<{
   requires?: readonly HaComponentGroup[];
 }>();
 const emit = defineEmits<{ back: [] }>();
-const { hass, available, i18n, backDestination } = useRecipeScreenUi();
+const { opening, hass, available, i18n, backDestination } = useRecipeScreenUi();
 const backLabel = computed(() => {
   const destination = backDestination.value;
   return destination
@@ -47,9 +46,6 @@ const initial = computed(
     components.value === "loading" ||
     (components.value === "ready" && props.initialPending),
 );
-const showPending = useDelayedPending(
-  () => loading.value && !initial.value && !props.inlinePending,
-);
 </script>
 
 <template>
@@ -62,7 +58,7 @@ const showPending = useDelayedPending(
       'fill-panel': fillPanel && !initial,
       'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
     }"
-    :aria-busy="initial || loading || i18n.status === 'switching'"
+    :aria-busy="!!opening || initial || loading || i18n.status === 'switching'"
   >
     <div v-if="canBack && i18n.status !== 'initial'" class="navigation">
       <ha-button
@@ -77,12 +73,12 @@ const showPending = useDelayedPending(
       <h2 v-if="navigationTitle && !initial">{{ navigationTitle }}</h2>
     </div>
     <div v-if="title && !initial" class="heading">
-      <h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2>
+      <slot name="heading"><h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2></slot>
     </div>
     <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
       <slot />
     </div>
-    <div v-if="initial || showPending" role="status" class="status loading">
+    <div v-if="initial" role="status" class="status loading">
       <ha-spinner aria-hidden="true" />
       {{
         i18n.status === "initial"
@@ -140,7 +136,8 @@ const showPending = useDelayedPending(
   align-items: center;
   gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
-h2 {
+h2,
+.heading :slotted(h2) {
   min-width: 0;
   margin: 0;
   font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));

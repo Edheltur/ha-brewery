@@ -16,6 +16,7 @@ const props = defineProps<{
   helper?: string;
   describedBy?: string;
   error?: string;
+  deferredError?: string;
   required?: boolean;
   disabled?: boolean;
   signed?: boolean;
@@ -28,6 +29,14 @@ const emit = defineEmits<{
   labelHeight: [height: number];
 }>();
 const id = useId();
+const blurred = shallowRef(false);
+const error = computed(() => props.error ?? (blurred.value ? props.deferredError : undefined));
+watch(
+  () => props.deferredError,
+  (message) => {
+    if (!message) blurred.value = false;
+  },
+);
 const hasHaInput = Boolean(customElements.get("ha-input"));
 const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
 const useNativeDescription = shallowRef(false);
@@ -84,6 +93,7 @@ watch(
     await element.updateComplete;
     if (!element.isConnected || props.disabled || !props.restoreFocus || restored) return;
     restored = true;
+    if (props.deferredError) blurred.value = true;
     element.focus();
   },
   { flush: "post" },
@@ -93,7 +103,7 @@ watch(
 watchPostEffect(async (onCleanup) => {
   const host = control.value;
   const ids = props.describedBy;
-  const error = props.error;
+  const visibleError = error.value;
   if (native.value || !host || !ids) return;
   let current = true;
   onCleanup(() => {
@@ -120,7 +130,7 @@ watchPostEffect(async (onCleanup) => {
   }
   const root = host.getRootNode() as Document | ShadowRoot;
   const method = ids.split(" ").map((id) => root.getElementById(id));
-  const validation = error ? inner?.shadowRoot?.querySelector('[part="hint"]') : null;
+  const validation = visibleError ? inner?.shadowRoot?.querySelector('[part="hint"]') : null;
   const ownDescription = input.getAttribute("aria-describedby");
   input.ariaDescribedByElements = [validation, ...method].filter((element): element is Element =>
     Boolean(element),
@@ -136,6 +146,7 @@ let restored = false;
 <template>
   <div
     ref="frame"
+    @focusout="blurred = Boolean(deferredError)"
     class="decimal"
     :class="{ stacked, invalid: error, disabled }"
     :style="{

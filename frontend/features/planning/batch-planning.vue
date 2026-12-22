@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
+import RecipeHeading from "../recipe/recipe-heading.vue";
 import "../../shared/ha/ha-tabs.css";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import { warningDescription } from "../brew/brew-display";
@@ -20,9 +22,9 @@ import { bjcpStyleWithOriginal } from "../../shared/localization/localization";
 import { formatDateTime } from "../../shared/formatting/date-time-format";
 import type { GrainInput, PlanningDraft, PlanningDrafts, ScaleIntent } from "./planning-draft";
 import { collectValues, decimalFormatter } from "../../shared/forms/form-values";
-import { colorSwatch } from "../recipe/recipe-color";
+
 import { recipeMetrics, colorDescription } from "../recipe/recipe-heading";
-import RecipeGlass from "../recipe/recipe-glass.vue";
+
 import BreweryForm from "../../shared/forms/brewery-form.vue";
 import StartBrewForm from "./start-brew-form.vue";
 import type { StartBrewDraft, StartBrewSession } from "./start-brew-draft";
@@ -100,7 +102,7 @@ const emit = defineEmits<{
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { hass, i18n, onlineContext, attached } = useRecipeScreenUi();
+const { opening, hass, i18n, onlineContext, attached } = useRecipeScreenUi();
 const id = props.batchId;
 const batch = shallowRef<Batch>();
 const creationPlan = shallowRef<Commands["brewery/batches/create_form"]["result"]>();
@@ -495,6 +497,7 @@ const busy = computed(
     attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
+const savingGrain = useDelayedPending(() => entry.value === "grain" && running.value);
 defineExpose({ pending });
 const reloadRequired = ref(false);
 const coolingConfirmed = ref(false);
@@ -1754,7 +1757,6 @@ watch(
     :initial-pending="running && !batch && !creationPlan"
     :scroll-ready="Boolean(batch || creationPlan)"
     :retain-content="Boolean(batch || creationPlan)"
-    :inline-pending="mineralizationPending"
     :requires="id ? ['expansion', 'dropdown'] : []"
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
@@ -1762,6 +1764,11 @@ watch(
     :back-disabled="pending"
     @back="emit('back')"
   >
+    <template v-if="batch && recipeName" #heading>
+      <RecipeHeading :glass="batch.glass" :color="savedRecipe?.beerjson.color_estimate"
+        ><h2>{{ recipeName }}</h2></RecipeHeading
+      >
+    </template>
     <ha-alert v-if="uncertain" alert-type="error" role="alert">
       {{ i18n.t("ui.deletion.uncertain") }}
     </ha-alert>
@@ -1828,20 +1835,18 @@ watch(
         </ha-tab-group-tab>
       </ha-tab-group>
     </template>
-    <div v-if="creationPlan" class="creation-heading">
-      <RecipeGlass
-        v-if="creationHeading"
-        :glass="creationHeading.glass"
-        :fill="creationHeading.color_estimate && colorSwatch(creationHeading.color_estimate)"
-      />
-      <div>
-        <h2 ref="creationHeadingView" tabindex="-1">{{ creationPlan.recipe_name }}</h2>
-        <div v-if="creationMetrics">{{ creationMetrics }}</div>
-        <span v-if="creationHeading" class="visually-hidden">
-          {{ colorDescription(creationHeading.color_estimate, formatter, i18n, "source") }}
-        </span>
-      </div>
-    </div>
+    <RecipeHeading
+      v-if="creationPlan"
+      class="creation-heading"
+      :glass="creationHeading?.glass"
+      :color="creationHeading?.color_estimate"
+    >
+      <h2 ref="creationHeadingView" tabindex="-1">{{ creationPlan.recipe_name }}</h2>
+      <div v-if="creationMetrics">{{ creationMetrics }}</div>
+      <span v-if="creationHeading" class="visually-hidden">
+        {{ colorDescription(creationHeading.color_estimate, formatter, i18n, "source") }}
+      </span>
+    </RecipeHeading>
     <template v-if="batch || !reloadRequired || creationFields || uncertainCreate">
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
@@ -2000,6 +2005,7 @@ watch(
                 appearance="filled"
                 variant="brand"
                 :disabled="pending || reloadRequired"
+                :loading.prop="opening?.name === 'report'"
                 @click="emit('openCompletedReport', batch.batch.id, recipeName, false)"
               >
                 {{ i18n.t("brew.report.title") }}
@@ -2010,6 +2016,7 @@ watch(
                 appearance="filled"
                 variant="brand"
                 :disabled="pending || reloadRequired"
+                :loading.prop="opening?.name === 'brew'"
                 @click="emit('openBrew', batch.batch.id, recipeName)"
               >
                 {{ i18n.t("brew.actions.open") }}
@@ -2029,6 +2036,7 @@ watch(
               <MoreActions
                 :disabled="menuDisabled"
                 :pending="exportPending"
+                :immediate="opening?.name === 'journal'"
                 delay-pending
                 @select="
                   (action, trigger) =>
@@ -2407,6 +2415,7 @@ watch(
               type="button"
               appearance="plain"
               :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              class="edit-trigger"
               :class="{ 'inactive-edit-trigger': entry }"
               @click="editVolumes"
             >
@@ -2457,11 +2466,12 @@ watch(
               @change="changeGrain"
               @reload="reloadGrainPreview"
             />
-            <template v-if="entry === 'grain'">
+            <div class="grain-actions" v-if="entry === 'grain'">
               <ha-button
                 type="button"
                 appearance="filled"
                 :disabled.prop="pending || reloadRequired || !grainReady"
+                :loading.prop="savingGrain"
                 @click="saveGrain"
               >
                 {{
@@ -2478,12 +2488,13 @@ watch(
               >
                 {{ i18n.t("ui.actions.cancel") }}
               </ha-button>
-            </template>
+            </div>
             <ha-button
               v-if="entry !== 'grain' && hass?.user?.is_admin"
               type="button"
               appearance="plain"
               :disabled.prop="pending || reloadRequired || Boolean(entry)"
+              class="edit-trigger"
               :class="{ 'inactive-edit-trigger': entry }"
               @click="editGrain"
             >
@@ -2544,6 +2555,7 @@ watch(
                 type="button"
                 appearance="plain"
                 :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                class="edit-trigger"
                 :class="{ 'inactive-edit-trigger': entry }"
                 @click="editMashPh"
               >
@@ -2588,6 +2600,7 @@ watch(
                 type="button"
                 appearance="plain"
                 :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                class="edit-trigger"
                 :class="{ 'inactive-edit-trigger': entry }"
                 @click="editCooling"
               >
@@ -2649,17 +2662,7 @@ watch(
 
 <style scoped>
 .creation-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ha-space-3, 12px);
   margin-block-end: var(--ha-space-4, 16px);
-  overflow-wrap: anywhere;
-}
-.creation-heading > svg {
-  flex: none;
-}
-.creation-heading > div {
-  min-width: 0;
   color: var(--secondary-text-color);
 }
 .creation-heading h2 {
@@ -2703,6 +2706,18 @@ watch(
   flex-shrink: 0;
 }
 /* Keep neighboring groups in place while another editor owns the actions. */
+.edit-trigger {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.grain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ha-space-2, 8px);
+}
 .inactive-edit-trigger {
   visibility: hidden;
 }

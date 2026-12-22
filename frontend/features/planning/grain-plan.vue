@@ -305,7 +305,7 @@ watch(
         :label="i18n.t('ui.planning.grain_moistening')"
         unit="%"
         :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
-        :error="
+        :deferred-error="
           validPercentage || selection?.length === 0 || (preview && !checked.length)
             ? undefined
             : i18n.t('ui.form.invalid')

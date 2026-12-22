@@ -14,7 +14,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "../../shared/components/
 
 const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
-const { admin, hass, i18n, onlineContext } = useRecipeScreenUi();
+const { opening, admin, hass, i18n, onlineContext } = useRecipeScreenUi();
 
 const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
@@ -222,7 +222,12 @@ watch(
                 formatDateTime(brew.started_at, hass)
               }}</time>
             </span>
-            <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
+            <ha-spinner
+              v-if="opening?.name === 'brew' && opening.id === brew.batch_id"
+              slot="end"
+              aria-hidden="true"
+            />
+            <ha-icon v-else slot="end" icon="mdi:chevron-right" aria-hidden="true" />
           </ha-list-item-button>
         </ha-list-base>
         <BreweryEmptyState
@@ -252,6 +257,10 @@ watch(
 </template>
 
 <style scoped>
+ha-spinner[slot="end"] {
+  --ha-spinner-size: 24px;
+  flex: none;
+}
 .current-empty {
   flex: 1;
 }

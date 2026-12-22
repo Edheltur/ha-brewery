@@ -57,7 +57,7 @@ const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
 const attached = () => props.attached?.value ?? true;
 const hass = computed(() => (props.client ? props.client.value : props.hass));
-const { i18n } = provideRecipeScreenUi(
+const { i18n, opening: indicator } = provideRecipeScreenUi(
   () => hass.value,
   attached,
   () => {
@@ -133,7 +133,18 @@ type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }> | BrewTarget;
 type Destination = { target: ReadTarget; mode?: "replace" | "reuse-forward" | "from-planning" };
 type Opening = { destination: Destination; reading: boolean; failure?: CatalogFailure };
 const opening = shallowRef<Opening>();
-const showOpening = useDelayedPending(() => opening.value?.reading === true);
+const showOpening = useDelayedPending(() => opening.value?.reading && opening.value);
+watch(
+  showOpening,
+  (visible) => {
+    const target = opening.value?.destination.target;
+    indicator.value =
+      visible && target
+        ? { name: target.name, id: target.name === "recipe" ? target.id : target.batchId }
+        : undefined;
+  },
+  { flush: "sync" },
+);
 let seed:
   | { screen: ReadTarget; recipe: RecipeResult }
   | { screen: ReadTarget; planning: PlanningRead }
@@ -150,15 +161,10 @@ const brewSeed = (target: Screen) =>
 const reportSeed = (target: Screen) =>
   seed?.screen === target && "report" in seed ? seed.report : undefined;
 
-const reportExport = ref(false);
 const reportExportFailure = shallowRef<CatalogFailure>();
 watch(screen, () => (reportExportFailure.value = undefined), { flush: "sync" });
 let cancelExport: (() => void) | undefined;
 onScopeDispose(() => cancelExport?.());
-const showReportExport = useDelayedPending(
-  () => reportExport.value && screen.value.name === "report",
-);
-
 function batchExportLease(batchId: string) {
   cancelExport?.();
   const origin = screen.value;
@@ -166,12 +172,12 @@ function batchExportLease(batchId: string) {
   const connection = client?.connection;
   let destination: Screen | undefined;
   let valid = true;
-  reportExport.value = true;
+
   function release() {
     if (!valid) return;
     valid = false;
     cancelExport = undefined;
-    reportExport.value = false;
+
     connection?.removeEventListener("disconnected", release);
     stop();
   }
@@ -557,14 +563,6 @@ provide(missingBatchRoute, leaveMissingBatch);
     <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
     <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
   </ha-alert>
-  <div v-if="showReportExport" role="status">
-    <ha-spinner aria-hidden="true" />
-    {{ i18n.t("ui.export.completed_batch") }}
-  </div>
-  <div v-if="showOpening" role="status">
-    <ha-spinner aria-hidden="true" />
-    {{ i18n.t("ui.states.loading") }}
-  </div>
   <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
     {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
     <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{

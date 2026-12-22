@@ -47,7 +47,7 @@ const props = defineProps<{
   refresh: () => void;
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
-const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
+const { opening, hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
 const spargeVolumes = computed(() => {
   const progress = props.state.sparge;
@@ -1311,7 +1311,11 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           </ha-button>
         </div>
       </div>
-      <MoreActions :disabled="blocked" :pending="cancelPending" @select="selectMoreAction">
+      <MoreActions
+        :disabled="blocked"
+        :pending="cancelPending || opening?.name === 'journal' || opening?.name === 'report'"
+        @select="selectMoreAction"
+      >
         <ha-dropdown-item v-if="admin && note" value="note" :disabled="disabled">
           {{ title(note) }}
         </ha-dropdown-item>

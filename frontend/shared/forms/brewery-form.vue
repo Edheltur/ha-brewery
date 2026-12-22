@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../components/use-delayed-pending";
 import { vDescribe } from "../ha/ha-button-description";
 import {
   computed,
@@ -92,7 +93,9 @@ function numberText(name: string) {
   return typeof value === "number" ? (props.formatNumber ?? decimal.value)(value) : "";
 }
 
+const showSaving = useDelayedPending(() => props.pending === true);
 const attempted = shallowRef(false);
+const acidGrams = computed(() => props.acid && draft.value.ingredient === "citric_acid");
 const fields = computed(() => visibleFields(props.definition.schema, draft.value));
 type FormRow = {
   field: FormField;
@@ -140,7 +143,7 @@ const rows = computed<FormRow[]>((previous) =>
       return {
         ...row,
         control: "number",
-        unit,
+        unit: acidGrams.value && field.name === "amount" ? t("units.mass.g") : unit,
         inputMode,
         label: hydrometerTemperature ? t("brew.journal.fields.temperature") : label,
         accessibleLabel: hydrometerTemperature ? label : undefined,
@@ -245,9 +248,19 @@ function leaveActions(event: FocusEvent) {
   if (!actions.contains(event.relatedTarget as Node | null)) fallbackFocused.value = false;
 }
 const ready = computed(() => props.i18n.status === "ready" && components.value === "ready");
-const result = computed(() =>
-  collectValues(props.definition.schema, draft.value, numericInput.value),
-);
+const result = computed(() => {
+  const collected = collectValues(props.definition.schema, draft.value, numericInput.value);
+  const amount = collected.values.amount;
+  if (props.acid && typeof amount === "number") {
+    // The journal contract for citric acid is mg. Shift the decimal only at submission.
+    const dose = acidGrams.value
+      ? Number(numericInput.value.amount?.trim().replace(",", ".") + "e3")
+      : amount;
+    if (dose <= 0 || !Number.isFinite(dose)) collected.errors.amount = "range";
+    else collected.values.amount = dose;
+  }
+  return collected;
+});
 
 function change(name: string, value: FormValues[string] | undefined) {
   const previous = Object.hasOwn(draft.value, name) ? draft.value[name] : undefined;
@@ -262,6 +275,7 @@ function change(name: string, value: FormValues[string] | undefined) {
     if ("depends_on" in field && field.depends_on === name) replaced.add(field.name);
   }
   if (replaced.size) {
+    if (props.acid) attempted.value = false;
     const updated = { ...revisions.value };
     for (const target of replaced) updated[target] = revision(target) + 1;
     revisions.value = updated;
@@ -366,19 +380,22 @@ const fieldErrors = computed(() => {
     const key = props.errors?.[name];
     const code =
       (attempted.value ||
+        row.control === "number" ||
         (props.disableInvalid &&
           (Object.hasOwn(edits, name) || Boolean(numericInput.value[name])))) &&
       result.value.errors[name];
     const message = key
       ? translateDynamic(key)
       : code
-        ? fieldErrorMessage(
-            t,
-            decimal.value,
-            selector,
-            code,
-            row.control === "number" ? row.unit : undefined,
-          )
+        ? props.acid && name === "amount" && code === "range"
+          ? t("ui.form.number_gt", { min: "0" })
+          : fieldErrorMessage(
+              t,
+              decimal.value,
+              selector,
+              code,
+              row.control === "number" ? row.unit : undefined,
+            )
         : undefined;
     if (message) messages.set(name, message);
   }
@@ -491,8 +508,8 @@ async function focusFirstError(element: HTMLFormElement, names: ReadonlySet<stri
 function confirm() {
   if (!canConfirm.value) return;
   cancelErrorFocus();
-  attempted.value = true;
   const errors = Object.keys(result.value.errors);
+  attempted.value = errors.length > 0;
   if (!errors.length) emit("confirm", result.value.values);
   else if (form.value) void focusFirstError(form.value, new Set(errors));
 }
@@ -560,7 +577,10 @@ function confirm() {
             :unit="row.unit"
             :helper="group.grouped || sample ? undefined : row.helper"
             :described-by="group.grouped || sample ? describedBy(row, group.fields) : undefined"
-            :error="errorMessage(row.field.name)"
+            :error="
+              attempted || errors?.[row.field.name] ? errorMessage(row.field.name) : undefined
+            "
+            :deferred-error="errorMessage(row.field.name)"
             :disabled="pending"
             :required="row.field.required"
             :signed="row.inputMode !== 'decimal'"
@@ -649,6 +669,11 @@ function confirm() {
         </template>
         <slot name="after-group" :field-name="group.key" />
       </div>
+      <div v-if="acid && !draft.ingredient" class="ungrouped">
+        <div class="field number-field" v-bind="{ 'data-form-field': 'amount' }">
+          <DecimalInput disabled value="" :label="t('brew.journal.fields.amount')" />
+        </div>
+      </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
       <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
       <slot name="before-actions" />
@@ -672,6 +697,7 @@ function confirm() {
           v-if="action === 'confirm' && validDefinition"
           :type="nativeActions ? 'submit' : 'button'"
           class="confirm"
+          :loading.prop="!nativeActions && showSaving"
           v-describe="confirmDescription ?? ''"
           :disabled.prop="!ready || pending || confirmDisabled || invalid"
           @click="!nativeActions && confirm()"

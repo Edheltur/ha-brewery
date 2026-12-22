@@ -1,4 +1,4 @@
-import { computed, inject, provide, toRef, type InjectionKey } from "vue";
+import { computed, inject, provide, shallowRef, toRef, type InjectionKey } from "vue";
 import { useI18n } from "../localization/localization";
 import type { breweryWsError, HomeAssistant } from "../../websocket/home-assistant";
 
@@ -20,7 +20,15 @@ export function provideRecipeScreenUi(
   attached = () => true,
   backDestination: () => BackDestination | undefined = () => undefined,
 ) {
-  const ui = { ...createScreenUi(hass, attached), backDestination: toRef(backDestination) };
+  const opening = shallowRef<{
+    name: "planning" | "recipe" | "brew" | "journal" | "report";
+    id?: string;
+  }>();
+  const ui = {
+    opening,
+    ...createScreenUi(hass, attached),
+    backDestination: toRef(backDestination),
+  };
   provide(screenUi, ui);
   return ui;
 }

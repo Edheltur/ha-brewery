@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecipeHeading from "../recipe/recipe-heading.vue";
 import FermentationAction from "../fermentation/fermentation-action.vue";
 import FermentationSummary from "../fermentation/fermentation-summary.vue";
 import { hasFermentation, useFermentations } from "../fermentation/fermentation-data";
@@ -32,7 +33,7 @@ const props = defineProps<{
   canOpenBatch: boolean;
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
-const { hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
+const { opening, hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
 const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
   hass,
   props.batchId,
@@ -85,7 +86,13 @@ const transfers = computed(
     ) ?? [],
 );
 const fermentationData = useFermentations(() => transfers.value);
-const recipe = shallowRef<{ name: string; style?: string; bjcp?: RecipeResult["bjcp_style"] }>();
+const recipe = shallowRef<{
+  name: string;
+  glass?: RecipeResult["glass"];
+  color?: { unit: string; value: number };
+  style?: string;
+  bjcp?: RecipeResult["bjcp_style"];
+}>();
 const styleName = computed(() => {
   const bjcp = recipe.value?.bjcp;
   return bjcp ? bjcpStyleWithOriginal(i18n.value, bjcp) : recipe.value?.style;
@@ -114,7 +121,13 @@ watch(
         return;
       }
       const { name, style } = brew.recipe.beerjson;
-      recipe.value = { name, style: style?.name, bjcp: result.bjcp_style };
+      recipe.value = {
+        name,
+        glass: result.glass,
+        color: brew.recipe.beerjson.color_estimate,
+        style: style?.name,
+        bjcp: result.bjcp_style,
+      };
     } catch {
       if (!disposed) recipeFailure.value = true;
     }
@@ -148,7 +161,11 @@ const duration = computed(() => {
   >
     <article v-if="snapshot && display" class="report">
       <header>
-        <h3 ref="reportHeading" tabindex="-1">{{ recipe?.name ?? recipeName ?? batchId }}</h3>
+        <RecipeHeading :glass="recipe?.glass" :color="recipe?.color"
+          ><h3 ref="reportHeading" tabindex="-1">
+            {{ recipe?.name ?? recipeName ?? batchId }}
+          </h3></RecipeHeading
+        >
         <div v-if="styleName">
           {{ styleName }}<template v-if="recipe?.bjcp"> · BJCP {{ recipe.bjcp.code }}</template>
         </div>
@@ -208,12 +225,19 @@ const duration = computed(() => {
         <BrewJournal :state="snapshot.state" read-only />
       </section>
       <footer>
-        <ha-button appearance="plain" @click="emit('openJournal')">{{
-          i18n.t("brew.journal.title")
-        }}</ha-button>
-        <ha-button v-if="canOpenBatch" appearance="plain" @click="emit('openBatch')">{{
-          i18n.t("brew.report.batch_details")
-        }}</ha-button>
+        <ha-button
+          appearance="plain"
+          :loading.prop="opening?.name === 'journal'"
+          @click="emit('openJournal')"
+          >{{ i18n.t("brew.journal.title") }}</ha-button
+        >
+        <ha-button
+          v-if="canOpenBatch"
+          appearance="plain"
+          :loading.prop="opening?.name === 'planning'"
+          @click="emit('openBatch')"
+          >{{ i18n.t("brew.report.batch_details") }}</ha-button
+        >
       </footer>
     </article>
     <template #after-status>

@@ -1659,6 +1659,7 @@
           "minimum": 1
         },
         "water": { "$ref": "#/$defs/RecipeWaterOptions" },
+        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "style_ranges": {
           "type": "array",
@@ -1770,6 +1771,7 @@
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
         "completed_brew": { "type": "boolean" },
+        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
