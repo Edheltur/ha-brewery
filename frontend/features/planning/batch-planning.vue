@@ -28,6 +28,7 @@ import StartBrewForm from "./start-brew-form.vue";
 import type { StartBrewDraft, StartBrewSession } from "./start-brew-draft";
 import type { FormDefinition, FormValues } from "../../shared/forms/models.jsonschema";
 import {
+  massInGrams,
   createQuantityFormatter,
   createRegionalNumberFormatter,
 } from "../../shared/formatting/quantity-format";
@@ -1226,11 +1227,9 @@ function vesselVolumes(water: ReturnType<typeof waterVolumes>) {
 
 function mashRatio(water: ReturnType<typeof waterVolumes>, recipe: typeof savedRecipe.value) {
   if (!water || !recipe) return;
-  const kilograms = { mg: 0.000001, g: 0.001, kg: 1, oz: 0.028349523125, lb: 0.45359237 };
   let mass = 0;
   for (const { type, amount } of recipe.beerjson.ingredients.fermentable_additions ?? []) {
-    if (type === "grain" && amount && Object.hasOwn(kilograms, amount.unit))
-      mass += amount.value * kilograms[amount.unit as keyof typeof kilograms];
+    if (type === "grain" && amount) mass += (massInGrams(amount) ?? 0) / 1000;
   }
   if (mass > 0) return water.mash_water_volume / mass;
 }

@@ -2163,6 +2163,25 @@ function editPurchase(purchases: HTMLElement, quantity: string) {
   malt.dispatchEvent(new Event("input"));
 }
 
+it("sends imperial malt in the metric units shown in the editable shopping list", async () => {
+  const { openRecipe, addItem } = mountShopping("0", false, "ru", undefined, {
+    fermentable_additions: [
+      { name: "Pale", type: "grain", amount: { value: 1, unit: "lb" } },
+      { name: "Munich", type: "grain", amount: { value: 36, unit: "oz" } },
+    ],
+    hop_additions: [],
+    culture_additions: [],
+  });
+  const purchases = await openRecipe();
+  purchases.querySelector("ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(addItem.mock.calls).toEqual([
+      ["Солод Pale — 453,59237 г"],
+      ["Солод Munich — 1,0205828325 кг"],
+    ]),
+  );
+});
+
 it.each(["recipe", "batch"] as const)(
   "counts and sends only the four selected rows in the compact %s shopping editor",
   async (source) => {

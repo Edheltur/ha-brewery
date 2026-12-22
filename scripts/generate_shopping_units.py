@@ -11,7 +11,8 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
 )
 
 OUTPUT = (
-    Path(__file__).resolve().parents[1] / "frontend/features/recipe/shopping-units.json"
+    Path(__file__).resolve().parents[1]
+    / "frontend/shared/formatting/shopping-units.json"
 )
 
 
