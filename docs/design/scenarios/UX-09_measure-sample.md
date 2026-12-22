@@ -1,6 +1,6 @@
 # UX-09 · Измерить пробу сусла и скорректировать pH
 
-[Реестр сценариев](README.md) · [Первичная приёмка и интервью](../acceptance-2026-12.md) · [Макет](../wireframes/sample-form.svg)
+[Реестр сценариев](README.md) · [Макет](../wireframes/sample-form.svg)
 
 ## 1. Цель
 
