@@ -305,6 +305,10 @@ module.exports = {
     async open(page, url, language, dark) {
       const card = await openPicker(page, url, language, dark);
       await card.locator(".author-preview > ha-button").waitFor();
+      await card
+        .locator(".diagnosis")
+        .getByText(language === "ru" ? "В допусках" : "Within tolerance", { exact: true })
+        .waitFor();
       return { card };
     },
     behavior: layout,
