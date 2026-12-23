@@ -3846,7 +3846,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
       expect(writes()).toHaveLength(1);
     }
     if (mode === "lost ACK") {
-      firstWrite.reject(new Error("ACK lost"));
+      firstWrite.reject({ code: 3, message: "Connection lost" });
       await vi.waitFor(() => expect(action("Check the plan")).toBeTruthy());
       expect(action("Start brew").disabled).toBe(true);
       action("Check the plan").click();
@@ -3955,6 +3955,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let revision = 1;
   let externalCoolingChange = false;
   let rejectCoolingRefresh = false;
+  let coolingReadError = false;
+  let coolingReadGate: Promise<void> | undefined;
   const volumes: {
     mash_water_volume: number;
     sparge_water_volume: number;
@@ -4013,7 +4015,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
           cooling = { ...cooling, ...request.changes };
           if (rejectCoolingRefresh) {
             rejectCoolingRefresh = false;
-            rejectNextRead = true;
+            coolingReadError = true;
           }
           return { batch: { ...planned, clarifications: cooling }, revision: ++revision };
         case "brewery/batches/get":
@@ -4021,6 +4023,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
             waterRejectionNeedsRead = false;
             await rereadAfterWaterRejection.promise;
           }
+          if (coolingReadError) {
+            coolingReadError = false;
+            throw { code: "planning_unavailable" };
+          }
+          if (coolingReadGate) await coolingReadGate;
           if (rejectNextRead) {
             rejectNextRead = false;
             throw new Error("Connection lost");
@@ -4465,11 +4472,20 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   await vi.waitFor(() => expect(root.textContent).toContain("Save outcome is unknown"));
   expect(prechiller()).toBeUndefined();
+  const coolingStatus = button("Check the plan")!.closest('[role="alert"]');
+  expect(coolingStatus?.querySelectorAll("ha-button")).toHaveLength(1);
+  expect(coolingStatus?.textContent).not.toContain("Cancel");
   expect(coolingWrites()).toEqual([noChiller]);
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
   expect(button("Start brew")).toHaveProperty("disabled", true);
+  const retryRead = Promise.withResolvers<void>();
+  coolingReadGate = retryRead.promise;
   await click("Check the plan");
+  expect(button("Start brew")).toHaveProperty("disabled", true);
+  expect(coolingWrites()).toEqual([noChiller]);
+  retryRead.resolve();
+  coolingReadGate = undefined;
   await vi.waitFor(() => expect(button("Check the plan")).toBeUndefined());
   expect(coolingWrites()).toEqual([noChiller]);
   expect(chiller()?.value).toBe("none");
@@ -5369,6 +5385,61 @@ function mockHistory(onTestFinished: (cleanup: () => void) => void) {
   };
   return { previous, pop };
 }
+
+it("hands browser History to the new host with one Back and one active listener", async ({
+  onTestFinished,
+}) => {
+  const { previous, pop } = mockHistory(onTestFinished);
+  const added = vi.spyOn(window, "addEventListener");
+  const removed = vi.spyOn(window, "removeEventListener");
+  const back = vi.spyOn(history, "back").mockImplementation(() => pop(previous[0]));
+  onTestFinished(() => {
+    back.mockRestore();
+    added.mockRestore();
+    removed.mockRestore();
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === "brewery/recipes/list"
+      ? [recipeEntry(stout)]
+      : type === "brewery/recipes/get"
+        ? stout
+        : [],
+  ) as HomeAssistant["callWS"];
+  function mount() {
+    const card = document.createElement("brewery-card") as CardElement;
+    card.layout = "panel";
+    card.preview = false;
+    card.setConfig({ navigation_history: true });
+    card.hass = { language: "en", callWS, user: { id: "history-handoff", is_admin: false } };
+    document.body.append(card);
+    return card;
+  }
+  const first = mount();
+  const row = () => first.shadowRoot!.querySelector<HTMLElement>(".recipe-row");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() =>
+    expect(first.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout"),
+  );
+  const oldMount = first.shadowRoot!.firstElementChild;
+  const entry = history.state;
+  const second = mount();
+  first.remove();
+  const root = second.shadowRoot!;
+  await vi.waitFor(() => expect(root.firstElementChild).toBe(oldMount));
+  expect(first.shadowRoot!.childElementCount).toBe(0);
+  expect(history.state).toEqual(entry);
+  const popListeners = (mock: typeof added) =>
+    mock.mock.calls.filter(([name]) => name === "popstate").map(([, listener]) => listener);
+  expect(popListeners(added)).toHaveLength(2);
+  expect(popListeners(removed)).toEqual([popListeners(added)[0]]);
+  waterEditor(root).action("Catalog").click();
+  await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+  expect(back).toHaveBeenCalledOnce();
+  expect(previous).toHaveLength(1);
+  second.remove();
+  expect(popListeners(removed)).toEqual(popListeners(added));
+});
 
 it("retries the recipe in its Back entry and preserves Forward to the batch", async ({
   onTestFinished,

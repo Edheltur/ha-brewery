@@ -495,6 +495,7 @@ function technologyBlocked() {
     mashPhDraft.value ||
     technologyIntents.value.size ||
     technologyFlight.value ||
+    reconcileTechnology.value ||
     technologyFailure.value ||
     props.technologyReview
   );
@@ -527,7 +528,27 @@ function technologyDelta(intent: TechnologyCommand, current: Batch): TechnologyC
   }
 }
 
-let reconcileTechnology: (() => void) | undefined;
+const reconcileTechnology = shallowRef<() => void>();
+// Validation, authorization and pre-write domain failures from the planning handler.
+// Revision conflicts still require a fresh plan before another submission.
+const definiteTechnologyRejections = new Set([
+  "unauthorized",
+  "invalid_format",
+  "planning_unavailable",
+  "batch_not_found",
+  "batch_started",
+  "recipe_not_found",
+  "invalid_planning",
+  "invalid_planning_field",
+  "milling_selection_outdated",
+]);
+const definiteWaterRejections = new Set([
+  ...definiteTechnologyRejections,
+  "planning_conflict",
+  "unscalable_ingredient",
+  "water_plan_outdated",
+  "salt_optimization_failed",
+]);
 
 async function flushTechnology() {
   const next = technologyIntents.value.entries().next().value;
@@ -542,6 +563,7 @@ async function flushTechnology() {
     !onlineContext.value ||
     !hass.value?.user?.is_admin ||
     technologyFailure.value ||
+    reconcileTechnology.value ||
     props.technologyReview
   )
     return;
@@ -579,24 +601,45 @@ async function flushTechnology() {
     mark?.(current.batch.id, "pending");
     const submittedPh = mashPhDraft.value;
     try {
-      const confirmed = await callBreweryWS(client, { ...command, ...revision(current) });
-      if (disposed) return;
+      const confirmed = await callBreweryWS(client, { ...command, ...revision(current) }).catch(
+        (error: unknown) => {
+          if (disposed) return;
+          const code = wsErrorCode(error);
+          const uncertain =
+            epoch !== connectionEpoch ||
+            typeof code !== "string" ||
+            !definiteTechnologyRejections.has(code);
+          technologyFailure.value = { group, uncertain };
+          mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+          if (uncertain) reloadRequired.value = true;
+          if (epoch === connectionEpoch && code === "batch_not_found") leaveAfterMissing();
+        },
+      );
+      if (!confirmed || disposed) return;
       // The ACK belongs to this runtime. Apply it only against a fresh snapshot
       // from the current attachment if the host or connection changed.
-      reconcileTechnology = () => {
-        reconcileTechnology = undefined;
+      reconcileTechnology.value = () => {
+        reconcileTechnology.value = undefined;
+        const latest = technologyIntents.value.get(group);
+        const submittedIsLatest = latest === intent;
+        if (submittedIsLatest) {
+          setTechnologyIntent(group, undefined);
+          if (group === "mash_ph" && mashPhDraft.value === submittedPh)
+            mashPhDraft.value = undefined;
+          if (group === "cooling") coolingChanges.value = {};
+        }
         if (
           batch.value?.revision !== confirmed.revision ||
           (batch.value?.recipe_revision !== current.recipe_revision &&
-            technologyIntents.value.size > 1)
+            technologyIntents.value.size > 0)
         ) {
-          technologyFailure.value = { group, uncertain: true };
-          mark?.(current.batch.id, "uncertain");
+          const queued = technologyIntents.value.keys().next().value;
+          technologyFailure.value = queued ? { group: queued, uncertain: true } : undefined;
+          mark?.(current.batch.id, queued ? "uncertain" : "confirmed");
           return;
         }
         mark?.(current.batch.id, "confirmed");
         if (technologyFailure.value?.group === group) technologyFailure.value = undefined;
-        const latest = technologyIntents.value.get(group);
         if (latest && latest !== intent && technologyBases.get(latest) === basis)
           technologyBases.set(latest, technologyBasis(group, batch.value));
         if (
@@ -609,30 +652,21 @@ async function flushTechnology() {
             "use_prechiller",
             savedCooling.value?.use_prechiller === true,
           );
-        if (latest === intent) {
-          setTechnologyIntent(group, undefined);
-          if (group === "mash_ph" && mashPhDraft.value === submittedPh)
-            mashPhDraft.value = undefined;
-          if (group === "cooling") coolingChanges.value = {};
-        }
       };
       if (epoch !== connectionEpoch) return;
-      await read(client, true);
-      if (!disposed && epoch === connectionEpoch) reconcileTechnology?.();
-    } catch (error) {
-      if (disposed) return;
-      const code = wsErrorCode(error);
-      const uncertain =
-        epoch !== connectionEpoch ||
-        !code ||
-        code === "unknown_error" ||
-        code === "planning_conflict";
-      technologyFailure.value = { group, uncertain };
-      mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
-      if (uncertain) reloadRequired.value = true;
-      if (epoch === connectionEpoch && code === "batch_not_found") leaveAfterMissing();
+      try {
+        await read(client, true);
+      } catch {
+        // The write already has an ACK. Retry only the read against the current host.
+        if (!disposed) {
+          technologyFailure.value = { group, uncertain: true };
+          reloadRequired.value = true;
+        }
+        return;
+      }
+      if (!disposed && epoch === connectionEpoch) reconcileTechnology.value?.();
     } finally {
-      if (!reconcileTechnology && (disposed || epoch !== connectionEpoch)) {
+      if (!reconcileTechnology.value && (disposed || epoch !== connectionEpoch)) {
         mark?.(current.batch.id, "uncertain");
         if (!disposed) technologyFailure.value = { group, uncertain: true };
       }
@@ -644,6 +678,10 @@ async function flushTechnology() {
 function retryTechnology() {
   const state = technologyFailure.value;
   if (!state && !props.technologyReview) return;
+  if (reconcileTechnology.value) {
+    void run(refresh, true);
+    return;
+  }
   if (state && !state.uncertain) {
     technologyFailure.value = undefined;
     return;
@@ -1698,8 +1736,8 @@ async function refresh(client: HomeAssistant) {
   const previous = batch.value;
   await read(client, true);
   if (disposed || epoch !== connectionEpoch) return;
-  const acknowledged = Boolean(reconcileTechnology);
-  reconcileTechnology?.();
+  const acknowledged = Boolean(reconcileTechnology.value);
+  reconcileTechnology.value?.();
   const changedBasis =
     previous &&
     (previous.revision !== batch.value?.revision ||
@@ -1934,7 +1972,10 @@ function submit(values: FormValues) {
         if (!disposed) resetDraft();
       } catch (error) {
         const code = wsErrorCode(error);
-        const uncertain = epoch !== connectionEpoch || !code || code === "unknown_error";
+        const uncertain =
+          epoch !== connectionEpoch ||
+          typeof code !== "string" ||
+          !definiteWaterRejections.has(code);
         mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
         if (uncertain) {
           if (!disposed) {
