@@ -998,7 +998,7 @@
       "confirm_milling_selection": "Подтвердить выбор зерна"
     },
     "messages": {
-      "milling_selection_outdated": "Выбор зерна для помола устарел.",
+      "milling_selection_outdated": "Выбор помола сброшен после изменения рецепта. Проверьте состав перед варкой",
       "water_plan_outdated": "План воды устарел.",
       "water_plan_required": "Нужен план воды."
     },
@@ -1208,6 +1208,7 @@
       "back_to_report": "Вернуться к отчёту",
       "back_to_journal": "Вернуться к журналу",
 
+      "batch-technology": "Настройки технологии партии",
       "interrupted_write": "Home Assistant не подтвердил операцию. Перед повтором проверьте актуальные рецепты или партии.",
       "verified": "Результат проверен",
       "import": "Импорт рецепта",
@@ -1282,6 +1283,10 @@
       "mash_ph_outside": "Вне диапазона",
       "mash_ph_age": "{age} назад",
       "cooling": "Охлаждение",
+      "technology_unconfirmed": "Завершите настройки технологии",
+      "technology_uncertain": "Исход записи неизвестен",
+      "technology_failed": "Настройки не сохранены",
+      "technology_check": "Сверить план",
       "edit_cooling": "Изменить охлаждение",
       "chiller_unspecified": "Не задан",
       "prechiller_not_applicable": "Неприменим",
@@ -1298,6 +1303,9 @@
       "grain_add_water": "Добавить {amount} воды",
       "grain_total_mass": "Общая масса зерна",
       "water_total": "Всего воды",
+      "water_mash_label": "Затор",
+      "water_sparge_label": "Промывка",
+      "water_reserve_label": "Резерв",
       "water_ratio": "Гидромодуль",
       "water_scale": "Коэффициент масштаба",
       "batch_volume": "Объём партии",

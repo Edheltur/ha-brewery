@@ -60,7 +60,13 @@ const recipeCreateRejections = new Set<unknown>([
 export type WriteMarker =
   | { kind: "import" }
   | {
-      kind: "reimport" | "create-batch" | "create-recipe" | "delete-batch" | "delete-recipe";
+      kind:
+        | "reimport"
+        | "create-batch"
+        | "create-recipe"
+        | "delete-batch"
+        | "delete-recipe"
+        | "batch-technology";
       id: string;
     };
 
@@ -302,6 +308,14 @@ export function createCardNavigation(
           }
         },
       };
+    },
+    markTechnology(batchId: string, state: "pending" | "confirmed" | "uncertain") {
+      const marker = { kind: "batch-technology", id: batchId } as const;
+      if (state === "pending") markWrite(marker, true);
+      else if (state === "uncertain") {
+        if (!blocked(marker)) needsReview.set([...needsReview.get(), marker]);
+      } else if (blocked(marker)) acknowledge(marker);
+      else markWrite(marker, false);
     },
     openPlanning(recipeId: string, batchId?: string, reportOnOpen = false) {
       const { entries, cursor } = navigation.state.get();

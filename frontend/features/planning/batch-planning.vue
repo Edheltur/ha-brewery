@@ -61,6 +61,7 @@ import IngredientTable from "../recipe/ingredient-table.vue";
 import RecipeIngredients from "../recipe/recipe-ingredients.vue";
 import MashPhReference from "../water/mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
+import TechnologySaveStatus from "./technology-save-status.vue";
 import { createShoppingDraft, type ShoppingSession } from "../recipe/shopping-draft";
 import RecipeShopping from "../recipe/recipe-shopping.vue";
 import RecipeExportActions from "../recipe/recipe-export-actions.vue";
@@ -79,6 +80,8 @@ const props = defineProps<{
     | { kind: "batch"; result: Batch }
     | { kind: "form"; result: Commands["brewery/batches/create_form"]["result"] };
   batchId?: string;
+  technologyReview?: boolean;
+  markTechnology?: (batchId: string, state: "pending" | "confirmed" | "uncertain") => void;
   tab?: BatchTab;
   reportOnOpen?: boolean;
   exportLease?: (batchId: string) => {
@@ -118,11 +121,11 @@ let savingVolumes = false;
 let applyingScalePreview = false;
 const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
 const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin !== false;
-const entry = ref<"date" | "volumes" | "grain" | "cooling" | "mash_ph" | "start" | undefined>(
+const entry = ref<"date" | "volumes" | "start" | undefined>(
   resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
 
-type AnimatedSection = "volumes" | "grain" | "cooling" | "mash_ph" | "mineralization" | "quote";
+type AnimatedSection = "volumes" | "mineralization" | "quote";
 const animationIntent = ref<AnimatedSection>();
 function animateSection(section: AnimatedSection) {
   if (!id || tab.value !== "technology") return;
@@ -133,8 +136,10 @@ function animateSection(section: AnimatedSection) {
 }
 
 function openStart() {
+  if (!canStart.value || pending.value || reloadRequired.value) return;
   const instruments = batch.value?.start_form?.data.instruments;
   if (!id) return;
+  if (entry.value === "volumes") clearDraft();
   startDraft.value = {
     batchId: id,
     instruments: Array.isArray(instruments) ? [...new Set(instruments)] : [],
@@ -195,32 +200,9 @@ type GrainDraft = Pick<
   "milling_indices" | "grain_conditioning"
 >;
 const savedGrainInput = shallowRef<GrainInput>();
-function editGrain() {
-  animateSection("grain");
-  savedGrainInput.value = { recipeRevision: grainRecipeRevision.value };
-  entry.value = "grain";
-}
-const grainPreviewPaused = ref(false);
-watch(
-  entry,
-  (value) => {
-    if (id && value !== "grain") {
-      savedGrainInput.value = undefined;
-      grainPreviewPaused.value = false;
-    }
-  },
-  { flush: "sync" },
-);
-watch(
-  () => hass.value?.user?.is_admin,
-  (admin) => {
-    if (!admin && entry.value === "grain") entry.value = undefined;
-  },
-  { flush: "sync" },
-);
-const grainDraft = shallowRef<GrainDraft>({});
-const grainReady = ref(false);
-const grainOptions = shallowRef<number[]>([]);
+const grainEdited = ref(false);
+const grainFinishing = ref(false);
+const grainEditorVersion = ref(0);
 const grainOutdated = computed(
   () => batch.value?.batch.clarifications?.milling_selection_outdated === true,
 );
@@ -233,16 +215,35 @@ const savedGrain = computed<GrainDraft>(() => {
   };
 });
 
-function changeGrain(draft: GrainDraft, valid: boolean, defaults: number[]) {
-  grainOptions.value = defaults;
-  grainDraft.value = draft;
-  grainReady.value = valid;
+function changeGrain(draft: GrainDraft, valid: boolean) {
+  if (!grainEdited.value || !valid || grainFinishing.value) return;
+  const changes: GrainChanges = {};
+  if (draft.milling_indices !== undefined) changes.milling_indices = draft.milling_indices;
+  const conditioning = savedGrainInput.value?.conditioning;
+  if (conditioning !== undefined) changes.grain_conditioning = draft.grain_conditioning ?? null;
+  grainEdited.value = false;
+  setTechnologyIntent(
+    "grain",
+    Object.keys(changes).length
+      ? {
+          type: "brewery/batches/patch_grain",
+          changes,
+          expected_recipe_revision: grainRecipeRevision.value!,
+        }
+      : undefined,
+  );
 }
 
-type CoolingDraft = Pick<
-  Commands["brewery/batches/set_cooling"]["request"],
-  "chiller_type" | "use_prechiller"
->;
+function editGrainDraft(input: GrainInput) {
+  savedGrainInput.value = input;
+  grainEdited.value = true;
+  setTechnologyIntent("grain", undefined);
+}
+
+type GrainChanges = Commands["brewery/batches/patch_grain"]["request"]["changes"];
+type CoolingDraft = Commands["brewery/batches/patch_cooling"]["request"]["changes"];
+const technologyEditable = computed(() => !!batch.value?.edit_form && !!hass.value?.user?.is_admin);
+const coolingFormView = useTemplateRef<InstanceType<typeof BreweryForm>>("coolingFormView");
 const coolingChoice = ref<FormValues[string]>();
 const coolingNames = new Set(["chiller_type", "use_prechiller"]);
 const savedCooling = computed(() => batch.value?.batch.clarifications);
@@ -253,39 +254,52 @@ const prechillerSummary = computed(() => {
   return i18n.value.t(saved.use_prechiller ? "brew.report.yes" : "brew.report.no");
 });
 
-function editCooling() {
-  animateSection("cooling");
-  coolingChoice.value = batch.value?.edit_form?.data.chiller_type;
-  entry.value = "cooling";
-}
-
 function coolingSchema(base: FormDefinition) {
   return base.schema.filter(
     ({ name }) =>
-      coolingNames.has(name) && (name !== "use_prechiller" || coolingChoice.value !== "none"),
+      coolingNames.has(name) &&
+      (name !== "use_prechiller" || (coolingChoice.value ?? base.data.chiller_type) !== "none"),
   );
 }
 
 const coolingForm = computed<FormDefinition | undefined>(() => {
   const base = batch.value?.edit_form;
   if (!base) return undefined;
-  return { schema: coolingSchema(base), data: base.data };
+  const schema = coolingSchema(base);
+  return schema.length ? { schema, data: base.data } : undefined;
 });
 
 function changeCooling(name: string, values: FormValues) {
-  if (name === "chiller_type") coolingChoice.value = values.chiller_type;
+  const desired = coolingFields(values);
+  const changes = coolingChanges.value;
+  const field = name === "chiller_type" ? "chiller_type" : "use_prechiller";
+  if (field === "chiller_type") {
+    coolingChoice.value = values.chiller_type;
+    changes.chiller_type = desired.chiller_type ?? null;
+    if (changes.chiller_type === "none") {
+      delete changes.use_prechiller;
+      coolingFormView.value?.setBoolean("use_prechiller", false);
+    }
+  } else changes.use_prechiller = desired.use_prechiller ?? null;
+  coolingChanges.value = { ...changes };
+  setTechnologyIntent("cooling", {
+    type: "brewery/batches/patch_cooling",
+    changes: { ...changes },
+  });
 }
 
+const coolingChanges = shallowRef<CoolingDraft>({});
 function coolingFields(values: FormValues): CoolingDraft {
   const { chiller_type, use_prechiller } = values;
   return {
-    ...(chiller_type === "immersion" ||
-    chiller_type === "counterflow" ||
-    chiller_type === "plate" ||
-    chiller_type === "none"
-      ? { chiller_type }
-      : {}),
-    ...(typeof use_prechiller === "boolean" ? { use_prechiller } : {}),
+    chiller_type:
+      chiller_type === "immersion" ||
+      chiller_type === "counterflow" ||
+      chiller_type === "plate" ||
+      chiller_type === "none"
+        ? chiller_type
+        : null,
+    use_prechiller: typeof use_prechiller === "boolean" ? use_prechiller : null,
   };
 }
 
@@ -345,12 +359,6 @@ const invalidMashPh = computed(
   () => !!mashPhForm.value && !mashPhTarget(mashPhDraft.value ?? mashPhForm.value.data),
 );
 
-function editMashPh() {
-  animateSection("mash_ph");
-  mashPhDraft.value = undefined;
-  entry.value = "mash_ph";
-}
-
 const mashPhDefaults = computed(() => {
   const defaults = mashPhBase.value?.data;
   const lower = defaults?.mash_ph_lower_default;
@@ -369,7 +377,6 @@ const canRestoreMashPh = computed(() => {
   const current = mashPhDraft.value ?? mashPhForm.value?.data;
   return (
     !!defaults &&
-    !pending.value &&
     !reloadRequired.value &&
     (current?.mash_ph_lower !== defaults.lower || current?.mash_ph_upper !== defaults.upper)
   );
@@ -380,24 +387,258 @@ function restoreMashPh() {
   if (!defaults || !canRestoreMashPh.value) return;
   const values = { mash_ph_lower: defaults.lower, mash_ph_upper: defaults.upper };
   mashPhFormView.value?.setNumbers(values);
+  saveMashPh(values);
+}
+
+function changeMashPh(_name: string, values: FormValues) {
   mashPhDraft.value = values;
+  setTechnologyIntent("mash_ph", undefined);
+}
+
+function leaveMashPh(event: FocusEvent) {
+  if ((event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) return;
+  if (mashPhDraft.value) saveMashPh(mashPhDraft.value);
+}
+
+function completeMashPhOnEnter(event: KeyboardEvent) {
+  if (!mashPhDraft.value || !event.composedPath().some((node) => node instanceof HTMLInputElement))
+    return;
+  event.preventDefault();
+  saveMashPh(mashPhDraft.value);
 }
 
 function saveMashPh(values: FormValues) {
-  const current = batch.value;
+  mashPhDraft.value = values;
   const target = mashPhTarget(values);
-  if (!current?.edit_form || reloadRequired.value || !target) return;
-  void run(async (client) => {
-    if (!client.user?.is_admin) return;
-    await callBreweryWS(client, {
+  if (target)
+    setTechnologyIntent("mash_ph", {
       type: "brewery/batches/set_mash_ph_target",
-      ...revision(current),
       mash_ph_target: target,
     });
-    animateSection("mash_ph");
-    entry.value = undefined;
-    await read(client);
+}
+
+type TechnologyGroup = "grain" | "mash_ph" | "cooling";
+type TechnologyFailureGroup = TechnologyGroup | "volumes";
+type TechnologyCommand = {
+  [
+    K in
+      | "brewery/batches/patch_grain"
+      | "brewery/batches/set_mash_ph_target"
+      | "brewery/batches/patch_cooling"
+  ]: { type: K } & Omit<Commands[K]["request"], "batch_id" | "expected_revision">;
+}[
+  | "brewery/batches/patch_grain"
+  | "brewery/batches/set_mash_ph_target"
+  | "brewery/batches/patch_cooling"];
+const technologyIntents = shallowRef(new Map<TechnologyGroup, TechnologyCommand>());
+const technologyFlight = shallowRef<TechnologyGroup>();
+const technologySaving = useDelayedPending(() => !!technologyFlight.value);
+const technologyFailure = shallowRef<{ group: TechnologyFailureGroup; uncertain: boolean }>();
+const phEditorVersion = ref(0);
+const coolingEditorVersion = ref(0);
+
+const technologyBases = new WeakMap<TechnologyCommand, string>();
+
+function technologyBasis(group: TechnologyGroup, plan: Batch | undefined) {
+  const values = plan?.batch.clarifications;
+  switch (group) {
+    case "grain":
+      return JSON.stringify([
+        plan?.recipe_revision,
+        plan?.batch.recipe_scale ?? 1,
+        values?.milling_indices,
+        values?.grain_conditioning?.value,
+      ]);
+    case "mash_ph":
+      return (
+        JSON.stringify(
+          values?.mash_ph_target ?? (plan?.edit_form && mashPhTarget(plan.edit_form.data)),
+        ) ?? ""
+      );
+    case "cooling":
+      return JSON.stringify([values?.chiller_type, values?.use_prechiller]);
+  }
+}
+
+function setTechnologyIntent(group: TechnologyGroup, command: TechnologyCommand | undefined) {
+  const next = new Map(technologyIntents.value);
+  if (command) {
+    technologyBases.set(command, technologyBasis(group, batch.value));
+    next.set(group, command);
+  } else next.delete(group);
+  technologyIntents.value = next;
+}
+
+function discardTechnology(group: TechnologyGroup) {
+  if (technologyFlight.value === group) return;
+  setTechnologyIntent(group, undefined);
+  if (technologyFailure.value?.group === group) technologyFailure.value = undefined;
+  if (group === "grain") {
+    grainEdited.value = false;
+    grainFinishing.value = false;
+    savedGrainInput.value = undefined;
+    grainEditorVersion.value++;
+  }
+  if (group === "mash_ph") mashPhDraft.value = undefined;
+  if (group === "cooling") {
+    coolingChanges.value = {};
+    coolingChoice.value = undefined;
+  }
+  if (group === "mash_ph") phEditorVersion.value++;
+  if (group === "cooling") coolingEditorVersion.value++;
+}
+
+function leavePlanning() {
+  if (technologyBlocked()) selectTab("technology");
+  else emit("back");
+}
+
+function technologyBlocked() {
+  return !!(
+    grainEdited.value ||
+    mashPhDraft.value ||
+    technologyIntents.value.size ||
+    technologyFlight.value ||
+    technologyFailure.value ||
+    props.technologyReview
+  );
+}
+
+function technologyDelta(intent: TechnologyCommand, current: Batch): TechnologyCommand | undefined {
+  const saved = current.batch.clarifications;
+  switch (intent.type) {
+    case "brewery/batches/patch_cooling": {
+      const changes = { ...intent.changes };
+      if (changes.chiller_type === (saved?.chiller_type ?? null)) delete changes.chiller_type;
+      if (changes.use_prechiller === (saved?.use_prechiller ?? null)) delete changes.use_prechiller;
+      return Object.keys(changes).length ? { ...intent, changes } : undefined;
+    }
+    case "brewery/batches/patch_grain": {
+      const changes = { ...intent.changes };
+      if (JSON.stringify(changes.milling_indices) === JSON.stringify(saved?.milling_indices))
+        delete changes.milling_indices;
+      if (changes.grain_conditioning === (saved?.grain_conditioning?.value ?? null))
+        delete changes.grain_conditioning;
+      return Object.keys(changes).length ? { ...intent, changes } : undefined;
+    }
+    case "brewery/batches/set_mash_ph_target":
+      return intent.mash_ph_target.lower === savedMashPh.value?.lower &&
+        intent.mash_ph_target.upper === savedMashPh.value.upper
+        ? undefined
+        : intent;
+  }
+}
+
+async function flushTechnology() {
+  const next = technologyIntents.value.entries().next().value;
+  const current = batch.value;
+  if (
+    !next ||
+    !current?.edit_form ||
+    pending.value ||
+    running.value ||
+    reloadRequired.value ||
+    disposed ||
+    !onlineContext.value ||
+    !hass.value?.user?.is_admin ||
+    technologyFailure.value ||
+    props.technologyReview
+  )
+    return;
+  const [group, intent] = next;
+  if (group === "grain" && grainEdited.value) return;
+  if (
+    intent.type === "brewery/batches/patch_grain" &&
+    intent.expected_recipe_revision !== current.recipe_revision
+  ) {
+    technologyFailure.value = { group, uncertain: false };
+    return;
+  }
+  const command = technologyDelta(intent, current);
+  if (!command) {
+    setTechnologyIntent(group, undefined);
+    if (group === "mash_ph") mashPhDraft.value = undefined;
+    if (group === "cooling") coolingChanges.value = {};
+    return;
+  }
+  const basis = technologyBasis(group, current);
+  if (technologyBases.get(intent) !== basis) {
+    technologyFailure.value = { group, uncertain: true };
+    return;
+  }
+  await run(async (client) => {
+    const epoch = connectionEpoch;
+    const mark = props.markTechnology;
+    technologyFlight.value = group;
+    mark?.(current.batch.id, "pending");
+    const submittedPh = mashPhDraft.value;
+    try {
+      const confirmed = await callBreweryWS(client, { ...command, ...revision(current) });
+      if (disposed || epoch !== connectionEpoch) return;
+      await read(client, true);
+      if (disposed || epoch !== connectionEpoch) return;
+      if (
+        batch.value?.revision !== confirmed.revision ||
+        (batch.value?.recipe_revision !== current.recipe_revision &&
+          technologyIntents.value.size > 1)
+      ) {
+        technologyFailure.value = { group, uncertain: true };
+        mark?.(current.batch.id, "uncertain");
+        return;
+      }
+      mark?.(current.batch.id, "confirmed");
+      const latest = technologyIntents.value.get(group);
+      if (latest && latest !== intent && technologyBases.get(latest) === basis)
+        technologyBases.set(latest, technologyBasis(group, batch.value));
+      if (latest === intent) {
+        setTechnologyIntent(group, undefined);
+        if (group === "mash_ph" && mashPhDraft.value === submittedPh) mashPhDraft.value = undefined;
+        if (group === "cooling") coolingChanges.value = {};
+      }
+    } catch (error) {
+      if (disposed) return;
+      const code = wsErrorCode(error);
+      const uncertain =
+        epoch !== connectionEpoch ||
+        !code ||
+        code === "unknown_error" ||
+        code === "planning_conflict";
+      technologyFailure.value = { group, uncertain };
+      mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+      if (uncertain) reloadRequired.value = true;
+      if (code === "batch_not_found") leaveAfterMissing();
+    } finally {
+      if (disposed || epoch !== connectionEpoch) {
+        mark?.(current.batch.id, "uncertain");
+        if (!disposed) technologyFailure.value = { group, uncertain: true };
+      }
+      technologyFlight.value = undefined;
+    }
   });
+}
+
+function retryTechnology() {
+  const state = technologyFailure.value;
+  if (!state && !props.technologyReview) return;
+  if (state && !state.uncertain) {
+    technologyFailure.value = undefined;
+    return;
+  }
+  void run(async (client) => {
+    await refresh(client);
+    if (disposed || reloadRequired.value) return;
+    if (state?.group === "volumes") technologyFailure.value = undefined;
+    else if (state) {
+      const intent = technologyIntents.value.get(state.group);
+      const current = batch.value;
+      if (intent && current && technologyDelta(intent, current)) {
+        technologyBases.set(intent, technologyBasis(state.group, current));
+        technologyFailure.value = { group: state.group, uncertain: false };
+      } else if (intent) discardTechnology(state.group);
+      else technologyFailure.value = undefined;
+    }
+    if (id) props.markTechnology?.(id, "confirmed");
+  }, true);
 }
 
 const quote = shallowRef<{
@@ -497,10 +738,8 @@ const busy = computed(
     attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
-const savingGrain = useDelayedPending(() => entry.value === "grain" && running.value);
-defineExpose({ pending });
+defineExpose({ pending: computed(() => pending.value || technologyBlocked()) });
 const reloadRequired = ref(false);
-const coolingConfirmed = ref(false);
 const failure = shallowRef<CatalogFailure>();
 const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
@@ -602,7 +841,9 @@ const tablist = useTemplateRef<HTMLElement>("tablist");
 
 function selectTab(name: string) {
   const item = tabs.find((entry) => entry === name);
-  if (item && item !== tab.value) tab.value = item;
+  if (!item || item === tab.value) return;
+  if (tab.value === "technology" && mashPhDraft.value) saveMashPh(mashPhDraft.value);
+  tab.value = item;
 }
 
 const displayDate = computed(() => {
@@ -699,7 +940,10 @@ const canStart = computed(
   () =>
     status.value !== undefined &&
     !batch.value?.scaling_outdated &&
-    !grainOutdated.value &&
+    !technologyBlocked() &&
+    !waterDirty.value &&
+    !activeScale.value &&
+    !mineralizationPending.value &&
     !waterBlock.value,
 );
 const startReasons = computed(() => {
@@ -710,7 +954,11 @@ const startReasons = computed(() => {
       block === "required"
         ? "ui.planning.mineralization_missing"
         : block && (`ui.planning.status.${block}` as const),
-      grainOutdated.value && "batch.messages.milling_selection_outdated",
+      (technologyBlocked() ||
+        waterDirty.value ||
+        activeScale.value ||
+        mineralizationPending.value) &&
+        "ui.planning.technology_unconfirmed",
     ] as const
   ).filter((reason) => reason !== false && reason !== undefined);
 });
@@ -721,6 +969,11 @@ const volumes = [
   "mash_water_volume",
   "sparge_water_volume",
   "sparge_water_reserve_volume",
+] as const;
+const waterVolumeLabels = [
+  "ui.planning.water_mash_label",
+  "ui.planning.water_sparge_label",
+  "ui.planning.water_reserve_label",
 ] as const;
 const formatter = computed(() =>
   createQuantityFormatter(i18n.value, hass.value!.language, hass.value?.locale?.number_format),
@@ -1147,8 +1400,7 @@ async function previewScale(restore = false) {
 
 async function cancelForm() {
   const group = entry.value;
-  if (group === "volumes" || group === "grain" || group === "cooling" || group === "mash_ph")
-    animateSection(group);
+  if (group === "volumes") animateSection(group);
   const closeWater = planningVolumes.value;
   if (!id || closeWater) clearDraft();
   scaleRequest++;
@@ -1184,6 +1436,12 @@ const savedWater = computed(() =>
 );
 const draftWater = computed(() => waterVolumes(scaledDraft.value));
 const draftTotal = computed(() => totalWater(draftWater.value));
+const waterSegments = computed(() => {
+  const water = savedWater.value;
+  if (!water || volumes.some((field) => water[field] === undefined) || !totalWater(water))
+    return undefined;
+  return volumes.map((field) => water[field] ?? 0);
+});
 const savedWaterStatus = computed(() => {
   if (
     status.value === "accepted" &&
@@ -1258,10 +1516,6 @@ async function read(client: HomeAssistant, preserveForm = false) {
       clearDraft();
       entry.value = undefined;
     }
-    if (entry.value === "grain" && (!result.edit_form || result.scaling_outdated))
-      entry.value = undefined;
-    if ((entry.value === "cooling" || entry.value === "mash_ph") && !result.edit_form)
-      entry.value = undefined;
     if (!result.start_form || !result.edit_form) invalidateStart();
     if (props.reportOnOpen && result.completed_brew)
       emit("openCompletedReport", id, recipeName.value, true);
@@ -1290,7 +1544,6 @@ async function read(client: HomeAssistant, preserveForm = false) {
     }
   }
   reloadRequired.value = false;
-  coolingConfirmed.value = false;
 }
 
 const showReloadRetry = computed(
@@ -1303,7 +1556,6 @@ const showReloadRetry = computed(
 const retryAfterContent = computed(
   () =>
     (!id && Boolean(creationFields.value)) ||
-    entry.value === "grain" ||
     Boolean(batch.value && tab.value === "technology" && !entry.value),
 );
 const reloadRetry = useTemplateRef<HTMLElement>("reloadRetry");
@@ -1332,13 +1584,7 @@ watch(
 );
 
 const hasEditableDraft = computed(
-  () =>
-    entry.value === "date" ||
-    entry.value === "grain" ||
-    entry.value === "cooling" ||
-    entry.value === "mash_ph" ||
-    entry.value === "start" ||
-    Boolean(formView.value),
+  () => entry.value === "date" || entry.value === "start" || Boolean(formView.value),
 );
 
 async function run(
@@ -1410,21 +1656,6 @@ async function run(
   }
 }
 
-function reloadGrainPreview() {
-  void run(
-    async (client) => {
-      const previousRevision = grainRecipeRevision.value;
-      const epoch = connectionEpoch;
-      await read(client, true);
-      if (disposed || epoch !== connectionEpoch || previousRevision === grainRecipeRevision.value)
-        return;
-      invalidateMineralization();
-    },
-    true,
-    () => {},
-  );
-}
-
 function retryReload() {
   void run(refresh, true);
 }
@@ -1433,7 +1664,16 @@ async function refresh(client: HomeAssistant) {
   const epoch = connectionEpoch;
   const previous = batch.value;
   await read(client, true);
-  if (!disposed && epoch === connectionEpoch && formView.value) {
+  if (disposed || epoch !== connectionEpoch) return;
+  const changedBasis =
+    previous &&
+    (previous.revision !== batch.value?.revision ||
+      previous.recipe_revision !== batch.value?.recipe_revision);
+  if (changedBasis && !technologyFailure.value) {
+    const next = technologyIntents.value.keys().next().value;
+    if (next) technologyFailure.value = { group: next, uncertain: true };
+  }
+  if (formView.value) {
     const changed =
       previous?.revision !== batch.value?.revision ||
       previous?.recipe_revision !== batch.value?.recipe_revision;
@@ -1628,10 +1868,14 @@ function submit(values: FormValues) {
         planned_at,
       });
     } else if (current && entry.value === "volumes") {
+      if (technologyFailure.value?.group === "volumes" || props.technologyReview) return;
       const water = waterVolumes(values);
       if (!water) return;
       const clearConfirmed = props.drafts?.clearOnConfirmation(props.recipeId, current.batch.id);
+      const mark = props.markTechnology;
+      const epoch = connectionEpoch;
       savingVolumes = true;
+      mark?.(current.batch.id, "pending");
       try {
         await callBreweryWS(client, {
           type: "brewery/batches/set_water_volumes",
@@ -1642,7 +1886,20 @@ function submit(values: FormValues) {
           ...acceptedFields,
         });
         clearConfirmed?.();
+        mark?.(current.batch.id, "confirmed");
         if (!disposed) resetDraft();
+      } catch (error) {
+        const code = wsErrorCode(error);
+        const uncertain = epoch !== connectionEpoch || !code || code === "unknown_error";
+        mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+        if (uncertain) {
+          if (!disposed) {
+            technologyFailure.value = { group: "volumes", uncertain: true };
+            reloadRequired.value = true;
+          }
+          return;
+        }
+        throw error;
       } finally {
         savingVolumes = false;
       }
@@ -1650,59 +1907,6 @@ function submit(values: FormValues) {
     if (planningVolumes.value) animateSection("volumes");
     entry.value = undefined;
     quote.value = undefined;
-    await read(client);
-  });
-}
-
-function saveCooling(values: FormValues) {
-  const current = batch.value;
-  if (!current?.edit_form || reloadRequired.value) return;
-  void run(async (client) => {
-    if (!client.user?.is_admin) return;
-    const epoch = connectionEpoch;
-    const confirmed = await callBreweryWS(client, {
-      type: "brewery/batches/set_cooling",
-      ...revision(current),
-      ...coolingFields(values),
-    }).catch((error: unknown) => {
-      const code = wsErrorCode(error);
-      if (!disposed && (typeof code !== "string" || code === "unknown_error"))
-        reloadRequired.value = true;
-      throw error;
-    });
-    if (disposed) return;
-    batch.value = { ...current, ...confirmed };
-    coolingConfirmed.value = true;
-    reloadRequired.value = true;
-    animateSection("cooling");
-    entry.value = undefined;
-    if (epoch === connectionEpoch) await read(client);
-  });
-}
-
-function saveGrain() {
-  const current = batch.value;
-  if (
-    entry.value !== "grain" ||
-    !hass.value?.user?.is_admin ||
-    !current?.edit_form ||
-    current.recipe_revision === undefined ||
-    reloadRequired.value ||
-    !grainReady.value
-  )
-    return;
-  const expected_recipe_revision = current.recipe_revision;
-  void run(async (client) => {
-    if (!client.user?.is_admin) return;
-    await callBreweryWS(client, {
-      type: "brewery/batches/set_grain",
-      ...revision(current),
-      ...grainDraft.value,
-      expected_recipe_revision,
-      milling_indices: grainDraft.value.milling_indices ?? grainOptions.value,
-    });
-    animateSection("grain");
-    entry.value = undefined;
     await read(client);
   });
 }
@@ -1748,6 +1952,35 @@ watch(
   },
   { flush: "post" },
 );
+watch(
+  [
+    technologyIntents,
+    technologyFailure,
+    pending,
+    reloadRequired,
+    onlineContext,
+    () => props.technologyReview,
+  ],
+  () => {
+    void flushTechnology();
+  },
+);
+watch(
+  () => batch.value?.batch.recipe_scale ?? 1,
+  () => {
+    if (!technologyIntents.value.has("grain")) return;
+    grainEdited.value = true;
+    setTechnologyIntent("grain", undefined);
+  },
+  { flush: "sync" },
+);
+watch(technologyEditable, (editable) => {
+  if (editable) return;
+  for (const group of ["grain", "mash_ph", "cooling"] as const) {
+    if (technologyFlight.value !== group) discardTechnology(group);
+  }
+  technologyIntents.value = new Map();
+});
 </script>
 
 <template>
@@ -1762,7 +1995,7 @@ watch(
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
     :back-disabled="pending"
-    @back="emit('back')"
+    @back="leavePlanning"
   >
     <template v-if="batch && recipeName" #heading>
       <RecipeHeading :glass="batch.glass" :color="savedRecipe?.beerjson.color_estimate"
@@ -1775,9 +2008,7 @@ watch(
     <ha-alert v-if="dialog === 'error'" alert-type="error" role="alert">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
-    <p v-if="coolingConfirmed && showReloadRetry" role="status">
-      {{ i18n.t("ui.planning.cooling_saved") }}
-    </p>
+
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
@@ -1920,6 +2151,7 @@ watch(
           :recipe-revision="mountedPreparationPlan.recipeRevision"
           :suggestions="mountedPreparationPlan.suggestions"
           :disabled="
+            technologyBlocked() ||
             running ||
             shopping ||
             exportPending ||
@@ -1934,6 +2166,13 @@ watch(
         <template
           v-if="entry === 'start' && startDraft && batch.start_form && hass?.user?.is_admin"
         >
+          <ContextMessage
+            v-if="grainOutdated"
+            severity="warning"
+            code="batch.messages.milling_selection_outdated"
+          >
+            {{ i18n.t("batch.messages.milling_selection_outdated") }}
+          </ContextMessage>
           <StartBrewForm
             :definition="batch.start_form"
             :draft="startDraft"
@@ -1977,7 +2216,23 @@ watch(
           @scale-outdated="refreshAfterExport"
         >
           <template #actions="{ download, canCreate, openCreation, canOpen, openRecipe }">
-            <div v-if="!entry" class="batch-actions">
+            <div v-if="!entry || entry === 'volumes'" class="batch-actions">
+              <ContextMessage
+                v-if="grainOutdated && batchState === 'planned'"
+                class="start-reasons"
+                severity="warning"
+                code="batch.messages.milling_selection_outdated"
+              >
+                {{ i18n.t("batch.messages.milling_selection_outdated") }}
+              </ContextMessage>
+              <ha-button
+                v-if="technologyBlocked() || waterDirty"
+                appearance="plain"
+                class="start-reasons"
+                @click="selectTab('technology')"
+              >
+                {{ i18n.t("ui.planning.technology_unconfirmed") }}
+              </ha-button>
               <div
                 v-if="
                   batchState === 'planned' &&
@@ -2034,6 +2289,7 @@ watch(
                 {{ i18n.t("ui.planning.start") }}
               </ha-button>
               <MoreActions
+                v-if="!entry"
                 :disabled="menuDisabled"
                 :pending="exportPending"
                 :immediate="
@@ -2109,6 +2365,24 @@ watch(
           >
             <div v-if="id" class="editor-heading">
               <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
+              <ha-button
+                v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
+                ref="waterEditTrigger"
+                type="button"
+                appearance="plain"
+                :disabled.prop="pending || reloadRequired || Boolean(entry)"
+                class="edit-trigger"
+                :class="{ 'inactive-edit-trigger': entry }"
+                @click="editVolumes"
+              >
+                {{
+                  i18n.t(
+                    displayVolumes?.sparge_water_reserve_volume || displayVolumes?.salt_additions
+                      ? "ui.planning.edit_volumes"
+                      : "ui.planning.add_water_preparation",
+                  )
+                }}
+              </ha-button>
               <ha-icon-button
                 v-if="form && hass?.user?.is_admin"
                 :path="restoreIcon"
@@ -2122,23 +2396,39 @@ watch(
               {{ i18n.t("ui.planning.water_total") }}
               <strong>{{ liters(totalWater(savedWater)) }}</strong>
             </p>
-            <ul v-if="batch && entry !== 'volumes'" class="water-volumes">
-              <li v-for="name in volumes" :key="name">
-                {{ i18n.t(`batch.fields.${name}`) }}:
-                {{
-                  batch.edit_form
-                    ? typeof batch.edit_form.data[name] === "number"
-                      ? formatter.quantity(
-                          { value: batch.edit_form.data[name], unit: "l" },
-                          "waterPlan",
-                        )
-                      : i18n.t("ui.planning.unknown")
-                    : displayVolumes?.[name]
-                      ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
-                      : i18n.t("ui.planning.unknown")
-                }}
-              </li>
-            </ul>
+            <div
+              v-if="waterSegments && entry !== 'volumes'"
+              class="water-proportions"
+              aria-hidden="true"
+            >
+              <span
+                v-for="(volume, index) in waterSegments"
+                :key="index"
+                :style="{ flexGrow: volume }"
+              />
+            </div>
+            <dl v-if="entry !== 'volumes'" class="water-volumes">
+              <div v-for="(name, index) in volumes" :key="name">
+                <dt>
+                  <span v-if="waterSegments" aria-hidden="true" />
+                  {{ i18n.t(waterVolumeLabels[index]) }}
+                </dt>
+                <dd>
+                  {{
+                    batch.edit_form
+                      ? typeof batch.edit_form.data[name] === "number"
+                        ? formatter.quantity(
+                            { value: batch.edit_form.data[name], unit: "l" },
+                            "waterPlan",
+                          )
+                        : i18n.t("ui.planning.unknown")
+                      : displayVolumes?.[name]
+                        ? formatter.quantity(displayVolumes[name].volume, "waterPlan")
+                        : i18n.t("ui.planning.unknown")
+                  }}
+                </dd>
+              </div>
+            </dl>
             <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
               <div>
                 <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
@@ -2182,6 +2472,7 @@ watch(
               :cancel-label="i18n.t('ui.planning.cancel_water_changes')"
               stacked-actions
               :confirm-disabled="
+                (technologyFailure?.group === 'volumes' && technologyFailure.uncertain) ||
                 reloadRequired ||
                 running ||
                 (scaleRequired && !scaling) ||
@@ -2413,206 +2704,184 @@ watch(
               :targets="targets"
               :volumes="vesselVolumes(savedWater)"
             />
-            <ha-button
-              v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
-              ref="waterEditTrigger"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired || Boolean(entry)"
-              class="edit-trigger"
-              :class="{ 'inactive-edit-trigger': entry }"
-              @click="editVolumes"
-            >
-              {{
-                i18n.t(
-                  displayVolumes?.sparge_water_reserve_volume || displayVolumes?.salt_additions
-                    ? "ui.planning.edit_volumes"
-                    : "ui.planning.add_water_preparation",
-                )
-              }}
-            </ha-button>
           </ExpandableSection>
+          <TechnologySaveStatus
+            v-if="technologyEditable && technologyFailure?.group === 'volumes'"
+            :saving="false"
+            failure="uncertain"
+            :disabled="pending"
+            @retry="retryTechnology"
+          />
         </section>
         <section
-          v-if="batch?.edit_form && grainRecipeRevision !== undefined && !batch.scaling_outdated"
+          v-if="batch?.edit_form || batch?.grain_snapshot"
           :aria-label="i18n.t('ui.planning.grain_preparation')"
         >
           <h3 ref="grainHeading" tabindex="-1">{{ i18n.t("ui.planning.grain_preparation") }}</h3>
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
-          <ExpandableSection swap :open="entry === 'grain'" :animate="animationIntent === 'grain'">
-            <GrainPlan
-              v-if="'recipe_id' in batch.batch.brew && entry !== 'grain'"
-              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${JSON.stringify(savedGrain)}`"
-              :recipe-id="batch.batch.brew.recipe_id"
-              :recipe-revision="grainRecipeRevision"
-              :scale="batch.batch.recipe_scale ?? 1"
-              :saved="savedGrain"
-              :disabled="pending || reloadRequired"
-              @change="changeGrain"
-              @reload="run(read)"
-            />
-            <GrainPlan
-              v-if="entry === 'grain' && 'recipe_id' in batch.batch.brew"
-              :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:edit`"
-              :recipe-id="batch.batch.brew.recipe_id"
-              :recipe-revision="grainRecipeRevision"
-              :scale="batch.batch.recipe_scale ?? 1"
-              :saved="savedGrain"
-              :initial-draft="savedGrainInput"
-              :initial-preview-paused="grainPreviewPaused"
-              @preview-paused="grainPreviewPaused = $event"
-              require-reconfirmation
-              @draft-change="savedGrainInput = $event"
-              editing
-              :disabled="pending || reloadRequired"
-              @change="changeGrain"
-              @reload="reloadGrainPreview"
-            />
-            <div class="grain-actions" v-if="entry === 'grain'">
-              <ha-button
-                type="button"
-                appearance="filled"
-                :disabled.prop="pending || reloadRequired || !grainReady"
-                :loading.prop="savingGrain"
-                @click="saveGrain"
-              >
-                {{
-                  i18n.t(
-                    grainOutdated ? "batch.actions.confirm_milling_selection" : "ui.actions.save",
-                  )
-                }}
-              </ha-button>
-              <ha-button
-                type="button"
-                appearance="plain"
-                :disabled.prop="pending"
-                @click="cancelForm"
-              >
-                {{ i18n.t("ui.actions.cancel") }}
-              </ha-button>
-            </div>
-            <ha-button
-              v-if="entry !== 'grain' && hass?.user?.is_admin"
-              type="button"
-              appearance="plain"
-              :disabled.prop="pending || reloadRequired || Boolean(entry)"
-              class="edit-trigger"
-              :class="{ 'inactive-edit-trigger': entry }"
-              @click="editGrain"
-            >
-              {{ i18n.t("batch.actions.select_milling_grain") }}
-            </ha-button>
-          </ExpandableSection>
-        </section>
-        <section v-if="batch" :aria-label="i18n.t('ui.planning.mash_ph_target')">
-          <ExpandableSection
-            swap
-            :open="Boolean(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)"
-            :animate="animationIntent === 'mash_ph'"
+          <GrainPlan
+            v-if="
+              'recipe_id' in batch.batch.brew &&
+              grainRecipeRevision !== undefined &&
+              !batch.scaling_outdated
+            "
+            :key="`${batch.batch.brew.recipe_id}:${grainRecipeRevision}:${technologyEditable}:${grainEditorVersion}`"
+            :recipe-id="batch.batch.brew.recipe_id"
+            :recipe-revision="grainRecipeRevision"
+            :scale="batch.batch.recipe_scale ?? 1"
+            :saved="savedGrain"
+            :editing="technologyEditable"
+            :autosave="technologyEditable"
+            :disabled="reloadRequired"
+            @draft-change="editGrainDraft"
+            @conditioning-active="grainFinishing = $event"
+            @change="changeGrain"
+            @reload="run(read)"
+          />
+          <GrainPlan
+            v-else-if="batch.grain_snapshot"
+            :snapshot="batch.grain_snapshot"
+            :saved="savedGrain"
+          />
+          <ha-button
+            v-if="grainEdited && !technologyFlight"
+            appearance="plain"
+            @click="discardTechnology('grain')"
           >
-            <div class="editor-heading">
-              <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
-              <ha-icon-button
-                v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
-                :path="restoreIcon"
-                :label="restoreMashPhLabel"
-                :title="restoreMashPhLabel"
-                :disabled.prop="!canRestoreMashPh"
-                @click="restoreMashPh"
+            {{ i18n.t("ui.actions.cancel") }}
+          </ha-button>
+          <TechnologySaveStatus
+            v-if="technologyEditable"
+            :saving="technologySaving && technologyFlight === 'grain'"
+            :failure="
+              technologyFailure?.group === 'grain'
+                ? technologyFailure?.uncertain || technologyReview
+                  ? 'uncertain'
+                  : 'rejected'
+                : undefined
+            "
+            :disabled="pending"
+            @retry="retryTechnology"
+            @discard="discardTechnology('grain')"
+          />
+        </section>
+        <section
+          v-if="batch"
+          :aria-label="i18n.t('ui.planning.mash_ph_target')"
+          @focusout="leaveMashPh"
+          @keydown.enter="completeMashPhOnEnter"
+        >
+          <div class="editor-heading">
+            <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+            <ha-icon-button
+              v-if="technologyEditable && mashPhForm"
+              :path="restoreIcon"
+              :label="restoreMashPhLabel"
+              :title="restoreMashPhLabel"
+              :disabled.prop="!canRestoreMashPh"
+              @pointerdown.prevent
+              @click="restoreMashPh"
+            />
+          </div>
+          <BreweryForm
+            v-if="technologyEditable && mashPhForm && hass"
+            :key="phEditorVersion"
+            ref="mashPhFormView"
+            inline
+            short-pair
+            :definition="mashPhForm"
+            :format-number="phInputNumber"
+            :hass="hass"
+            :i18n="i18n"
+            @change="changeMashPh"
+            @number-text-change="changeMashPh"
+            @confirm="saveMashPh"
+          >
+            <template #before-actions>
+              <MashPhReference
+                collapsible
+                :points="authorMashPh"
+                :number="phNumber"
+                :invalid="invalidMashPh"
               />
-            </div>
-            <BreweryForm
-              v-if="entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin"
-              ref="mashPhFormView"
-              short-pair
-              :definition="mashPhForm"
-              :format-number="phInputNumber"
-              :hass="hass"
-              :i18n="i18n"
-              :pending="pending"
-              :confirm-disabled="reloadRequired || invalidMashPh"
-              :confirm-label="i18n.t('ui.actions.save')"
-              @change="(_, values) => (mashPhDraft = values)"
-              @confirm="saveMashPh"
-              @cancel="cancelForm"
-            >
-              <template #before-actions>
-                <MashPhReference
-                  :points="authorMashPh"
-                  :number="phNumber"
-                  :invalid="invalidMashPh"
-                />
-              </template>
-            </BreweryForm>
-            <template v-if="!(entry === 'mash_ph' && mashPhForm && hass?.user?.is_admin)">
-              <p>
-                {{
-                  savedMashPh
-                    ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
-                    : i18n.t("ui.planning.unknown")
-                }}
-              </p>
-              <ha-button
-                v-if="mashPhForm && hass?.user?.is_admin"
-                type="button"
-                appearance="plain"
-                :disabled.prop="pending || reloadRequired || Boolean(entry)"
-                class="edit-trigger"
-                :class="{ 'inactive-edit-trigger': entry }"
-                @click="editMashPh"
-              >
-                {{ i18n.t("ui.planning.edit_mash_ph") }}
-              </ha-button>
             </template>
-          </ExpandableSection>
+          </BreweryForm>
+          <p v-else>
+            {{
+              savedMashPh
+                ? `${phNumber(savedMashPh.lower)}–${phNumber(savedMashPh.upper)}`
+                : i18n.t("ui.planning.unknown")
+            }}
+          </p>
+          <ha-button
+            v-if="mashPhDraft && invalidMashPh && !technologyFlight"
+            appearance="plain"
+            @click="discardTechnology('mash_ph')"
+          >
+            {{ i18n.t("ui.actions.cancel") }}
+          </ha-button>
+          <TechnologySaveStatus
+            v-if="technologyEditable"
+            :saving="technologySaving && technologyFlight === 'mash_ph'"
+            :failure="
+              technologyFailure?.group === 'mash_ph'
+                ? technologyFailure?.uncertain || technologyReview
+                  ? 'uncertain'
+                  : 'rejected'
+                : undefined
+            "
+            :disabled="pending"
+            @retry="retryTechnology"
+            @discard="discardTechnology('mash_ph')"
+          />
         </section>
         <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
-          <ExpandableSection
-            swap
-            :open="Boolean(entry === 'cooling' && coolingForm && hass?.user?.is_admin)"
-            :animate="animationIntent === 'cooling'"
-          >
-            <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
-            <BreweryForm
-              v-if="entry === 'cooling' && coolingForm && hass?.user?.is_admin"
-              :definition="coolingForm"
-              :hass="hass"
-              :i18n="i18n"
-              :pending="pending"
-              :confirm-disabled="reloadRequired"
-              :confirm-label="i18n.t('ui.actions.save')"
-              @change="changeCooling"
-              @confirm="saveCooling"
-              @cancel="cancelForm"
-            />
-            <template v-if="!(entry === 'cooling' && coolingForm && hass?.user?.is_admin)">
-              <ul class="cooling-values">
-                <li>
-                  {{ i18n.t("batch.fields.chiller_type") }}:
-                  {{
-                    savedCooling?.chiller_type
-                      ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
-                      : i18n.t("ui.planning.chiller_unspecified")
-                  }}
-                </li>
-                <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
-              </ul>
-              <ha-button
-                v-if="batch.edit_form && hass?.user?.is_admin"
-                type="button"
-                appearance="plain"
-                :disabled.prop="pending || reloadRequired || Boolean(entry)"
-                class="edit-trigger"
-                :class="{ 'inactive-edit-trigger': entry }"
-                @click="editCooling"
-              >
-                {{ i18n.t("ui.planning.edit_cooling") }}
-              </ha-button>
-            </template>
-          </ExpandableSection>
+          <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+          <BreweryForm
+            v-if="technologyEditable && coolingForm && hass"
+            :key="coolingEditorVersion"
+            ref="coolingFormView"
+            inline
+            :definition="coolingForm"
+            :hass="hass"
+            :i18n="i18n"
+            @change="changeCooling"
+          />
+          <ul v-else class="cooling-values">
+            <li>
+              {{ i18n.t("batch.fields.chiller_type") }}:
+              {{
+                savedCooling?.chiller_type
+                  ? i18n.t(`batch.chiller_types.${savedCooling.chiller_type}.title`)
+                  : i18n.t("ui.planning.chiller_unspecified")
+              }}
+            </li>
+            <li>{{ i18n.t("batch.fields.use_prechiller") }}: {{ prechillerSummary }}</li>
+          </ul>
+          <TechnologySaveStatus
+            v-if="technologyEditable"
+            :saving="technologySaving && technologyFlight === 'cooling'"
+            :failure="
+              technologyFailure?.group === 'cooling' || (!technologyFailure && technologyReview)
+                ? technologyFailure?.uncertain || technologyReview
+                  ? 'uncertain'
+                  : 'rejected'
+                : undefined
+            "
+            :disabled="pending"
+            @retry="retryTechnology"
+            @discard="discardTechnology('cooling')"
+          />
         </section>
+        <TechnologySaveStatus
+          v-if="!technologyEditable && technologyReview && hass?.user?.is_admin"
+          :saving="false"
+          failure="uncertain"
+          :disabled="pending"
+          @retry="retryTechnology"
+        />
       </div>
       <div
         v-if="batch"
@@ -2715,12 +2984,6 @@ watch(
   max-width: 100%;
   margin-inline-start: auto;
 }
-.grain-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ha-space-2, 8px);
-}
 .inactive-edit-trigger {
   visibility: hidden;
 }
@@ -2728,6 +2991,54 @@ watch(
   flex: 0 0 100%;
 }
 
+.water-proportions {
+  display: flex;
+  block-size: var(--ha-space-2, 8px);
+  border-radius: var(--ha-border-radius-sm, 4px);
+  overflow: hidden;
+}
+.water-proportions > span:first-child {
+  background: var(--primary-color);
+}
+.water-proportions > span:nth-child(2) {
+  background: var(--primary-color);
+  opacity: 0.65;
+}
+.water-proportions > span:last-child {
+  background: var(--primary-color);
+  opacity: 0.35;
+}
+.water-volumes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ha-space-2, 8px);
+  margin-block: var(--ha-space-2, 8px);
+}
+.water-volumes dt {
+  color: var(--secondary-text-color);
+  overflow-wrap: anywhere;
+}
+.water-volumes dd {
+  margin-inline-start: 0;
+  overflow-wrap: anywhere;
+}
+.water-volumes dt span {
+  display: inline-block;
+  inline-size: var(--ha-space-2, 8px);
+  block-size: var(--ha-space-2, 8px);
+  border-radius: 50%;
+  background: var(--primary-color);
+}
+.water-volumes > :nth-child(2) dt span {
+  opacity: 0.65;
+}
+.water-volumes > :last-child dt span {
+  opacity: 0.35;
+}
+#batch-panel-technology > section + section {
+  border-block-start: 1px solid var(--divider-color);
+  margin-block-start: var(--ha-space-4, 16px);
+}
 .water-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2774,11 +3085,9 @@ watch(
 }
 .historical-date,
 .batch-style,
-.water-volumes,
 .cooling-values {
   overflow-wrap: anywhere;
 }
-.water-volumes,
 .cooling-values {
   list-style: none;
   padding: 0;
