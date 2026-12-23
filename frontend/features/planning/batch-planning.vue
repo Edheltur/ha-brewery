@@ -530,7 +530,7 @@ const exportStart = computed(() => {
 const canDelete = computed(
   () =>
     Boolean(id && batch.value && !reloadRequired.value) &&
-    (batchState.value === "planned" || batchState.value === "cancelled"),
+    (batchState.value === "planned" || isTerminalStage(batchState.value)),
 );
 const {
   ask,
@@ -563,18 +563,20 @@ function askDelete(trigger: HTMLElement) {
   const current = batch.value;
   const client = hass.value;
   if (!current || !client) return;
-  const cancelled = batchState.value === "cancelled";
+  const state = batchState.value;
   const currentBrew = current.batch.brew;
   const date =
-    cancelled && "started_at" in currentBrew ? currentBrew.started_at : currentBrew.planned_at;
+    isTerminalStage(state) && "started_at" in currentBrew
+      ? currentBrew.started_at
+      : currentBrew.planned_at;
   const name = "recipe" in currentBrew ? currentBrew.recipe.beerjson.name : current.recipe_name;
   if (name === undefined) return;
-  const text = i18n.value.t(
-    cancelled ? "ui.deletion.cancelled_batch_prompt" : "ui.deletion.batch_prompt",
-    { name, date: formatDateTime(date, client) ?? date },
-  );
+  const key = isTerminalStage(state)
+    ? (`ui.deletion.${state}_batch_prompt` as const)
+    : "ui.deletion.batch_prompt";
+  const text = i18n.value.t(key, { name, date: formatDateTime(date, client) ?? date });
   const preparedFermentation =
-    cancelled &&
+    isTerminalStage(state) &&
     currentBrew.journal?.some(
       (entry) =>
         entry.type === "transfer" && entry.fermentation_batch_id && !hasFermentation(entry),

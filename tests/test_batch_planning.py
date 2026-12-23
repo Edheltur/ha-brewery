@@ -1389,7 +1389,7 @@ class BatchPlanningTest(unittest.TestCase):
         self.catalog.delete(second, expected_revision=1)
         self.assertEqual(self.catalog.list(), [])
 
-    def test_started_batch_keeps_snapshot_and_rejects_planning_changes(self) -> None:
+    def test_completed_batch_keeps_snapshot_and_rejects_planning_changes(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0).payload
         brew = json.loads((SCHEMAS / "brew.json").read_text())["examples"][-1]
         brew["recipe"] = recipe
@@ -1406,8 +1406,8 @@ class BatchPlanningTest(unittest.TestCase):
         with self.assertRaises(BatchStartedError):
             self.planning.reschedule(batch["id"], _PLANNED_AT, expected_revision=1)
         self.assertEqual(self.planning.read(batch["id"]), before)
-        with self.assertRaises(BatchStartedError):
-            self.planning.delete(batch["id"], expected_revision=1)
+        self.planning.delete(batch["id"], expected_revision=1)
+        self.assertIsNone(self.planning.read(batch["id"]))
 
     def _beerjson(self, *steps: dict[str, object]) -> str:
         recipe = {key: value for key, value in self.recipe.items() if key != "mash"}

@@ -736,10 +736,13 @@ class BatchPlanning:
             return self._update(batch, expected_revision)
 
     def delete(self, batch_id: str, *, expected_revision: int) -> None:
-        """Remove a planned or cancelled batch at the reviewed revision."""
+        """Remove a planned, cancelled or completed batch at the reviewed revision."""
         with self._store.transaction():
             brew = self._at_revision(batch_id, expected_revision)["brew"]
-            if "recipe_id" not in brew and restore_stage(brew).stage != "cancelled":
+            if "recipe_id" not in brew and restore_stage(brew).stage not in {
+                "cancelled",
+                "completed",
+            }:
                 raise BatchStartedError(batch_id)
             self._store.delete(_BATCH, batch_id, expected_revision=expected_revision)
 

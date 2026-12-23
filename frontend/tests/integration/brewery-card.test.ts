@@ -6097,13 +6097,15 @@ it.each(["absent", "present"] as const)(
 );
 
 it.each([
-  { status: "planned", link: "none" },
-  { status: "cancelled", link: "none" },
-  { status: "cancelled", link: "prepared" },
-  { status: "cancelled", link: "confirmed" },
+  { status: "planned", link: "none", acknowledged: false },
+  { status: "cancelled", link: "none", acknowledged: false },
+  { status: "cancelled", link: "prepared", acknowledged: false },
+  { status: "cancelled", link: "confirmed", acknowledged: false },
+  { status: "completed", link: "prepared", acknowledged: false },
+  { status: "completed", link: "confirmed", acknowledged: true },
 ] as const)(
-  "checks $status batch deletion with $link fermentation after a lost response",
-  async ({ status, link }) => {
+  "checks $status batch deletion with $link fermentation with and without acknowledgment",
+  async ({ status, link, acknowledged }) => {
     const dialog = manageDeleteDialog(onTestFinished);
     let absent = false;
     const planned = {
@@ -6120,13 +6122,17 @@ it.each([
           return [recipeEntry(stout)];
         case "brewery/batches/list":
           return absent ? [] : [planned];
+        case "brewery/brews/get":
+          return brewSnapshot({ batch_id: planned.batch_id, revision: 3, stage: "completed" });
+        case "brewery/brews/report":
+          return brewReport(3, { batch_id: planned.batch_id });
         case "brewery/batches/get":
           if (absent) throw { code: "batch_not_found" };
           return {
             batch: {
               id: planned.batch_id,
               brew:
-                status === "cancelled"
+                status !== "planned"
                   ? {
                       recipe: stout.recipe,
                       planned_at: planned.planned_at,
@@ -6145,7 +6151,7 @@ it.each([
                             ]),
                         {
                           type: "transition",
-                          to: "cancelled",
+                          to: status,
                           occurred_at: "2091-01-03T11:00:00Z",
                         },
                       ],
@@ -6154,10 +6160,12 @@ it.each([
             },
             recipe_name: planned.recipe_name,
             ...(status === "planned" ? { edit_form: { data: {}, schema: [] } } : {}),
+            completed_brew: status === "completed",
             revision: 3,
           };
         case "brewery/batches/delete":
           absent = true;
+          if (acknowledged) return null;
           throw new Error("Connection lost");
       }
     });
@@ -6165,16 +6173,26 @@ it.each([
     const root = card.shadowRoot!;
     await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    if (status === "completed") {
+      const details = () =>
+        [...root.querySelectorAll<HTMLElement>(".report footer ha-button")].find(
+          (button) => button.textContent?.trim() === "Batch details",
+        );
+      await vi.waitFor(() => expect(details()).toBeTruthy());
+      details()!.click();
+    }
     await vi.waitFor(() =>
       expect(root.querySelector('ha-dropdown-item[value="delete"]')).toMatchObject({
         disabled: false,
       }),
     );
+    if (status === "completed")
+      expect(root.querySelector(".batch-actions ha-button")?.textContent).toContain("Brew report");
     selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="delete"]')!);
     await vi.waitFor(() => expect(dialog()).toBeTruthy());
     expect(dialog()!.shadowRoot!.textContent).toContain("Dry stout");
-    expect(dialog()!.shadowRoot!.textContent).toContain(status === "cancelled" ? "2091" : "2090");
-    if (status === "cancelled") {
+    expect(dialog()!.shadowRoot!.textContent).toContain(status !== "planned" ? "2091" : "2090");
+    if (status !== "planned") {
       expect(dialog()!.shadowRoot!.textContent).toContain("journal and measurements");
     }
     const externalWarning = "the resulting device cannot be linked to the deleted batch";
@@ -6188,11 +6206,13 @@ it.each([
       await vi.waitFor(() => expect(dialog()!.shadowRoot!.textContent).toContain(externalWarning));
     }
     dialog()!.shadowRoot!.querySelector<HTMLElement>("[variant=danger]")!.click();
-    await vi.waitFor(() =>
-      expect(root.textContent).toContain(
-        "Home Assistant did not confirm the deletion. The item is now absent.",
-      ),
-    );
+    if (!acknowledged) {
+      await vi.waitFor(() =>
+        expect(root.textContent).toContain(
+          "Home Assistant did not confirm the deletion. The item is now absent.",
+        ),
+      );
+    }
     expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/delete")).toEqual([
       [{ type: "brewery/batches/delete", batch_id: "b2", expected_revision: 3 }],
     ]);
@@ -6204,6 +6224,8 @@ it.each([
           "brewery/batches/list",
           "brewery/batches/get",
           "brewery/batches/delete",
+          "brewery/brews/get",
+          "brewery/brews/report",
         ].includes(type),
       ),
     ).toBe(true);
@@ -9008,7 +9030,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
           [...fixture.root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
             item.getAttribute("value"),
           ),
-        ).toEqual(["export", "recipe", "journal"]),
+        ).toEqual(["export", "recipe", "journal", "delete"]),
       );
       await fixture.click("Open recipe");
       const spinner = () => fixture.root.querySelector(".batch-actions ha-icon-button ha-spinner");

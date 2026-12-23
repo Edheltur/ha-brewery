@@ -291,6 +291,21 @@
     <rect x="16" y="260" width="157" height="48" rx="6" class="field"/><text x="28" y="289" class="muted">Увлажнение</text><text x="148" y="289" text-anchor="end">2</text><text x="161" y="289" class="muted" text-anchor="end">%</text><text x="185" y="289">Добавить 100 мл воды</text>
   </g>
   <text x="16" y="1713" class="muted">Деталь · причины недоступного запуска и меню</text><g transform="translate(8 1728)"><rect width="362" height="194" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="25" class="value">Запланирована</text><g transform="translate(16 42)" fill="none" stroke="#a86800" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L17 16H1Z"/><path d="M9 6V10"/><circle cx="9" cy="13" r="0.7" fill="#a86800" stroke="none"/></g><text x="42" y="55">Не сохранена минерализация воды.</text><rect x="16" y="91" width="278" height="44" rx="22" fill="#e6e6e6"/><text x="155" y="118" class="muted" text-anchor="middle">Начать варку</text><rect x="302" y="91" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="118" class="value" text-anchor="middle">⋯</text><text x="16" y="161" class="muted">Иконка предупреждения, обычный текст.</text><text x="16" y="178" class="muted">Без дублирования в технологии.</text></g><g transform="translate(8 1936)"><rect width="362" height="231" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="27" class="value">Отменена</text><rect x="302" y="8" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="35" class="value" text-anchor="middle">⋯</text><rect x="82" y="64" width="264" height="112" rx="8" fill="#fff" stroke="#d0d0d0"/><text x="96" y="90">Экспортировать BeerJSON</text><path d="M94 105H334" class="rule"/> <text x="96" y="132" style="fill:#b3261e">Удалить партию</text><text x="96" y="156" class="muted">При наличии прав</text></g>
+  <text x="16" y="2842" class="muted">Обзор завершённой партии · меню администратора</text>
+  <g transform="translate(8 2855)">
+    <rect width="362" height="226" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="27" class="value">Завершена</text>
+    <rect x="16" y="40" width="278" height="44" rx="22" fill="#007a9e"/>
+    <text x="155" y="67" class="action" text-anchor="middle">Отчёт о варке</text>
+    <rect x="302" y="40" width="44" height="44" rx="22" fill="#f3f3f3"/>
+    <text x="324" y="67" class="value" text-anchor="middle">⋯</text>
+    <rect x="82" y="90" width="264" height="122" rx="8" fill="#fff" stroke="#d0d0d0"/>
+    <text x="96" y="114">Экспортировать BeerJSON</text>
+    <text x="96" y="138">Создать рецепт</text>
+    <text x="96" y="162">Журнал</text>
+    <path d="M94 174H334" class="rule"/>
+    <text x="96" y="197" style="fill:#b3261e">Удалить партию</text>
+  </g>
   <text x="772" y="1853" class="muted">Деталь · контекстные сообщения (условные примеры)</text>
   <g transform="translate(764 1867)">
     <rect width="362" height="188" rx="12" fill="#fff" stroke="#e0e0e0"/>

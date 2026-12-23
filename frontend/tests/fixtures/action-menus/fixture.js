@@ -679,7 +679,9 @@ const callWS = async (msg) => {
                   planned_at: date,
                   ...(!params.has("missingExportStart") && { started_at: startedAt }),
                   journal:
-                    batchStatus === "cancelled" || (exportDates && batchStatus === "completed")
+                    batchStatus === "cancelled" ||
+                    ((exportDates || params.has("preparedFermentation")) &&
+                      batchStatus === "completed")
                       ? [
                           ...(params.has("preparedFermentation")
                             ? [{ type: "transfer", fermentation_batch_id: "synthetic-request" }]

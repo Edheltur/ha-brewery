@@ -368,7 +368,7 @@ const order = {
   recipe: ["reimport", "export", "hr", "delete"],
   planned: ["export", "reschedule", "hr", "delete"],
   active: ["export", "journal"],
-  completed: ["export", "create", "journal"],
+  completed: ["export", "create", "journal", "hr", "delete"],
   cancelled: ["export", "report", "journal", "hr", "delete"],
 };
 
@@ -519,6 +519,10 @@ async function openSurface(page, mode, options = {}) {
     await card
       .getByText(options.lang === "ru" ? "Открыть варку" : "Open brew", { exact: true })
       .click();
+  if (mode === "completed")
+    await card
+      .getByText(options.lang === "ru" ? "Детали партии" : "Batch details", { exact: true })
+      .click();
   return { card, menu: card.locator("ha-dropdown").last() };
 }
 
@@ -553,6 +557,7 @@ async function directed(page) {
   for (const [mode, options, expected, primaries] of [
     ["recipe", { viewer: "" }, ["export"], 0],
     ["planned", { viewer: "" }, ["export"], 0],
+    ["completed", { viewer: "" }, ["export", "journal"], 1],
     ["cancelled", { viewer: "" }, ["export", "report", "journal"], 0],
     ["brew", { viewer: "" }, ["report", "journal"], 0],
     ["brew", { noCancel: "" }, ["note", "report", "journal"], 1],
@@ -655,21 +660,35 @@ async function directed(page) {
   );
   console.log("PASS directed cancel batch deletion");
 
-  for (const [width, lang, message, warning] of [
-    [320, "ru", "журнал и измерения", "связать созданное устройство с удалённой партией"],
-    [360, "en", "journal and measurements", "cannot be linked to the deleted batch"],
+  for (const [mode, width, lang, message, warning] of [
+    [
+      "cancelled",
+      320,
+      "ru",
+      "журнал и измерения",
+      "связать созданное устройство с удалённой партией",
+    ],
+    ["cancelled", 360, "en", "journal and measurements", "cannot be linked to the deleted batch"],
+    [
+      "completed",
+      320,
+      "ru",
+      "Удалить завершённую партию",
+      "связать созданное устройство с удалённой партией",
+    ],
+    ["completed", 360, "en", "Delete the completed", "cannot be linked to the deleted batch"],
   ]) {
     await page.setViewportSize({ width, height: 900 });
-    const { menu } = await openSurface(page, "cancelled", {
+    const { menu } = await openSurface(page, mode, {
       lang,
       large: "",
       preparedFermentation: "",
     });
-    await triggerGeometry(menu, 0);
+    await triggerGeometry(menu, mode === "completed" ? 1 : 0);
     const original = await menu.locator(triggerSelector).elementHandle();
     await openMenu(page, menu, "Enter");
-    await menuOrder(menu, order.cancelled);
-    for (const value of ["report", "journal", "delete"]) {
+    await menuOrder(menu, order[mode]);
+    for (const value of order[mode].filter((value) => value !== "hr").slice(1)) {
       await page.keyboard.press("ArrowDown");
       await activeItem(menu, value);
     }
@@ -685,7 +704,7 @@ async function directed(page) {
       ),
       0,
     );
-    console.log("PASS directed cancel cancelled batch deletion", width, lang);
+    console.log("PASS directed cancel batch deletion", mode, width, lang);
   }
 }
 
