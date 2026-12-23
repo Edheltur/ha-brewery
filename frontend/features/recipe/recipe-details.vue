@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RecipeHeading from "../recipe/recipe-heading.vue";
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, inject, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { recipeCatalog } from "../catalog/recipe-catalog-api";
 import {
   breweryWsError,
@@ -16,6 +16,7 @@ import RecipeIngredients from "./recipe-ingredients.vue";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { createShoppingDraft } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
+import { waterWritesKey } from "../water/water-write";
 import RecipeWater from "../water/recipe-water.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "../../shared/components/recipe-screen.vue";
@@ -47,6 +48,8 @@ const readVersion = ref(0);
 const exporter = useTemplateRef<{ pending: boolean }>("exporter");
 const exportPending = computed(() => Boolean(exporter.value?.pending));
 const exportEpoch = ref(0);
+const waterWrites = inject(waterWritesKey)!;
+const waterLocked = computed(() => waterWrites.has(props.id));
 const busy = computed(() => sending.value || savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
@@ -75,7 +78,7 @@ const {
   operation: props.deletion,
   kind: "recipe",
   available: () => Boolean(recipe.value),
-  busy: () => busy.value,
+  busy: () => busy.value || waterLocked.value,
   refresh: loadRecipe,
   leave: (uncertain) => emit("catalog", uncertain),
 });
@@ -102,7 +105,7 @@ async function selectMoreAction(
 ) {
   const current = recipe.value;
   if (!current || pending.value || confirming.value) return;
-  if (action === "reimport" && hass.value?.user?.is_admin) {
+  if (action === "reimport" && !waterLocked.value && hass.value?.user?.is_admin) {
     emit("reimport", {
       id: props.id,
       name: current.recipe.beerjson.name,
@@ -204,10 +207,11 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       v-if="displayed?.water"
       :key="id"
       :recipe-id="id"
+      :writes="waterWrites"
       :revision="displayed.revision"
       :stale="!recipe"
       :read-version="readVersion"
-      :read-failed="load.phase === 'failed'"
+      :reading="load.phase === 'loading'"
       :water="displayed.water"
       :blocked="sending || deletePending || confirming || exportPending"
       :refresh="() => void loadRecipe(hass)"
@@ -218,7 +222,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :recipe="shoppingRecipe.recipe.beerjson"
       v-model:draft="shoppingDraft"
       :source-id="id"
-      :disabled="savingWater"
+      :disabled="waterLocked"
       :stale="!recipe || !hass || hass.connection?.connected === false"
     />
     <RecipeExportActions
@@ -236,7 +240,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
             v-if="hass?.user?.is_admin"
             appearance="filled"
             variant="brand"
-            :disabled="!recipe || pending"
+            :disabled="!recipe || pending || waterLocked"
             :loading.prop="opening?.name === 'planning'"
             @click="emit('plan')"
           >
@@ -251,7 +255,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
             <ha-dropdown-item
               v-if="hass?.user?.is_admin"
               value="reimport"
-              :disabled="!recipe || pending || confirming"
+              :disabled="!recipe || pending || confirming || waterLocked"
             >
               {{ i18n.t("recipe.actions.reimport_recipe") }}
             </ha-dropdown-item>
@@ -262,7 +266,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
               <ha-dropdown-item
                 value="delete"
                 variant="danger"
-                :disabled="!recipe || pending || confirming || dialog !== 'ready'"
+                :disabled="!recipe || pending || confirming || waterLocked || dialog !== 'ready'"
               >
                 <ha-icon slot="icon" icon="mdi:delete" aria-hidden="true" />
                 {{ i18n.t("ui.deletion.recipe") }}

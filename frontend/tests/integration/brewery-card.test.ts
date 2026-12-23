@@ -3462,33 +3462,86 @@ it("retains a rejected water draft and waits for a fresh read after explicit ret
   expect(attempts[1]).toEqual(attempts[0]);
 });
 
-it.each([true, false])(
-  "reconciles a lost reply using the server (committed = %s)",
-  async (committed) => {
-    const { editor, overview, expand, tab, choose, save, saveButton, requests } =
-      await mountWaterProfileEditor(async (_message, commit) => {
-        if (committed) commit();
-        throw new Error("Missing reply");
-      });
-    await expand(true);
-    await tab("History");
-    await choose(0);
+it("keeps an unknown water result locked after a reconnect read overtakes the commit", async () => {
+  const acknowledgement = Promise.withResolvers<void>();
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: vi.fn(async () => async () => {}),
+  });
+  let commitLater!: () => void;
+  const { editor, overview, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(
+      async (_message, commit) => {
+        commitLater = commit;
+        await acknowledgement.promise;
+      },
+      { connection },
+    );
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(requests("/get")).toHaveLength(2));
+  acknowledgement.reject({ code: "unknown_error" });
+  await vi.waitFor(() =>
+    expect(editor.querySelector("[role=alert]")?.textContent).toContain(
+      "The save was not confirmed",
+    ),
+  );
+  expect(requests("/get")).toHaveLength(3);
+  expect(saveButton().disabled).toBe(true);
+  await save();
+  expect(requests("/set_water_targets")).toHaveLength(1);
+  commitLater();
+  editor.querySelector<HTMLElement>(":scope > ha-button")!.click();
+  await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
+  expect(requests("/get")).toHaveLength(4);
+  expect(requests("/set_water_targets")).toHaveLength(1);
+});
+
+it("allows Back while retaining an unanswered water write across reopening the recipe", async () => {
+  const never = Promise.withResolvers<void>();
+  const { card, overview, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(() => never.promise);
+  const root = card.shadowRoot!;
+  const back = () =>
+    root.querySelector<HTMLElementTagNameMap["ha-button"]>(".navigation ha-button")!;
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
     await save();
-    if (committed) {
-      await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
-    } else {
-      await vi.waitFor(() =>
-        expect(editor.querySelector("[role=alert]")?.textContent).toContain(
-          "The save was not confirmed",
-        ),
-      );
-      expect(saveButton().disabled).toBe(false);
-      expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
-    }
-    expect(requests("/get")).toHaveLength(2);
-    expect(requests("/set_water_targets")).toHaveLength(1);
-  },
-);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(saveButton().disabled).toBe(true);
+    await save();
+    expect(back().disabled).toBe(false);
+    back().click();
+    await vi.advanceTimersByTimeAsync(0);
+  } finally {
+    vi.useRealTimers();
+  }
+  await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
+  await vi.waitFor(() =>
+    expect(root.querySelector(".recipe-water [role=alert]")?.textContent).toContain(
+      "The save was not confirmed",
+    ),
+  );
+  const section = root.querySelector(".recipe-water")!;
+  expect(section.querySelector(".profile-overview")?.textContent).toContain("Pale hoppy");
+  expect(
+    section.querySelector<HTMLElementTagNameMap["ha-button"]>("ha-icon-button")?.disabled,
+  ).toBe(true);
+  const reads = requests("/get").length;
+  section.querySelector<HTMLElement>(":scope > ha-button")!.click();
+  await vi.waitFor(() => expect(requests("/get")).toHaveLength(reads + 1));
+  expect(overview()).toBeNull();
+  expect(requests("/set_water_targets")).toHaveLength(1);
+});
 
 it("reconciles an unanswered water write and ignores its late acknowledgement", async () => {
   const acknowledgement = Promise.withResolvers<void>();
@@ -3516,7 +3569,7 @@ it("reconciles an unanswered water write and ignores its late acknowledgement", 
   }
 });
 
-it.each(["ack", "reconnect", "timeout"] as const)(
+it.each(["ack", "reconnect", "timeout", "refused"] as const)(
   "reconciles an accepted water write after admin access is revoked (%s)",
   async (scenario) => {
     const reply = Promise.withResolvers<void>();
@@ -3555,14 +3608,32 @@ it.each(["ack", "reconnect", "timeout"] as const)(
       } else if (scenario === "timeout") {
         await vi.advanceTimersByTimeAsync(15_000);
       }
-      const earlyReads = scenario === "ack" ? 0 : 1;
+      const earlyReads = scenario === "reconnect" || scenario === "timeout" ? 1 : 0;
       expect(requests("/get")).toHaveLength(reads + earlyReads);
       expect(overview()?.textContent).toContain("Pale hoppy");
       if (scenario !== "timeout") expect(back().disabled).toBe(true);
 
-      reply.resolve();
+      if (scenario === "timeout") {
+        card.hass = { callWS, language: "en", user: { is_admin: true }, connection };
+        await nextTick();
+        expect(toggle().disabled).toBe(true);
+        toggle().click();
+        await nextTick();
+        expect(editor.querySelector("form")).toBeNull();
+        card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+      }
+      if (scenario === "refused") reply.reject({ code: "invalid_water_targets" });
+      else reply.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(requests("/get")).toHaveLength(reads + earlyReads + 1);
+      if (scenario === "refused") {
+        card.hass = { callWS, language: "en", user: { is_admin: true }, connection };
+        await nextTick();
+        expect(toggle().disabled).toBe(false);
+        expect(overview()?.textContent).toContain("Pale hoppy");
+        expect(requests("/set_water_targets")).toHaveLength(1);
+        return;
+      }
       expect(overview()?.textContent).toContain("Pale hoppy");
       expect(toggle()).toBeNull();
       readBack.resolve();
