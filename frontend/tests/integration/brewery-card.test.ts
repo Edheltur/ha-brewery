@@ -3086,6 +3086,9 @@ async function mountWaterProfileEditor(
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
   let diagnosisCount = 0;
   let saved = recipe;
+  const replaceWater = () => {
+    saved = { ...recipe, revision: 2, water: { ...recipe.water, targets: { calcium: 99 } } };
+  };
   const callWS = vi.fn(async (message: { type: string; values?: Record<string, number> }) => {
     switch (message.type) {
       case "brewery/batches/list":
@@ -3185,6 +3188,7 @@ async function mountWaterProfileEditor(
     requests,
     choose,
     input,
+    replaceWater,
     firstDiagnosis,
   };
 }
@@ -3503,9 +3507,64 @@ it("keeps an unknown water result locked after a reconnect read overtakes the co
   expect(requests("/set_water_targets")).toHaveLength(1);
 });
 
+it("keeps the original water draft on conflict after a lost reply and opens the new baseline after Cancel", async () => {
+  const { editor, overview, expand, tab, choose, save, saveButton, requests, replaceWater, input } =
+    await mountWaterProfileEditor(async () => {
+      throw { code: "unknown_error" };
+    });
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  await vi.waitFor(() =>
+    expect(editor.querySelector("[role=alert]")?.textContent).toContain(
+      "The save was not confirmed",
+    ),
+  );
+  expect(saveButton().disabled).toBe(true);
+  replaceWater();
+  editor.querySelector<HTMLElement>(":scope > ha-button")!.click();
+  await vi.waitFor(() =>
+    expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
+  );
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+  expect(saveButton().disabled).toBe(true);
+  editor.querySelector<HTMLElement>(".actions ha-button[appearance=plain]")!.click();
+  await vi.waitFor(() => expect(overview()?.textContent).toContain("99"));
+  await expand(true);
+  expect(input(0).value).toBe("99");
+  expect(requests("/set_water_targets")).toHaveLength(1);
+});
+
+it("blocks another save when reconnect finds a newer water revision before the reply", async () => {
+  const reply = Promise.withResolvers<void>();
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: vi.fn(async () => async () => {}),
+  });
+  const { editor, expand, tab, choose, save, saveButton, replaceWater, requests } =
+    await mountWaterProfileEditor(() => reply.promise, { connection });
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  replaceWater();
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() =>
+    expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
+  );
+  expect(saveButton().disabled).toBe(true);
+  await save();
+  expect(requests("/set_water_targets")).toHaveLength(1);
+  reply.reject({ code: "revision_conflict" });
+});
+
 it("allows Back while retaining an unanswered water write across reopening the recipe", async () => {
   const never = Promise.withResolvers<void>();
-  const { card, overview, expand, tab, choose, save, saveButton, requests } =
+  const { card, callWS, replaceWater, expand, tab, choose, save, saveButton, requests } =
     await mountWaterProfileEditor(() => never.promise);
   const root = card.shadowRoot!;
   const back = () =>
@@ -3520,6 +3579,8 @@ it("allows Back while retaining an unanswered water write across reopening the r
     expect(saveButton().disabled).toBe(true);
     await save();
     expect(back().disabled).toBe(false);
+    card.hass = { callWS, language: "en", user: { is_admin: false } };
+    await nextTick();
     back().click();
     await vi.advanceTimersByTimeAsync(0);
   } finally {
@@ -3533,13 +3594,26 @@ it("allows Back while retaining an unanswered water write across reopening the r
   );
   const section = root.querySelector(".recipe-water")!;
   expect(section.querySelector(".profile-overview")?.textContent).toContain("Pale hoppy");
-  expect(
-    section.querySelector<HTMLElementTagNameMap["ha-button"]>("ha-icon-button")?.disabled,
-  ).toBe(true);
-  const reads = requests("/get").length;
+  expect(section.querySelector("ha-icon-button")).toBeNull();
+  replaceWater();
   section.querySelector<HTMLElement>(":scope > ha-button")!.click();
-  await vi.waitFor(() => expect(requests("/get")).toHaveLength(reads + 1));
-  expect(overview()).toBeNull();
+  await vi.waitFor(() =>
+    expect(section.querySelector(".profile-overview")?.textContent).toContain("99"),
+  );
+  card.hass = { callWS, language: "en", user: { is_admin: true } };
+  await nextTick();
+  const edit = section.querySelector<HTMLElementTagNameMap["ha-button"]>("ha-icon-button")!;
+  expect(edit.disabled).toBe(false);
+  edit.click();
+  await vi.waitFor(() =>
+    expect(section.querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("99"),
+  );
+  const reads = requests("/get").length;
+  never.reject({ code: "revision_conflict" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(section.querySelector("[role=alert]")).toBeNull();
+  expect(section.querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("99");
+  expect(requests("/get")).toHaveLength(reads);
   expect(requests("/set_water_targets")).toHaveLength(1);
 });
 

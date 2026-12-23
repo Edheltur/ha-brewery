@@ -186,6 +186,10 @@ watch(
     if (sameTargets(props.water.targets, current.request.targets)) {
       write.value = undefined;
       finish();
+    } else if (props.revision > current.request.revision) {
+      // The newer revision fences the old CAS without revealing its historical outcome.
+      write.value = undefined;
+      if (editor.value) notice.value = "profile_conflict";
     } else if (current.phase === "checking") {
       if (current.outcome === "uncertain") {
         // The old target can still be visible while the command is executing.
