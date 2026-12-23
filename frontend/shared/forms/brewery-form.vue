@@ -839,6 +839,12 @@ form {
   display: flex;
   flex-wrap: wrap;
 }
+.short-pair:has(+ .error) > .field {
+  margin-bottom: var(--ha-space-1, 4px);
+}
+.short-pair + .error {
+  display: block;
+}
 .short-pair > .field {
   margin-bottom: var(--ha-space-2, 8px);
 }

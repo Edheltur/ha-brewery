@@ -453,7 +453,10 @@ type TechnologyCommand = {
   | "brewery/batches/patch_cooling"];
 const technologyIntents = shallowRef(new Map<TechnologyGroup, TechnologyCommand>());
 const technologyFlight = shallowRef<TechnologyGroup>();
-const technologySaving = useDelayedPending(() => !!technologyFlight.value);
+const technologySaving = useDelayedPending(
+  () => !!technologyFlight.value && technologyFlight.value !== "grain",
+);
+const grainSaving = useDelayedPending(() => technologyFlight.value === "grain", 500);
 const technologyFailure = shallowRef<{ group: TechnologyFailureGroup; uncertain: boolean }>();
 const phEditorVersion = ref(0);
 const coolingEditorVersion = ref(0);
@@ -2831,7 +2834,12 @@ watch(technologyEditable, (editable) => {
           v-if="batch?.edit_form || batch?.grain_snapshot"
           :aria-label="i18n.t('ui.planning.grain_preparation')"
         >
-          <h3 ref="grainHeading" tabindex="-1">{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+          <h3 ref="grainHeading" tabindex="-1" class="grain-heading">
+            {{ i18n.t("ui.planning.grain_preparation") }}
+            <span v-if="grainSaving" role="status" :aria-label="i18n.t('ui.states.loading')"
+              ><ha-spinner aria-hidden="true"
+            /></span>
+          </h3>
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
@@ -2871,7 +2879,7 @@ watch(technologyEditable, (editable) => {
           />
           <TechnologySaveStatus
             v-if="technologyEditable"
-            :saving="technologySaving && technologyFlight === 'grain'"
+            :saving="false"
             :failure="
               technologyFailure?.group === 'grain'
                 ? technologyFailure?.uncertain || technologyReview
@@ -3151,6 +3159,15 @@ watch(technologyEditable, (editable) => {
 #batch-panel-technology > section + section {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: var(--ha-space-4, 16px);
+}
+.grain-heading {
+  position: relative;
+  padding-inline-end: calc(2 * var(--ha-space-4, 16px));
+}
+.grain-heading [role="status"] {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
 }
 .water-metrics {
   display: grid;

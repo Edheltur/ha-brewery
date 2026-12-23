@@ -5580,8 +5580,19 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
   previews[0].resolve();
   await nextTick();
   expect(writes()).toHaveLength(0);
-  previews[1].resolve();
-  await vi.waitFor(() => expect(writes()).toHaveLength(1));
+  vi.useFakeTimers();
+  try {
+    previews[1].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes()).toHaveLength(1);
+    const saving = () => mass().closest("section")?.querySelector("h3 [role=status]");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(saving()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(saving()).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(writes()[0]).toMatchObject({
     expected_recipe_revision: 1,
     expected_revision: 1,
