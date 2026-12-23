@@ -338,6 +338,19 @@
     <use href="#hop" x="16" y="164" width="14" height="14"/><text x="37" y="175">Cascade</text><text x="270" y="175" text-anchor="end">70 г</text><text x="346" y="175" class="value" text-anchor="end">43,75 г</text>
     <use href="#yeast" x="16" y="186" width="14" height="14"/><text x="37" y="197">SafAle US-05</text><text x="270" y="197" text-anchor="end">18 г</text><text x="346" y="197" class="value" text-anchor="end">11,25 г</text>
   </g>
+  <text x="16" y="2543" class="muted">Деталь · принятый план воды, раскрытые данные</text>
+  <g transform="translate(8 2556)">
+    <rect width="362" height="270" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <rect x="16" y="12" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="36" class="value">Целевой состав воды · мг/л</text><text x="334" y="36" text-anchor="end">⌃</text>
+    <text x="43" y="67" class="muted" text-anchor="middle">Ca</text><text x="98" y="67" class="muted" text-anchor="middle">Mg</text><text x="153" y="67" class="muted" text-anchor="middle">Na</text><text x="208" y="67" class="muted" text-anchor="middle">Cl</text><text x="263" y="67" class="muted" text-anchor="middle">SO₄</text><text x="318" y="67" class="muted" text-anchor="middle">HCO₃</text>
+    <text x="43" y="86" class="value" text-anchor="middle">50</text><text x="98" y="86" class="value" text-anchor="middle">—</text><text x="153" y="86" class="value" text-anchor="middle">—</text><text x="208" y="86" class="value" text-anchor="middle">88</text><text x="263" y="86" class="value" text-anchor="middle">—</text><text x="318" y="86" class="value" text-anchor="middle">—</text>
+    <rect x="16" y="102" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="126" class="value">Навески и концентрации</text><text x="334" y="126" text-anchor="end">⌃</text>
+    <text x="16" y="158" class="muted">Соль, г</text><text x="244" y="158" class="muted" text-anchor="end">Затор</text><text x="346" y="158" class="muted" text-anchor="end">Промывка</text>
+    <text x="244" y="173" class="muted" text-anchor="end">22 л</text><text x="346" y="173" class="muted" text-anchor="end">18 л</text><path d="M16 180H346" class="rule"/>
+    <text x="16" y="196">Хлорид кальция, двуводный</text><text x="244" y="196" text-anchor="end">4,04</text><text x="346" y="196" text-anchor="end">3,3</text>
+    <text x="16" y="217" class="muted">Расчётные концентрации · мг/л</text><text x="16" y="233" class="muted">Затор и промывка</text>
+    <text x="16" y="253">Ca 50 · Mg 0 · Na 0 · Cl 88 · SO₄ 0 · HCO₃ 0</text>
+  </g>
   <text x="772" y="2216" class="muted">Деталь · справочный pH и ошибка сохранения</text>
   <g transform="translate(764 2230)">
     <rect width="362" height="429" rx="12" fill="#fff" stroke="#e0e0e0"/>
