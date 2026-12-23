@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { grainAmount } from "../../shared/formatting/quantity-format";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { brewDisplay, BrewAction } from "./brew-display";
 import BrewAdditionRow from "./brew-addition-row.vue";
@@ -45,10 +46,10 @@ function condition(position: Position) {
       :label="`${row.position.number}. ${row.position.name}`"
       :amount="
         display.quantity(
-          row.position.amount,
           row.position.phase === 'mash' && row.position.kind === 'malt'
-            ? 'fermentable'
-            : 'ingredientDose',
+            ? grainAmount(row.position.amount)
+            : row.position.amount,
+          'ingredientDose',
         )
       "
       :pressed="Boolean(row.fact)"

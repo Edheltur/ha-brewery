@@ -4196,6 +4196,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
           return noGrainPreview;
         case "brewery/batches/get":
           return {
+            author_mash_ph: [{ step: "Mash", at: "start", value: 5.4 }],
             batch: { ...planned, clarifications: { ...cooling, mash_ph_target: target } },
             revision,
             recipe_revision: 1,
@@ -4342,7 +4343,11 @@ it.each(["same host", "late ACK", "lost ACK"])(
     focusout(input("lower"), input("upper"));
     await nextTick();
     expect(input("lower").getAttribute("aria-invalid")).toBe("false");
-    focusout(input("upper"), tab("overview"));
+    const reference = input("upper")
+      .closest("form")!
+      .querySelector<HTMLElement>("ha-expansion-panel")!;
+    expect(reference).toBeTruthy();
+    focusout(input("upper"), mode === "same host" ? reference : tab("overview"));
     await nextTick();
     expect(input("lower").getAttribute("aria-invalid")).toBe("true");
     expect(input("upper").getAttribute("aria-invalid")).toBe("true");
@@ -12472,7 +12477,16 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       step: 2,
       step_offset_seconds: 600,
     },
-    { ...base, ...stageOffset, phase: "mash" as const, index: 2, number: 2, name: "Mash pH" },
+    {
+      ...base,
+      ...stageOffset,
+      phase: "mash" as const,
+      index: 2,
+      number: 2,
+      name: "Mash pH",
+      kind: "malt" as const,
+      amount: { value: 1.2345, unit: "kg" as const },
+    },
   ];
   program.boil!.additions = boil;
   program.other_additions = [{ stage: "mashing", additions: mash }];
@@ -12513,7 +12527,39 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
         rows().map((button) => normalized(button.querySelector("small")?.textContent)),
       ).toEqual(labels),
     );
-    if (stage === "mashing") expect(normalized(rows()[0].textContent)).toContain("347.4 g");
+    if (stage === "mashing") {
+      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+      fixture.push(
+        brewSnapshot({
+          stage,
+          revision: preparation.revision + index + 2,
+          additions: [...additions],
+          journal: [
+            {
+              stage,
+              entered_at: brewStart,
+              duration_seconds: 30,
+              entries: additions.map(({ index }) => ({
+                entry: {
+                  type: "ingredient_added",
+                  ingredient_kind: "malt",
+                  recipe_addition_index: index,
+                  id: `malt-${index}`,
+                  stage,
+                  occurred_at: brewObserved,
+                },
+                form: { schema: [], data: {} },
+                can_delete: true,
+              })),
+            },
+          ],
+        }),
+      );
+      await vi.waitFor(() => expect(rows().map((row) => row.checked)).toEqual([true, true]));
+      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+    }
   }
 });
 

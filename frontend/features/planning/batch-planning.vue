@@ -414,6 +414,8 @@ function changeMashPh(_name: string, values: FormValues) {
 }
 
 function leaveMashPh(event: FocusEvent) {
+  const pair = (event.target as Element).closest(".short-pair");
+  if (pair && !pair.contains(event.relatedTarget as Node | null)) phCommitted.value = true;
   if ((event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) return;
   if (mashPhDraft.value) saveMashPh(mashPhDraft.value);
 }
