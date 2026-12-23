@@ -1208,7 +1208,7 @@ it.each(["panel", "masonry"])(
     await vi.waitFor(() => expect(root.querySelector('section[aria-label="Batches"]')).toBeNull());
     expect(root.querySelector('[role="region"][aria-label="Catalog"] .heading h2')).toBeNull();
     expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy();
-    expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
+    expect(Boolean(root.querySelector(".center-content"))).toBe(layout === "panel");
     expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
     action().tabIndex = 0;
     action().focus();
@@ -1216,7 +1216,7 @@ it.each(["panel", "masonry"])(
     await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
     expect(root.querySelectorAll(".catalog-import-action")).toHaveLength(1);
     expect(action().textContent?.trim()).toBe("Import");
-    expect(root.querySelector(".fill-panel")).toBeNull();
+    expect(root.querySelector(".center-content")).toBeNull();
     expect(root.activeElement).toBe(action());
     expect(recipes).toHaveBeenCalledTimes(2);
     expect(batches).toHaveBeenCalledOnce();
@@ -1264,7 +1264,76 @@ it.each(["panel", "masonry"])(
     });
     expect(root.querySelector('[role="region"][aria-label="Catalog"] .heading h2')).toBeNull();
     expect(root.querySelector('[role="region"][aria-label="Catalog"]')).toBeTruthy();
-    expect(Boolean(root.querySelector(".fill-panel"))).toBe(layout === "panel");
+    expect(Boolean(root.querySelector(".center-content"))).toBe(layout === "panel");
+  },
+);
+
+it.each([
+  ["brewery-card", "panel", false],
+  ["brewery-current-brew-card", "panel", false],
+  ["brewery-card", "masonry", false],
+  ["brewery-card", "panel", true],
+] as const)(
+  "keeps %s geometry mode through loading, Retry and reconnect (%s, preview: %s)",
+  async (type, layout, preview) => {
+    const first = Promise.withResolvers<never>();
+    const currentBrew = type === "brewery-current-brew-card";
+    let publish: ((event: ActiveBrewEvent) => void) | undefined;
+    const subscribeMessage = vi
+      .fn(async (callback: (event: ActiveBrewEvent) => void) => {
+        publish = callback;
+        return async () => {};
+      })
+      .mockReturnValueOnce(first.promise);
+    const connection = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
+    const card = document.createElement(type) as CardElement;
+    card.layout = layout;
+    card.preview = preview;
+    card.setConfig({});
+    card.hass = {
+      language: "en",
+      callWS: vi.fn().mockResolvedValue([]),
+      connection: connection as HomeAssistant["connection"],
+      user: { is_admin: true },
+    };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const screen = () => root.querySelector("ha-card.card")!;
+    const panel = layout === "panel" && !preview;
+    const expectLayout = () => expect(Boolean(screen().closest(".panel"))).toBe(panel);
+    const empty = () => root.querySelector(".empty-heading");
+
+    await vi.waitFor(() => {
+      expect(subscribeMessage).toHaveBeenCalledOnce();
+      expect(screen().querySelector(".loading")).toBeTruthy();
+    });
+    expectLayout();
+    expect(empty()).toBeNull();
+
+    first.reject(new Error("Subscription refused"));
+    const retry = await vi.waitFor(() => {
+      const button = [...root.querySelectorAll("ha-button")].find((item) =>
+        item.textContent?.includes("Retry"),
+      );
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    expectLayout();
+    expect(empty()).toBeNull();
+    retry.click();
+    await vi.waitFor(() => expect(subscribeMessage).toHaveBeenCalledTimes(2));
+    if (currentBrew) publish?.({ brews: [] });
+    await vi.waitFor(() => expect(empty(), screen().textContent ?? "").toBeTruthy());
+    expectLayout();
+
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => expect(subscribeMessage).toHaveBeenCalledTimes(3));
+    if (currentBrew) publish?.({ brews: [] });
+    await vi.waitFor(() => expect(empty(), screen().textContent ?? "").toBeTruthy());
+    expectLayout();
   },
 );
 

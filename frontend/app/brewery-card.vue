@@ -467,138 +467,179 @@ provide(missingBatchRoute, leaveMissingBatch);
 </script>
 
 <template>
-  <ha-alert v-if="needsReview.length && hass?.user?.is_admin" alert-type="warning" role="alert">
-    {{ i18n.t("ui.navigation.interrupted_write") }}
-    <div v-for="marker in needsReview" :key="JSON.stringify(marker)">
-      {{ i18n.t(`ui.navigation.${marker.kind}`) }}
-      <ha-button
-        v-if="marker.kind !== 'batch-technology'"
-        appearance="plain"
-        @click="navigation.acknowledge(marker)"
-      >
-        {{ i18n.t("ui.navigation.verified") }}
-      </ha-button>
+  <div :class="{ panel: panelScroll }">
+    <ha-alert
+      class="interrupted-write"
+      v-if="needsReview.length && hass?.user?.is_admin"
+      alert-type="warning"
+      role="alert"
+    >
+      {{ i18n.t("ui.navigation.interrupted_write") }}
+      <div v-for="marker in needsReview" :key="JSON.stringify(marker)">
+        {{ i18n.t(`ui.navigation.${marker.kind}`) }}
+        <ha-button
+          v-if="marker.kind !== 'batch-technology'"
+          appearance="plain"
+          @click="navigation.acknowledge(marker)"
+        >
+          {{ i18n.t("ui.navigation.verified") }}
+        </ha-button>
+      </div>
+    </ha-alert>
+    <div class="screen">
+      <CurrentBrew
+        v-if="screen.name === 'catalog' && currentBrew"
+        class="screen-region"
+        :auto-open="!current.canForward && !missingBatch"
+        :panel="panelScroll"
+        @open="openCurrentBrew"
+      />
+      <KeepAlive>
+        <RecipeCatalog
+          v-if="screen.name === 'catalog' && !currentBrew"
+          class="screen-region"
+          :delete-uncertain="deleteUncertain"
+          :returning-from-import="returningFromImport"
+          :panel="panelScroll"
+          @import="navigation.push({ name: 'import' })"
+          @open="(id) => openObject({ name: 'recipe', id })"
+          @open-batch="
+            (recipeId, batchId) =>
+              openObject({ name: 'planning', recipeId, batchId, reportOnOpen: true })
+          "
+        />
+      </KeepAlive>
+      <RecipeImport
+        v-if="screen.name === 'import'"
+        ref="active"
+        :key="current.key"
+        :can-back="current.canBack"
+        :target="screen.target"
+        :operation="navigation.importOperation(screen.target)"
+        :confirm-import="screen.target ? undefined : confirmImport(current.key, screen)"
+        @back="back()"
+        @reimported="back()"
+      />
+      <RecipeDetails
+        v-else-if="screen.name === 'recipe'"
+        ref="active"
+        :id="screen.id"
+        :initial-recipe="recipeSeed(screen)"
+        :deletion="navigation.deletion(screen)"
+        :key="current.key"
+        @plan="screen.name === 'recipe' && openObject({ name: 'planning', recipeId: screen.id })"
+        @reimport="(target) => navigation.push({ name: 'import', target })"
+        :can-back="current.canBack"
+        @back="back()"
+        @catalog="returnToCatalog"
+      />
+      <BatchPlanning
+        v-else-if="screen.name === 'planning'"
+        ref="active"
+        :key="`${current.key}:${screen.batchId ?? ''}`"
+        :recipe-id="screen.recipeId"
+        :initial-read="planningSeed(screen)"
+        :creation="navigation.creation(current.key, screen)"
+        :export-lease="batchExportLease"
+        :batch-id="screen.batchId"
+        :technology-review="technologyNeedsReview"
+        :mark-technology="navigation.markTechnology"
+        :tab="current.context?.tab"
+        @tab="navigation.setBatchTab"
+        :drafts="planningDrafts"
+        :shopping-session="shoppingSession"
+        :start-session="startSession"
+        :report-on-open="screen.reportOnOpen"
+        :recipe-creation="
+          screen.batchId
+            ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)
+            : undefined
+        "
+        :deletion="navigation.deletion(screen)"
+        :can-back="current.canBack"
+        @back="back()"
+        @catalog="returnToCatalog"
+        @open-brew="openBrew"
+        @open-completed-report="openCompletedReport"
+        @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
+      />
+      <BrewScreen
+        v-else-if="screen.name === 'brew' || screen.name === 'journal'"
+        ref="active"
+        :key="current.key"
+        :batch-id="screen.batchId"
+        :journal="screen.name === 'journal'"
+        :initial-state="brewSeed(screen)"
+        :recipe-name="screen.name === 'brew' ? screen.recipeName : undefined"
+        :can-back="current.canBack"
+        @back="back()"
+        @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
+        @open-report="openBrewReport"
+      />
+      <BrewReportScreen
+        v-else-if="screen.name === 'report'"
+        :key="`${current.key}:${screen.batchId}`"
+        :batch-id="screen.batchId"
+        :recipe-name="screen.recipeName"
+        :initial-snapshot="reportSeed(screen)"
+        :exporting="exporting"
+        :show-export="showExport"
+        :can-back="current.canBack"
+        :can-open-batch="Boolean(screen.recipeId)"
+        @back="back()"
+        @open-journal="
+          screen.name === 'report' && openObject({ name: 'journal', batchId: screen.batchId })
+        "
+        @open-batch="
+          screen.name === 'report' &&
+          screen.recipeId &&
+          openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
+        "
+      />
     </div>
-  </ha-alert>
-  <CurrentBrew
-    v-if="screen.name === 'catalog' && currentBrew"
-    :auto-open="!current.canForward && !missingBatch"
-    :panel="panelScroll"
-    @open="openCurrentBrew"
-  />
-  <KeepAlive>
-    <RecipeCatalog
-      v-if="screen.name === 'catalog' && !currentBrew"
-      :delete-uncertain="deleteUncertain"
-      :returning-from-import="returningFromImport"
-      :panel="panelScroll"
-      @import="navigation.push({ name: 'import' })"
-      @open="(id) => openObject({ name: 'recipe', id })"
-      @open-batch="
-        (recipeId, batchId) =>
-          openObject({ name: 'planning', recipeId, batchId, reportOnOpen: true })
-      "
-    />
-  </KeepAlive>
-  <RecipeImport
-    v-if="screen.name === 'import'"
-    ref="active"
-    :key="current.key"
-    :can-back="current.canBack"
-    :target="screen.target"
-    :operation="navigation.importOperation(screen.target)"
-    :confirm-import="screen.target ? undefined : confirmImport(current.key, screen)"
-    @back="back()"
-    @reimported="back()"
-  />
-  <RecipeDetails
-    v-else-if="screen.name === 'recipe'"
-    ref="active"
-    :id="screen.id"
-    :initial-recipe="recipeSeed(screen)"
-    :deletion="navigation.deletion(screen)"
-    :key="current.key"
-    @plan="screen.name === 'recipe' && openObject({ name: 'planning', recipeId: screen.id })"
-    @reimport="(target) => navigation.push({ name: 'import', target })"
-    :can-back="current.canBack"
-    @back="back()"
-    @catalog="returnToCatalog"
-  />
-  <BatchPlanning
-    v-else-if="screen.name === 'planning'"
-    ref="active"
-    :key="`${current.key}:${screen.batchId ?? ''}`"
-    :recipe-id="screen.recipeId"
-    :initial-read="planningSeed(screen)"
-    :creation="navigation.creation(current.key, screen)"
-    :export-lease="batchExportLease"
-    :batch-id="screen.batchId"
-    :technology-review="technologyNeedsReview"
-    :mark-technology="navigation.markTechnology"
-    :tab="current.context?.tab"
-    @tab="navigation.setBatchTab"
-    :drafts="planningDrafts"
-    :shopping-session="shoppingSession"
-    :start-session="startSession"
-    :report-on-open="screen.reportOnOpen"
-    :recipe-creation="
-      screen.batchId
-        ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)
-        : undefined
-    "
-    :deletion="navigation.deletion(screen)"
-    :can-back="current.canBack"
-    @back="back()"
-    @catalog="returnToCatalog"
-    @open-brew="openBrew"
-    @open-completed-report="openCompletedReport"
-    @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
-  />
-  <BrewScreen
-    v-else-if="screen.name === 'brew' || screen.name === 'journal'"
-    ref="active"
-    :key="current.key"
-    :batch-id="screen.batchId"
-    :journal="screen.name === 'journal'"
-    :initial-state="brewSeed(screen)"
-    :recipe-name="screen.name === 'brew' ? screen.recipeName : undefined"
-    :can-back="current.canBack"
-    @back="back()"
-    @open-journal="(batchId) => openObject({ name: 'journal', batchId })"
-    @open-report="openBrewReport"
-  />
-  <BrewReportScreen
-    v-else-if="screen.name === 'report'"
-    :key="`${current.key}:${screen.batchId}`"
-    :batch-id="screen.batchId"
-    :recipe-name="screen.recipeName"
-    :initial-snapshot="reportSeed(screen)"
-    :exporting="exporting"
-    :show-export="showExport"
-    :can-back="current.canBack"
-    :can-open-batch="Boolean(screen.recipeId)"
-    @back="back()"
-    @open-journal="
-      screen.name === 'report' && openObject({ name: 'journal', batchId: screen.batchId })
-    "
-    @open-batch="
-      screen.name === 'report' &&
-      screen.recipeId &&
-      openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
-    "
-  />
-  <ha-alert v-if="reportExportFailure" alert-type="error" role="alert">
-    {{ i18n.t("ui.export.completed_batch") }}
-    <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
-    <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
-  </ha-alert>
-  <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
-    {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
-    <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{
-      opening.failure.path
-    }}</code>
-    <ha-button appearance="plain" @click="openDestination(opening.destination)">
-      {{ i18n.t("ui.actions.retry") }}
-    </ha-button>
-  </ha-alert>
+    <div v-if="reportExportFailure || opening?.failure" class="screen-errors">
+      <ha-alert v-if="reportExportFailure" alert-type="error" role="alert">
+        {{ i18n.t("ui.export.completed_batch") }}
+        <div>{{ reportExportFailure.message ?? i18n.t("ui.catalog.request_failed") }}</div>
+        <code v-if="!reportExportFailure.message">{{ reportExportFailure.path }}</code>
+      </ha-alert>
+      <ha-alert v-if="opening?.failure" alert-type="error" role="alert">
+        {{ opening.failure.message ?? i18n.t("ui.catalog.request_failed") }}
+        <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{
+          opening.failure.path
+        }}</code>
+        <ha-button appearance="plain" @click="openDestination(opening.destination)">
+          {{ i18n.t("ui.actions.retry") }}
+        </ha-button>
+      </ha-alert>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+.panel {
+  box-sizing: border-box;
+  min-block-size: calc(100dvh - var(--header-height, 56px));
+  display: grid;
+  grid-template-areas: "warning" "screen" "errors";
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel :deep(ha-card.card.initial) {
+  min-block-size: 0;
+}
+.panel > .interrupted-write {
+  grid-area: warning;
+}
+.panel > .screen {
+  grid-area: screen;
+}
+.panel > .screen-errors {
+  grid-area: errors;
+}
+.panel > .screen,
+.panel :deep(.screen-region) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+</style>

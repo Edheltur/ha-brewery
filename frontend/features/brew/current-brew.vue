@@ -195,7 +195,7 @@ watch(
   <div ref="selection">
     <RecipeScreen
       :title="empty && panel ? undefined : i18n.t('ui.card.current_brew_title')"
-      :fill-panel="panel && empty"
+      :center-content="panel && empty"
       focusable-title
       :pending="loading"
       :initial-pending="loading && !read && !failure"

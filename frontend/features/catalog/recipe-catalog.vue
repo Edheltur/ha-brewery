@@ -317,7 +317,7 @@ function fermentationLine(batch: Batch) {
 <template>
   <div ref="catalog" class="catalog-region" role="region" :aria-label="i18n.t('ui.catalog.title')">
     <RecipeScreen
-      :fill-panel="panel && empty && !deleteUncertain"
+      :center-content="panel && empty && !deleteUncertain"
       :requires="recipes.length || batches.length ? ['lists'] : []"
       :pending="loadingCatalog"
       :initial-pending="
