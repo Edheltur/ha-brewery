@@ -33,13 +33,13 @@ rules:
     comment: "No Home Assistant conditions."
   docs-high-level-description:
     status: done
-    comment: "README.md describes the integration purpose and card."
+    comment: "README.md describes the purpose, features, limitations and two Lovelace cards."
   docs-installation-instructions:
-    status: todo
-    comment: "README.md describes adding the integration and cards, but not the complete HACS installation procedure."
+    status: done
+    comment: "README.md documents the minimum HA version, Marketplace installation, restart, config entry and dashboard setup."
   docs-removal-instructions:
-    status: todo
-    comment: "Document removal and retention of the SQLite database."
+    status: done
+    comment: "docs/user-guide.md describes config entry and package removal, Lovelace cleanup, retained SQLite data, backup, complete deletion and reinstall."
   docs-triggers:
     status: exempt
     comment: "No Home Assistant triggers."
@@ -111,26 +111,26 @@ rules:
     status: exempt
     comment: "No discovery flow or discovered endpoint."
   docs-data-update:
-    status: todo
-    comment: "README.md explains event-driven list updates; document the remaining user-visible data update behavior."
+    status: done
+    comment: "docs/user-guide.md describes event-driven catalog and active brew updates, reconnect, unsaved drafts and Fermentation entity state updates."
   docs-examples:
     status: exempt
     comment: "No entities, actions, triggers or conditions exposed for HA automations."
   docs-known-limitations:
-    status: todo
-    comment: "Some limitations appear in existing documents; user-facing completeness has not been verified."
+    status: done
+    comment: "README.md and docs/user-guide.md explain supported brewing methods, missing recipe editing and prediction features, import, session and export limitations; docs/ha-brewery.md lists detailed support boundaries."
   docs-supported-devices:
     status: exempt
     comment: "Not an integration for a device or external service."
   docs-supported-functions:
-    status: todo
-    comment: "README.md and domain specification describe functionality; user-facing completeness has not been verified."
+    status: done
+    comment: "README.md and docs/user-guide.md describe recipe and batch management, water treatment, brewing, measurements, reports, export and Fermentation linkage."
   docs-troubleshooting:
-    status: todo
-    comment: "No dedicated user-facing troubleshooting guide."
+    status: done
+    comment: "docs/user-guide.md explains common card, import, planning, session and missing report data issues."
   docs-use-cases:
-    status: todo
-    comment: "User-facing examples of practical brewing workflows have not been verified against the rule."
+    status: done
+    comment: "README.md gives a first brew walkthrough; docs/user-guide.md gives practical examples of repeat brewing, process refinement and split fermentation."
   dynamic-devices:
     status: exempt
     comment: "No owned devices."
