@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="2656" viewBox="0 0 1134 2656" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="3240" viewBox="0 0 1134 3240" role="img" aria-labelledby="title desc">
   <title id="title">Создание партии — обзор, технология, состав</title>
-  <desc id="desc">Создание, обзор, технология, состав, покупки и редактор водоподготовки. Единственный автоматический подбор навесок по цели рецепта; без вкладок и кнопки расчёта. Выбор доступных форм и предпочтения сохраняется. Сохранение явное, при отсутствии цели минерализация необязательна. Условные данные.</desc>
+  <desc id="desc">Создание, обзор, технология, состав, покупки и редактор водоподготовки. Единственный автоматический подбор навесок по цели рецепта; без вкладок и кнопки расчёта. Выбор доступных форм и предпочтения сохраняется. Вода сохраняется явно; засыпь, pH и охлаждение — немодальные настройки с автосохранением. При изменении состава помол сбрасывается к штатному без подтверждения. При отсутствии цели минерализация необязательна. Условные данные.</desc>
   <style>
     text { font-family: Roboto, Noto, sans-serif; fill: #141414; font-size: 13px; }
     .heading { font-size: 18px; font-weight: 700; }
@@ -23,7 +23,7 @@
     <g id="calendar-clock" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="18" height="16" rx="2"/><path d="M5 1V5M15 1V5M1 8H19"/><circle cx="17" cy="17" r="6" fill="#fff"/><path d="M17 14V17L19 18"/></g>
     <g id="snowflake" fill="none" stroke="#007a9e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 1V19M2.2 5.5L17.8 14.5M2.2 14.5L17.8 5.5M7 3L10 6L13 3M7 17L10 14L13 17M3 9L7 8L6 4M14 16L13 12L17 11M3 11L7 12L6 16M14 4L13 8L17 9"/></g>
   </defs>
-  <rect width="1134" height="2656" fill="#fafafa"/>
+  <rect width="1134" height="3240" fill="#fafafa"/>
   <text x="16" y="23" class="muted">Создание · допустимые объёмы · 360</text>
   <text x="394" y="23" class="muted">Создание · неизвестная промывка · 320</text>
   <g transform="translate(8 34)">
@@ -121,7 +121,7 @@
     </g>
   </g>
   <g transform="translate(386 34)">
-    <rect x="0" y="0" width="362" height="720" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <rect x="0" y="0" width="362" height="998" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <use href="#glass" x="16" y="35"/><text x="52" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Светлый эль (Blonde Ale) · BJCP 18A</text>
@@ -135,40 +135,35 @@
     <text x="291" y="139" class="tab" text-anchor="middle">Состав</text>
     <path d="M126 152H236" stroke="#009ac7" stroke-width="3"/>
     <path d="M16 155H346" class="rule"/>
-    <text x="16" y="181" class="group">Водоподготовка</text>
-
-    <text x="16" y="205" class="muted">Всего воды</text>
-    <text x="16" y="231" class="heading">40 л</text>
-    <text x="16" y="252" class="muted">Затор</text><text x="126" y="252" class="muted">Промывка</text><text x="248" y="252" class="muted">Резерв</text>
-    <text x="16" y="272" class="value">22 л</text><text x="126" y="272" class="value">16 л</text><text x="248" y="272" class="value">2 л</text>
-    <text x="16" y="296" class="muted">Гидромодуль 4,2 л/кг · ×1,00 · выход 30 л</text>
-    <text x="16" y="318" class="value">Минерализация · расчёт принят</text>
-    <text x="16" y="338" class="muted">Светлый сбалансированный</text>
-    <rect x="16" y="342" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="365" class="value">Целевой состав воды</text><text x="334" y="365" text-anchor="end">⌄</text>
-    <rect x="16" y="386" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="409" class="value">Навески и концентрации</text><text x="334" y="409" text-anchor="end">⌄</text>
-    <text x="346" y="440" class="link" text-anchor="end">Изменить водоподготовку</text>
-
-    <text x="16" y="462" class="group">Подготовка засыпи</text>
-
-    <text x="16" y="478">Зерно для помола</text><text x="346" y="478" class="value" text-anchor="end">5,3 из 5,3 кг</text>
-    <text x="16" y="499">Увлажнение · 2%</text><text x="346" y="499" class="value" text-anchor="end">Добавить 106 мл воды</text>
-    <text x="346" y="519" class="link" text-anchor="end">Выбрать зерно для помола</text>
-
-    <text x="16" y="545" class="group">Целевой pH</text>
-
-    <text x="264" y="545" class="value">5,20–5,60</text>
-    <text x="346" y="576" class="link" text-anchor="end">Изменить целевой pH</text>
-
-    <text x="16" y="594" class="group">Охлаждение</text>
-
-    <text x="16" y="617">Тип чиллера</text><text x="346" y="617" class="value" text-anchor="end">Погружной</text>
-    <text x="16" y="638">Использовать предохладитель</text><text x="346" y="638" class="value" text-anchor="end">Да</text>
-    <text x="346" y="656" class="link" text-anchor="end">Изменить охлаждение</text>
+    <text x="16" y="181" class="group">Водоподготовка</text><g transform="translate(326 165)" role="img" aria-label="Изменить водоподготовку" stroke="#007a9e" stroke-width="1.7" fill="none"><path d="M2 18l3-7L15 1l5 5L10 16Z M12 4l5 5"/></g>
+    <text x="16" y="215" class="heading">40 л</text><text x="66" y="215" class="muted">всего воды</text>
+    <rect x="16" y="228" width="180" height="8" rx="2" fill="#007a9e"/><rect x="198" y="228" width="130" height="8" rx="2" fill="#67b4ca"/><rect x="330" y="228" width="16" height="8" rx="2" fill="#90979d"/>
+    <circle cx="20" cy="252" r="4" fill="#007a9e"/><text x="30" y="256" class="muted">Затор</text><circle cx="130" cy="252" r="4" fill="#67b4ca"/><text x="140" y="256" class="muted">Промывка</text><circle cx="252" cy="252" r="4" fill="#90979d"/><text x="262" y="256" class="muted">Резерв</text>
+    <text x="30" y="274" class="value">22 л</text><text x="140" y="274" class="value">16 л</text><text x="262" y="274" class="value">2 л</text>
+    <text x="16" y="296" class="muted">Гидромодуль</text><text x="106" y="296">4,15 л/кг</text><text x="235" y="296" class="muted">Масштаб</text><text x="346" y="296" text-anchor="end">×1</text>
+    <text x="16" y="319" class="muted">План воды принят</text>
+    <rect x="16" y="330" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="354" class="value">Целевой состав воды</text><text x="334" y="354" text-anchor="end">⌄</text>
+    <rect x="16" y="374" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="398" class="value">Навески и концентрации</text><text x="334" y="398" text-anchor="end">⌄</text>
+    <path d="M16 424H346" class="rule"/>
+    <text x="16" y="449" class="group">Подготовка засыпи</text>
+    <text x="16" y="472" class="value">Масса помола</text><text x="346" y="472" class="value" text-anchor="end">3,3 из 5,3 кг</text>
+    <rect x="16" y="491" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><path d="M20 500l4 4 6-8" fill="none" stroke="#fff" stroke-width="2"/><use href="#malt" x="44" y="492" width="14" height="14" style="color:#A36D27"/><text x="64" y="505">Венский, Курский солод</text><text x="346" y="505" class="value" text-anchor="end">3,3 кг</text>
+    <rect x="16" y="535" width="18" height="18" rx="3" fill="#fff" stroke="#777"/><use href="#malt" x="44" y="536" width="14" height="14" style="color:#9D7A26"/><text x="64" y="549">Пэйл Эль, Курский солод</text><text x="346" y="549" class="value" text-anchor="end">2 кг</text>
+    <rect x="16" y="570" width="157" height="48" rx="6" class="field"/><text x="28" y="599" class="muted">Увлажнение</text><text x="148" y="599" text-anchor="end">2</text><text x="161" y="599" class="muted" text-anchor="end">%</text><text x="185" y="599">Добавить 66 мл воды</text>
+    <path d="M16 632H346" class="rule"/>
+    <text x="16" y="657" class="group">Целевой pH</text><g transform="translate(326 641)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
+    <rect x="16" y="671" width="161" height="52" rx="6" class="field"/><text x="28" y="701" class="muted">Минимум</text><text x="165" y="701" text-anchor="end">5,20</text><rect x="185" y="671" width="161" height="52" rx="6" class="field"/><text x="197" y="701" class="muted">Максимум</text><text x="334" y="701" text-anchor="end">5,60</text>
+    <text x="16" y="741" class="muted">Для проб при комнатной температуре.</text>
+    <rect x="16" y="754" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="777" class="value">pH по рецепту</text><text x="334" y="777" text-anchor="end">⌄</text>
+    <path d="M16 806H346" class="rule"/>
+    <text x="16" y="831" class="group">Охлаждение</text>
+    <rect x="16" y="845" width="330" height="52" rx="6" class="field"/><text x="28" y="863" class="muted">Тип чиллера</text><text x="28" y="883">Погружной</text><path d="M322 867l6 6 6-6" fill="none" stroke="#5e5e5e" stroke-width="1.6"/>
+    <text x="16" y="922">Использовать предохладитель</text><rect x="308" y="907" width="38" height="22" rx="11" fill="#dff3fc" stroke="#009ac7"/><circle cx="335" cy="918" r="8" fill="#009ac7"/>
     </g>
   </g>
-  <text x="16" y="771" class="muted">Состав · покупки раскрыты, фрагмент</text>
-  <text x="394" y="771" class="muted">Контекстное редактирование · другой черновик</text>
-  <g transform="translate(8 784)">
+  <text x="16" y="1051" class="muted">Состав · покупки раскрыты, фрагмент</text>
+  <text x="394" y="1051" class="muted">Вода · редактор, прочие настройки доступны</text>
+  <g transform="translate(8 1064)">
     <rect x="0" y="0" width="362" height="591" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <use href="#glass" x="16" y="35"/><text x="52" y="57" class="heading">Завтрак Декабриста</text>
@@ -208,8 +203,8 @@
     </g>
     </g>
   </g>
-  <g transform="translate(386 784)">
-    <rect width="362" height="1044" rx="12" fill="#fff" stroke="#e0e0e0"/>
+  <g transform="translate(386 1064)">
+    <rect width="362" height="1522" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="28" class="heading">Водоподготовка</text>
     <g transform="translate(320 9)" role="img" aria-label="Восстановить исходные объёмы"><g color="#007a9e"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g></g>
     <g transform="translate(0 39)">
@@ -235,6 +230,21 @@
     <path d="M16 608H346" class="rule"/>
     <text x="16" y="632" class="value">Навески, г</text><text x="16" y="657" class="muted">Соль</text><text x="244" y="657" class="value" text-anchor="end">Затор</text><text x="346" y="657" class="value" text-anchor="end">Промывка</text><text x="244" y="674" class="muted" text-anchor="end">25 л</text><text x="346" y="674" class="muted" text-anchor="end">13,5 л</text><path d="M16 682H346" class="rule"/><text x="16" y="702">Хлорид кальция,</text><text x="16" y="717">двуводный</text><text x="244" y="702" class="value" text-anchor="end">1,04</text><text x="346" y="702" class="value" text-anchor="end">0,56</text><text x="16" y="745">Сульфат кальция,</text><text x="16" y="760">двуводный (гипс)</text><text x="244" y="745" class="value" text-anchor="end">1,57</text><text x="346" y="745" class="value" text-anchor="end">0,85</text><text x="16" y="788">Сульфат магния,</text><text x="16" y="803">семиводный</text><text x="244" y="788" class="value" text-anchor="end">3,04</text><text x="346" y="788" class="value" text-anchor="end">1,64</text><text x="16" y="831">Гидрокарбонат</text><text x="16" y="846">натрия (пищевая сода)</text><text x="244" y="831" class="value" text-anchor="end">1,20</text><text x="346" y="831" class="value" text-anchor="end">0,65</text>
     <rect x="16" y="865" width="330" height="42" rx="5" fill="#f3f3f3"/><text x="28" y="891" class="value">Расчётный состав воды</text><text x="334" y="891" class="muted" text-anchor="end">⌄</text><path d="M16 916H346" class="rule"/><text x="16" y="937" class="muted">Есть несохранённые изменения</text><rect x="16" y="948" width="330" height="44" rx="22" fill="#009ac7"/><text x="181" y="975" class="action" text-anchor="middle">Сохранить водоподготовку</text><text x="181" y="1022" class="link" text-anchor="middle">Отменить изменения</text> 
+    <path d="M16 1040H346" class="rule"/>
+    <text x="16" y="1065" class="group">Подготовка засыпи</text>
+    <text x="16" y="1084" class="muted">По сохранённому масштабу</text>
+    <text x="16" y="1106" class="value">Масса помола</text><text x="346" y="1106" class="value" text-anchor="end">8,48 из 8,48 кг</text>
+    <rect x="16" y="1124" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><path d="M20 1133l4 4 6-8" fill="none" stroke="#fff" stroke-width="2"/><use href="#malt" x="44" y="1125" width="14" height="14" style="color:#A36D27"/><text x="64" y="1138">Венский, Курский солод</text><text x="346" y="1138" class="value" text-anchor="end">5,28 кг</text>
+    <rect x="16" y="1168" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><path d="M20 1177l4 4 6-8" fill="none" stroke="#fff" stroke-width="2"/><use href="#malt" x="44" y="1169" width="14" height="14" style="color:#9D7A26"/><text x="64" y="1182">Пэйл Эль, Курский солод</text><text x="346" y="1182" class="value" text-anchor="end">3,2 кг</text>
+    <rect x="16" y="1202" width="157" height="48" rx="6" class="field"/><text x="28" y="1231" class="muted">Увлажнение</text><text x="148" y="1231" text-anchor="end">2</text><text x="161" y="1231" class="muted" text-anchor="end">%</text><text x="185" y="1231">Добавить 170 мл воды</text>
+    <path d="M16 1262H346" class="rule"/>
+    <text x="16" y="1286" class="group">Целевой pH</text><g transform="translate(326 1270)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
+    <rect x="16" y="1300" width="161" height="52" rx="6" class="field"/><text x="28" y="1330" class="muted">Минимум</text><text x="165" y="1330" text-anchor="end">5,20</text><rect x="185" y="1300" width="161" height="52" rx="6" class="field"/><text x="197" y="1330" class="muted">Максимум</text><text x="334" y="1330" text-anchor="end">5,60</text>
+    <text x="16" y="1370" class="muted">Для проб при комнатной температуре.</text>
+    <path d="M16 1383H346" class="rule"/>
+    <text x="16" y="1408" class="group">Охлаждение</text>
+    <rect x="16" y="1422" width="330" height="52" rx="6" class="field"/><text x="28" y="1440" class="muted">Тип чиллера</text><text x="28" y="1460">Погружной</text><path d="M322 1444l6 6 6-6" fill="none" stroke="#5e5e5e" stroke-width="1.6"/>
+    <text x="16" y="1499">Использовать предохладитель</text><rect x="308" y="1484" width="38" height="22" rx="11" fill="#dff3fc" stroke="#009ac7"/><circle cx="335" cy="1495" r="8" fill="#009ac7"/>
   </g>
   <text x="772" y="23" class="muted">Детали минерализации · альтернативные фрагменты</text>
   <g transform="translate(764 34)">
@@ -266,7 +276,19 @@
     <text x="16" y="187" class="muted">Изменения вступят в силу после сохранения</text>
     <text x="16" y="204" class="muted">водоподготовки</text>
   </g>
-  <text x="772" y="1482" class="muted">Деталь · редактирование засыпи (другой пример)</text><g transform="translate(764 1497)"><rect width="362" height="333" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="28" class="heading">Подготовка засыпи</text><text x="16" y="61" class="value">Зерно для помола</text><text x="346" y="61" class="value" text-anchor="end">5 из 8 кг</text> <rect x="16" y="82" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><text x="25" y="95" class="action" text-anchor="middle">✓</text><text x="44" y="95">Венский солод</text><text x="346" y="95" class="value" text-anchor="end">3 кг</text><rect x="16" y="125" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><text x="25" y="138" class="action" text-anchor="middle">✓</text><text x="44" y="138">Пэйл Эль</text><text x="346" y="138" class="value" text-anchor="end">2 кг</text><rect x="16" y="168" width="18" height="18" rx="3" fill="#fff" stroke="#009ac7"/><text x="44" y="181">Овсяные хлопья</text><text x="346" y="181" class="value" text-anchor="end">3 кг</text><path d="M16 198H346" class="rule"/><text x="16" y="219" class="muted">Увлажнение</text><rect x="16" y="230" width="145" height="44" rx="6" class="field"/><text x="28" y="257" class="value">2 %</text><text x="181" y="257" class="value">Добавить 100 мл воды</text><text x="16" y="307" class="link">Отмена</text><rect x="192" y="282" width="154" height="44" rx="22" fill="#009ac7"/><text x="269" y="309" class="action" text-anchor="middle">Сохранить</text></g><text x="16" y="1433" class="muted">Деталь · причины недоступного запуска и меню</text><g transform="translate(8 1448)"><rect width="362" height="194" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="25" class="value">Запланирована</text><g transform="translate(16 42)" fill="none" stroke="#a86800" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L17 16H1Z"/><path d="M9 6V10"/><circle cx="9" cy="13" r="0.7" fill="#a86800" stroke="none"/></g><text x="42" y="55">Не сохранена минерализация воды.</text><rect x="16" y="91" width="278" height="44" rx="22" fill="#e6e6e6"/><text x="155" y="118" class="muted" text-anchor="middle">Начать варку</text><rect x="302" y="91" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="118" class="value" text-anchor="middle">⋯</text><text x="16" y="161" class="muted">Иконка предупреждения, обычный текст.</text><text x="16" y="178" class="muted">Без дублирования в технологии.</text></g><g transform="translate(8 1656)"><rect width="362" height="231" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="27" class="value">Отменена</text><rect x="302" y="8" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="35" class="value" text-anchor="middle">⋯</text><rect x="82" y="64" width="264" height="112" rx="8" fill="#fff" stroke="#d0d0d0"/><text x="96" y="90">Экспортировать BeerJSON</text><path d="M94 105H334" class="rule"/> <text x="96" y="132" style="fill:#b3261e">Удалить партию</text><text x="96" y="156" class="muted">При наличии прав</text></g>
+  <text x="772" y="1482" class="muted">Деталь · сброс помола после изменения рецепта</text>
+  <g transform="translate(764 1497)">
+    <rect width="362" height="333" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="28" class="group">Подготовка засыпи</text>
+    <g transform="translate(16 42)" fill="none" stroke="#a86800" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L17 16H1ZM9 6V10"/><circle cx="9" cy="13" r="0.7" fill="#a86800" stroke="none"/></g>
+    <text x="42" y="53">Выбор помола сброшен после</text><text x="42" y="70">изменения рецепта.</text><text x="42" y="87" class="muted">Проверьте состав перед варкой.</text>
+    <text x="16" y="114" class="value">Масса помола</text><text x="346" y="114" class="value" text-anchor="end">5 из 8 кг</text>
+    <rect x="16" y="133" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><path d="M20 142l4 4 6-8" fill="none" stroke="#fff" stroke-width="2"/><use href="#malt" x="44" y="134" width="14" height="14" style="color:#A36D27"/><text x="64" y="147">Венский солод</text><text x="346" y="147" class="value" text-anchor="end">3 кг</text>
+    <rect x="16" y="177" width="18" height="18" rx="3" fill="#009ac7" stroke="#009ac7"/><path d="M20 186l4 4 6-8" fill="none" stroke="#fff" stroke-width="2"/><use href="#malt" x="44" y="178" width="14" height="14" style="color:#9D7A26"/><text x="64" y="191">Пэйл Эль</text><text x="346" y="191" class="value" text-anchor="end">2 кг</text>
+    <rect x="16" y="221" width="18" height="18" rx="3" fill="#fff" stroke="#777"/><use href="#malt" x="44" y="222" width="14" height="14" style="color:#B19B62"/><text x="64" y="235">Овсяные хлопья</text><text x="346" y="235" class="value" text-anchor="end">3 кг</text>
+    <rect x="16" y="260" width="157" height="48" rx="6" class="field"/><text x="28" y="289" class="muted">Увлажнение</text><text x="148" y="289" text-anchor="end">2</text><text x="161" y="289" class="muted" text-anchor="end">%</text><text x="185" y="289">Добавить 100 мл воды</text>
+  </g>
+  <text x="16" y="1713" class="muted">Деталь · причины недоступного запуска и меню</text><g transform="translate(8 1728)"><rect width="362" height="194" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="25" class="value">Запланирована</text><g transform="translate(16 42)" fill="none" stroke="#a86800" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L17 16H1Z"/><path d="M9 6V10"/><circle cx="9" cy="13" r="0.7" fill="#a86800" stroke="none"/></g><text x="42" y="55">Не сохранена минерализация воды.</text><rect x="16" y="91" width="278" height="44" rx="22" fill="#e6e6e6"/><text x="155" y="118" class="muted" text-anchor="middle">Начать варку</text><rect x="302" y="91" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="118" class="value" text-anchor="middle">⋯</text><text x="16" y="161" class="muted">Иконка предупреждения, обычный текст.</text><text x="16" y="178" class="muted">Без дублирования в технологии.</text></g><g transform="translate(8 1936)"><rect width="362" height="231" rx="12" fill="#fff" stroke="#e0e0e0"/><text x="16" y="27" class="value">Отменена</text><rect x="302" y="8" width="44" height="44" rx="22" fill="#f3f3f3"/><text x="324" y="35" class="value" text-anchor="middle">⋯</text><rect x="82" y="64" width="264" height="112" rx="8" fill="#fff" stroke="#d0d0d0"/><text x="96" y="90">Экспортировать BeerJSON</text><path d="M94 105H334" class="rule"/> <text x="96" y="132" style="fill:#b3261e">Удалить партию</text><text x="96" y="156" class="muted">При наличии прав</text></g>
   <text x="772" y="1853" class="muted">Деталь · контекстные сообщения (условные примеры)</text>
   <g transform="translate(764 1867)">
     <rect width="362" height="188" rx="12" fill="#fff" stroke="#e0e0e0"/>
@@ -285,7 +307,7 @@
     <text x="16" y="49" class="muted">Минерализация не рассчитана</text>
     <text x="16" y="77" class="link">Добавить водоподготовку</text>
   </g>
-  <g transform="translate(8 1906)">
+  <g transform="translate(8 2186)">
     <rect width="362" height="334" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <use href="#glass" x="16" y="10"/><text x="52" y="32" class="heading">Завтрак Декабриста</text>
     <text x="16" y="59" class="muted">Blonde Ale · BJCP 18A</text>
@@ -304,7 +326,7 @@
     <text x="334" y="279" class="muted" text-anchor="end">⌄</text>
     <use href="#cart" x="25" y="304" width="18" height="18"/><text x="51" y="318" class="value">Список покупок</text><text x="334" y="318" class="muted" text-anchor="end">⌄</text>
   </g>
-  <g transform="translate(386 1966)">
+  <g transform="translate(386 2606)">
     <rect width="362" height="217" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="32" class="value">Сравнение рецептур</text><text x="334" y="32" class="muted" text-anchor="end">⌃</text>
     <text x="16" y="62" class="value">Ингредиент</text><text x="270" y="62" class="value" text-anchor="end">Рецепт</text><text x="346" y="62" class="value" text-anchor="end">Партия</text>
@@ -315,6 +337,24 @@
     <use href="#hop" x="16" y="142" width="14" height="14"/><text x="37" y="153">Cascade</text><text x="270" y="153" text-anchor="end">30 г</text><text x="346" y="153" class="value" text-anchor="end">18,75 г</text>
     <use href="#hop" x="16" y="164" width="14" height="14"/><text x="37" y="175">Cascade</text><text x="270" y="175" text-anchor="end">70 г</text><text x="346" y="175" class="value" text-anchor="end">43,75 г</text>
     <use href="#yeast" x="16" y="186" width="14" height="14"/><text x="37" y="197">SafAle US-05</text><text x="270" y="197" text-anchor="end">18 г</text><text x="346" y="197" class="value" text-anchor="end">11,25 г</text>
+  </g>
+  <text x="772" y="2216" class="muted">Деталь · справочный pH и ошибка сохранения</text>
+  <g transform="translate(764 2230)">
+    <rect width="362" height="429" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <text x="16" y="28" class="group">Целевой pH</text><g transform="translate(326 12)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
+    <rect x="16" y="42" width="161" height="52" rx="6" class="field"/><text x="28" y="72" class="muted">Минимум</text><text x="165" y="72" text-anchor="end">5,20</text><rect x="185" y="42" width="161" height="52" rx="6" class="field"/><text x="197" y="72" class="muted">Максимум</text><text x="334" y="72" text-anchor="end">5,60</text>
+    <text x="16" y="112" class="muted">Для проб при комнатной температуре.</text>
+    <rect x="16" y="125" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="148" class="value">pH по рецепту</text><text x="334" y="148" text-anchor="end">⌃</text>
+    <text x="28" y="181" class="value">Осахаривание</text>
+    <text x="28" y="203" class="muted">Начало паузы</text><text x="334" y="203" text-anchor="end">5,40</text>
+    <text x="28" y="223" class="muted">Конец паузы</text><text x="334" y="223" text-anchor="end">5,30</text>
+    <path d="M16 236H346" class="rule"/>
+    <text x="16" y="259" class="group">Охлаждение</text>
+    <rect x="16" y="273" width="330" height="52" rx="6" class="field"/><text x="28" y="291" class="muted">Тип чиллера</text><text x="28" y="311">Погружной</text><path d="M322 295l6 6 6-6" fill="none" stroke="#5e5e5e" stroke-width="1.6"/>
+    <text x="16" y="350">Использовать предохладитель</text><rect x="308" y="335" width="38" height="22" rx="11" fill="#dff3fc" stroke="#009ac7"/><circle cx="335" cy="346" r="8" fill="#009ac7"/>
+    <g transform="translate(16 363)" fill="none" stroke="#b3261e" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="9" r="8"/><path d="M9 4V10"/><circle cx="9" cy="13" r="0.7" fill="#b3261e" stroke="none"/></g>
+    <text x="42" y="376">Не удалось сохранить изменения</text>
+    <text x="245" y="407" class="link" text-anchor="end">Отменить</text><text x="346" y="407" class="link" text-anchor="end">Повторить</text>
   </g>
   </g>
 </svg>
