@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pencilIcon } from "../../shared/components/pencil-icon";
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import RecipeHeading from "../recipe/recipe-heading.vue";
 import "../../shared/ha/ha-tabs.css";
@@ -83,7 +84,6 @@ const props = defineProps<{
   technologyReview?: boolean;
   markTechnology?: (batchId: string, state: "pending" | "confirmed" | "uncertain") => void;
   tab?: BatchTab;
-  reportOnOpen?: boolean;
   exportLease?: (batchId: string) => {
     current: () => boolean;
     release: () => void;
@@ -100,7 +100,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
   openJournal: [batchId: string];
-  openCompletedReport: [batchId: string, recipeName: string | undefined, replace: boolean];
+  openCompletedReport: [batchId: string, recipeName: string | undefined];
   back: [];
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
@@ -334,6 +334,13 @@ const phInputNumber = computed(() => {
         : text;
   };
 });
+const waterEditLabel = computed(() =>
+  i18n.value.t(
+    displayVolumes.value?.sparge_water_reserve_volume || displayVolumes.value?.salt_additions
+      ? "ui.planning.edit_volumes"
+      : "ui.planning.add_water_preparation",
+  ),
+);
 const restoreIcon =
   "M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7 7 7 0 0 1-4.9-2L6.7 18.4A9 9 0 1 0 13 3m-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z";
 const authorMashPh = computed(() => batch.value?.author_mash_ph);
@@ -351,6 +358,20 @@ function mashPhTarget(values: FormValues) {
   return undefined;
 }
 
+const phCommitted = ref(false);
+const phOrderError = computed(() => {
+  if (!phCommitted.value || !mashPhDraft.value) return undefined;
+  const { mash_ph_lower: lower, mash_ph_upper: upper } = mashPhDraft.value;
+  if (
+    typeof lower === "number" &&
+    typeof upper === "number" &&
+    lower <= 14 &&
+    upper >= 0 &&
+    lower >= upper
+  )
+    return i18n.value.t("ui.planning.invalid_mash_ph");
+  return undefined;
+});
 const invalidMashPh = computed(
   () => !!mashPhForm.value && !mashPhTarget(mashPhDraft.value ?? mashPhForm.value.data),
 );
@@ -387,11 +408,14 @@ function restoreMashPh() {
 }
 
 function changeMashPh(_name: string, values: FormValues) {
+  phCommitted.value = false;
   mashPhDraft.value = values;
   setTechnologyIntent("mash_ph", undefined);
 }
 
 function leaveMashPh(event: FocusEvent) {
+  const pair = (event.target as Element).closest(".short-pair");
+  if (pair && !pair.contains(event.relatedTarget as Node | null)) phCommitted.value = true;
   if ((event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) return;
   if (mashPhDraft.value) saveMashPh(mashPhDraft.value);
 }
@@ -404,6 +428,7 @@ function completeMashPhOnEnter(event: KeyboardEvent) {
 }
 
 function saveMashPh(values: FormValues) {
+  phCommitted.value = true;
   mashPhDraft.value = values;
   const target = mashPhTarget(values);
   if (target)
@@ -428,7 +453,10 @@ type TechnologyCommand = {
   | "brewery/batches/patch_cooling"];
 const technologyIntents = shallowRef(new Map<TechnologyGroup, TechnologyCommand>());
 const technologyFlight = shallowRef<TechnologyGroup>();
-const technologySaving = useDelayedPending(() => !!technologyFlight.value);
+const technologySaving = useDelayedPending(
+  () => !!technologyFlight.value && technologyFlight.value !== "grain",
+);
+const grainSaving = useDelayedPending(() => technologyFlight.value === "grain", 500);
 const technologyFailure = shallowRef<{ group: TechnologyFailureGroup; uncertain: boolean }>();
 const phEditorVersion = ref(0);
 const coolingEditorVersion = ref(0);
@@ -973,8 +1001,7 @@ function selectMoreAction(
       if (batchState.value !== "planned") emit("openJournal", id);
       break;
     case "report":
-      if (batchState.value === "cancelled")
-        emit("openCompletedReport", id, recipeName.value, false);
+      if (batchState.value === "cancelled") emit("openCompletedReport", id, recipeName.value);
       break;
   }
 }
@@ -1589,8 +1616,6 @@ async function read(client: HomeAssistant, preserveForm = false) {
       entry.value = undefined;
     }
     if (!result.start_form || !result.edit_form) invalidateStart();
-    if (props.reportOnOpen && result.completed_brew)
-      emit("openCompletedReport", id, recipeName.value, true);
   } else {
     const result =
       seed?.kind === "form"
@@ -2360,7 +2385,7 @@ watch(technologyEditable, (editable) => {
                 variant="brand"
                 :disabled="pending || reloadRequired"
                 :loading.prop="opening?.name === 'report'"
-                @click="emit('openCompletedReport', batch.batch.id, recipeName, false)"
+                @click="emit('openCompletedReport', batch.batch.id, recipeName)"
               >
                 {{ i18n.t("brew.report.title") }}
               </ha-button>
@@ -2464,24 +2489,17 @@ watch(technologyEditable, (editable) => {
           >
             <div v-if="id" class="editor-heading">
               <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
-              <ha-button
+              <ha-icon-button
                 v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
                 ref="waterEditTrigger"
-                type="button"
-                appearance="plain"
+                :path="pencilIcon"
+                :label="waterEditLabel"
+                :title="waterEditLabel"
                 :disabled.prop="pending || reloadRequired || Boolean(entry)"
                 class="edit-trigger"
                 :class="{ 'inactive-edit-trigger': entry }"
                 @click="editVolumes"
-              >
-                {{
-                  i18n.t(
-                    displayVolumes?.sparge_water_reserve_volume || displayVolumes?.salt_additions
-                      ? "ui.planning.edit_volumes"
-                      : "ui.planning.add_water_preparation",
-                  )
-                }}
-              </ha-button>
+              />
               <ha-icon-button
                 v-if="form && hass?.user?.is_admin"
                 :path="restoreIcon"
@@ -2816,7 +2834,12 @@ watch(technologyEditable, (editable) => {
           v-if="batch?.edit_form || batch?.grain_snapshot"
           :aria-label="i18n.t('ui.planning.grain_preparation')"
         >
-          <h3 ref="grainHeading" tabindex="-1">{{ i18n.t("ui.planning.grain_preparation") }}</h3>
+          <h3 ref="grainHeading" tabindex="-1" class="grain-heading">
+            {{ i18n.t("ui.planning.grain_preparation") }}
+            <span v-if="grainSaving" role="status" :aria-label="i18n.t('ui.states.loading')"
+              ><ha-spinner aria-hidden="true"
+            /></span>
+          </h3>
           <p v-if="grainOutdated" role="alert">
             {{ i18n.t("batch.messages.milling_selection_outdated") }}
           </p>
@@ -2838,22 +2861,25 @@ watch(technologyEditable, (editable) => {
             @conditioning-active="grainFinishing = $event"
             @change="changeGrain"
             @reload="run(read)"
-          />
+          >
+            <template #discard>
+              <ha-button
+                v-if="grainEdited && !technologyFlight"
+                appearance="plain"
+                @click="discardTechnology('grain')"
+              >
+                {{ i18n.t("ui.actions.cancel") }}
+              </ha-button>
+            </template>
+          </GrainPlan>
           <GrainPlan
             v-else-if="batch.grain_snapshot"
             :snapshot="batch.grain_snapshot"
             :saved="savedGrain"
           />
-          <ha-button
-            v-if="grainEdited && !technologyFlight"
-            appearance="plain"
-            @click="discardTechnology('grain')"
-          >
-            {{ i18n.t("ui.actions.cancel") }}
-          </ha-button>
           <TechnologySaveStatus
             v-if="technologyEditable"
-            :saving="technologySaving && technologyFlight === 'grain'"
+            :saving="false"
             :failure="
               technologyFailure?.group === 'grain'
                 ? technologyFailure?.uncertain || technologyReview
@@ -2890,6 +2916,7 @@ watch(technologyEditable, (editable) => {
             ref="mashPhFormView"
             inline
             short-pair
+            :pair-error="phOrderError"
             :definition="mashPhForm"
             :format-number="phInputNumber"
             :hass="hass"
@@ -2899,12 +2926,7 @@ watch(technologyEditable, (editable) => {
             @confirm="saveMashPh"
           >
             <template #before-actions>
-              <MashPhReference
-                collapsible
-                :points="authorMashPh"
-                :number="phNumber"
-                :invalid="invalidMashPh"
-              />
+              <MashPhReference collapsible :points="authorMashPh" :number="phNumber" />
             </template>
           </BreweryForm>
           <p v-else>
@@ -3137,6 +3159,15 @@ watch(technologyEditable, (editable) => {
 #batch-panel-technology > section + section {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: var(--ha-space-4, 16px);
+}
+.grain-heading {
+  position: relative;
+  padding-inline-end: calc(2 * var(--ha-space-4, 16px));
+}
+.grain-heading [role="status"] {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0;
 }
 .water-metrics {
   display: grid;

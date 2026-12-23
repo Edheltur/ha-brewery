@@ -49,7 +49,6 @@ function safeScreen(value: unknown, hasDraft: (recipeId: string) => boolean): Sc
           name: "planning",
           recipeId: screen.recipeId,
           batchId: screen.batchId,
-          ...(screen.reportOnOpen === true ? { reportOnOpen: true } : {}),
         };
       if (id(screen.recipeId) && screen.batchId === undefined && hasDraft(screen.recipeId))
         return { name: "planning", recipeId: screen.recipeId };

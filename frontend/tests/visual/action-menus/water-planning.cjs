@@ -15,7 +15,7 @@ async function open(page, mode, width) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto(`${url}?batch=planned&waterPlanning=${mode}`);
   const card = await enterBatch(page);
-  await card.getByText("Edit water preparation", { exact: true }).click();
+  await card.getByRole("button", { name: "Edit water preparation", exact: true }).click();
   return card;
 }
 
@@ -80,7 +80,7 @@ async function targeted(page) {
   await page.evaluate(() => waterReplies[5].resolve("reopened", 1.24));
   await required.waitFor();
   await save.click();
-  await card.getByText("Edit water preparation", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Edit water preparation", exact: true }).waitFor();
   const [write, ...extra] = await writes(page);
   assert.deepEqual(extra, []);
   assert.equal(write.sparge_water_reserve_volume, 4.25);
@@ -93,7 +93,7 @@ async function targeted(page) {
 async function legacy(page) {
   const card = await open(page, "legacy", 760);
   const editor = card.locator(".mineralization");
-  const edit = card.getByText("Edit water preparation", { exact: true });
+  const edit = card.getByRole("button", { name: "Edit water preparation", exact: true });
   const save = card.getByText("Save water preparation", { exact: true });
   const remove = editor.getByText("Remove salt additions", { exact: true });
   const storedMass = () =>
@@ -137,7 +137,8 @@ async function legacy(page) {
   await editor.getByText(/Saving will remove/).waitFor();
   assert.deepEqual(await writes(page), []);
   await save.click();
-  await card.getByText("Add water preparation", { exact: true }).waitFor();
+  // Removing salts preserves the committed volumes, including the reserve.
+  await edit.waitFor();
   assert.equal(await storedMass().count(), 0);
   assert.equal(await page.evaluate(() => waterReplies.length), 0);
   const requests = await writes(page);
@@ -241,7 +242,7 @@ async function scaledForms(page) {
   await editor.locator("table").nth(1).getByText("2.48", { exact: true }).waitFor();
   assert.deepEqual(await writes(page), []);
   await save.click();
-  await card.getByText("Edit water preparation", { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Edit water preparation", exact: true }).waitFor();
   const [write, ...extra] = await writes(page);
   assert.deepEqual(extra, []);
   delete write.id;

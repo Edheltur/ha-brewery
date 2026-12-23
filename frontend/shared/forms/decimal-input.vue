@@ -15,6 +15,7 @@ const props = defineProps<{
   stackLabel?: boolean;
   helper?: string;
   describedBy?: string;
+  pairInvalid?: boolean;
   error?: string;
   deferredError?: string;
   required?: boolean;
@@ -148,7 +149,7 @@ let restored = false;
     ref="frame"
     @focusout="blurred = Boolean(deferredError)"
     class="decimal"
-    :class="{ stacked, invalid: error, disabled }"
+    :class="{ stacked, invalid: error || pairInvalid, disabled }"
     :style="{
       '--decimal-reading-width': `${readingWidth}px`,
       flexBasis: fitReading ? `min(100%, max(16ch, ${readingWidth}px))` : undefined,
@@ -187,7 +188,7 @@ let restored = false;
           :disabled="disabled"
           :required="required"
           :aria-label="accessibleLabel ?? label"
-          :aria-invalid="Boolean(error)"
+          :aria-invalid="Boolean(error || pairInvalid)"
           :aria-describedby="
             [describedBy, helper && id + '-help', error && id + '-error']
               .filter(Boolean)
@@ -213,7 +214,7 @@ let restored = false;
       :inputmode="signed ? undefined : 'decimal'"
       :value.prop="value"
       :hint.prop="error ? undefined : helper"
-      :invalid.prop="Boolean(error)"
+      :invalid.prop="Boolean(error || pairInvalid)"
       :validationMessage.prop="error"
       :required.prop="required ?? false"
       :disabled.prop="disabled ?? false"

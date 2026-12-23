@@ -519,10 +519,6 @@ async function openSurface(page, mode, options = {}) {
     await card
       .getByText(options.lang === "ru" ? "Открыть варку" : "Open brew", { exact: true })
       .click();
-  if (mode === "completed")
-    await card
-      .getByText(options.lang === "ru" ? "Детали партии" : "Batch details", { exact: true })
-      .click();
   return { card, menu: card.locator("ha-dropdown").last() };
 }
 
@@ -1155,12 +1151,11 @@ async function exportDates(page) {
     ["cancelled", "2026-10-27", {}],
     ["active", "", { missingExportStart: "" }],
   ]) {
-    const { card, menu } = await openSurface(page, mode, { ...options, exportDates: "" });
+    const { menu } = await openSurface(page, mode, { ...options, exportDates: "" });
     assert.equal(
       await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
       "UTC",
     );
-    if (mode === "completed") await card.getByText("Batch details", { exact: true }).click();
 
     const trigger = await menu.locator(triggerSelector).elementHandle();
     await openMenu(page, menu, "Enter");
@@ -1375,11 +1370,6 @@ async function main() {
                 }
               }
               if (params.has("batch")) await card.locator(".batches ha-list-item-button").click();
-              if (mode === "completed") {
-                await card
-                  .getByText(lang === "en" ? "Batch details" : "Детали партии", { exact: true })
-                  .click();
-              }
               await checkMenu(page, menu, mode, lang, dark, width);
               assert.ok(
                 await card.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),

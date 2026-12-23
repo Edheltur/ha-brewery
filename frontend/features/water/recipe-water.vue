@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pencilIcon } from "../../shared/components/pencil-icon";
 import {
   computed,
   nextTick,
@@ -14,11 +15,10 @@ import IngredientIcon from "../recipe/ingredient-icon.vue";
 import WaterProfilePicker from "./water-profile-picker.vue";
 import { recognizeProfile, sameTargets, type Targets } from "./water-profile-selection";
 import type { WaterWrite, WaterWriteRequest } from "./water-write";
-import { ions, ionScales } from "./water-ions";
+import WaterIonGrid from "./water-ion-grid.vue";
 import { recipeCatalog } from "../catalog/recipe-catalog-api";
 import { breweryWsError, wsErrorCode } from "../../websocket/home-assistant";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { useRecipeScreenUi, type CatalogFailure } from "../../shared/components/recipe-screen-ui";
 
 type Water = NonNullable<RecipeResult["water"]>;
@@ -34,11 +34,9 @@ const props = defineProps<{
   refresh: () => void;
 }>();
 const emit = defineEmits<{ sending: [pending: boolean] }>();
-const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 const id = useId();
 const action = useTemplateRef<HTMLElement>("action");
-const pencilIcon =
-  "M3 17.25V21h3.75l11.06-11.06-3.75-3.75L3 17.25M20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.42 0l-1.83 1.83 3.75 3.75z";
 const heading = useTemplateRef<HTMLElement>("heading");
 const savedTargets = computed<Targets>(() => props.water.targets);
 const hasTargets = computed(() => Object.keys(savedTargets.value).length > 0);
@@ -49,15 +47,6 @@ const savedProfile = computed(() => {
     ? (i18n.value.translateOptional(`water_profiles.${profile.name}.title`) ?? profile.name)
     : i18n.value.t("water.profiles.custom_composition");
 });
-const format = computed(() =>
-  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
-);
-
-function concentration(ion: (typeof ions)[number]) {
-  const value = savedTargets.value[ion];
-  return value === undefined ? "—" : format.value.number(value, "mg/l", "source");
-}
-
 const expanded = ref(false);
 const dirty = ref(false);
 const editor = shallowRef<{ water: Water; revision: number }>();
@@ -293,17 +282,12 @@ async function save(targets?: Targets) {
 
     <div v-if="!expanded" class="profile-overview">
       <div class="profile-heading">
-        <span>{{ savedProfile }}</span>
+        <span :class="{ secondary: !hasTargets }">{{ savedProfile }}</span>
         <span v-if="hasTargets" class="secondary">{{
           i18n.t("water.fields.concentration_unit")
         }}</span>
       </div>
-      <dl v-if="hasTargets">
-        <div v-for="ion in ions" :key="ion">
-          <dt>{{ ionScales[ion].symbol }}</dt>
-          <dd>{{ concentration(ion) }}</dd>
-        </div>
-      </dl>
+      <WaterIonGrid v-if="hasTargets" :targets="savedTargets" />
       <span v-if="dirty" class="secondary" role="status">{{
         i18n.t("ui.planning.unsaved_water_changes")
       }}</span>
@@ -363,6 +347,7 @@ async function save(targets?: Targets) {
   gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
 h3 {
+  font-size: var(--ha-font-size-m, 14px);
   display: flex;
   align-items: center;
   gap: var(--ha-space-2, 8px);
@@ -371,13 +356,8 @@ h3 {
 .secondary {
   color: var(--secondary-text-color);
 }
-dl {
-  margin: var(--ha-space-1, 4px) 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4em), 1fr));
-  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
-}
-dd {
-  margin: 0;
+.profile-overview > .profile-heading {
+  padding-inline-start: calc(2 * var(--ha-space-4, 16px));
+  margin-block-start: calc(-1 * var(--ha-space-1, 4px));
 }
 </style>

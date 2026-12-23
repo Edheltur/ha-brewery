@@ -240,11 +240,12 @@ async function check() {
     }
     const readings = all(".profile-summary dl > div");
     assert(readings.length === ions.length, "Wrong number of summary ions");
+    const columns = readings.filter((el) => bounds(el).top === bounds(readings[0]).top).length;
+    assert(columns === 3 || columns === 6, "Uneven ion grid");
     const expected = ions.map((ion, index) => {
       const value = values[ion];
       const label = ionScales[ion].symbol;
-      const reading =
-        value === undefined ? "—" : format.quantity({ value, unit: "mg/l" }, "source");
+      const reading = value === undefined ? "—" : format.number(value, "mg/l", "source");
       const term = readings[index].querySelector("dt");
       const definition = readings[index].querySelector("dd");
       assert(
@@ -259,7 +260,12 @@ async function check() {
       return `${label} ${reading}`;
     });
     assert(
-      visibleText(summary) === clean([heading, copy, ...expected].filter(Boolean).join(" ")),
+      visibleText(summary) ===
+        clean(
+          [heading, locale.t("water.fields.concentration_unit"), copy, ...expected]
+            .filter(Boolean)
+            .join(" "),
+        ),
       "Unexpected visible summary text",
     );
     return paragraph;

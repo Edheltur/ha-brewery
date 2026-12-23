@@ -18,7 +18,7 @@ import type {
 
 export type ScreenContext = { scroll?: number; tab?: BatchTab };
 
-type Planning = { name: "planning"; recipeId: string; batchId?: string; reportOnOpen?: boolean };
+type Planning = { name: "planning"; recipeId: string; batchId?: string };
 type BrewScreen = {
   name: "brew" | "journal" | "report";
   batchId: string;
@@ -317,18 +317,12 @@ export function createCardNavigation(
       } else if (blocked(marker)) acknowledge(marker);
       else markWrite(marker, false);
     },
-    openPlanning(recipeId: string, batchId?: string, reportOnOpen = false) {
+    openPlanning(recipeId: string, batchId?: string) {
       const { entries, cursor } = navigation.state.get();
       const next = entries[cursor + 1]?.screen;
       const reuseNext =
-        next?.name === "planning" &&
-        next.recipeId === recipeId &&
-        next.batchId === batchId &&
-        Boolean(next.reportOnOpen) === reportOnOpen;
-      navigation.push(
-        { name: "planning", recipeId, batchId, ...(reportOnOpen ? { reportOnOpen } : {}) },
-        reuseNext,
-      );
+        next?.name === "planning" && next.recipeId === recipeId && next.batchId === batchId;
+      navigation.push({ name: "planning", recipeId, batchId }, reuseNext);
     },
     creation(key: number, screen: Planning): BatchCreation {
       const existing = creations.get(key);

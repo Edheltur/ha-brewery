@@ -155,8 +155,8 @@
     <path d="M16 632H346" class="rule"/>
     <text x="16" y="657" class="group">Целевой pH</text><g transform="translate(326 641)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
     <rect x="16" y="671" width="161" height="52" rx="6" class="field"/><text x="28" y="701" class="muted">Минимум</text><text x="165" y="701" text-anchor="end">5,20</text><rect x="185" y="671" width="161" height="52" rx="6" class="field"/><text x="197" y="701" class="muted">Максимум</text><text x="334" y="701" text-anchor="end">5,60</text>
-    <text x="16" y="741" class="muted">Для проб при комнатной температуре.</text>
-    <rect x="16" y="754" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="777" class="value">pH по рецепту</text><text x="334" y="777" text-anchor="end">⌄</text>
+    <text x="16" y="741" class="muted">Для проб при комнатной температуре</text>
+    <text x="28" y="777" class="value">pH из рецепта</text><text x="334" y="777" text-anchor="end">⌄</text>
     <path d="M16 806H346" class="rule"/>
     <text x="16" y="831" class="group">Охлаждение</text>
     <rect x="16" y="845" width="330" height="52" rx="6" class="field"/><text x="28" y="863" class="muted">Тип чиллера</text><text x="28" y="883">Погружной</text><path d="M322 867l6 6 6-6" fill="none" stroke="#5e5e5e" stroke-width="1.6"/>
@@ -242,7 +242,7 @@
     <path d="M16 1262H346" class="rule"/>
     <text x="16" y="1286" class="group">Целевой pH</text><g transform="translate(326 1270)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
     <rect x="16" y="1300" width="161" height="52" rx="6" class="field"/><text x="28" y="1330" class="muted">Минимум</text><text x="165" y="1330" text-anchor="end">5,20</text><rect x="185" y="1300" width="161" height="52" rx="6" class="field"/><text x="197" y="1330" class="muted">Максимум</text><text x="334" y="1330" text-anchor="end">5,60</text>
-    <text x="16" y="1370" class="muted">Для проб при комнатной температуре.</text>
+    <text x="16" y="1370" class="muted">Для проб при комнатной температуре</text>
     <path d="M16 1383H346" class="rule"/>
     <text x="16" y="1408" class="group">Охлаждение</text>
     <rect x="16" y="1422" width="330" height="52" rx="6" class="field"/><text x="28" y="1440" class="muted">Тип чиллера</text><text x="28" y="1460">Погружной</text><path d="M322 1444l6 6 6-6" fill="none" stroke="#5e5e5e" stroke-width="1.6"/>
@@ -340,7 +340,7 @@
     <use href="#water" x="16" y="260" width="18" height="18"/>
     <text x="42" y="274" class="group">Профиль воды</text>
     <g transform="translate(326 258)" role="img" aria-label="Изменить профиль воды" stroke="#007a9e" stroke-width="1.7" fill="none"><path d="M2 18l3-7L15 1l5 5L10 16Z M12 4l5 5"/></g>
-    <text x="16" y="296" class="value">Светлый сбалансированный</text>
+    <text x="42" y="296" class="value">Светлый сбалансированный</text>
     <text x="346" y="296" class="muted" text-anchor="end">мг/л</text>
     <text x="43" y="318" class="muted" text-anchor="middle">Ca</text><text x="43" y="338" class="value" text-anchor="middle">74</text><text x="98" y="318" class="muted" text-anchor="middle">Mg</text><text x="98" y="338" class="value" text-anchor="middle">5</text><text x="153" y="318" class="muted" text-anchor="middle">Na</text><text x="153" y="338" class="value" text-anchor="middle">10</text><text x="208" y="318" class="muted" text-anchor="middle">Cl</text><text x="208" y="338" class="value" text-anchor="middle">85</text><text x="263" y="318" class="muted" text-anchor="middle">SO₄</text><text x="263" y="338" class="value" text-anchor="middle">95</text><text x="318" y="318" class="muted" text-anchor="middle">HCO₃</text><text x="318" y="338" class="value" text-anchor="middle">10</text>
     <path d="M16 350H346" class="rule"/>
@@ -376,8 +376,8 @@
     <rect width="362" height="429" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <text x="16" y="28" class="group">Целевой pH</text><g transform="translate(326 12)" color="#aaa" aria-label="Восстановить 5,20–5,60, недоступно"><path d="M5 12A8 8 0 1 1 8 18.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M1 11H9L5 16Z" fill="currentColor"/></g>
     <rect x="16" y="42" width="161" height="52" rx="6" class="field"/><text x="28" y="72" class="muted">Минимум</text><text x="165" y="72" text-anchor="end">5,20</text><rect x="185" y="42" width="161" height="52" rx="6" class="field"/><text x="197" y="72" class="muted">Максимум</text><text x="334" y="72" text-anchor="end">5,60</text>
-    <text x="16" y="112" class="muted">Для проб при комнатной температуре.</text>
-    <rect x="16" y="125" width="330" height="38" rx="5" fill="#f3f3f3"/><text x="28" y="148" class="value">pH по рецепту</text><text x="334" y="148" text-anchor="end">⌃</text>
+    <text x="16" y="112" class="muted">Для проб при комнатной температуре</text>
+    <text x="28" y="148" class="value">pH из рецепта</text><text x="334" y="148" text-anchor="end">⌃</text>
     <text x="28" y="181" class="value">Осахаривание</text>
     <text x="28" y="203" class="muted">Начало паузы</text><text x="334" y="203" text-anchor="end">5,40</text>
     <text x="28" y="223" class="muted">Конец паузы</text><text x="334" y="223" text-anchor="end">5,30</text>

@@ -29,7 +29,7 @@
     <path d="M16 266H346" class="rule"/>
     <text x="16" y="293" class="group">Партии</text>
     <use href="#calendar-clock" x="20" y="322"/><text x="60" y="324" class="value">Завтрак Декабриста</text><text x="60" y="342" class="muted">суббота, 19 декабря в 10:00</text><text x="60" y="358" class="muted">Запланирована</text><path d="M334 333l5 6-5 6" class="chevron"/>
-    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">суббота, 12 декабря в 18:42</text><text x="60" y="425" class="muted">Завершена</text><text x="60" y="441" class="muted">Ожидание старта брожения</text><g aria-label="Открывается отчёт"><circle cx="337" cy="411" r="10" stroke="#ccc" stroke-width="3" fill="none"/><path d="M337 401a10 10 0 1 1-9 14" stroke="#009ac7" stroke-width="3" fill="none"/></g>
+    <use href="#calendar-clock" x="20" y="389"/><text x="60" y="391" class="value">Имперский стаут</text><text x="60" y="409" class="muted">суббота, 12 декабря в 18:42</text><text x="60" y="425" class="muted">Завершена</text><text x="60" y="441" class="muted">Ожидание старта брожения</text><g aria-label="Открывается обзор партии"><circle cx="337" cy="411" r="10" stroke="#ccc" stroke-width="3" fill="none"/><path d="M337 401a10 10 0 1 1-9 14" stroke="#009ac7" stroke-width="3" fill="none"/></g>
     </g>
   </g>
   <g transform="translate(386 34)">

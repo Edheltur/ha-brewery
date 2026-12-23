@@ -2,9 +2,10 @@
 import IngredientIcon from "../recipe/ingredient-icon.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { GrainInput } from "./planning-draft";
+import { numberLimitMessage } from "../../shared/forms/error-message";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../../shared/forms/form-values";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
+import { createQuantityFormatter, massInGrams } from "../../shared/formatting/quantity-format";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { Commands } from "../../websocket/models.jsonschema";
 import GrainConditioning from "./grain-conditioning.vue";
@@ -121,6 +122,25 @@ const formatter = computed(() =>
 );
 const outdated = computed(() => Boolean(preview.value) && !ready.value);
 const options = computed(() => preview.value?.options ?? []);
+const millingTotal = computed(() => {
+  if (!props.editing || !options.value.length) return preview.value?.grain.total_mass;
+  let value = 0;
+  for (const option of options.value) {
+    const grams = massInGrams(option.mass);
+    if (grams === undefined) return undefined;
+    value += grams;
+  }
+  return { value, unit: "g" };
+});
+const previewSelection = shallowRef(selection.value);
+const previewScale = ref(props.scale);
+const massOutdated = computed(
+  () =>
+    outdated.value &&
+    (validPercentage.value ||
+      previewSelection.value !== selection.value ||
+      previewScale.value !== props.scale),
+);
 const checked = computed(() =>
   options.value
     .filter(({ index }) => selection.value === undefined || selection.value.includes(index))
@@ -239,6 +259,8 @@ watch(
       if (!preview.value || previous?.[2] !== undefined || key !== previewKey) {
         const result = await callBreweryWS(client, request);
         if (!active) return;
+        previewSelection.value = selection.value;
+        previewScale.value = scale;
         preview.value = result;
         previewKey = key;
       }
@@ -281,10 +303,10 @@ watch(
       {{ i18n.t("batch.messages.milling_selection_outdated") }}
     </p>
     <GrainSummary
-      :total="preview?.grain.total_mass"
+      :total="millingTotal"
       :milling="preview?.grain.milling_mass"
       :reserve-status="!editing && !snapshot"
-      :outdated="outdated"
+      :outdated="massOutdated"
       :pending="!editing && pending"
     />
     <ul v-if="!editing && preview?.grain.requires_milling" class="grain-options">
@@ -350,7 +372,9 @@ watch(
             validPercentage ||
             (!autosave && (selection?.length === 0 || (preview && !checked.length)))
               ? undefined
-              : i18n.t('ui.form.invalid')
+              : percentage === undefined
+                ? i18n.t('ui.form.invalid')
+                : numberLimitMessage(i18n.t, String, { min: 0, max: 100 }, '%')
           "
           @input="changeConditioning"
         />
@@ -361,6 +385,10 @@ watch(
       :percentage="preview.grain.conditioning.percentage"
       :water="preview.grain.conditioning?.water_mass"
       :outdated="outdated"
+    />
+    <slot
+      v-if="error || needsConfirmation || !validPercentage || !connectionReady"
+      name="discard"
     />
     <p v-if="error" role="alert">
       {{ i18n.t("ui.planning.grain_preview_error") }}

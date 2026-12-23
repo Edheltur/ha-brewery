@@ -434,8 +434,6 @@ async function completedActions(page, origin, profile) {
   const card = page.locator("brewery-card");
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
-  const details = await page.evaluate(() => fixture.message("brew.report.batch_details"));
-  await card.getByText(details, { exact: true }).click();
   const report = card.locator(".batch-actions > ha-button");
   const geometry = await capture("completed-report", report);
   await report.getByRole("button").click();
@@ -459,7 +457,7 @@ async function mineralActions(page, origin, profile, mode) {
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   const edit = await page.evaluate(() => fixture.message("ui.planning.edit_volumes"));
-  await card.getByText(edit, { exact: true }).click();
+  await card.getByRole("button", { name: edit, exact: true }).click();
   const section = card.locator(".mineralization");
   if (mode === "legacy") {
     const remove = await capture("mineral-remove-salts", section.locator("ha-button").first());
