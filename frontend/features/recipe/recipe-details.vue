@@ -16,7 +16,6 @@ import RecipeIngredients from "./recipe-ingredients.vue";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { createShoppingDraft } from "./shopping-draft";
 import RecipeShopping from "./recipe-shopping.vue";
-import { targetsMgL } from "../water/water-profile-selection";
 import RecipeWater from "../water/recipe-water.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
 import RecipeScreen from "../../shared/components/recipe-screen.vue";
@@ -44,6 +43,7 @@ type Load =
 const shoppingDraft = createShoppingDraft();
 const sending = computed(() => shoppingDraft.value?.sending ?? false);
 const savingWater = ref(false);
+const readVersion = ref(0);
 const exporter = useTemplateRef<{ pending: boolean }>("exporter");
 const exportPending = computed(() => Boolean(exporter.value?.pending));
 const exportEpoch = ref(0);
@@ -156,6 +156,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
     const recipe = await recipeCatalog(client).get(props.id);
     if (!current()) return false;
     load.value = { phase: "ready", recipe };
+    readVersion.value++;
   } catch (error) {
     if (!current()) return false;
     if (wsErrorCode(error) === "recipe_not_found") {
@@ -168,20 +169,6 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
     load.value = { phase: "failed", failure };
     if (verifying) throw error;
   }
-}
-function waterSaved(result: RecipeResult) {
-  if (load.value.phase !== "ready" || result.recipe.id !== props.id) return;
-  const previous = load.value.recipe;
-  const water = previous.water;
-  if (!water) return;
-  load.value = {
-    phase: "ready",
-    recipe: {
-      ...previous,
-      ...result,
-      water: { ...water, targets: targetsMgL(result.recipe.target_ions) },
-    },
-  };
 }
 </script>
 
@@ -219,8 +206,11 @@ function waterSaved(result: RecipeResult) {
       :recipe-id="id"
       :revision="displayed.revision"
       :stale="!recipe"
+      :read-version="readVersion"
+      :read-failed="load.phase === 'failed'"
       :water="displayed.water"
-      @saved="waterSaved"
+      :blocked="sending || deletePending || confirming || exportPending"
+      :refresh="() => void loadRecipe(hass)"
       @sending="savingWater = $event"
     />
     <RecipeShopping
@@ -228,6 +218,7 @@ function waterSaved(result: RecipeResult) {
       :recipe="shoppingRecipe.recipe.beerjson"
       v-model:draft="shoppingDraft"
       :source-id="id"
+      :disabled="savingWater"
       :stale="!recipe || !hass || hass.connection?.connected === false"
     />
     <RecipeExportActions

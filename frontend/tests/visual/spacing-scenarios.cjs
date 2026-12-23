@@ -10,15 +10,22 @@ async function open(page, url, language, dark, params) {
 async function openPicker(page, url, language, dark) {
   const card = await open(page, url, language, dark, { numericEditors: "", spacingProfiles: "" });
   await card.locator(".recipes .recipe-row").click();
-  const panel = card.locator("ha-expansion-panel").first();
-  await panel.getByRole("button").first().click();
+  // The comparison fixture opens the candidate editor and the BASE expansion panel.
+  const profileAction = card.locator(".recipe-water .profile-heading > ha-icon-button");
+  const legacy = card.locator("ha-expansion-panel").first();
+  await profileAction.or(legacy).first().waitFor();
+  if (await profileAction.count()) {
+    await profileAction.click();
+  } else {
+    await legacy.getByRole("button").first().click();
+    await legacy.evaluate(async (element) => {
+      const animations = [...element.shadowRoot.querySelectorAll("*")].flatMap((node) =>
+        node.getAnimations(),
+      );
+      await Promise.allSettled(animations.map((animation) => animation.finished));
+    });
+  }
   await card.locator(".concentrations").waitFor();
-  await panel.evaluate(async (element) => {
-    const animations = [...element.shadowRoot.querySelectorAll("*")].flatMap((node) =>
-      node.getAnimations(),
-    );
-    await Promise.allSettled(animations.map((animation) => animation.finished));
-  });
   return card;
 }
 

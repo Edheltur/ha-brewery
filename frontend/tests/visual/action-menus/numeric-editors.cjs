@@ -121,8 +121,7 @@ async function scenario(page, lang, size, dark) {
   const card = page.locator("brewery-card");
   await card.locator(".recipes .recipe-row").click();
 
-  const panels = card.locator("ha-expansion-panel");
-  await panels.first().getByRole("button").first().click();
+  await card.locator(".recipe-water ha-icon-button").click();
   const grid = card.locator(".concentrations");
   const calcium = grid.locator("ha-input input").first();
   const proposal = card.locator(".author-preview ha-button");
@@ -154,7 +153,7 @@ async function scenario(page, lang, size, dark) {
     `Input identity, focus and caret: ${label}`,
   );
 
-  await panels.nth(1).getByRole("button").first().click();
+  await card.locator("ha-expansion-panel:has(> .row)").getByRole("button").first().click();
   const row = card.locator(".row").filter({ hasText: "Cascade" });
   const quantity = row.locator(".quantity ha-input input");
   const checkbox = row.getByRole("checkbox");
@@ -209,7 +208,7 @@ async function resizeColumns(page) {
   await page.goto(`${url}?numericEditors&lang=ru&size=28`);
   const card = page.locator("brewery-card");
   await card.locator(".recipes .recipe-row").click();
-  await card.locator("ha-expansion-panel").first().getByRole("button").first().click();
+  await card.locator(".recipe-water ha-icon-button").click();
   const grid = card.locator(".concentrations");
   const calcium = grid.locator("ha-input input").first();
   const proposal = card.locator(".author-preview ha-button");

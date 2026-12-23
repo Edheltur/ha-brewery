@@ -1352,29 +1352,25 @@ async function main() {
                 await checkActionDetails(page, card, lang, dark);
               } else if (mode === "recipe") {
                 await card.locator(".recipes .recipe-row").click();
-                const panels = card.locator("ha-expansion-panel");
-                await panels.last().waitFor();
-                assert.equal(await panels.count(), 2);
-                for (const panel of await panels.all()) {
-                  await panel.getByRole("button").first().click();
-                  await page.waitForFunction(
-                    (header) =>
-                      [
-                        ...document
-                          .querySelector("brewery-card")
-                          .shadowRoot.querySelectorAll("ha-expansion-panel"),
-                      ].some((item) => item.header === header && item.expanded),
-                    await panel.evaluate((element) => element.header),
-                  );
-                }
+                const profile = card.locator(".recipe-water");
+                const shopping = card.locator("ha-expansion-panel:has(> .row)");
+                await profile.locator("ha-icon-button").click();
+                await shopping.getByRole("button").first().click();
                 const actions = card.locator(".planning-actions");
                 const primary = actions.locator("> ha-button[appearance=filled]");
                 assert.equal(await primary.count(), 1);
                 await geometry(primary, recipePrimary[lang]);
-                await panels.last().locator(".row").first().waitFor({ state: "visible" });
-                await panels.first().getByRole("tab").first().waitFor({ state: "visible" });
-                for (const panel of await panels.all()) {
-                  const box = await panel.boundingBox();
+                await shopping.locator(".row").first().waitFor({ state: "visible" });
+                await profile.getByRole("tab").first().waitFor({ state: "visible" });
+                await shopping.evaluate(async (node) => {
+                  await Promise.allSettled(
+                    [...node.shadowRoot.querySelectorAll("*")]
+                      .flatMap((element) => element.getAnimations())
+                      .map((animation) => animation.finished),
+                  );
+                });
+                for (const section of [profile, shopping]) {
+                  const box = await section.boundingBox();
                   assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);
                 }
               }

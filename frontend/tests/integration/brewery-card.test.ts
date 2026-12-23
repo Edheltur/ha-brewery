@@ -3017,8 +3017,14 @@ it("requires a fresh plan after a preparation revision conflict before retrying"
 });
 
 async function mountWaterProfileEditor(
-  write?: (message: unknown) => Promise<unknown>,
-  options: { duplicateAuthor?: boolean; noTarget?: boolean } = {},
+  write?: (message: unknown, commit: () => void) => Promise<unknown>,
+  options: {
+    duplicateAuthor?: boolean;
+    noTarget?: boolean;
+    readOnly?: boolean;
+    custom?: boolean;
+    readBack?: () => Promise<void>;
+  } = {},
 ) {
   const author = { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} };
   const recipe = {
@@ -3035,7 +3041,11 @@ async function mountWaterProfileEditor(
       },
     },
     water: {
-      targets: options.noTarget ? {} : { sulfate: 150, chloride: 50, calcium: 80.005 },
+      targets: options.noTarget
+        ? {}
+        : options.custom
+          ? { sodium: 0, sulfate: 40.5 }
+          : { sulfate: 150, chloride: 50, calcium: 80.005 },
       author: options.duplicateAuthor
         ? [author, { ...author, values: { sulfate: 42, sodium: 0 } }]
         : [author],
@@ -3067,6 +3077,7 @@ async function mountWaterProfileEditor(
   };
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
   let diagnosisCount = 0;
+  let saved = recipe;
   const callWS = vi.fn(async (message: { type: string; values?: Record<string, number> }) => {
     switch (message.type) {
       case "brewery/batches/list":
@@ -3074,29 +3085,40 @@ async function mountWaterProfileEditor(
       case "brewery/recipes/list":
         return [recipeEntry(recipe)];
       case "brewery/recipes/get":
-        return recipe;
+        if (saved !== recipe) await options.readBack?.();
+        return saved;
       case "brewery/recipes/diagnose_water_targets":
         return ++diagnosisCount === 1 ? firstDiagnosis.promise : { sulfate: 30 };
-      case "brewery/recipes/set_water_targets":
-        if (write) await write(message);
-        return {
-          ...recipe,
-          revision: 2,
-          water: { ...recipe.water, targets: message.values },
-          recipe: {
-            ...recipe.recipe,
-            target_ions: { unit: "mg/l", values: message.values },
-          },
+      case "brewery/recipes/set_water_targets": {
+        const commit = () => {
+          saved = {
+            ...recipe,
+            revision: 2,
+            water: { ...recipe.water, targets: message.values! },
+            recipe: {
+              ...recipe.recipe,
+            },
+          };
         };
+        if (write) await write(message, commit);
+        commit();
+        return saved;
+      }
     }
   });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const card = mountCatalog(callWS as HomeAssistant["callWS"], !options.readOnly);
   const root = card.shadowRoot!;
   await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
-  await vi.waitFor(() => expect(root.querySelector("ha-expansion-panel")).toBeTruthy());
-  const editor = [...root.querySelectorAll("ha-expansion-panel")].find(
-    (panel) => panel.header === "Water profile",
-  )!;
+  const editor = await vi.waitFor(() => {
+    const section = root.querySelector<HTMLElement>(".recipe-water");
+    expect(section).toBeTruthy();
+    return section!;
+  });
+  const overview = () => editor.querySelector(".profile-overview");
+  const toggle = () =>
+    editor.querySelector<HTMLElementTagNameMap["ha-button"]>(
+      ".profile-heading > :is(ha-button, ha-icon-button)",
+    )!;
   const actions = root.querySelector(".planning-actions")!;
   const shopping = [...root.querySelectorAll("ha-expansion-panel")].find(
     (panel) => panel.header === "Shopping list",
@@ -3105,17 +3127,19 @@ async function mountWaterProfileEditor(
   expect(shopping.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   shopping.expanded = true;
   const expand = async (expanded: boolean) => {
-    editor.dispatchEvent(new CustomEvent("expanded-will-change", { detail: { expanded } }));
+    toggle().click();
     await nextTick();
-    if (expanded) expect(editor.querySelector("form")).toBeTruthy();
-    editor.expanded = expanded;
-    editor.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded } }));
-    await nextTick();
+    expect(toggle().getAttribute("aria-expanded")).toBe(String(expanded));
   };
   const tab = async (label: string) => {
-    [...editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((button) => button.textContent?.trim() === label)!
-      .click();
+    const button = await vi.waitFor(() => {
+      const match = [...editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (tab) => tab.textContent?.trim() === label,
+      );
+      expect(match).toBeTruthy();
+      return match!;
+    });
+    button.click();
     await nextTick();
   };
   const saveButton = () =>
@@ -3134,7 +3158,22 @@ async function mountWaterProfileEditor(
   };
   const input = (index: number) =>
     editor.querySelectorAll<HTMLInputElement>('input[type="text"]')[index];
-  return { recipe, editor, expand, tab, save, saveButton, requests, choose, input, firstDiagnosis };
+  return {
+    card,
+    callWS: callWS as HomeAssistant["callWS"],
+    recipe,
+    editor,
+    overview,
+    toggle,
+    expand,
+    tab,
+    save,
+    saveButton,
+    requests,
+    choose,
+    input,
+    firstDiagnosis,
+  };
 }
 
 it.each(["saved", "newly selected"])(
@@ -3338,31 +3377,157 @@ it("saves only the ions of the explicitly selected replacement water profile", a
   expect(requests("/set_water_targets")).toHaveLength(1);
 });
 
-it("retries a rejected water profile only after another explicit activation", async () => {
-  const first = Promise.withResolvers<void>();
-  const write = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
-  const { editor, expand, tab, choose, save, saveButton, requests } =
-    await mountWaterProfileEditor(write);
-  expect(editor.secondary).toBe("Pale hoppy");
+it.each([
+  [{ readOnly: true }, "Pale hoppy", ["80.005", "—", "—", "50", "150", "—"]],
+  [{ readOnly: true, custom: true }, "Custom composition", ["—", "—", "0", "—", "40.5", "—"]],
+  [{ readOnly: true, noTarget: true }, "Not set", []],
+] as const)("shows saved goals to a read-only user", async (options, title, values) => {
+  const { overview, toggle, requests } = await mountWaterProfileEditor(undefined, options);
+  expect(overview()?.textContent).toContain(title);
+  expect([...overview()!.querySelectorAll("dd")].map((item) => item.textContent)).toEqual(values);
+  expect(toggle()).toBeNull();
+  expect(requests("/set_water_targets")).toHaveLength(0);
+});
+
+it("retains a collapsed invalid water draft until explicit cancellation", async () => {
+  const { card, callWS, editor, overview, toggle, expand, tab, input, requests } =
+    await mountWaterProfileEditor(undefined, { duplicateAuthor: true });
+  await expand(true);
+  await tab("Custom");
+  const sulfate = input(4);
+  sulfate.value = ",";
+  sulfate.dispatchEvent(new Event("input"));
+  const author = editor.querySelector<HTMLElement & { value: number }>(".author ha-select")!;
+  author.dispatchEvent(new CustomEvent("selected", { detail: { value: 1 } }));
+  await nextTick();
+  await expand(false);
+  expect(editor.querySelector("[hidden][inert] form")).toBeTruthy();
+  expect(overview()?.textContent).toContain("80.005");
+  expect(overview()?.textContent).toContain("There are unsaved changes");
+  card.hass = { callWS, language: "ru", user: { is_admin: true } };
+  await nextTick();
+  await expand(true);
+  expect(overview()).toBeNull();
+  expect(input(4)).toBe(sulfate);
+  expect(sulfate.value).toBe(",");
+  expect(author.value).toBe(1);
+  editor.querySelector<HTMLElement>(".actions ha-button[appearance=plain]")!.click();
+  await nextTick();
+  await vi.waitFor(() => expect((editor.getRootNode() as ShadowRoot).activeElement).toBe(toggle()));
+  await expand(true);
+  expect(input(4)).toBeUndefined();
+  await tab("Свой");
+  expect(input(4).value).toBe("150");
+  expect(requests("/set_water_targets")).toHaveLength(0);
+});
+
+it("retains a rejected water draft and waits for a fresh read after explicit retry", async () => {
+  const reply = Promise.withResolvers<void>();
+  const readBack = Promise.withResolvers<void>();
+  const write = vi.fn().mockReturnValueOnce(reply.promise).mockResolvedValueOnce(undefined);
+  const { editor, overview, toggle, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(write, { readBack: () => readBack.promise });
   await expand(true);
   await tab("History");
   await choose(0);
-  expect(editor.secondary).toBe("Pale hoppy");
   await save();
   expect(saveButton().disabled).toBe(true);
+  expect(toggle().disabled).toBe(true);
   await save();
   expect(write).toHaveBeenCalledTimes(1);
-  expect(editor.secondary).toBe("Pale hoppy");
-  first.reject(new Error("Rejected"));
+  reply.reject({ code: "invalid_water_targets" });
   await vi.waitFor(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
   expect(saveButton().disabled).toBe(false);
   expect(write).toHaveBeenCalledTimes(1);
   await save();
-  await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
-  expect(editor.secondary).toBe("Pilsen");
+  expect(saveButton().disabled).toBe(true);
+  expect(overview()).toBeNull();
+  readBack.resolve();
+  await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
   const attempts = requests("/set_water_targets");
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
+});
+
+it.each([true, false])(
+  "reconciles a lost reply using the server (committed = %s)",
+  async (committed) => {
+    const { editor, overview, expand, tab, choose, save, saveButton, requests } =
+      await mountWaterProfileEditor(async (_message, commit) => {
+        if (committed) commit();
+        throw new Error("Missing reply");
+      });
+    await expand(true);
+    await tab("History");
+    await choose(0);
+    await save();
+    if (committed) {
+      await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
+    } else {
+      await vi.waitFor(() =>
+        expect(editor.querySelector("[role=alert]")?.textContent).toContain(
+          "The save was not confirmed",
+        ),
+      );
+      expect(saveButton().disabled).toBe(false);
+      expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+    }
+    expect(requests("/get")).toHaveLength(2);
+    expect(requests("/set_water_targets")).toHaveLength(1);
+  },
+);
+
+it("reconciles an unanswered water write and ignores its late acknowledgement", async () => {
+  const acknowledgement = Promise.withResolvers<void>();
+  const { overview, expand, tab, choose, save, requests } = await mountWaterProfileEditor(
+    async (_message, commit) => {
+      commit();
+      await acknowledgement.promise;
+    },
+  );
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await save();
+    expect(overview()).toBeNull();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(overview()?.textContent).toContain("Pilsen");
+    acknowledgement.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests("/get")).toHaveLength(2);
+    expect(requests("/set_water_targets")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the water draft and its revision on a conflict, and discards it on loss of rights", async () => {
+  const { card, callWS, editor, overview, expand, tab, choose, save, saveButton, requests } =
+    await mountWaterProfileEditor(async () => {
+      throw { code: "revision_conflict" };
+    });
+  await expand(true);
+  await tab("History");
+  await choose(0);
+  await save();
+  await vi.waitFor(() =>
+    expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
+  );
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+  expect(saveButton().disabled).toBe(true);
+  await save();
+  expect(requests("/set_water_targets")[0][0]).toMatchObject({ expected_revision: 1 });
+  expect(requests("/set_water_targets")).toHaveLength(1);
+  card.hass = { callWS, language: "en", user: { is_admin: false } };
+  await nextTick();
+  expect(editor.querySelector("form")).toBeNull();
+  expect(overview()?.textContent).toContain("Pale hoppy");
+  card.hass = { callWS, language: "en", user: { is_admin: true } };
+  await nextTick();
+  await expand(true);
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pale hoppy");
 });
 
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
@@ -3374,7 +3539,7 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
   await expand(false);
-  expect(editor.querySelector("form")).toBeNull();
+  expect(editor.querySelector("[hidden][inert] form")).toBeTruthy();
   await expand(true);
   await tab("Custom");
   input(4).value = "120,5";
