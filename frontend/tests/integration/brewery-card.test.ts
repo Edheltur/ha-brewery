@@ -269,11 +269,18 @@ function mountCatalog(
   callWS: HomeAssistant["callWS"],
   admin = false,
   loadBackendTranslation?: HomeAssistant["loadBackendTranslation"],
+  connection?: HomeAssistant["connection"],
 ) {
   const card = document.createElement("brewery-card") as CardElement;
   card.layout = undefined;
   card.preview = false;
-  card.hass = { language: "en", callWS, user: { is_admin: admin }, loadBackendTranslation };
+  card.hass = {
+    language: "en",
+    callWS,
+    user: { is_admin: admin },
+    loadBackendTranslation,
+    connection,
+  };
   document.body.append(card);
   return card;
 }
@@ -3024,6 +3031,7 @@ async function mountWaterProfileEditor(
     readOnly?: boolean;
     custom?: boolean;
     readBack?: () => Promise<void>;
+    connection?: HomeAssistant["connection"];
   } = {},
 ) {
   const author = { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} };
@@ -3106,7 +3114,12 @@ async function mountWaterProfileEditor(
       }
     }
   });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], !options.readOnly);
+  const card = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    !options.readOnly,
+    undefined,
+    options.connection,
+  );
   const root = card.shadowRoot!;
   await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
   const editor = await vi.waitFor(() => {
@@ -3502,6 +3515,68 @@ it("reconciles an unanswered water write and ignores its late acknowledgement", 
     vi.useRealTimers();
   }
 });
+
+it.each(["ack", "reconnect", "timeout"] as const)(
+  "reconciles an accepted water write after admin access is revoked (%s)",
+  async (scenario) => {
+    const reply = Promise.withResolvers<void>();
+    const readBack = Promise.withResolvers<void>();
+    const connection = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: vi.fn(async () => async () => {}),
+    });
+    const { card, callWS, editor, overview, toggle, expand, tab, choose, save, requests } =
+      await mountWaterProfileEditor(() => reply.promise, {
+        readBack: () => readBack.promise,
+        connection,
+      });
+    const back = () =>
+      card.shadowRoot!.querySelector<HTMLElementTagNameMap["ha-button"]>(".navigation ha-button")!;
+    await expand(true);
+    await tab("History");
+    await choose(0);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await save();
+      const reads = requests("/get").length;
+      card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+      await nextTick();
+      expect(editor.querySelector("form")).toBeNull();
+      expect(toggle()).toBeNull();
+      expect(back().disabled).toBe(true);
+      expect(overview()?.textContent).toContain("Pale hoppy");
+
+      if (scenario === "reconnect") {
+        connection.connected = false;
+        connection.dispatchEvent(new Event("disconnected"));
+        connection.connected = true;
+        connection.dispatchEvent(new Event("ready"));
+        await vi.advanceTimersByTimeAsync(0);
+      } else if (scenario === "timeout") {
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
+      const earlyReads = scenario === "ack" ? 0 : 1;
+      expect(requests("/get")).toHaveLength(reads + earlyReads);
+      expect(overview()?.textContent).toContain("Pale hoppy");
+      if (scenario !== "timeout") expect(back().disabled).toBe(true);
+
+      reply.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(requests("/get")).toHaveLength(reads + earlyReads + 1);
+      expect(overview()?.textContent).toContain("Pale hoppy");
+      expect(toggle()).toBeNull();
+      readBack.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(overview()?.textContent).toContain("Pilsen");
+      expect(editor.querySelector("form")).toBeNull();
+      expect(toggle()).toBeNull();
+      expect(back().disabled).toBe(false);
+      expect(requests("/set_water_targets")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("keeps the water draft and its revision on a conflict, and discards it on loss of rights", async () => {
   const { card, callWS, editor, overview, expand, tab, choose, save, saveButton, requests } =

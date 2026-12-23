@@ -67,25 +67,25 @@ const admin = computed<boolean>((previous) =>
 const stale = computed(
   () => !onlineContext.value || props.stale || hass.value?.connection?.connected === false,
 );
-type Write =
-  | { phase: "sending"; targets: Targets }
-  | { phase: "checking"; targets: Targets; acknowledged: boolean };
+type WriteRequest = { targets: Targets; revision: number };
+type Write = { request: WriteRequest } & (
+  | { phase: "sending" }
+  | { phase: "interrupted" }
+  | { phase: "unconfirmed" }
+  | { phase: "checking"; acknowledged: boolean; timedOut: boolean }
+);
 const write = shallowRef<Write>();
+const pending = computed(() => Boolean(write.value && write.value.phase !== "unconfirmed"));
 const failure = shallowRef<CatalogFailure>();
 const notice = ref<"profile_conflict" | "profile_unconfirmed">();
 const conflicted = computed(() => notice.value === "profile_conflict");
-watch(
-  () => Boolean(write.value),
-  (pending) => emit("sending", pending),
-  { flush: "sync" },
-);
+watch(pending, (pending) => emit("sending", pending), { flush: "sync" });
 onBeforeUnmount(() => {
   write.value = undefined;
   editor.value = undefined;
 });
 
-function reset() {
-  write.value = undefined;
+function discardEditor() {
   expanded.value = false;
   editor.value = undefined;
   dirty.value = false;
@@ -93,7 +93,21 @@ function reset() {
   notice.value = undefined;
 }
 
-watch([account, admin, () => props.recipeId], reset, { flush: "sync" });
+watch(
+  [account, () => props.recipeId],
+  () => {
+    write.value = undefined;
+    discardEditor();
+  },
+  { flush: "sync" },
+);
+watch(
+  admin,
+  (allowed) => {
+    if (!allowed) discardEditor();
+  },
+  { flush: "sync" },
+);
 
 async function focus(element: typeof action) {
   await nextTick();
@@ -101,7 +115,7 @@ async function focus(element: typeof action) {
 }
 
 function toggle() {
-  if (!admin.value || !onlineContext.value || props.blocked || write.value) return;
+  if (!admin.value || !onlineContext.value || props.blocked || pending.value) return;
   if (expanded.value) {
     expanded.value = false;
     void focus(action);
@@ -114,28 +128,30 @@ function toggle() {
 }
 
 function finish() {
-  reset();
+  discardEditor();
   void focus(action);
 }
 
 function cancel() {
-  if (!write.value && onlineContext.value) finish();
+  if (!pending.value && onlineContext.value) finish();
 }
 
-function check(request: Write, acknowledged: boolean) {
-  if (write.value !== request) return;
-  write.value = { ...request, phase: "checking", acknowledged };
+function check(request: WriteRequest, acknowledged: boolean, timedOut = false) {
+  write.value = { request, phase: "checking", acknowledged, timedOut };
+  props.refresh();
 }
 
 watch(
-  write,
+  () => {
+    const current = write.value;
+    return current?.phase === "sending" || current?.phase === "interrupted"
+      ? current.request
+      : undefined;
+  },
   (request, _, onCleanup) => {
-    if (request?.phase !== "sending") return;
-    // A socket can stay connected without ever delivering the command response.
-    const timeout = setTimeout(() => {
-      check(request, false);
-      props.refresh();
-    }, 15_000);
+    if (!request) return;
+    // Keep the original deadline even if an earlier reconnect read still sees the old revision.
+    const timeout = setTimeout(() => check(request, false, true), 15_000);
     onCleanup(() => clearTimeout(timeout));
   },
   { flush: "sync" },
@@ -146,7 +162,7 @@ watch(
   ([online, connection], [wasOnline, previousConnection], onCleanup) => {
     const interrupted = () => {
       const current = write.value;
-      if (current?.phase === "sending") check(current, false);
+      if (current?.phase === "sending") write.value = { ...current, phase: "interrupted" };
     };
     if (
       !online ||
@@ -165,19 +181,33 @@ watch(
   () => props.readVersion,
   () => {
     const current = write.value;
-    if (stale.value || current?.phase !== "checking") return;
-    // The recipe screen increments this only for an accepted server read.
-    if (sameTargets(props.water.targets, current.targets)) {
+    if (
+      stale.value ||
+      !current ||
+      (current.phase !== "checking" && current.phase !== "interrupted")
+    )
+      return;
+    // A read can confirm the requested targets before the ACK, but the old revision can
+    // still be visible while the write is running.
+    if (sameTargets(props.water.targets, current.request.targets)) {
+      write.value = undefined;
       finish();
       return;
     }
-    write.value = undefined;
-    notice.value =
-      current.acknowledged || props.revision !== editor.value?.revision
-        ? "profile_conflict"
-        : "profile_unconfirmed";
+    if (current.phase === "interrupted") return;
+    write.value = current.timedOut ? { request: current.request, phase: "unconfirmed" } : undefined;
+    if (editor.value)
+      notice.value =
+        current.acknowledged || props.revision !== current.request.revision
+          ? "profile_conflict"
+          : "profile_unconfirmed";
   },
 );
+
+function writePhase(request: WriteRequest) {
+  const current = write.value;
+  return current?.request === request ? current.phase : undefined;
+}
 
 async function save(targets?: Targets) {
   const client = hass.value;
@@ -187,7 +217,7 @@ async function save(targets?: Targets) {
     !draft ||
     stale.value ||
     props.blocked ||
-    write.value ||
+    pending.value ||
     conflicted.value
   )
     return;
@@ -197,19 +227,34 @@ async function save(targets?: Targets) {
   }
   failure.value = undefined;
   notice.value = undefined;
-  const request: Write = { targets, phase: "sending" };
-  write.value = request;
+  const request: WriteRequest = { targets, revision: draft.revision };
+  write.value = { request, phase: "sending" };
   try {
     await recipeCatalog(client).setWaterTargets(props.recipeId, draft.revision, targets);
-    if (write.value !== request) return;
+    const phase = writePhase(request);
+    if (!phase) return;
+    if (phase === "unconfirmed") {
+      // The timeout read released the UI. A late ACK refreshes the summary without
+      // taking ownership of any editor opened since then.
+      write.value = undefined;
+      props.refresh();
+      return;
+    }
     check(request, true);
-    props.refresh();
   } catch (error) {
-    if (write.value !== request) return;
+    const phase = writePhase(request);
+    if (!phase) return;
+    if (phase === "unconfirmed") {
+      write.value = undefined;
+      return;
+    }
     const code = wsErrorCode(error);
     if (typeof code !== "string" || code === "unknown_error") {
       check(request, false);
-      props.refresh();
+      return;
+    }
+    if (!editor.value) {
+      check(request, false);
       return;
     }
     if (code === "revision_conflict") {
@@ -219,9 +264,13 @@ async function save(targets?: Targets) {
       return;
     }
     const message = await breweryWsError(client, error);
-    if (write.value !== request) return;
-    failure.value = message;
-    write.value = undefined;
+    if (!writePhase(request)) return;
+    if (editor.value) {
+      failure.value = message;
+      write.value = undefined;
+    } else {
+      check(request, false);
+    }
   }
 }
 </script>
@@ -240,7 +289,7 @@ async function save(targets?: Targets) {
         :path="pencilIcon"
         :aria-expanded="false"
         :aria-controls="editor ? id : undefined"
-        :disabled.prop="blocked || (!editor && stale)"
+        :disabled.prop="pending || blocked || (!editor && stale)"
         @click="toggle"
       />
       <ha-button
@@ -250,7 +299,7 @@ async function save(targets?: Targets) {
         appearance="plain"
         :aria-expanded="expanded"
         :aria-controls="editor ? id : undefined"
-        :disabled.prop="Boolean(write) || blocked || (!editor && stale)"
+        :disabled.prop="pending || blocked || (!editor && stale)"
         @click="toggle"
       >
         {{ i18n.t(expanded ? "water.profiles.collapse" : "ui.actions.select") }}
@@ -279,7 +328,7 @@ async function save(targets?: Targets) {
       <WaterProfilePicker
         :water="editor.water"
         :visible="expanded && onlineContext"
-        :disabled="Boolean(write) || Boolean(blocked)"
+        :disabled="pending || Boolean(blocked)"
         :save-disabled="stale || conflicted"
         @dirty="dirty = $event"
         @save="save"
@@ -293,6 +342,9 @@ async function save(targets?: Targets) {
         }}
         <code v-if="failure?.path && !failure.message">{{ failure.path }}</code>
       </ha-alert>
+    </div>
+
+    <template v-if="expanded || !editor">
       <p v-if="write?.phase === 'checking'" role="status">
         {{ i18n.t("water.messages.profile_checking") }}
       </p>
@@ -308,7 +360,7 @@ async function save(targets?: Targets) {
       >
         {{ i18n.t("ui.actions.retry") }}
       </ha-button>
-    </div>
+    </template>
   </section>
 </template>
 
