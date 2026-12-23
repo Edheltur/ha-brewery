@@ -17,9 +17,10 @@ type Draft = Pick<
   "milling_indices" | "grain_conditioning"
 >;
 const props = defineProps<{
-  recipeId: string;
-  recipeRevision: number;
-  scale: number | undefined;
+  recipeId?: string;
+  recipeRevision?: number;
+  snapshot?: Preview;
+  scale?: number;
   saved?: Draft;
   defaultConditioning?: number;
   initialDraft?: GrainInput;
@@ -27,6 +28,7 @@ const props = defineProps<{
   requireReconfirmation?: boolean;
   restoreFocus?: boolean;
   editing?: boolean;
+  autosave?: boolean;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   reload: [];
   draftChange: [draft: GrainInput];
   previewPaused: [paused: boolean];
+  conditioningActive: [active: boolean];
 }>();
 const { onlineContext, hass, i18n, formatting } = useRecipeScreenUi();
 const initialSelection = props.initialDraft?.selection;
@@ -49,6 +52,21 @@ const initialConditioning = props.saved
   ? props.saved.grain_conditioning
   : props.defaultConditioning;
 const conditioning = ref(props.initialDraft?.conditioning);
+const conditioningActive = ref(false);
+
+function changeConditioning(text: string) {
+  if (props.autosave && !conditioningActive.value) {
+    conditioningActive.value = true;
+    emit("conditioningActive", true);
+  }
+  conditioning.value = text;
+}
+
+function finishConditioning() {
+  if (!conditioningActive.value) return;
+  conditioningActive.value = false;
+  emit("conditioningActive", false);
+}
 function publishDraft() {
   emit("draftChange", {
     selection: selection.value,
@@ -84,8 +102,14 @@ const validPercentage = computed(() => {
   const value = percentage.value;
   return value === undefined ? !conditioning.value?.trim() : value >= 0 && value <= 100;
 });
-const preview = shallowRef<Preview>();
-const ready = ref(false);
+function completeConditioningOnEnter(event: KeyboardEvent) {
+  if (!props.autosave) return;
+  event.preventDefault();
+  finishConditioning();
+}
+
+const preview = shallowRef<Preview | undefined>(props.snapshot);
+const ready = ref(!!props.snapshot);
 let previewKey: string | undefined;
 const pending = ref(false);
 const error = ref(false);
@@ -106,7 +130,9 @@ const checked = computed(() =>
 function payload(): Draft {
   return {
     ...(selection.value !== undefined ? { milling_indices: selection.value } : {}),
-    ...(selection.value?.length !== 0 && validPercentage.value && percentage.value !== undefined
+    ...((props.autosave || selection.value?.length !== 0) &&
+    validPercentage.value &&
+    percentage.value !== undefined
       ? { grain_conditioning: percentage.value }
       : {}),
   };
@@ -148,12 +174,13 @@ watch(
     // A direct shallowRef source would also trigger on same-availability HA updates.
     () => selection.value,
     conditioning,
+    conditioningActive,
     needsConfirmation,
     retry,
     connectionReady,
   ],
   async ([recipeId, revision, scale], previous, onCleanup) => {
-    if (unmounting) return;
+    if (unmounting || recipeId === undefined || revision === undefined) return;
     const client = hass.value;
     ready.value = false;
     if (props.editing && !connectionReady.value && pending.value && !preview.value)
@@ -164,21 +191,28 @@ watch(
     }
     error.value = false;
     if (!props.editing) stale.value = false;
-    const invalid = selection.value?.length !== 0 && !validPercentage.value;
+    const invalid = (props.autosave || selection.value?.length !== 0) && !validPercentage.value;
     if (props.editing) {
       if (!invalid && !needsConfirmation.value) emit("change", payload(), false, []);
       else emit("change", payload(), false, [], true);
     }
     if (!connectionReady.value) previewKey = undefined;
-    if (!client || !connectionReady.value || scale === undefined || invalid) return;
+    if (
+      !client ||
+      !connectionReady.value ||
+      scale === undefined ||
+      invalid ||
+      conditioningActive.value
+    )
+      return;
     // Reconnection alone does not retry an interrupted editor preview.
-    if (props.editing && previous?.at(-1) === false) return;
+    if (props.editing && !props.autosave && previous?.at(-1) === false) return;
     if (props.editing && (stale.value || initialPreviewPaused)) {
       const grainChanged =
         previous?.length &&
         (selection.value !== previous[3] ||
           conditioning.value !== previous[4] ||
-          needsConfirmation.value !== previous[5]);
+          needsConfirmation.value !== previous[6]);
       if (!grainChanged) return;
       if (stale.value) {
         emit("reload");
@@ -223,9 +257,15 @@ watch(
         if (props.editing) selection.value = [];
         return;
       }
-      error.value = !props.editing;
+      error.value = !props.editing || !!props.autosave;
       stale.value = code === "planning_conflict";
-      if (props.editing && !preview.value && !stale.value && code !== "milling_selection_outdated")
+      if (
+        props.editing &&
+        !props.autosave &&
+        !preview.value &&
+        !stale.value &&
+        code !== "milling_selection_outdated"
+      )
         pauseInitialPreview();
     } finally {
       if (active) pending.value = false;
@@ -243,7 +283,7 @@ watch(
     <GrainSummary
       :total="preview?.grain.total_mass"
       :milling="preview?.grain.milling_mass"
-      :reserve-status="!editing"
+      :reserve-status="!editing && !snapshot"
       :outdated="outdated"
       :pending="!editing && pending"
     />
@@ -297,21 +337,24 @@ watch(
       "
       :outdated="outdated"
     >
-      <DecimalInput
-        class="conditioning"
-        draft-focus-name="grain_conditioning"
-        :restore-focus="restoreFocus"
-        :value="conditioningText"
-        :label="i18n.t('ui.planning.grain_moistening')"
-        unit="%"
-        :disabled="disabled || (preview && !checked.length && !needsConfirmation)"
-        :deferred-error="
-          validPercentage || selection?.length === 0 || (preview && !checked.length)
-            ? undefined
-            : i18n.t('ui.form.invalid')
-        "
-        @input="conditioning = $event"
-      />
+      <div @focusout="finishConditioning" @keydown.enter="completeConditioningOnEnter">
+        <DecimalInput
+          class="conditioning"
+          draft-focus-name="grain_conditioning"
+          :restore-focus="restoreFocus"
+          :value="conditioningText"
+          :label="i18n.t('ui.planning.grain_moistening')"
+          unit="%"
+          :disabled="disabled || (!autosave && preview && !checked.length && !needsConfirmation)"
+          :deferred-error="
+            validPercentage ||
+            (!autosave && (selection?.length === 0 || (preview && !checked.length)))
+              ? undefined
+              : i18n.t('ui.form.invalid')
+          "
+          @input="changeConditioning"
+        />
+      </div>
     </GrainConditioning>
     <GrainConditioning
       v-else-if="preview?.grain.requires_milling && preview.grain.conditioning"

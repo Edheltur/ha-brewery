@@ -457,6 +457,15 @@ function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
   });
 }
 
+const technologyNeedsReview = computed(() => {
+  const page = screen.value;
+  return (
+    page.name === "planning" &&
+    needsReview.value.some(
+      (marker) => marker.kind === "batch-technology" && marker.id === page.batchId,
+    )
+  );
+});
 provide(missingBatchRoute, leaveMissingBatch);
 </script>
 
@@ -465,7 +474,11 @@ provide(missingBatchRoute, leaveMissingBatch);
     {{ i18n.t("ui.navigation.interrupted_write") }}
     <div v-for="marker in needsReview" :key="JSON.stringify(marker)">
       {{ i18n.t(`ui.navigation.${marker.kind}`) }}
-      <ha-button appearance="plain" @click="navigation.acknowledge(marker)">
+      <ha-button
+        v-if="marker.kind !== 'batch-technology'"
+        appearance="plain"
+        @click="navigation.acknowledge(marker)"
+      >
         {{ i18n.t("ui.navigation.verified") }}
       </ha-button>
     </div>
@@ -523,6 +536,8 @@ provide(missingBatchRoute, leaveMissingBatch);
     :creation="navigation.creation(current.key, screen)"
     :export-lease="batchExportLease"
     :batch-id="screen.batchId"
+    :technology-review="technologyNeedsReview"
+    :mark-technology="navigation.markTechnology"
     :tab="current.context?.tab"
     @tab="navigation.setBatchTab"
     :drafts="planningDrafts"

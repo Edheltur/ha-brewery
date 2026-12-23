@@ -507,6 +507,56 @@ module.exports = {
     behavior: layout,
     targets: { scale: target(".scale-unavailable", "gap") },
   },
+  "technology-inline": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        waterPlanning: "target",
+        technologyInline: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-technology").click();
+      const panel = card.locator("#batch-panel-technology");
+      const lower = panel.locator('[data-form-field="mash_ph_lower"] input');
+      const upper = panel.locator('[data-form-field="mash_ph_upper"] input');
+      await lower.waitFor();
+      const prechiller = panel.locator('[data-form-field="use_prechiller"] ha-switch');
+      await prechiller.waitFor();
+      await panel.locator("fieldset ha-checkbox").last().waitFor();
+      return {
+        card,
+        async check() {
+          await within(panel);
+          assert.equal(await panel.locator("fieldset ha-checkbox").count(), 2);
+          assert.equal(await panel.locator(".water-proportions > span").count(), 3);
+          assert.equal(await prechiller.evaluate((element) => element.checked), true);
+          const track = prechiller.locator(".switch");
+          assert.notEqual(
+            await track.evaluate((element) => getComputedStyle(element).backgroundColor),
+            "rgba(0, 0, 0, 0)",
+          );
+          assert.ok(Math.abs(Number((await lower.inputValue()).replace(",", ".")) - 5.25) < 0.0001);
+          await lower.focus();
+          await lower.press("Tab");
+          assert.ok(await upper.evaluate((input) => input.matches(":focus")));
+          await upper.press("Shift+Tab");
+          assert.ok(await lower.evaluate((input) => input.matches(":focus")));
+          await lower.blur();
+          assert.equal(
+            await page.evaluate(
+              () =>
+                window.calls.filter((call) =>
+                  /patch_(grain|cooling)|set_mash_ph_target/.test(call.type),
+                ).length,
+            ),
+            0,
+          );
+        },
+      };
+    },
+    behavior: layout,
+    targets: { technology: target("#batch-panel-technology", "width", "font-size") },
+  },
   "spacing-mash-ph": {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, {
@@ -516,11 +566,15 @@ module.exports = {
       });
       await card.locator(".batches ha-list-item-button").click();
       await card.locator("#batch-tab-technology").click();
-      await card
-        .getByText(language === "ru" ? "Изменить целевой pH" : "Edit mash pH target", {
+      const edit = card.getByText(
+        language === "ru" ? "Изменить целевой pH" : "Edit mash pH target",
+        {
           exact: true,
-        })
-        .click();
+        },
+      );
+      const row = card.locator('[data-form-row="mash_ph_lower"]');
+      await row.or(edit).waitFor();
+      if (await edit.isVisible()) await edit.click();
       await card.locator('[data-form-row="mash_ph_lower"] .row-help').waitFor();
       return { card };
     },

@@ -12,7 +12,6 @@ from custom_components.brewery.documents.batch_planning import (
     BatchStartedError,
     DirectWaterCalculation,
     InverseWaterCalculation,
-    MillingSelectionOutdatedError,
     WaterPlanAcceptance,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -742,10 +741,16 @@ class BatchPlanningTest(unittest.TestCase):
             recipe_id,
             _PLANNED_AT,
             expected_recipe_revision=record.revision,
-            clarifications={"milling_indices": [0], "chiller_type": "immersion"},
+            clarifications={
+                "milling_indices": [0],
+                "chiller_type": "immersion",
+                "grain_conditioning": {"unit": "%", "value": 2},
+            },
             **_VOLUMES,
         )
         recipe["name"] = "Renamed"
+        grains[0]["amount"] = {**grains[0]["amount"], "value": 4}
+        grains[0]["color"] = {"unit": "SRM", "value": 42}
         renamed = self.catalog.reimport(
             recipe_id,
             json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
@@ -769,6 +774,7 @@ class BatchPlanningTest(unittest.TestCase):
             {
                 "chiller_type": "immersion",
                 "milling_selection_outdated": True,
+                "grain_conditioning": {"unit": "%", "value": 2},
                 "mash_ph_target": {"lower": 5.2, "upper": 5.6},
             },
         )
@@ -784,27 +790,41 @@ class BatchPlanningTest(unittest.TestCase):
             )
         self.assertEqual(conflict.exception.current, self.catalog.read(recipe_id))
         self.assertEqual(len(self.store.list_documents("batch")), 1)
-        self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        conditioned = self.planning.patch_milling(
+            changed.payload["id"],
+            expected_revision=changed.revision,
+            expected_recipe_revision=reimported.revision,
+            indices=None,
+            conditioning_changed=True,
+            conditioning=0,
+        )
+        self.assertTrue(
+            conditioned.payload["clarifications"]["milling_selection_outdated"]
+        )
+        self.assertEqual(
+            conditioned.payload["clarifications"]["grain_conditioning"]["value"], 0
+        )
+        started = self.planning.start(
+            changed.payload["id"],
+            expected_revision=conditioned.revision,
+            expected_recipe_revision=reimported.revision,
+        )
+        self.assertNotIn("milling_indices", started.payload["clarifications"])
+        fresh = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
 
-        batch_id = batch.payload["id"]
-        with self.assertRaises(MillingSelectionOutdatedError):
-            self.planning.start(
-                batch_id,
-                expected_revision=changed.revision,
-                expected_recipe_revision=reimported.revision,
-            )
+        batch_id = fresh.payload["id"]
         with self.assertRaisesRegex(ValueError, "eligible grain"):
             self.planning.update_milling(
                 batch_id,
-                expected_revision=changed.revision,
+                expected_revision=fresh.revision,
                 expected_recipe_revision=reimported.revision,
                 indices=[0],
                 conditioning=2,
             )
-        self.assertEqual(self.planning.read(batch_id), changed)
+        self.assertEqual(self.planning.read(batch_id), fresh)
         confirmed = self.planning.update_milling(
             batch_id,
-            expected_revision=changed.revision,
+            expected_revision=fresh.revision,
             expected_recipe_revision=reimported.revision,
             indices=[],
             conditioning=2,
@@ -830,7 +850,7 @@ class BatchPlanningTest(unittest.TestCase):
             clarifications={"milling_indices": []},
             **_VOLUMES,
         )
-        grains[1]["amount"]["value"] += 1
+        grains[1]["grain_group"] = "flaked"
         self.catalog.reimport(
             recipe_id,
             json.dumps({"beerjson": {"version": 2.06, "recipes": [recipe]}}),
@@ -880,7 +900,7 @@ class BatchPlanningTest(unittest.TestCase):
         source = json.loads(self._beerjson())
         recipe = source["beerjson"]["recipes"][0]
         recipe["name"] = "Reimported malt bill"
-        recipe["ingredients"]["fermentable_additions"][0]["amount"]["value"] += 1
+        recipe["ingredients"]["fermentable_additions"][0]["name"] = "Replacement malt"
         raw = json.dumps(source)
 
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:

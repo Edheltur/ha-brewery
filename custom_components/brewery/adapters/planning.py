@@ -271,6 +271,10 @@ def _get(
                 "code": match["code"],
                 "name": match["name"],
             }
+    if recipe is None and (snapshot := brew.get("recipe")) is not None:
+        result["grain_snapshot"] = _grain_view(
+            snapshot, batch.get("clarifications", {})
+        )
     if is_completed_brew(batch):
         result["completed_brew"] = True
     if recipe is not None:
@@ -407,6 +411,10 @@ def _preview_grain(planning: BatchPlanning, msg: dict[str, Any]) -> GrainPreview
     )
     clarifications = _grain_clarifications(msg)
     validate_milling_selection(recipe, clarifications.get("milling_indices", []))
+    return _grain_view(recipe, clarifications)
+
+
+def _grain_view(recipe: Recipe, clarifications: Clarifications) -> GrainPreview:
     options: list[Option] = []
     for index, addition, amount in milling_options(recipe):
         option: Option = {"index": index, "name": addition["name"], "mass": amount}
@@ -608,6 +616,37 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                     batch_id,
                     expected_revision=revision,
                     target=_mash_ph_target(msg["mash_ph_target"]),
+                )
+            )
+        case "brewery/batches/patch_cooling":
+            changes = msg["changes"]
+            return _result(
+                planning.patch_cooling(
+                    batch_id,
+                    expected_revision=revision,
+                    clear_type="chiller_type" in changes
+                    and changes["chiller_type"] is None,
+                    clear_prechiller="use_prechiller" in changes
+                    and changes["use_prechiller"] is None,
+                    cooling=_cooling_clarifications(
+                        {
+                            key: value
+                            for key, value in changes.items()
+                            if value is not None
+                        }
+                    ),
+                )
+            )
+        case "brewery/batches/patch_grain":
+            changes = msg["changes"]
+            return _result(
+                planning.patch_milling(
+                    batch_id,
+                    expected_revision=revision,
+                    expected_recipe_revision=msg["expected_recipe_revision"],
+                    indices=changes.get("milling_indices"),
+                    conditioning_changed="grain_conditioning" in changes,
+                    conditioning=_conditioning(changes.get("grain_conditioning")),
                 )
             )
         case "brewery/batches/set_cooling":

@@ -7,7 +7,7 @@ document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
 document.body.classList.toggle("dark", params.has("dark"));
 // The standalone fixture has no HA theme provider. Supply the missing theme
 // inputs for both builds, without styling the controls or their shadow roots.
-if (params.has("operationRows")) {
+if (params.has("operationRows") || params.has("technologyInline")) {
   document.body.style.cssText += `
     --wa-border-style: solid;
     --wa-focus-ring: 2px solid var(--primary-color);
@@ -19,6 +19,16 @@ if (params.has("operationRows")) {
     --ha-color-fill-primary-loud-resting: var(--primary-color);
     --primary-color: #038aca;
     --secondary-background-color: ${params.has("dark") ? "#303030" : "#efefef"};
+  `;
+}
+if (params.has("technologyInline")) {
+  document.body.style.cssText += `
+    color: var(--primary-text-color);
+    --ha-color-fill-primary-normal-resting: var(--primary-color);
+    --ha-color-border-primary-loud: var(--primary-color);
+    --ha-color-on-primary-normal: white;
+    --ha-color-on-neutral-normal: var(--primary-text-color);
+    --ha-color-fill-disabled-quiet-resting: var(--secondary-background-color);
   `;
 }
 const buttonStyles = params.has("buttonStyles");
@@ -474,6 +484,7 @@ window.fixture = {
   },
 };
 const waterPlanning = params.get("waterPlanning");
+const technologyInline = params.has("technologyInline");
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
 const liters = {
@@ -494,6 +505,14 @@ function waterBatch() {
     batch: {
       id: "batch-1",
       brew: { recipe_id: recipe.id, planned_at: date },
+      ...(technologyInline && {
+        clarifications: {
+          chiller_type: "immersion",
+          use_prechiller: true,
+          milling_indices: [0],
+          grain_conditioning: { value: 2, unit: "%" },
+        },
+      }),
       water_plan: {
         ...Object.fromEntries(
           Object.entries(liters).map(([field, value]) => [
@@ -516,6 +535,14 @@ function waterBatch() {
         ...liters,
         scale_recipe: false,
         ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
+        ...(technologyInline && {
+          mash_ph_lower: 5.25,
+          mash_ph_upper: 5.65,
+          mash_ph_lower_default: 5.2,
+          mash_ph_upper_default: 5.6,
+          chiller_type: "immersion",
+          use_prechiller: true,
+        }),
       },
       schema: [
         ...Object.keys(liters).map((field) => ({
@@ -529,6 +556,38 @@ function waterBatch() {
               {
                 name: "scale_recipe",
                 label_key: "ui.planning.scale_recipe",
+                selector: { boolean: {} },
+              },
+            ]
+          : []),
+        ...(technologyInline
+          ? [
+              ...["lower", "upper"].map((side) => ({
+                name: "mash_ph_" + side,
+                label_key: "ui.planning.mash_ph_" + side,
+                required: true,
+                selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
+              })),
+              {
+                name: "chiller_type",
+                label_key: "batch.fields.chiller_type",
+                selector: {
+                  select: {
+                    options: ["unspecified", "immersion", "counterflow", "plate", "none"].map(
+                      (value) => ({
+                        value,
+                        label_key:
+                          value === "unspecified"
+                            ? "ui.planning.chiller_unspecified"
+                            : `batch.chiller_types.${value}.title`,
+                      }),
+                    ),
+                  },
+                },
+              },
+              {
+                name: "use_prechiller",
+                label_key: "batch.fields.use_prechiller",
                 selector: { boolean: {} },
               },
             ]
@@ -772,6 +831,23 @@ const callWS = async (msg) => {
       };
     }
     case "brewery/batches/preview_grain":
+      if (technologyInline)
+        return {
+          options: [
+            { index: 0, name: "Weyermann Pale Ale", mass: { value: 5.364, unit: "kg" } },
+            { index: 1, name: "Caramel Pils", mass: { value: 0.486, unit: "kg" } },
+          ],
+          grain: {
+            has_grain: true,
+            requires_milling: true,
+            total_mass: { value: 5.85, unit: "kg" },
+            milling_mass: { value: 5.364, unit: "kg" },
+            conditioning: {
+              percentage: { value: 2, unit: "%" },
+              water_mass: { value: 107.28, unit: "g" },
+            },
+          },
+        };
       return { options: [], grain: { has_grain: false } };
     case "brewery/recipes/set_water_targets":
       if (!buttonStyles) throw Error(msg.type);

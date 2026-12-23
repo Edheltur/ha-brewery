@@ -82,6 +82,7 @@ function writeMarker(value: unknown): WriteMarker | undefined {
   switch (marker?.kind) {
     case "import":
       return { kind: "import" };
+    case "batch-technology":
     case "reimport":
     case "create-batch":
     case "create-recipe":
