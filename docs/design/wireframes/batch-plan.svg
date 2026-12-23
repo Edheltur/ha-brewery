@@ -79,10 +79,10 @@
     <text x="16" y="93" class="muted">Объёмы можно вводить независимо.</text>
   </g>
   <g transform="translate(0 390)">
-  <text x="16" y="23" class="muted">Обзор · сохранённый план</text>
+  <text x="16" y="23" class="muted">Обзор · сброс помола, запуск доступен</text>
   <text x="394" y="23" class="muted">Технология · сохранённый план</text>
   <g transform="translate(8 34)">
-    <rect x="0" y="0" width="362" height="548" rx="12" fill="#fff" stroke="#e0e0e0"/>
+    <rect x="0" y="0" width="362" height="595" rx="12" fill="#fff" stroke="#e0e0e0"/>
     <use href="#back-arrow" x="16" y="13"/><text x="38" y="26" class="link">Каталог</text>
     <use href="#glass" x="16" y="35"/><text x="52" y="57" class="heading">Завтрак Декабриста</text>
     <text x="16" y="80" class="muted">Светлый эль (Blonde Ale) · BJCP 18A</text>
@@ -114,10 +114,12 @@
     <path d="M16 328H346" class="rule"/>
     <rect x="16" y="386" width="330" height="44" rx="5" fill="#f3f3f3"/>
     <text x="28" y="413" class="value">Задачи подготовки</text><text x="334" y="413" text-anchor="end">⌄</text>
-    <rect x="16" y="441" width="278" height="44" rx="22" fill="#009ac7"/>
-    <text x="155" y="468" class="action" text-anchor="middle">Начать варку</text>
-    <rect x="302" y="441" width="44" height="44" rx="22" fill="#f3f3f3"/>
-    <g fill="#5e5e5e" aria-label="Дополнительные действия"><circle cx="316" cy="463" r="2"/><circle cx="324" cy="463" r="2"/><circle cx="332" cy="463" r="2"/></g>
+    <g transform="translate(16 443)" fill="none" stroke="#a86800" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L17 16H1ZM9 6V10"/><circle cx="9" cy="13" r="0.7" fill="#a86800" stroke="none"/></g>
+    <text x="42" y="454">Выбор помола сброшен после изменения</text><text x="42" y="471">рецепта. Проверьте состав перед варкой.</text>
+    <rect x="16" y="488" width="278" height="44" rx="22" fill="#009ac7"/>
+    <text x="155" y="515" class="action" text-anchor="middle">Начать варку</text>
+    <rect x="302" y="488" width="44" height="44" rx="22" fill="#f3f3f3"/>
+    <g fill="#5e5e5e" aria-label="Дополнительные действия"><circle cx="316" cy="510" r="2"/><circle cx="324" cy="510" r="2"/><circle cx="332" cy="510" r="2"/></g>
     </g>
   </g>
   <g transform="translate(386 34)">
