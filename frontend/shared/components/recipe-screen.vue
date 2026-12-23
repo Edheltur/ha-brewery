@@ -10,7 +10,7 @@ const props = defineProps<{
   scrollReady?: boolean;
   title?: string;
   focusableTitle?: boolean;
-  fillPanel?: boolean;
+  centerContent?: boolean;
   failure?: CatalogFailure;
   canBack?: boolean;
   backDisabled?: boolean;
@@ -55,7 +55,7 @@ const initial = computed(
     class="card"
     :class="{
       initial,
-      'fill-panel': fillPanel && !initial,
+      'center-content': centerContent && !initial,
       'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
     }"
     :aria-busy="!!opening || initial || loading || i18n.status === 'switching'"
@@ -102,20 +102,18 @@ const initial = computed(
   padding: var(--ha-space-4, 16px);
   overflow-wrap: anywhere;
 }
-.fill-panel {
-  box-sizing: border-box;
-  min-block-size: calc(100dvh - var(--header-height, 56px));
+.center-content {
   display: flex;
   flex-direction: column;
 }
-.fill-panel > .screen-content {
+.center-content > .screen-content {
   flex: 1;
   display: flex;
   flex-direction: column;
 }
 .initial {
   box-sizing: border-box;
-  min-height: 80vh;
+  min-block-size: 80vh;
   display: grid;
   grid-template-areas: "screen";
 }

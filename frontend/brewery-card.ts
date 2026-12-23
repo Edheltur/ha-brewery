@@ -329,7 +329,7 @@ class CardRuntime {
           currentBrew: type === currentBrewType,
           inView: this.#inView,
           scrollHost: preview || (!panel && !localScroll) ? undefined : this.mount,
-          panelScroll: panel,
+          panelScroll: panel && !preview,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
           startSession: this.#session?.start,
