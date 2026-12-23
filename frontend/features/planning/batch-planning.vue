@@ -276,10 +276,6 @@ function changeCooling(name: string, values: FormValues) {
   if (field === "chiller_type") {
     coolingChoice.value = values.chiller_type;
     changes.chiller_type = desired.chiller_type ?? null;
-    if (changes.chiller_type === "none") {
-      delete changes.use_prechiller;
-      coolingFormView.value?.setBoolean("use_prechiller", false);
-    }
   } else changes.use_prechiller = desired.use_prechiller ?? null;
   coolingChanges.value = { ...changes };
   setTechnologyIntent("cooling", {
@@ -509,6 +505,8 @@ function technologyDelta(intent: TechnologyCommand, current: Batch): TechnologyC
   switch (intent.type) {
     case "brewery/batches/patch_cooling": {
       const changes = { ...intent.changes };
+      // Hiding the switch preserves its draft until the server confirms the chiller change.
+      if (changes.chiller_type === "none") delete changes.use_prechiller;
       if (changes.chiller_type === (saved?.chiller_type ?? null)) delete changes.chiller_type;
       if (changes.use_prechiller === (saved?.use_prechiller ?? null)) delete changes.use_prechiller;
       return Object.keys(changes).length ? { ...intent, changes } : undefined;
@@ -558,7 +556,13 @@ async function flushTechnology() {
   if (!command) {
     setTechnologyIntent(group, undefined);
     if (group === "mash_ph") mashPhDraft.value = undefined;
-    if (group === "cooling") coolingChanges.value = {};
+    if (group === "cooling") {
+      coolingChanges.value = {};
+      coolingFormView.value?.setBoolean(
+        "use_prechiller",
+        savedCooling.value?.use_prechiller === true,
+      );
+    }
     return;
   }
   const basis = technologyBasis(group, current);
@@ -590,6 +594,16 @@ async function flushTechnology() {
       const latest = technologyIntents.value.get(group);
       if (latest && latest !== intent && technologyBases.get(latest) === basis)
         technologyBases.set(latest, technologyBasis(group, batch.value));
+      if (
+        group === "cooling" &&
+        (latest === intent ||
+          (latest?.type === "brewery/batches/patch_cooling" &&
+            latest.changes.use_prechiller === undefined))
+      )
+        coolingFormView.value?.setBoolean(
+          "use_prechiller",
+          savedCooling.value?.use_prechiller === true,
+        );
       if (latest === intent) {
         setTechnologyIntent(group, undefined);
         if (group === "mash_ph" && mashPhDraft.value === submittedPh) mashPhDraft.value = undefined;

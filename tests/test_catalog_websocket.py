@@ -2245,6 +2245,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         async def read() -> dict:
             return (await self._batch_command("get", batch_id=batch_id))["result"]
 
+        initial = await read()
+        self.client = self._connect(admin=False)
+        for group, changes, basis in (
+            ("cooling", {"use_prechiller": True}, {}),
+            ("grain", {"milling_indices": []}, {"expected_recipe_revision": 1}),
+        ):
+            with self.subTest(group=group):
+                reply = await patch(group, changes, 1, **basis)
+                self.assertEqual(reply["error"]["code"], "unauthorized")
+        self.client = self._connect(admin=True)
+        self.assertEqual(await read(), initial)
+
         self.assertTrue(
             (
                 await patch(
@@ -2266,7 +2278,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         ):
             with self.subTest(changes=changes):
                 self.assertFalse((await patch("cooling", changes, 3))["success"])
-        self.assertFalse((await patch("cooling", {"chiller_type": None}, 2))["success"])
+        stale = await patch("cooling", {"chiller_type": None}, 2)
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
         self.assertEqual(await read(), current)
 
         self.assertTrue((await patch("cooling", {"chiller_type": None}, 3))["success"])
@@ -2282,11 +2295,16 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             (
                 await patch(
                     "grain",
-                    {"milling_indices": [], "grain_conditioning": 0},
+                    {"grain_conditioning": 0},
                     5,
                     **basis,
                 )
             )["success"]
+        )
+        conditioned = await read()
+        self.assertNotIn("milling_indices", conditioned["batch"]["clarifications"])
+        self.assertTrue(
+            (await patch("grain", {"milling_indices": []}, 6, **basis))["success"]
         )
         current = await read()
         self.assertEqual(current["batch"]["clarifications"]["milling_indices"], [])
@@ -2300,17 +2318,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             {"grain_conditioning": -1},
         ):
             with self.subTest(changes=changes):
-                self.assertFalse((await patch("grain", changes, 6, **basis))["success"])
-        self.assertFalse(
-            (
-                await patch(
-                    "grain", {"grain_conditioning": None}, 6, expected_recipe_revision=2
+                self.assertFalse((await patch("grain", changes, 7, **basis))["success"])
+        for revision, recipe_revision in ((6, 1), (7, 2)):
+            with self.subTest(revision=revision, recipe_revision=recipe_revision):
+                stale = await patch(
+                    "grain",
+                    {"grain_conditioning": None},
+                    revision,
+                    expected_recipe_revision=recipe_revision,
                 )
-            )["success"]
-        )
+                self.assertEqual(stale["error"]["code"], "planning_conflict")
         self.assertEqual(await read(), current)
         self.assertTrue(
-            (await patch("grain", {"grain_conditioning": None}, 6, **basis))["success"]
+            (await patch("grain", {"grain_conditioning": None}, 7, **basis))["success"]
         )
         cleared = await read()
         self.assertNotIn("grain_conditioning", cleared["batch"]["clarifications"])

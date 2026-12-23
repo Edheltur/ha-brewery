@@ -224,6 +224,10 @@ function recipeEntry(result: {
   };
 }
 
+function changeSelector(element: HTMLElement, value: string | boolean | string[]) {
+  element.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
+}
+
 const coolingSchema = [
   {
     name: "chiller_type",
@@ -3696,12 +3700,13 @@ const mashPhDefaults = {
 
 const noGrainPreview = { options: [], grain: { has_grain: false } };
 
-it("commits an inline pH pair on group exit and restores directly from a focused field", async () => {
+it("commits an inline pH pair, preserves reverted cooling during the write, and restores from focus", async () => {
   const planned = {
     id: "batch-1",
     brew: { recipe_id: "stout", planned_at: "2026-12-10T10:15:00Z" },
   };
   let target = { lower: 5.2, upper: 5.6 };
+  const cooling = { chiller_type: "immersion", use_prechiller: true };
   let revision = 1;
   const firstWrite = Promise.withResolvers<void>();
   const callWS = vi.fn(async (request: { type: string; mash_ph_target?: typeof target }) => {
@@ -3723,14 +3728,19 @@ it("commits an inline pH pair on group exit and restores directly from a focused
         return noGrainPreview;
       case "brewery/batches/get":
         return {
-          batch: { ...planned, clarifications: { mash_ph_target: target } },
+          batch: { ...planned, clarifications: { ...cooling, mash_ph_target: target } },
           revision,
           recipe_revision: 1,
           water_plan_status: "accepted",
           start_form: { schema: [], data: {} },
           edit_form: {
-            schema: mashPhFields,
-            data: { ...mashPhDefaults, mash_ph_lower: target.lower, mash_ph_upper: target.upper },
+            schema: [...mashPhFields, ...coolingSchema],
+            data: {
+              ...cooling,
+              ...mashPhDefaults,
+              mash_ph_lower: target.lower,
+              mash_ph_upper: target.upper,
+            },
           },
         };
       case "brewery/batches/set_mash_ph_target":
@@ -3776,8 +3786,34 @@ it("commits an inline pH pair on group exit and restores directly from a focused
     mash_ph_target: { lower: 5.25, upper: 5.7 },
   });
   expect(action("Start brew").disabled).toBe(true);
+  const selector = (name: string) =>
+    [...root.querySelectorAll<HTMLElement & { name: string; value: unknown }>("ha-selector")].find(
+      (element) => element.name === name,
+    );
+  const coolingWrites = () =>
+    callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/patch_cooling");
+  tab("technology").click();
+  await nextTick();
+  expect(selector("use_prechiller")?.value).toBe(true);
+  changeSelector(selector("chiller_type")!, "none");
+  await nextTick();
+  expect(selector("use_prechiller")).toBeUndefined();
+  changeSelector(selector("chiller_type")!, "immersion");
+  await nextTick();
+  expect(selector("use_prechiller")?.value).toBe(true);
+  expect(coolingWrites()).toHaveLength(0);
+  tab("overview").click();
+  await nextTick();
+  expect(action("Start brew").disabled).toBe(true);
   firstWrite.resolve();
   await vi.waitFor(() => expect(action("Start brew").disabled).toBe(false));
+  expect(coolingWrites()).toHaveLength(0);
+  const saved =
+    callWS.mock.results[callWS.mock.calls.findLastIndex(([r]) => r.type === "brewery/batches/get")]
+      .value;
+  expect(await saved).toMatchObject({ batch: { clarifications: cooling } });
+  expect(selector("chiller_type")?.value).toBe("immersion");
+  expect(selector("use_prechiller")?.value).toBe(true);
 
   tab("technology").click();
   input("lower").focus();
@@ -4255,9 +4291,6 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     );
   const chiller = () => selector("chiller_type");
   const prechiller = () => selector("use_prechiller");
-  const changeSelector = (element: HTMLElement, value: string | boolean | string[]) => {
-    element.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
-  };
   expect(chiller()).toBeUndefined();
   expect(prechiller()).toBeUndefined();
   await confirm();
