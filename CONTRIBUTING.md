@@ -1,0 +1,72 @@
+# Разработка ha-brewery
+
+[Описание продукта и установка](README.md) · [Сопровождение и выпуск](docs/release.md) · [Регламент работы](AGENTS.md).
+
+## Карта репозитория
+
+- [custom_components/brewery/](custom_components/brewery/) — интеграция HA, доменная модель, адаптеры, схемы и справочники.
+- [frontend/](frontend/) — карточки Lovelace на Vue 3 и TypeScript.
+- [scripts/](scripts/) — генерация, проверки контрактов и упаковка.
+- [tests/](tests/) и [frontend/tests/](frontend/tests/) — тесты.
+- [justfile](justfile) — единый интерфейс локальной разработки и CI; [.github/workflows/](.github/workflows/) — автоматизация.
+- [docs/](docs/) — функциональная спецификация, технические требования, архитектурные решения, дизайн и задачи.
+
+## Разработка и проверка
+
+Справочники — в [data/](custom_components/brewery/data/); коэффициенты солей для чистых веществ указанной формы. Поддерживается HA 2026.11.0+. Для разработки: Node.js 26, npm 11, [uv](https://docs.astral.sh/uv/) >=0.13.6 и <0.14 (управляет Python 3.14 >=3.14.2, окружением и зависимостями).
+
+### Команды разработки
+
+Установите **Just 1.59.0** отдельно от uv и npm. Скачайте архив для своей платформы из [релиза Just](https://github.com/casey/just/releases/tag/1.59.0), поместите бинарник в `PATH` и проверьте версию командой `just --version`. CI использует ту же версию.
+
+```sh
+just setup
+just check
+just build check-package
+```
+
+Запускайте команды из корня репозитория. `just --list` показывает назначение рецептов, `just --dry-run check build check-package` выводит команды общего графа.
+
+| Рецепт | Назначение |
+| --- | --- |
+| `setup-backend`, `check-backend` | Подготовка и проверки Python без Node.js. |
+| `setup-frontend`, `check-frontend`, `build-frontend` | Подготовка, проверки и сборка карточки без Python. |
+| `generate` | Генерация Python-моделей из схем проекта и закреплённого BeerJSON. Модели TypeScript генерируются виртуально. |
+| `format` | Применение форматирования Python и frontend. |
+| `lint`, `typecheck`, `test` | Отдельный запуск линтинга, проверок типов или тестов. |
+| `contracts` | Проверка схем, ссылок, примеров, справочников и локализации EN/RU. Входит в `check` и `test`. |
+| `build` | Сборка `dist/brewery.zip` со свежими Python-моделями и карточкой. |
+| `check-package` | Проверка состава существующего ZIP и импортов из него в отдельном процессе. |
+| `diagrams` | Вывод диаграмм схем в Markdown. |
+
+`just check` не меняет исходники. В общем графе `just check build check-package` Python-модели генерируются один раз; каждый новый `just build` заново генерирует модели и собирает карточку с очисткой каталога вывода. Подробнее — [T16](docs/adr/T16-build-orchestration.md).
+
+В PR **Build brewery** и **Hassfest** пропускаются, если весь diff PR состоит из файлов корневого каталога `docs/` любого типа (включая SVG-макеты) и/или файлов `.md` в любых каталогах. Любой файл вне `docs/`, кроме `.md`, сохраняет запуск обеих проверок; отдельный коммит документации в PR с изменениями кода не отменяет их. Push в `master`, ручные запуски и проверки при выпуске выполняются как обычно.
+
+### Карточка Lovelace
+
+Исходники карточки на Vue 3 находятся в [frontend/](frontend/). `just build-frontend` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. HACS ZIP включает эти файлы.
+
+Настройка карточек для пользователя — в [руководстве](docs/user-guide.md#карточки-lovelace). Технические контракты — в [T15](docs/adr/T15_01-frontend.md).
+
+### Качество Python-кода
+
+`just setup-backend` устанавливает группу `dev` (сборка и качество) по `uv.lock`; `just check-backend` генерирует модели и проверяет структуру, линтинг и форматирование Ruff (включая скрипты и тесты), Import Linter, mypy strict (HA 2026.11.0 и `tests/typechecks`), unittest и контракты.
+
+Доменный код — `custom_components/brewery/domain/`, расчёты — `domain/calculations/`. Import Linter и правила списка `layers` — [ADR § 3.1](docs/adr/technology.md#31-границы-и-зависимости).
+
+Изменяя dev-зависимости, выполните `uv lock` и закоммитьте `pyproject.toml` и `uv.lock`. Runtime-зависимости — `manifest.json` (управляет HA).
+
+В корне `custom_components/brewery/` оставляйте Python-модули, которые Home Assistant загружает по имени. [Список для Home Assistant 2026.11.0](scripts/check_integration_layout.py) включает платформы сущностей и точки входа интеграции, например `sensor.py`, `config_flow.py` и `backup.py`. Адаптеры к API Home Assistant размещайте в `adapters/`, остальные модули — в пакетах по назначению. Сверяйте список с Home Assistant при повышении минимальной поддерживаемой версии.
+
+## Документация проекта
+
+- [Предметная область и границы поддержки](docs/ha-brewery.md).
+- [Технические требования](docs/technical-requirements.md) и [DDD](docs/pragmatic-ddd.md).
+- [Реестр технологических решений](docs/adr/technology.md#4-реестр-технологических-решений).
+- [UI/UX-дизайн](docs/design/README.md) и [визуальные проверки](frontend/tests/visual/README.md).
+- [Метрология](docs/metrology.md), [водоподготовка](docs/water-treatment.md), [профили воды](docs/water-profiles.md), [охмеление](docs/hops/README.md), [источники](docs/references.md).
+- Диаграммы схем данных — на вкладке **Summary** запусков [Build brewery](https://github.com/Edheltur/ha-brewery/actions/workflows/validate-catalogs.yml).
+- [Задачи разработки](docs/tasks/). Правила работы с активным реестром и архивом — в [AGENTS.md § 1](AGENTS.md#1-источники-требований).
+
+Обновление BeerJSON, зависимости и публикация релиза — [сопровождение и выпуск](docs/release.md).
