@@ -5,6 +5,7 @@ import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../shared/forms/form-values";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { recipeCatalog } from "../catalog/recipe-catalog-api";
+import WaterIonGrid from "./water-ion-grid.vue";
 import { ions, ionScales } from "./water-ions";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
@@ -258,10 +259,8 @@ function save() {
   emit("save", sameTargets(values, props.water.targets) ? undefined : values);
 }
 
-function quantity(value: number | undefined, precise = false) {
-  return value === undefined
-    ? "—"
-    : format.value.quantity({ value, unit: "mg/l" }, precise ? "source" : "waterProfile");
+function quantity(value: number | undefined) {
+  return value === undefined ? "—" : format.value.quantity({ value, unit: "mg/l" }, "waterProfile");
 }
 
 function photo(name: string) {
@@ -419,12 +418,10 @@ function photo(name: string) {
             <span>{{ author.name }}</span>
           </template>
           <div v-if="showAuthorPreview" class="author-preview">
-            <dl aria-live="polite">
-              <div v-for="ion in ions" :key="ion" class="reading">
-                <dt>{{ ionScales[ion].symbol }}</dt>
-                <dd>{{ quantity(author.values[ion], true) }}</dd>
-              </div>
-            </dl>
+            <div aria-live="polite">
+              <div class="author-unit">{{ i18n.t("water.fields.concentration_unit") }}</div>
+              <WaterIonGrid :targets="author.values" />
+            </div>
             <ha-button
               class="brewery-profile-button"
               type="button"
@@ -481,21 +478,24 @@ function photo(name: string) {
       </div>
 
       <section v-if="tab !== 'custom'" class="profile-summary" aria-live="polite">
-        <div class="summary-title">
-          <strong>{{
-            selectedProfile?.title ??
-            i18n.t(selected === "custom" ? "water.profiles.custom" : "water.messages.no_targets")
-          }}</strong>
-          <template v-if="tab === 'functional'">
-            <strong
-              v-for="entry in functional"
-              :key="entry.name"
-              class="summary-sizer"
-              aria-hidden="true"
-            >
-              {{ entry.title }}
-            </strong>
-          </template>
+        <div class="summary-heading">
+          <div class="summary-title">
+            <strong>{{
+              selectedProfile?.title ??
+              i18n.t(selected === "custom" ? "water.profiles.custom" : "water.messages.no_targets")
+            }}</strong>
+            <template v-if="tab === 'functional'">
+              <strong
+                v-for="entry in functional"
+                :key="entry.name"
+                class="summary-sizer"
+                aria-hidden="true"
+              >
+                {{ entry.title }}
+              </strong>
+            </template>
+          </div>
+          <span>{{ i18n.t("water.fields.concentration_unit") }}</span>
         </div>
         <div v-if="tab === 'functional' && selectedProfile" class="summary-description">
           <p
@@ -507,12 +507,7 @@ function photo(name: string) {
             {{ entry.description }}
           </p>
         </div>
-        <dl>
-          <div v-for="ion in ions" :key="ion" class="reading">
-            <dt>{{ ionScales[ion].symbol }}</dt>
-            <dd>{{ quantity(targets[ion], true) }}</dd>
-          </div>
-        </dl>
+        <WaterIonGrid :targets="targets" />
       </section>
     </div>
 
@@ -729,6 +724,15 @@ function photo(name: string) {
   border-block-start: 1px solid var(--divider-color);
   padding-block-start: var(--ha-space-2, 8px);
 }
+.summary-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+}
+.summary-heading > span {
+  color: var(--secondary-text-color);
+  white-space: nowrap;
+}
 .summary-title,
 .summary-description {
   display: grid;
@@ -750,25 +754,15 @@ function photo(name: string) {
   align-self: start;
   margin: 0;
 }
-dl {
-  margin: var(--ha-space-1, 4px) 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-  gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
+.author-unit {
+  text-align: end;
+  color: var(--secondary-text-color);
 }
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.reading,
 .actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
-}
-.reading {
-  justify-content: space-between;
 }
 .author,
 .author-preview {

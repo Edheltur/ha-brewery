@@ -142,7 +142,7 @@ type ReadTarget = Extract<Screen, { name: "recipe" | "planning" }> | BrewTarget;
 type Destination = {
   opened?: () => void;
   target: ReadTarget;
-  mode?: "replace" | "reuse-forward" | "from-planning";
+  mode?: "replace" | "reuse-forward";
 };
 type Opening = { destination: Destination; reading: boolean; failure?: CatalogFailure };
 const opening = shallowRef<Opening>();
@@ -329,25 +329,10 @@ async function openDestination(destination: Destination) {
             }),
           };
       if (!valid()) return;
-      if (
-        target.reportOnOpen &&
-        planning.kind === "batch" &&
-        planning.result.completed_brew &&
-        target.batchId
-      ) {
-        await readBrew(
-          {
-            name: "report",
-            batchId: target.batchId,
-            recipeId: target.recipeId,
-            recipeName: planning.result.recipe_name,
-          },
-          client,
-          valid,
-        );
-        return;
-      }
-      navigation.openPlanning(target.recipeId, target.batchId, target.reportOnOpen);
+      // A fresh catalog selection starts completed batches on Overview, even after Back.
+      if (origin.name === "catalog" && planning.kind === "batch" && planning.result.completed_brew)
+        navigation.push(target);
+      else navigation.openPlanning(target.recipeId, target.batchId);
       const committed = navigation.state.get().screen;
       if (committed !== origin && committed.name === "planning")
         seed = { screen: committed, planning };
@@ -400,13 +385,6 @@ async function readBrew(
     seed = { screen: target, report: { state: brew, report } };
   } else seed = { screen: target, brew };
 
-  if (mode === "from-planning") {
-    const origin = navigation.state.get().screen;
-    if (origin.name === "planning" && origin.reportOnOpen)
-      navigation.replace({ ...origin, reportOnOpen: false }, undefined, true);
-    // Replacing the flag above also invalidates the opening watch.
-    seed = { screen: target, brew };
-  }
   if (mode === "replace") navigation.replace(target);
   else navigation.push(target, mode === "reuse-forward");
 }
@@ -438,15 +416,22 @@ function openBrew(batchId: string, recipeName?: string) {
   if (!inView() || origin.name !== "planning") return;
   void openDestination({
     target: { name: "brew", batchId, recipeId: origin.recipeId, recipeName },
-    mode: "from-planning",
   });
 }
 
-function openCompletedReport(batchId: string, recipeName: string | undefined, replace: boolean) {
+function openReportBatch() {
+  const { screen, entries, cursor } = navigation.state.get();
+  if (screen.name !== "report" || !screen.recipeId) return;
+  const previous = entries[cursor - 1]?.screen;
+  if (previous?.name === "planning" && previous.batchId === screen.batchId) return props.back();
+  void openObject({ name: "planning", recipeId: screen.recipeId, batchId: screen.batchId });
+}
+
+function openCompletedReport(batchId: string, recipeName?: string) {
   const origin = navigation.state.get().screen;
   if (!inView() || origin.name !== "planning") return;
   const report = { name: "report" as const, batchId, recipeId: origin.recipeId, recipeName };
-  void openDestination({ target: report, mode: replace ? "replace" : undefined });
+  void openDestination({ target: report });
 }
 
 function openBrewReport(reason: "manual" | "finished" | "alreadyCompleted") {
@@ -512,10 +497,7 @@ provide(missingBatchRoute, leaveMissingBatch);
           :panel="panelScroll"
           @import="navigation.push({ name: 'import' })"
           @open="(id) => openObject({ name: 'recipe', id })"
-          @open-batch="
-            (recipeId, batchId) =>
-              openObject({ name: 'planning', recipeId, batchId, reportOnOpen: true })
-          "
+          @open-batch="(recipeId, batchId) => openObject({ name: 'planning', recipeId, batchId })"
         />
       </KeepAlive>
       <RecipeImport
@@ -558,7 +540,6 @@ provide(missingBatchRoute, leaveMissingBatch);
         :drafts="planningDrafts"
         :shopping-session="shoppingSession"
         :start-session="startSession"
-        :report-on-open="screen.reportOnOpen"
         :recipe-creation="
           screen.batchId
             ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)
@@ -599,11 +580,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         @open-journal="
           screen.name === 'report' && openObject({ name: 'journal', batchId: screen.batchId })
         "
-        @open-batch="
-          screen.name === 'report' &&
-          screen.recipeId &&
-          openObject({ name: 'planning', recipeId: screen.recipeId, batchId: screen.batchId })
-        "
+        @open-batch="openReportBatch"
       />
     </div>
     <div v-if="reportExportFailure || opening?.failure" class="screen-errors">

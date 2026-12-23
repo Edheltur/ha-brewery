@@ -43,7 +43,14 @@ function condition(position: Position) {
       v-for="row in rows"
       :key="row.key"
       :label="`${row.position.number}. ${row.position.name}`"
-      :amount="display.quantity(row.position.amount, 'ingredientDose')"
+      :amount="
+        display.quantity(
+          row.position.amount,
+          row.position.phase === 'mash' && row.position.kind === 'malt'
+            ? 'fermentable'
+            : 'ingredientDose',
+        )
+      "
       :pressed="Boolean(row.fact)"
       :pending="pending === row.key"
       :disabled="disabled || (row.fact ? !row.fact.can_delete : !row.command)"

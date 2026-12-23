@@ -46,7 +46,8 @@ async function openWaterPlanning(page, url, language, dark, params = {}) {
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   await card
-    .getByText(language === "ru" ? "Изменить водоподготовку" : "Edit water preparation", {
+    .getByRole("button", {
+      name: language === "ru" ? "Изменить водоподготовку" : "Edit water preparation",
       exact: true,
     })
     .click();

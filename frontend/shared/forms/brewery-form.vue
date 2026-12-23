@@ -47,6 +47,7 @@ const props = defineProps<{
   confirmLabel?: string;
   cancelLabel?: string;
   shortPair?: boolean;
+  pairError?: string;
   inline?: boolean;
   stackedActions?: boolean;
   visuallyHiddenDateLabel?: string;
@@ -580,7 +581,14 @@ function confirm() {
             :accessible-label="row.accessibleLabel"
             :unit="row.unit"
             :helper="group.grouped || sample ? undefined : row.helper"
-            :described-by="group.grouped || sample ? describedBy(row, group.fields) : undefined"
+            :pair-invalid="!!pairError"
+            :described-by="
+              pairError
+                ? id + '-pair-error'
+                : group.grouped || sample
+                  ? describedBy(row, group.fields)
+                  : undefined
+            "
             :error="
               attempted || errors?.[row.field.name] ? errorMessage(row.field.name) : undefined
             "
@@ -673,6 +681,9 @@ function confirm() {
         </template>
         <slot name="after-group" :field-name="group.key" />
       </div>
+      <small v-if="pairError" class="error" :id="id + '-pair-error'" role="alert">{{
+        pairError
+      }}</small>
       <div v-if="acid && !draft.ingredient" class="ungrouped">
         <div class="field number-field" v-bind="{ 'data-form-field': 'amount' }">
           <DecimalInput disabled value="" :label="t('brew.journal.fields.amount')" />
