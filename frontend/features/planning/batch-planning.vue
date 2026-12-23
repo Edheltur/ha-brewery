@@ -609,8 +609,14 @@ async function flushTechnology() {
             epoch !== connectionEpoch ||
             typeof code !== "string" ||
             !definiteTechnologyRejections.has(code);
-          technologyFailure.value = { group, uncertain };
           mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+          if (!uncertain && code === "batch_started") {
+            setTechnologyIntent(group, undefined);
+            reloadRequired.value = true;
+            refreshOnIdle = true;
+            return;
+          }
+          technologyFailure.value = { group, uncertain };
           if (uncertain) reloadRequired.value = true;
           if (epoch === connectionEpoch && code === "batch_not_found") leaveAfterMissing();
         },
@@ -1977,6 +1983,11 @@ function submit(values: FormValues) {
           typeof code !== "string" ||
           !definiteWaterRejections.has(code);
         mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+        if (!uncertain && code === "batch_started") {
+          reloadRequired.value = true;
+          refreshOnIdle = true;
+          return;
+        }
         if (uncertain) {
           if (!disposed) {
             technologyFailure.value = { group: "volumes", uncertain: true };

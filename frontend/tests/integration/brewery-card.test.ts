@@ -12762,6 +12762,8 @@ function planningReviewFixture(
     scaleAvailable: true,
     waterTargets: undefined as { sulfate: number } | undefined,
     legacySalts: false,
+    externallyStarted: false,
+    canStart: false,
     readFails: false,
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
@@ -12795,6 +12797,14 @@ function planningReviewFixture(
       case "brewery/batches/get": {
         if (state.readGate) await state.readGate;
         if (state.readFails) throw new Error("Read failed");
+        if (state.externallyStarted)
+          return {
+            batch: {
+              id: batchId,
+              brew: { planned_at, started_at: planned_at, recipe: stout.recipe },
+            },
+            revision: state.batchRevision + 1,
+          };
         const editForm = {
           ...form,
           schema: form.schema.filter(
@@ -12830,11 +12840,12 @@ function planningReviewFixture(
               : {}),
           },
           water_targets: state.waterTargets,
-          water_plan_status: state.legacySalts ? "accepted" : undefined,
+          water_plan_status: state.legacySalts || state.canStart ? "accepted" : undefined,
           effective_recipe: stout.recipe,
           recipe_revision: state.revision,
           revision: state.batchRevision,
           edit_form: editForm,
+          start_form: state.canStart ? { schema: [], data: {} } : undefined,
           original_water_volumes: state.basis,
         };
       }
@@ -12859,6 +12870,7 @@ function planningReviewFixture(
         return preview.promise;
       }
       case "brewery/batches/create":
+      case "brewery/batches/patch_cooling":
       case "brewery/batches/set_water_volumes":
         return saveVolumes ? saveVolumes(request) : Promise.withResolvers<never>().promise;
       default:
@@ -13851,6 +13863,58 @@ it.each([
     await nextTick();
     expect(row()).toBe(original);
     expect(socket.subscribeMessage).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(["patch_cooling", "set_water_volumes"])(
+  "refreshes an externally started batch after %s refuses the planned mutation",
+  async (command) => {
+    const plan = planningReviewFixture(command, "saved-batch", 15, undefined, () => {
+      plan.state.externallyStarted = true;
+      plan.state.readFails = true;
+      throw { code: "batch_started" };
+    });
+    plan.state.canStart = true;
+    const tab = (name: string) => plan.root().getElementById(`batch-tab-${name}`)!;
+    const writes = () => plan.requests(`brewery/batches/${command}`);
+    await plan.open(false);
+    tab("overview").click();
+    await vi.waitFor(() => expect(plan.button("Start brew")).toHaveProperty("disabled", false));
+    tab("technology").click();
+    await nextTick();
+    if (command === "patch_cooling") {
+      const field = [
+        ...plan.root().querySelectorAll<HTMLElement & { name: string }>("ha-selector"),
+      ].find((element) => element.name === "chiller_type")!;
+      changeSelector(field, "immersion");
+    } else {
+      plan.button("Add water preparation")!.click();
+      const field = 'input[id$="-mash_water_volume"]';
+      await vi.waitFor(() => expect(plan.input(field)).toBeTruthy());
+      plan.enter(field, "24");
+      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      plan.confirm().click();
+    }
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    expect(plan.button("Start brew")).toHaveProperty("disabled", true);
+    expect(plan.button("Cancel")).toBeUndefined();
+    const retry = await vi.waitFor(() => {
+      const retry = plan.button("Retry");
+      expect(retry).toBeTruthy();
+      return retry!;
+    });
+    const read = Promise.withResolvers<void>();
+    plan.state.readFails = false;
+    plan.state.readGate = read.promise;
+    retry.click();
+    tab("overview").click();
+    await nextTick();
+    expect(plan.button("Start brew")).toHaveProperty("disabled", true);
+    read.resolve();
+    await vi.waitFor(() => expect(plan.button("Open brew")).toBeTruthy());
+    expect(plan.button("Start brew")).toBeUndefined();
+    expect(plan.requests("brewery/batches/start")).toHaveLength(0);
+    expect(writes()).toHaveLength(1);
   },
 );
 
