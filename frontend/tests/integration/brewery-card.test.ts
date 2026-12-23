@@ -3087,7 +3087,11 @@ async function mountWaterProfileEditor(
   let diagnosisCount = 0;
   let saved = recipe;
   const replaceWater = () => {
-    saved = { ...recipe, revision: 2, water: { ...recipe.water, targets: { calcium: 99 } } };
+    saved = {
+      ...recipe,
+      revision: 2,
+      water: { ...recipe.water, targets: { calcium: 99, sulfate: 150, chloride: 50 } },
+    };
   };
   const callWS = vi.fn(async (message: { type: string; values?: Record<string, number> }) => {
     switch (message.type) {
