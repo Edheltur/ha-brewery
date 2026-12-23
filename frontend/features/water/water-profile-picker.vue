@@ -11,8 +11,13 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { recognizeProfile, sameTargets, type Targets } from "./water-profile-selection";
 
 type Water = NonNullable<RecipeResult["water"]>;
-const props = defineProps<{ water: Water; disabled: boolean; saveDisabled?: boolean }>();
-const emit = defineEmits<{ save: [targets?: Targets]; cancel: [] }>();
+const props = defineProps<{
+  water: Water;
+  disabled: boolean;
+  saveDisabled?: boolean;
+  visible?: boolean;
+}>();
+const emit = defineEmits<{ save: [targets?: Targets]; cancel: []; dirty: [changed: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = useId();
 const tabs = ["functional", "historical", "custom"] as const;
@@ -90,6 +95,13 @@ function openTab(next: Tab) {
   focusError.value = undefined;
 }
 copyToDraft(props.water.targets);
+const initialDraft = draft.value;
+watch(
+  () =>
+    authorIndex.value !== 0 ||
+    ions.some((ion) => (draft.value[ion] ?? "") !== (initialDraft[ion] ?? "")),
+  (changed) => emit("dirty", changed),
+);
 
 function selectTab(name: string) {
   const next = tabs.find((entry) => entry === name);
@@ -205,7 +217,10 @@ const status = ref<"insufficient" | "checking" | "reachable" | "unreachable" | "
 watch(
   [
     () =>
-      tab.value === "custom" && selected.value === "custom" && customReady.value
+      props.visible !== false &&
+      tab.value === "custom" &&
+      selected.value === "custom" &&
+      customReady.value
         ? targets.value
         : undefined,
     () => hass.value?.callWS,

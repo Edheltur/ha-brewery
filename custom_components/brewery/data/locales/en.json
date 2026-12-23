@@ -1056,6 +1056,8 @@
       "historical": "History",
       "custom": "Custom",
       "custom_composition": "Custom composition",
+      "edit": "Edit water profile",
+      "collapse": "Collapse",
       "target_composition": "Target composition",
       "not_set": "Not set",
       "deviations": "Deviations",
@@ -1144,6 +1146,9 @@
       "unreachable": "Outside tolerance",
       "unavailable": "Check unavailable",
       "fix_concentrations_to_save": "Check the concentrations before saving",
+      "profile_conflict": "The recipe changed. Review the saved profile before editing again.",
+      "profile_unconfirmed": "The save was not confirmed. Read the profile again to check the result.",
+      "profile_checking": "Checking the saved profile…",
       "unknown_ion_contribution": "The ion contribution of a salt is unknown",
       "salt_additions_outdated": "Salt dosages are out of date",
       "profile_matches_style": "BJCP code match"

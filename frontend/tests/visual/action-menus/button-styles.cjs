@@ -275,7 +275,7 @@ async function recipeAndWater(page, origin, profile) {
 
   await card.locator(".recipes ha-list-item-button").click();
   result.plan = await capture("plan", card.locator(".planning-actions > ha-button"));
-  await openPanel(card.locator("ha-expansion-panel").first());
+  await card.locator(".recipe-water ha-icon-button").click();
   const picker = card.locator(".picker");
   const calcium = picker.locator(".concentrations input").first();
   const save = picker.locator('.actions > ha-button[appearance="filled"]');

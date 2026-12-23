@@ -7,6 +7,7 @@ import {
   provide,
   ref,
   shallowRef,
+  shallowReactive,
   useTemplateRef,
   watch,
   type Ref,
@@ -34,6 +35,7 @@ import BrewScreen from "../features/brew/brew-screen.vue";
 import BatchPlanning from "../features/planning/batch-planning.vue";
 import RecipeCatalog from "../features/catalog/recipe-catalog.vue";
 import CurrentBrew from "../features/brew/current-brew.vue";
+import { waterWritesKey, type WaterWrite } from "../features/water/water-write";
 import RecipeDetails from "../features/recipe/recipe-details.vue";
 import RecipeImport from "../features/catalog/recipe-import.vue";
 import { provideRecipeScreenUi, type CatalogFailure } from "../shared/components/recipe-screen-ui";
@@ -57,6 +59,13 @@ const current = useStore(navigation.state);
 const needsReview = useStore(navigation.needsReview);
 const attached = () => props.attached?.value ?? true;
 const hass = computed(() => (props.client ? props.client.value : props.hass));
+const waterWrites = shallowReactive(new Map<string, WaterWrite>());
+provide(waterWritesKey, waterWrites);
+watch(
+  computed<string | undefined>((previous) => (hass.value ? hass.value.user?.id : previous)),
+  () => waterWrites.clear(),
+  { flush: "sync" },
+);
 const { i18n, opening: indicator } = provideRecipeScreenUi(
   () => hass.value,
   attached,

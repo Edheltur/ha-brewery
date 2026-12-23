@@ -1056,6 +1056,8 @@
       "historical": "История",
       "custom": "Свой",
       "custom_composition": "Индивидуальный состав",
+      "edit": "Редактировать профиль воды",
+      "collapse": "Свернуть",
       "target_composition": "Целевой состав",
       "not_set": "Не задан",
       "deviations": "Отклонения",
@@ -1144,6 +1146,9 @@
       "unreachable": "Вне допусков",
       "unavailable": "Проверка недоступна",
       "fix_concentrations_to_save": "Проверьте концентрации перед сохранением",
+      "profile_conflict": "Рецепт изменился. Сверьте сохранённый профиль перед повторным редактированием.",
+      "profile_unconfirmed": "Сохранение не подтверждено. Проверьте профиль повторным чтением.",
+      "profile_checking": "Проверяем сохранённый профиль…",
       "unknown_ion_contribution": "Вклад соли в концентрации ионов неизвестен",
       "salt_additions_outdated": "Навески солей устарели",
       "profile_matches_style": "Совпадает код BJCP"

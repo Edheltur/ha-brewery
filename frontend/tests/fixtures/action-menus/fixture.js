@@ -485,6 +485,7 @@ window.fixture = {
 };
 const waterPlanning = params.get("waterPlanning");
 const technologyInline = params.has("technologyInline");
+let recipeWater = { revision: 1, targets: { calcium: 55 } };
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
 const liters = {
@@ -852,12 +853,10 @@ const callWS = async (msg) => {
     case "brewery/recipes/set_water_targets":
       if (!buttonStyles) throw Error(msg.type);
       return new Promise((resolve) => {
-        window.acceptWaterTargets = () =>
-          resolve({
-            recipe,
-            revision: 2,
-            water: { targets: msg.values, author: [], catalog: [] },
-          });
+        window.acceptWaterTargets = () => {
+          recipeWater = { revision: recipeWater.revision + 1, targets: msg.values };
+          resolve({ recipe, revision: recipeWater.revision });
+        };
       });
     case "brewery/batches/send_preparation":
       if (!buttonStyles) throw Error(msg.type);
@@ -960,9 +959,9 @@ const callWS = async (msg) => {
       if (failRecipeRead) throw { code: "unauthorized" };
       return {
         recipe,
-        revision: 1,
+        revision: recipeWater.revision,
         water: {
-          targets: { calcium: 55 },
+          targets: recipeWater.targets,
           author: numericEditors
             ? [{ name: "Author water", values: { calcium: 13.987654321098764, bicarbonate: 80 } }]
             : [],

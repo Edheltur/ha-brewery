@@ -222,6 +222,33 @@ module.exports = {
       block: { selector: ".planning-actions", properties: ["gap"] },
     },
   },
+  "recipe-water-overview": {
+    async open(page, url, language, dark) {
+      const { card } = await recipe(page, url, language, dark);
+      return {
+        card,
+        async check() {
+          const section = card.locator(".recipe-water");
+          const overview = section.locator(".profile-overview");
+          assert.deepEqual(await overview.locator("dd").allTextContents(), [
+            "55",
+            "—",
+            "—",
+            "—",
+            "—",
+            "—",
+          ]);
+          assert.equal(await section.locator("form").count(), 0);
+          assert.equal(await section.locator("ha-icon-button").count(), 1);
+          assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+        },
+      };
+    },
+    targets: {
+      overview: { selector: ".recipe-water .profile-overview", properties: ["width"] },
+      readings: { selector: ".recipe-water dl", properties: ["grid-template-columns", "gap"] },
+    },
+  },
   sparge: {
     open: sparge,
     peers: [["track", "neighbor"]],
