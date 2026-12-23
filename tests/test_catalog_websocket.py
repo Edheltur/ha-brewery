@@ -1648,8 +1648,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         preserved = await self._batch_command("get", batch_id=started_id)
         self.assertEqual(preserved["result"]["batch"], started["result"]["batch"])
 
-    async def _cancel_batch_with_fermentation(
-        self, *, confirmed: bool
+    async def _terminal_batch_with_fermentation(
+        self, *, confirmed: bool, completed: bool = False
     ) -> tuple[dict, list]:
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]
@@ -1704,17 +1704,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 )
 
         linked_revision = await self.hass.data[STORAGE].async_run(link_synthetic_entry)
-        cancelled = await self._command(
+        terminal = await self._command(
             "execute",
             namespace="brews",
             batch_id=batch_id,
-            action="cancel_brew",
+            action="finish_brew" if completed else "cancel_brew",
+            confirm_skips=True,
             expected_revision=linked_revision,
         )
-        self.assertTrue(cancelled["success"], cancelled)
+        self.assertTrue(terminal["success"], terminal)
         target = {
             "batch_id": batch_id,
-            "expected_revision": cancelled["result"]["state"]["revision"],
+            "expected_revision": terminal["result"]["state"]["revision"],
         }
         catalog = (await self._batch_command("list"))["result"]
         [transfer] = catalog[0]["transfers"]
@@ -1725,10 +1726,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             transfer.get("fermentation_entry_id"),
             "synthetic-entry" if confirmed else None,
         )
-        self.assertEqual(catalog[0]["status"], "cancelled")
+        self.assertEqual(
+            catalog[0]["status"], "completed" if completed else "cancelled"
+        )
         return target, catalog
 
-    async def _delete_cancelled_batch(self, target: dict) -> None:
+    async def _delete_terminal_batch(self, target: dict, *, remaining: list) -> None:
         config_entries = Mock()
         with (
             patch.object(self.hass, "config_entries", config_entries),
@@ -1740,21 +1743,40 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         call.assert_not_called()
         self.assertEqual(config_entries.mock_calls, [])
         self.assertTrue(deleted["success"], deleted)
-        self.assertEqual((await self._batch_command("list"))["result"], [])
+        self.assertEqual((await self._batch_command("list"))["result"], remaining)
         missing = await self._batch_command("get", batch_id=target["batch_id"])
         self.assertEqual(missing["error"]["code"], "batch_not_found")
 
     async def test_delete_cancelled_batch_with_prepared_fermentation(self) -> None:
-        target, _ = await self._cancel_batch_with_fermentation(confirmed=False)
-        await self._delete_cancelled_batch(target)
+        target, _ = await self._terminal_batch_with_fermentation(confirmed=False)
+        await self._delete_terminal_batch(target, remaining=[])
+
+    async def test_delete_completed_batch_with_prepared_fermentation(self) -> None:
+        target, _ = await self._terminal_batch_with_fermentation(
+            confirmed=False, completed=True
+        )
+        await self._delete_terminal_batch(target, remaining=[])
 
     async def test_delete_cancelled_batch_rolls_back_then_removes_payload_and_summary(
         self,
     ) -> None:
-        target, catalog = await self._cancel_batch_with_fermentation(confirmed=True)
+        await self._check_terminal_batch_deletion(completed=False)
+
+    async def test_delete_completed_batch_rolls_back_then_removes_payload_and_summary(
+        self,
+    ) -> None:
+        await self._check_terminal_batch_deletion(completed=True)
+
+    async def _check_terminal_batch_deletion(self, *, completed: bool) -> None:
+        target, _ = await self._terminal_batch_with_fermentation(
+            confirmed=True, completed=completed
+        )
         batch_id = target["batch_id"]
         original = (await self._batch_command("get", batch_id=batch_id))["result"]
         recipes = (await self._command("list"))["result"]
+        other_id = await self._create_batch_id(recipes[0]["id"], "2090-02-01T10:00:00Z")
+        other = (await self._batch_command("get", batch_id=other_id))["result"]
+        catalog = (await self._batch_command("list"))["result"]
 
         self.client = self._connect(admin=False)
         denied = await self._batch_command("delete", **target)
@@ -1788,7 +1810,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertTrue(reader_replies.empty())
 
-        await self._delete_cancelled_batch(target)
+        await self._delete_terminal_batch(
+            target, remaining=[row for row in catalog if row["batch_id"] == other_id]
+        )
+        self.assertEqual(
+            (await self._batch_command("get", batch_id=other_id))["result"], other
+        )
         event = await receive()
         self.assertEqual(
             (event["type"], event["event"]), ("event", {"catalogs": ["batches"]})
@@ -2750,9 +2777,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await execute("finish_brew")
         snapshot = (await batch_command("get"))["result"]
         self.assertTrue(snapshot["completed_brew"])
-        refused = await batch_command("delete", expected_revision=snapshot["revision"])
-        self.assertEqual(refused["error"]["code"], "batch_started")
-        self.assertEqual((await batch_command("get"))["result"], snapshot)
         entries = snapshot["batch"]["brew"]["journal"]
         [first_transfer, _] = [
             entry for entry in entries if entry["type"] == "transfer"
