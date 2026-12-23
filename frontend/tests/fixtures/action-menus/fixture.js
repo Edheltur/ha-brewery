@@ -9,7 +9,6 @@ document.body.classList.toggle("dark", params.has("dark"));
 // inputs for both builds, without styling the controls or their shadow roots.
 if (params.has("operationRows") || params.has("technologyInline")) {
   document.body.style.cssText += `
-    color: var(--primary-text-color);
     --wa-border-style: solid;
     --wa-focus-ring: 2px solid var(--primary-color);
     --wa-focus-ring-offset: 2px;
@@ -20,6 +19,16 @@ if (params.has("operationRows") || params.has("technologyInline")) {
     --ha-color-fill-primary-loud-resting: var(--primary-color);
     --primary-color: #038aca;
     --secondary-background-color: ${params.has("dark") ? "#303030" : "#efefef"};
+  `;
+}
+if (params.has("technologyInline")) {
+  document.body.style.cssText += `
+    color: var(--primary-text-color);
+    --ha-color-fill-primary-normal-resting: var(--primary-color);
+    --ha-color-border-primary-loud: var(--primary-color);
+    --ha-color-on-primary-normal: white;
+    --ha-color-on-neutral-normal: var(--primary-text-color);
+    --ha-color-fill-disabled-quiet-resting: var(--secondary-background-color);
   `;
 }
 const buttonStyles = params.has("buttonStyles");

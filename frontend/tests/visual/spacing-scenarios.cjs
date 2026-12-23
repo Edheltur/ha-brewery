@@ -520,7 +520,8 @@ module.exports = {
       const lower = panel.locator('[data-form-field="mash_ph_lower"] input');
       const upper = panel.locator('[data-form-field="mash_ph_upper"] input');
       await lower.waitFor();
-      await panel.locator('[data-form-field="use_prechiller"] ha-selector').waitFor();
+      const prechiller = panel.locator('[data-form-field="use_prechiller"] ha-switch');
+      await prechiller.waitFor();
       await panel.locator("fieldset ha-checkbox").last().waitFor();
       return {
         card,
@@ -528,6 +529,12 @@ module.exports = {
           await within(panel);
           assert.equal(await panel.locator("fieldset ha-checkbox").count(), 2);
           assert.equal(await panel.locator(".water-proportions > span").count(), 3);
+          assert.equal(await prechiller.evaluate((element) => element.checked), true);
+          const track = prechiller.locator(".switch");
+          assert.notEqual(
+            await track.evaluate((element) => getComputedStyle(element).backgroundColor),
+            "rgba(0, 0, 0, 0)",
+          );
           assert.ok(Math.abs(Number((await lower.inputValue()).replace(",", ".")) - 5.25) < 0.0001);
           await lower.focus();
           await lower.press("Tab");
