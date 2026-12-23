@@ -22,6 +22,7 @@ declare global {
 
 const retentionMs = 300_000;
 const cardType = "brewery-card";
+const currentBrewType = "brewery-current-brew-card";
 let stylesheetRequest: Promise<CSSStyleSheet | undefined> | undefined;
 
 function loadStylesheet() {
@@ -39,51 +40,126 @@ function loadStylesheet() {
     }));
 }
 
-class BreweryCard extends HTMLElement {
-  #root = this.attachShadow({ mode: "open" });
-  #mount = document.createElement("div");
+type CardContext = {
+  document: Document;
+  path?: string;
+  key?: string;
+  user?: string;
+  admin?: boolean;
+  type: string;
+  layout?: string;
+  layoutKnown: boolean;
+  preview?: boolean;
+  history?: boolean;
+  historyReady: boolean;
+  sessionOption?: string;
+};
+
+const runtimes = new WeakMap<Document, Map<string, Set<CardRuntime>>>();
+
+function registry(context: CardContext) {
+  const { document, key } = context;
+  if (!key) return;
+  let cards = runtimes.get(document);
+  if (!cards) runtimes.set(document, (cards = new Map()));
+  let group = cards.get(key);
+  if (!group) cards.set(key, (group = new Set()));
+  return { cards, key, group };
+}
+
+function compatible(a: CardContext, b: CardContext) {
+  return (
+    a.document === b.document &&
+    a.path === b.path &&
+    a.key === b.key &&
+    a.user === b.user &&
+    a.admin === b.admin &&
+    a.type === b.type &&
+    a.layout === b.layout &&
+    a.layoutKnown === b.layoutKnown &&
+    a.preview === b.preview &&
+    a.history === b.history &&
+    a.historyReady === b.historyReady &&
+    a.sessionOption === b.sessionOption
+  );
+}
+
+class CardRuntime {
+  readonly mount: HTMLElement;
+  context: CardContext;
+  #host?: HTMLElement;
   #app?: App;
   #active = shallowRef(false);
-  #retained?: { deadline: number; timer: number; view: Window };
-  #view?: Window;
-  #presentation?: string;
-  #panelScroll?: boolean;
-  #mountedClient?: HomeAssistant;
+  #retained?: { deadline: number; timer: number };
+  #disposed = false;
+  #client?: HomeAssistant;
   #connectionEpoch = 0;
   #hass = shallowRef<HomeAssistant>();
-  #client?: HomeAssistant;
-  #navigation = createCardNavigation();
-  #currentBrew: boolean;
-  #historyOption?: boolean;
-  #sessionOption?: string;
-  #configured = false;
-  #layout?: string;
-  #layoutKnown = false;
-  #preview?: boolean;
-  #context?: string;
-  #session?: ReturnType<typeof openNavigationSession>;
+  #navigation;
+  #session;
   #unsubscribe?: () => void;
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
-  #scheduled = false;
-  #updatePath?: string;
+  #registration;
+  #conflict: boolean;
   #updateWatch?: {
     connection: NonNullable<HomeAssistant["connection"]>;
     user?: string;
     stop: () => void;
   };
 
+  constructor(context: CardContext, conflict: boolean) {
+    this.context = context;
+    this.mount = context.document.createElement("div");
+    const view = context.document.defaultView;
+    if (!conflict && view && context.key) {
+      this.#session = openNavigationSession(view, context.key);
+      this.#historyBinding = this.#session?.restored?.history;
+    }
+    this.#navigation = this.#session ? restoredNavigation(this.#session) : createCardNavigation();
+    this.#conflict = conflict;
+    this.#registration = registry(context);
+    this.#registration?.group.add(this);
+  }
+
+  expireIfDue() {
+    if (this.#retained && Date.now() >= this.#retained.deadline) this.dispose();
+  }
+
+  matches(context: CardContext) {
+    this.expireIfDue();
+    return !this.#disposed && compatible(this.context, context);
+  }
+
+  retained() {
+    return this.#retained !== undefined;
+  }
+
+  owns(host: HTMLElement) {
+    return this.#host === host;
+  }
+
+  #inView = () => {
+    const { document, path, user, admin } = this.context;
+    return (
+      this.#host?.isConnected === true &&
+      this.#host.ownerDocument === document &&
+      document.defaultView?.location.pathname === path &&
+      this.#client?.user?.id === user &&
+      this.#client?.user?.is_admin === admin
+    );
+  };
+
   #syncUpdateWatch = () => {
-    const view = this.ownerDocument.defaultView;
-    const path = this.#updatePath;
-    const user = this.#client?.user?.id;
+    const { document, path, user, preview } = this.context;
+    const view = document.defaultView;
     const connection = this.#client?.connection;
     const isCurrent = () =>
-      this.isConnected &&
-      this.#preview === false &&
+      this.#host?.isConnected === true &&
+      preview === false &&
       view !== null &&
       path !== undefined &&
-      sameLovelaceView(this, path, view.location.pathname) &&
+      sameLovelaceView(this.#host, path, view.location.pathname) &&
       this.#client?.connection === connection &&
       this.#client?.user?.id === user;
 
@@ -101,175 +177,119 @@ class BreweryCard extends HTMLElement {
     }
   };
 
-  #schedule = () => {
-    if (this.#scheduled || !this.isConnected) return;
-    this.#scheduled = true;
-    queueMicrotask(() => {
-      this.#scheduled = false;
-      if (this.isConnected) this.#syncContext();
-    });
-  };
-
-  #stopHistory() {
-    this.#history?.disconnect();
-    this.#history = undefined;
-  }
-
-  #releaseSession() {
-    this.#unsubscribe?.();
-    this.#unsubscribe = undefined;
-    this.#session?.release();
-    this.#session = undefined;
-  }
-
-  #disposeApp() {
+  attach(host: HTMLElement, client: HomeAssistant | undefined) {
+    if (this.#disposed || this.#host) return false;
+    if (this.#session && !this.#session.resume()) return false;
+    this.#syncHistory();
+    if (
+      this.#retained &&
+      !this.#history &&
+      this.#historyEnabled() &&
+      this.#historyBinding?.disconnected
+    )
+      return false;
+    const resuming = this.retained();
     this.#cancelRetention();
-    this.#active.value = false;
-    this.#connectionEpoch++;
-    this.#app?.unmount();
-    this.#app = undefined;
-    this.#mountedClient = undefined;
-  }
-
-  #expireApp() {
-    if (this.#session && !this.#session.isLatest()) this.#context = undefined;
-    this.#disposeApp();
-    this.#releaseSession();
-  }
-
-  #cancelRetention() {
-    const retained = this.#retained;
-    this.#retained = undefined;
-    if (retained) retained.view.clearTimeout(retained.timer);
-  }
-
-  #syncContext() {
-    const view = this.ownerDocument.defaultView;
-    const user = this.#client?.user?.id;
-    const path = view?.location.pathname;
-    const working = this.#preview !== true;
-    const panel = this.#layout === "panel";
-    const ready = this.#configured && this.#layoutKnown && this.#preview !== undefined;
-    // HA sets these properties separately on the same element. Never let a provisional
-    // catalog mount issue reads or overwrite a snapshot before its context is known.
-    if (working && (!this.#client || (user && !ready))) return;
-
-    const key =
-      working && ready && user && path && (panel || this.#sessionOption)
-        ? sessionKey(user, path, this.localName, this.#sessionOption)
-        : undefined;
-    const context = JSON.stringify([user, path, working, key, this.#sessionOption]);
-    const presentation = JSON.stringify([
-      this.#layout,
-      this.#historyOption,
-      this.#client?.user?.is_admin,
-    ]);
-    const resuming = this.#retained !== undefined;
-    const differentContext =
-      this.#context !== context ||
-      (resuming && (this.#retained?.view !== view || this.#presentation !== presentation));
-    const changed =
-      differentContext || (resuming && this.#session !== undefined && !this.#session.resume());
-    this.#cancelRetention();
-    if (changed) {
-      this.#disposeApp();
-      this.#stopHistory();
-      this.#releaseSession();
-      this.#context = context;
-      this.#session = view && key ? openNavigationSession(view, key) : undefined;
-      this.#navigation = this.#session ? restoredNavigation(this.#session) : createCardNavigation();
-      this.#historyBinding = this.#session?.restored?.history;
-    } else if (!this.#app && view && key) {
-      // Preserve the live navigation and in-flight operations on a same-element remount.
-      this.#releaseSession();
-      this.#session = openNavigationSession(view, key);
-    }
-
-    if (this.#app && this.#panelScroll !== panel) this.#disposeApp();
-    this.#presentation = presentation;
-
-    const historyEnabled = working && ready && (this.#historyOption ?? panel);
-    if (historyEnabled) {
-      this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
-      this.#historyBinding.scope = JSON.stringify([
-        user,
-        path,
-        this.localName,
-        this.#sessionOption,
-      ]);
-      this.#history ??= connectNavigationHistory(
-        this.ownerDocument,
-        this.#navigation,
-        this.#historyBinding,
-      );
-    } else {
-      this.#stopHistory();
-    }
-
-    if (resuming && !changed && historyEnabled && !this.#history && this.#app) {
-      this.#disposeApp();
-      this.#releaseSession();
-      this.#session = view && key ? openNavigationSession(view, key) : undefined;
-      this.#navigation = this.#session ? restoredNavigation(this.#session) : createCardNavigation();
-      this.#historyBinding = this.#session?.restored?.history;
-    }
-
-    if (this.#session && !this.#unsubscribe) {
-      const session = this.#session;
-      const navigation = this.#navigation;
-      const save = () =>
-        session.save(navigation, this.#historyBinding, this.#history?.checkpoint());
-      // The History adapter updates its browser marker in the same store notification.
-      const stopNavigation = navigation.state.listen(({ screen }, previous) => {
-        const from = previous?.screen;
-        if (from && from !== screen) {
-          session.shopping.draft.value = undefined;
-          if (from.name === "planning") session.drafts.save(from.recipeId, from.batchId);
-        }
-        queueMicrotask(save);
-      });
-      const stopWrites = navigation.writes.listen(save);
-      this.#unsubscribe = () => {
-        stopNavigation();
-        stopWrites();
-      };
-      if (!changed) save();
-    }
-
-    this.#setAppClient();
+    this.#host = host;
+    host.shadowRoot!.append(this.mount);
+    this.#listenToSession();
+    this.updateClient(client);
     this.#navigation.resume();
+    if (resuming) this.#saveSession();
+    this.mount.hidden = false;
+    this.mount.inert = false;
     this.#active.value = true;
-    this.#mount.hidden = false;
-    this.#mount.inert = false;
+    this.context.document.defaultView?.addEventListener("location-changed", this.#syncUpdateWatch);
     this.#mountApp();
+    return true;
+  }
+
+  #historyEnabled() {
+    const { history, layout, preview, historyReady } = this.context;
+    return !this.#conflict && historyReady && preview === false && (history ?? layout === "panel");
+  }
+
+  #syncHistory() {
+    if (!this.#historyEnabled()) {
+      this.#history?.disconnect();
+      this.#history = undefined;
+      return;
+    }
+    const { document, user, path, type, sessionOption } = this.context;
+    this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
+    this.#historyBinding.scope = JSON.stringify([user, path, type, sessionOption]);
+    this.#history ??= connectNavigationHistory(document, this.#navigation, this.#historyBinding);
+  }
+
+  reconfigure(context: CardContext, client: HomeAssistant | undefined) {
+    // HA can change permissions in place. Keep the screen so its permission
+    // watchers can invalidate forms without restoring navigation from storage.
+    if (
+      !compatible(
+        {
+          ...this.context,
+          admin: context.admin,
+          history: context.history,
+          historyReady: context.historyReady,
+        },
+        context,
+      )
+    )
+      return false;
+    this.context = context;
+    this.#syncHistory();
+    this.updateClient(client);
+    return true;
+  }
+
+  #saveSession() {
+    this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());
+  }
+
+  #listenToSession() {
+    const session = this.#session;
+    if (!session) return;
+    const navigation = this.#navigation;
+    const epoch = this.#connectionEpoch;
+    const save = () => {
+      if (epoch === this.#connectionEpoch) this.#saveSession();
+    };
+    const stopNavigation = navigation.state.listen(({ screen }, previous) => {
+      const from = previous?.screen;
+      if (from && from !== screen) {
+        session.shopping.draft.value = undefined;
+        if (from.name === "planning") session.drafts.save(from.recipeId, from.batchId);
+      }
+      queueMicrotask(save);
+    });
+    const stopWrites = navigation.writes.listen(save);
+    this.#unsubscribe = () => {
+      stopNavigation();
+      stopWrites();
+    };
   }
 
   #back = () => {
-    if (!this.isConnected || this.#navigation.isPaused()) return;
+    if (!this.#inView() || this.#navigation.isPaused()) return;
     if (this.#history) this.#history.back();
     else this.#navigation.back();
   };
 
-  constructor(currentBrew = false) {
-    super();
-    this.#currentBrew = currentBrew;
-    this.#root.append(this.#mount);
-  }
-
-  #setAppClient() {
-    const client = this.#client;
-    if (client === this.#mountedClient && this.#app && this.#active.value) return;
-    this.#mountedClient = client;
+  updateClient(client: HomeAssistant | undefined) {
+    if (client === this.#client && this.#active.value) return;
+    this.#client = client;
+    this.#syncUpdateWatch();
     const epoch = this.#connectionEpoch;
-    const navigation = this.#navigation;
+    const connection = client?.connection;
+    const user = client?.user?.id;
+    const admin = client?.user?.is_admin;
     const current = () =>
-      this.isConnected &&
+      this.#host?.isConnected === true &&
       this.#active.value &&
       epoch === this.#connectionEpoch &&
-      this.#navigation === navigation &&
-      this.#client?.user?.id === client?.user?.id &&
-      this.#client?.user?.is_admin === client?.user?.is_admin &&
-      this.#client?.connection === client?.connection;
+      this.#client?.connection === connection &&
+      this.#client?.user?.id === user &&
+      this.#client?.user?.is_admin === admin;
     this.#hass.value = client && {
       ...client,
       callWS: (message) =>
@@ -290,30 +310,210 @@ class BreweryCard extends HTMLElement {
     };
   }
 
-  set hass(hass: HomeAssistant | undefined) {
-    const previous = this.#client ?? this.#mountedClient;
-    const sameUser = hass?.user?.id === previous?.user?.id;
-    this.#client = hass;
-    this.#syncUpdateWatch();
-    if (!this.isConnected) {
-      if (hass && (!sameUser || hass.user?.is_admin !== previous?.user?.is_admin))
-        this.#invalidateRetained();
-    } else if ((!hass || sameUser) && this.#app && !this.#scheduled && this.#active.value) {
-      this.#setAppClient();
-      this.#presentation = JSON.stringify([
-        this.#layout,
-        this.#historyOption,
-        hass?.user?.is_admin,
-      ]);
-    } else {
-      this.#schedule();
+  #mountApp() {
+    if (this.#app) return;
+    const { preview, layout, layoutKnown, type } = this.context;
+    const panel = layout === "panel";
+    const localScroll = !preview && layoutKnown && !panel;
+    this.mount.style.overflowY = localScroll ? "auto" : "";
+    this.mount.style.maxBlockSize = localScroll ? "calc(100dvh - var(--header-height, 56px))" : "";
+    this.mount.style.overscrollBehaviorY = localScroll ? "contain" : "";
+    this.mount.style.overflowAnchor = preview ? "" : "none";
+    this.#app = createApp({
+      render: () =>
+        h(Card, {
+          client: this.#hass,
+          attached: this.#active,
+          navigation: this.#navigation,
+          back: this.#back,
+          currentBrew: type === currentBrewType,
+          inView: this.#inView,
+          scrollHost: preview || (!panel && !localScroll) ? undefined : this.mount,
+          panelScroll: panel,
+          planningDrafts: this.#session?.drafts,
+          shoppingSession: this.#session?.shopping,
+          startSession: this.#session?.start,
+        }),
+    });
+    this.#app.mount(this.mount);
+  }
+
+  #pause() {
+    this.#host = undefined;
+    this.#client = undefined;
+    this.context.document.defaultView?.removeEventListener(
+      "location-changed",
+      this.#syncUpdateWatch,
+    );
+    this.#updateWatch?.stop();
+    this.#updateWatch = undefined;
+    this.mount.hidden = true;
+    this.mount.inert = true;
+    this.#connectionEpoch++;
+    this.#navigation.pause();
+    this.#active.value = false;
+    this.#saveSession();
+    this.#history?.disconnect();
+    this.#history = undefined;
+    this.#unsubscribe?.();
+    this.#unsubscribe = undefined;
+    this.#session?.pause();
+  }
+
+  detach(host: HTMLElement) {
+    if (!this.owns(host)) return;
+    this.#pause();
+    const view = this.context.document.defaultView;
+    if (!view) {
+      this.dispose();
+      return;
     }
+    const retained = {
+      deadline: Date.now() + retentionMs,
+      timer: view.setTimeout(() => {
+        if (this.#retained === retained) this.dispose();
+      }, retentionMs),
+    };
+    this.#retained = retained;
+  }
+
+  #cancelRetention() {
+    const retained = this.#retained;
+    this.#retained = undefined;
+    if (retained) this.context.document.defaultView?.clearTimeout(retained.timer);
+  }
+
+  dispose() {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    if (this.#host) this.#pause();
+    this.#cancelRetention();
+    this.#app?.unmount();
+    this.#app = undefined;
+    this.#hass.value = undefined;
+    this.mount.remove();
+    this.#session?.release();
+    const registration = this.#registration;
+    registration?.group.delete(this);
+    if (registration?.group.size === 0) registration.cards.delete(registration.key);
+  }
+}
+
+class BreweryCard extends HTMLElement {
+  #root = this.attachShadow({ mode: "open" });
+  #runtime?: CardRuntime;
+  #client?: HomeAssistant;
+  #configured = false;
+  #layout?: string;
+  #layoutKnown = false;
+  #preview?: boolean;
+  #history?: boolean;
+  #sessionOption?: string;
+  #scheduled = false;
+  #view?: Window;
+
+  #schedule = () => {
+    if (this.#scheduled || !this.isConnected) return;
+    this.#scheduled = true;
+    queueMicrotask(() => {
+      this.#scheduled = false;
+      if (this.isConnected) this.#sync();
+    });
+  };
+
+  #context(): CardContext {
+    const document = this.ownerDocument;
+    const path = document.defaultView?.location.pathname;
+    const user = this.#client?.user?.id;
+    const key =
+      this.#preview === false &&
+      this.#configured &&
+      this.#layoutKnown &&
+      typeof this.#client?.user?.is_admin === "boolean" &&
+      user &&
+      path &&
+      (this.#layout === "panel" || this.#sessionOption)
+        ? sessionKey(user, path, this.localName, this.#sessionOption)
+        : undefined;
+    return {
+      document,
+      path,
+      user,
+      key,
+      admin: this.#client?.user?.is_admin,
+      type: this.localName,
+      layout: this.#layout,
+      layoutKnown: this.#layoutKnown,
+      preview: this.#preview,
+      history: this.#history,
+      historyReady: this.#configured && this.#layoutKnown && this.#preview !== undefined,
+      sessionOption: this.#sessionOption,
+    };
+  }
+
+  #sync(deferCollision = true) {
+    const client = this.#client;
+    const ready = this.#configured && this.#layoutKnown && this.#preview !== undefined;
+    if (this.#preview !== true && (!client || (client.user?.id && !ready))) return;
+    const context = this.#context();
+    const previous = this.#runtime;
+    if (previous?.owns(this) && previous.reconfigure(context, client)) return;
+    if (previous?.owns(this)) previous.dispose();
+
+    const group = context.key ? runtimes.get(context.document)?.get(context.key) : undefined;
+    const local = previous?.mount.parentNode === this.#root ? previous : undefined;
+    const candidate = local?.retained()
+      ? local
+      : group && group.size === 1
+        ? group.values().next().value
+        : undefined;
+    if (candidate?.retained()) {
+      if (candidate.matches(context) && candidate.attach(this, client)) {
+        this.#runtime = candidate;
+        return;
+      }
+      candidate.dispose();
+    }
+    if (deferCollision && group?.size === 1 && candidate && !candidate.retained()) {
+      // Allow Lovelace's connect-before-disconnect order to settle before
+      // classifying two connected hosts as a real key collision.
+      queueMicrotask(() => {
+        if (this.isConnected && !this.#runtime?.owns(this)) this.#sync(false);
+      });
+      return;
+    }
+    const runtime = new CardRuntime(context, Boolean(group && group.size));
+    this.#runtime = runtime;
+    runtime.attach(this, client);
   }
 
   #invalidateRetained() {
-    if (!this.#retained) return;
-    this.#expireApp();
-    this.#context = undefined;
+    // A previous shell can still hold a reference after a successful handoff.
+    const runtime = this.#runtime;
+    if (runtime?.retained() && runtime.mount.parentNode === this.#root) runtime.dispose();
+  }
+
+  set hass(client: HomeAssistant | undefined) {
+    const previous = this.#client;
+    this.#client = client;
+    if (!this.isConnected) {
+      if (
+        client &&
+        (client.user?.id !== previous?.user?.id ||
+          client.user?.is_admin !== previous?.user?.is_admin)
+      )
+        this.#invalidateRetained();
+      return;
+    }
+    const runtime = this.#runtime;
+    if (runtime?.owns(this) && !this.#scheduled) {
+      if (!client) {
+        runtime.updateClient(undefined);
+        return;
+      }
+      if (runtime.reconfigure(this.#context(), client)) return;
+    }
+    this.#schedule();
   }
 
   set layout(layout: string | undefined) {
@@ -326,7 +526,6 @@ class BreweryCard extends HTMLElement {
   set preview(preview: boolean) {
     if (this.#preview !== preview) this.#invalidateRetained();
     this.#preview = preview;
-    this.#syncUpdateWatch();
     this.#schedule();
   }
 
@@ -335,18 +534,16 @@ class BreweryCard extends HTMLElement {
       typeof config?.navigation_history === "boolean" ? config.navigation_history : undefined;
     const key = config?.navigation_session_key;
     const session = typeof key === "string" ? key.trim() || undefined : undefined;
-    if (this.#historyOption !== history || this.#sessionOption !== session)
-      this.#invalidateRetained();
+    if (this.#history !== history || this.#sessionOption !== session) this.#invalidateRetained();
     this.#configured = true;
-    this.#historyOption = history;
+    this.#history = history;
     this.#sessionOption = session;
-    if (this.isConnected && this.#app && !this.#client?.user?.id) this.#syncContext();
+    if (this.#runtime?.owns(this) && !this.#client?.user?.id) this.#sync();
     else this.#schedule();
   }
 
   adoptedCallback() {
     this.#invalidateRetained();
-    this.#context = undefined;
   }
 
   getCardSize() {
@@ -354,14 +551,10 @@ class BreweryCard extends HTMLElement {
   }
 
   connectedCallback() {
-    const view = this.ownerDocument.defaultView;
-    this.#view = view ?? undefined;
-    if (this.#retained && Date.now() >= this.#retained.deadline) this.#expireApp();
-    this.#mount.hidden = Boolean(this.#retained && !this.#client && this.#preview !== true);
-    this.#updatePath = view?.location.pathname;
-    view?.addEventListener("location-changed", this.#syncUpdateWatch);
-    this.#syncUpdateWatch();
-    this.ownerDocument.defaultView?.addEventListener("location-changed", this.#schedule);
+    this.#view = this.ownerDocument.defaultView ?? undefined;
+    this.#view?.addEventListener("location-changed", this.#schedule);
+    const runtime = this.#runtime;
+    if (runtime?.mount.parentNode === this.#root && runtime.retained()) runtime.expireIfDue();
     this.#schedule();
     void loadStylesheet().then((sheet) => {
       if (sheet && !this.#root.adoptedStyleSheets.includes(sheet)) {
@@ -370,69 +563,10 @@ class BreweryCard extends HTMLElement {
     });
   }
 
-  #mountApp() {
-    if (this.#app) return;
-    const view = this.ownerDocument.defaultView;
-    const path = view?.location.pathname;
-    const user = this.#client?.user?.id;
-    const panel = this.#layout === "panel";
-    this.#panelScroll = panel;
-    const localScroll = !this.#preview && this.#layoutKnown && !panel;
-    this.#mount.style.overflowY = localScroll ? "auto" : "";
-    this.#mount.style.maxBlockSize = localScroll ? "calc(100dvh - var(--header-height, 56px))" : "";
-    this.#mount.style.overscrollBehaviorY = localScroll ? "contain" : "";
-    this.#mount.style.overflowAnchor = this.#preview ? "" : "none";
-    this.#app = createApp({
-      render: () =>
-        h(Card, {
-          client: this.#hass,
-          attached: this.#active,
-          navigation: this.#navigation,
-          back: this.#back,
-          currentBrew: this.#currentBrew,
-          inView: () =>
-            this.isConnected && view?.location.pathname === path && this.#client?.user?.id === user,
-          scrollHost: this.#preview || (!panel && !localScroll) ? undefined : this.#mount,
-          panelScroll: panel,
-          planningDrafts: this.#session?.drafts,
-          shoppingSession: this.#session?.shopping,
-          startSession: this.#session?.start,
-        }),
-    });
-    this.#app.mount(this.#mount);
-  }
-
   disconnectedCallback() {
-    const view = this.#view;
+    this.#view?.removeEventListener("location-changed", this.#schedule);
     this.#view = undefined;
-    view?.removeEventListener("location-changed", this.#syncUpdateWatch);
-    view?.removeEventListener("location-changed", this.#schedule);
-    this.#updateWatch?.stop();
-    this.#updateWatch = undefined;
-    this.#mount.inert = true;
-    this.#connectionEpoch++;
-    this.#active.value = false;
-    this.#navigation.pause();
-    this.#session?.save(this.#navigation, this.#historyBinding, this.#history?.checkpoint());
-    this.#stopHistory();
-    this.#unsubscribe?.();
-    this.#unsubscribe = undefined;
-    this.#session?.pause();
-    if (!view || !this.#app) {
-      this.#disposeApp();
-      this.#releaseSession();
-      return;
-    }
-    if (this.#retained) return;
-    const retained = {
-      deadline: Date.now() + retentionMs,
-      view,
-      timer: view.setTimeout(() => {
-        if (this.#retained !== retained) return;
-        this.#expireApp();
-      }, retentionMs),
-    };
-    this.#retained = retained;
+    this.#runtime?.detach(this);
   }
 }
 
@@ -449,13 +583,8 @@ if (!customCards.some((card) => card.type === cardType)) {
   });
 }
 
-class CurrentBrewCard extends BreweryCard {
-  constructor() {
-    super(true);
-  }
-}
+class CurrentBrewCard extends BreweryCard {}
 
-const currentBrewType = "brewery-current-brew-card";
 if (!customElements.get(currentBrewType)) {
   customElements.define(currentBrewType, CurrentBrewCard);
 }

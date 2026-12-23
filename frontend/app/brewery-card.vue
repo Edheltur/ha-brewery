@@ -225,10 +225,12 @@ function batchExportLease(batchId: string) {
   };
 }
 
+let interruptedOpening: Destination | undefined;
 watch(
   [screen, () => hass.value?.user?.is_admin],
   () => {
     opening.value = undefined;
+    interruptedOpening = undefined;
     if (seed?.screen !== screen.value) seed = undefined;
   },
   { flush: "sync" },
@@ -236,28 +238,23 @@ watch(
 watch(
   [() => hass.value?.connection, attached],
   ([connection, connected], [previous], onCleanup) => {
-    let resume: Destination | undefined;
     const disconnected = () => {
       if (opening.value?.reading) {
-        resume = opening.value.destination;
+        interruptedOpening = opening.value.destination;
         opening.value = undefined;
       }
     };
     const ready = () => {
-      const target = resume;
-      resume = undefined;
+      const target = interruptedOpening;
+      interruptedOpening = undefined;
       if (target && !opening.value) void openDestination(target);
     };
     if (!connected || connection !== previous) disconnected();
     if (!connected) return;
-    if (connection !== previous && connection?.connected !== false) ready();
+    if (connection?.connected !== false) ready();
     connection?.addEventListener("disconnected", disconnected);
     connection?.addEventListener("ready", ready);
-    const stop = watch([screen, () => hass.value?.user?.is_admin], () => (resume = undefined), {
-      flush: "sync",
-    });
     onCleanup(() => {
-      stop();
       connection?.removeEventListener("disconnected", disconnected);
       connection?.removeEventListener("ready", ready);
     });

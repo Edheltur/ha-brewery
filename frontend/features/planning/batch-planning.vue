@@ -495,6 +495,7 @@ function technologyBlocked() {
     mashPhDraft.value ||
     technologyIntents.value.size ||
     technologyFlight.value ||
+    reconcileTechnology.value ||
     technologyFailure.value ||
     props.technologyReview
   );
@@ -527,6 +528,28 @@ function technologyDelta(intent: TechnologyCommand, current: Batch): TechnologyC
   }
 }
 
+const reconcileTechnology = shallowRef<() => void>();
+// Validation, authorization and pre-write domain failures from the planning handler.
+// Revision conflicts still require a fresh plan before another submission.
+const definiteTechnologyRejections = new Set([
+  "unauthorized",
+  "invalid_format",
+  "planning_unavailable",
+  "batch_not_found",
+  "batch_started",
+  "recipe_not_found",
+  "invalid_planning",
+  "invalid_planning_field",
+  "milling_selection_outdated",
+]);
+const definiteWaterRejections = new Set([
+  ...definiteTechnologyRejections,
+  "planning_conflict",
+  "unscalable_ingredient",
+  "water_plan_outdated",
+  "salt_optimization_failed",
+]);
+
 async function flushTechnology() {
   const next = technologyIntents.value.entries().next().value;
   const current = batch.value;
@@ -540,6 +563,7 @@ async function flushTechnology() {
     !onlineContext.value ||
     !hass.value?.user?.is_admin ||
     technologyFailure.value ||
+    reconcileTechnology.value ||
     props.technologyReview
   )
     return;
@@ -577,52 +601,78 @@ async function flushTechnology() {
     mark?.(current.batch.id, "pending");
     const submittedPh = mashPhDraft.value;
     try {
-      const confirmed = await callBreweryWS(client, { ...command, ...revision(current) });
-      if (disposed || epoch !== connectionEpoch) return;
-      await read(client, true);
-      if (disposed || epoch !== connectionEpoch) return;
-      if (
-        batch.value?.revision !== confirmed.revision ||
-        (batch.value?.recipe_revision !== current.recipe_revision &&
-          technologyIntents.value.size > 1)
-      ) {
-        technologyFailure.value = { group, uncertain: true };
-        mark?.(current.batch.id, "uncertain");
+      const confirmed = await callBreweryWS(client, { ...command, ...revision(current) }).catch(
+        (error: unknown) => {
+          if (disposed) return;
+          const code = wsErrorCode(error);
+          const uncertain =
+            epoch !== connectionEpoch ||
+            typeof code !== "string" ||
+            !definiteTechnologyRejections.has(code);
+          mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+          if (!uncertain && code === "batch_started") {
+            setTechnologyIntent(group, undefined);
+            reloadRequired.value = true;
+            refreshOnIdle = true;
+            return;
+          }
+          technologyFailure.value = { group, uncertain };
+          if (uncertain) reloadRequired.value = true;
+          if (epoch === connectionEpoch && code === "batch_not_found") leaveAfterMissing();
+        },
+      );
+      if (!confirmed || disposed) return;
+      // The ACK belongs to this runtime. Apply it only against a fresh snapshot
+      // from the current attachment if the host or connection changed.
+      reconcileTechnology.value = () => {
+        reconcileTechnology.value = undefined;
+        const latest = technologyIntents.value.get(group);
+        const submittedIsLatest = latest === intent;
+        if (submittedIsLatest) {
+          setTechnologyIntent(group, undefined);
+          if (group === "mash_ph" && mashPhDraft.value === submittedPh)
+            mashPhDraft.value = undefined;
+          if (group === "cooling") coolingChanges.value = {};
+        }
+        if (
+          batch.value?.revision !== confirmed.revision ||
+          (batch.value?.recipe_revision !== current.recipe_revision &&
+            technologyIntents.value.size > 0)
+        ) {
+          const queued = technologyIntents.value.keys().next().value;
+          technologyFailure.value = queued ? { group: queued, uncertain: true } : undefined;
+          mark?.(current.batch.id, queued ? "uncertain" : "confirmed");
+          return;
+        }
+        mark?.(current.batch.id, "confirmed");
+        if (technologyFailure.value?.group === group) technologyFailure.value = undefined;
+        if (latest && latest !== intent && technologyBases.get(latest) === basis)
+          technologyBases.set(latest, technologyBasis(group, batch.value));
+        if (
+          group === "cooling" &&
+          (latest === intent ||
+            (latest?.type === "brewery/batches/patch_cooling" &&
+              latest.changes.use_prechiller === undefined))
+        )
+          coolingFormView.value?.setBoolean(
+            "use_prechiller",
+            savedCooling.value?.use_prechiller === true,
+          );
+      };
+      if (epoch !== connectionEpoch) return;
+      try {
+        await read(client, true);
+      } catch {
+        // The write already has an ACK. Retry only the read against the current host.
+        if (!disposed) {
+          technologyFailure.value = { group, uncertain: true };
+          reloadRequired.value = true;
+        }
         return;
       }
-      mark?.(current.batch.id, "confirmed");
-      const latest = technologyIntents.value.get(group);
-      if (latest && latest !== intent && technologyBases.get(latest) === basis)
-        technologyBases.set(latest, technologyBasis(group, batch.value));
-      if (
-        group === "cooling" &&
-        (latest === intent ||
-          (latest?.type === "brewery/batches/patch_cooling" &&
-            latest.changes.use_prechiller === undefined))
-      )
-        coolingFormView.value?.setBoolean(
-          "use_prechiller",
-          savedCooling.value?.use_prechiller === true,
-        );
-      if (latest === intent) {
-        setTechnologyIntent(group, undefined);
-        if (group === "mash_ph" && mashPhDraft.value === submittedPh) mashPhDraft.value = undefined;
-        if (group === "cooling") coolingChanges.value = {};
-      }
-    } catch (error) {
-      if (disposed) return;
-      const code = wsErrorCode(error);
-      const uncertain =
-        epoch !== connectionEpoch ||
-        !code ||
-        code === "unknown_error" ||
-        code === "planning_conflict";
-      technologyFailure.value = { group, uncertain };
-      mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
-      if (uncertain) reloadRequired.value = true;
-      if (code === "batch_not_found") leaveAfterMissing();
+      if (!disposed && epoch === connectionEpoch) reconcileTechnology.value?.();
     } finally {
-      if (disposed || epoch !== connectionEpoch) {
+      if (!reconcileTechnology.value && (disposed || epoch !== connectionEpoch)) {
         mark?.(current.batch.id, "uncertain");
         if (!disposed) technologyFailure.value = { group, uncertain: true };
       }
@@ -634,13 +684,18 @@ async function flushTechnology() {
 function retryTechnology() {
   const state = technologyFailure.value;
   if (!state && !props.technologyReview) return;
+  if (reconcileTechnology.value) {
+    void run(refresh, true);
+    return;
+  }
   if (state && !state.uncertain) {
     technologyFailure.value = undefined;
     return;
   }
   void run(async (client) => {
+    const epoch = connectionEpoch;
     await refresh(client);
-    if (disposed || reloadRequired.value) return;
+    if (disposed || epoch !== connectionEpoch || reloadRequired.value) return;
     if (state?.group === "volumes") technologyFailure.value = undefined;
     else if (state) {
       const intent = technologyIntents.value.get(state.group);
@@ -759,6 +814,7 @@ const reason = ref<"invalid_date" | "conflict" | "outdated">();
 let disposed = false;
 let connectionEpoch = 0;
 let refreshOnIdle = false;
+let refreshToken: symbol | undefined;
 onScopeDispose(() => {
   disposed = true;
   if (attached()) clearStart();
@@ -1610,6 +1666,8 @@ async function run(
 ) {
   const client = hass.value;
   if (!onlineContext.value || !client || running.value || (!loading && pending.value)) return;
+  const token = loading ? Symbol() : undefined;
+  if (token) refreshToken = token;
   running.value = true;
   refreshing.value = loading;
   refreshingShopping.value = reloadRequired.value || loading;
@@ -1662,12 +1720,15 @@ async function run(
       }
     }
   } finally {
-    running.value = false;
-    refreshing.value = false;
-    refreshingShopping.value = false;
-    if (refreshOnIdle && !disposed) {
-      refreshOnIdle = false;
-      void run(refresh, true);
+    if (!token || token === refreshToken) {
+      refreshToken = undefined;
+      running.value = false;
+      refreshing.value = false;
+      refreshingShopping.value = false;
+      if (refreshOnIdle && !disposed) {
+        refreshOnIdle = false;
+        void run(refresh, true);
+      }
     }
   }
 }
@@ -1681,11 +1742,13 @@ async function refresh(client: HomeAssistant) {
   const previous = batch.value;
   await read(client, true);
   if (disposed || epoch !== connectionEpoch) return;
+  const acknowledged = Boolean(reconcileTechnology.value);
+  reconcileTechnology.value?.();
   const changedBasis =
     previous &&
     (previous.revision !== batch.value?.revision ||
       previous.recipe_revision !== batch.value?.recipe_revision);
-  if (changedBasis && !technologyFailure.value) {
+  if (changedBasis && !acknowledged && !technologyFailure.value) {
     const next = technologyIntents.value.keys().next().value;
     if (next) technologyFailure.value = { group: next, uncertain: true };
   }
@@ -1712,9 +1775,18 @@ watch(
       }
       refreshOnIdle = false;
       reloadRequired.value = true;
+      // Reads may finish after a replacement. A fresh read needn't wait for
+      // an obsolete response, while a submitted mutation retains the barrier.
+      if (refreshToken) {
+        refreshToken = undefined;
+        running.value = false;
+        refreshing.value = false;
+        refreshingShopping.value = false;
+      }
     }
     function ready() {
       if (deletePending.value) return;
+      if (refreshToken) return;
       reloadRequired.value = true;
       if (running.value) refreshOnIdle = true;
       else void run(refresh, true);
@@ -1730,7 +1802,7 @@ watch(
       ready();
     } else disconnected();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 function refreshAfterExport(error: unknown) {
@@ -1850,6 +1922,7 @@ function createBatch(values: FormValues) {
 function submit(values: FormValues) {
   void run(async (client) => {
     if (!client.user?.is_admin || reloadRequired.value) return;
+    const epoch = connectionEpoch;
     const current = batch.value;
     const scalingFields =
       scaling.value && planningVolumes.value
@@ -1889,7 +1962,6 @@ function submit(values: FormValues) {
       if (!water) return;
       const clearConfirmed = props.drafts?.clearOnConfirmation(props.recipeId, current.batch.id);
       const mark = props.markTechnology;
-      const epoch = connectionEpoch;
       savingVolumes = true;
       mark?.(current.batch.id, "pending");
       try {
@@ -1906,8 +1978,16 @@ function submit(values: FormValues) {
         if (!disposed) resetDraft();
       } catch (error) {
         const code = wsErrorCode(error);
-        const uncertain = epoch !== connectionEpoch || !code || code === "unknown_error";
+        const uncertain =
+          epoch !== connectionEpoch ||
+          typeof code !== "string" ||
+          !definiteWaterRejections.has(code);
         mark?.(current.batch.id, uncertain ? "uncertain" : "confirmed");
+        if (!uncertain && code === "batch_started") {
+          reloadRequired.value = true;
+          refreshOnIdle = true;
+          return;
+        }
         if (uncertain) {
           if (!disposed) {
             technologyFailure.value = { group: "volumes", uncertain: true };
@@ -1923,7 +2003,7 @@ function submit(values: FormValues) {
     if (planningVolumes.value) animateSection("volumes");
     entry.value = undefined;
     quote.value = undefined;
-    await read(client);
+    if (!disposed && epoch === connectionEpoch) await read(client);
   });
 }
 
@@ -1934,12 +2014,14 @@ function start(instruments: string[]) {
   const expected_recipe_revision = current.recipe_revision;
   let startedId: string | undefined;
   void run(async (client) => {
+    const epoch = connectionEpoch;
     const result = await callBreweryWS(client, {
       type: "brewery/batches/start",
       ...revision(current),
       expected_recipe_revision,
       instruments,
     });
+    if (disposed || epoch !== connectionEpoch) return;
     batchTimeZone.value = client.config?.time_zone ?? "UTC";
     batch.value = result;
     entry.value = undefined;
@@ -1973,6 +2055,7 @@ watch(
     technologyIntents,
     technologyFailure,
     pending,
+    running,
     reloadRequired,
     onlineContext,
     () => props.technologyReview,
