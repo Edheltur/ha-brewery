@@ -325,20 +325,47 @@ class BatchPlanning:
         conditioning: float | None,
     ) -> StoredDocument[Batch]:
         """Confirm the selection and conditioning together on a planned batch."""
+        return self.patch_milling(
+            batch_id,
+            expected_revision=expected_revision,
+            expected_recipe_revision=expected_recipe_revision,
+            indices=indices,
+            conditioning_changed=True,
+            conditioning=conditioning,
+        )
+
+    def patch_milling(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        expected_recipe_revision: int,
+        indices: list[int] | None,
+        conditioning_changed: bool,
+        conditioning: float | None,
+    ) -> StoredDocument[Batch]:
+        """Apply the supplied milling fields to the current plan."""
         with self._store.transaction():
             batch, brew = self._planned(batch_id, expected_revision)
             recipe = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
-            validate_milling_selection(recipe, indices)
             clarifications = batch.setdefault("clarifications", {})
-            clarifications["milling_indices"] = indices
-            clarifications.pop("milling_selection_outdated", None)
-            if conditioning is None:
-                clarifications.pop("grain_conditioning", None)
-            else:
-                clarifications["grain_conditioning"] = {
-                    "unit": "%",
-                    "value": conditioning,
-                }
+            validate_milling_selection(
+                recipe,
+                indices
+                if indices is not None
+                else clarifications.get("milling_indices", []),
+            )
+            if indices is not None:
+                clarifications["milling_indices"] = indices
+                clarifications.pop("milling_selection_outdated", None)
+            if conditioning_changed:
+                if conditioning is None:
+                    clarifications.pop("grain_conditioning", None)
+                else:
+                    clarifications["grain_conditioning"] = {
+                        "unit": "%",
+                        "value": conditioning,
+                    }
             return self._update(batch, expected_revision)
 
     def update_cooling(
@@ -349,11 +376,31 @@ class BatchPlanning:
         cooling: Clarifications,
     ) -> StoredDocument[Batch]:
         """Replace only the cooling choices on a planned batch."""
+        return self.patch_cooling(
+            batch_id,
+            expected_revision=expected_revision,
+            clear_type="chiller_type" not in cooling,
+            clear_prechiller="use_prechiller" not in cooling,
+            cooling=cooling,
+        )
+
+    def patch_cooling(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        clear_type: bool,
+        clear_prechiller: bool,
+        cooling: Clarifications,
+    ) -> StoredDocument[Batch]:
+        """Apply the supplied cooling fields to the current plan."""
         with self._store.transaction():
             batch, _ = self._planned(batch_id, expected_revision)
             clarifications = batch.setdefault("clarifications", {})
-            clarifications.pop("chiller_type", None)
-            clarifications.pop("use_prechiller", None)
+            if clear_type:
+                clarifications.pop("chiller_type", None)
+            if clear_prechiller:
+                clarifications.pop("use_prechiller", None)
             if "chiller_type" in cooling:
                 clarifications["chiller_type"] = cooling["chiller_type"]
             if "use_prechiller" in cooling:
@@ -486,8 +533,6 @@ class BatchPlanning:
                 batch["water_plan"] = _water_plan(*volumes)
 
             clarifications = batch.get("clarifications", {})
-            if clarifications.get("milling_selection_outdated"):
-                raise MillingSelectionOutdatedError(batch_id)
             validate_milling_selection(
                 recipe, clarifications.get("milling_indices", [])
             )

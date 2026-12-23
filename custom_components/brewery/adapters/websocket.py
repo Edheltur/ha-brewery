@@ -1051,7 +1051,22 @@ def _command_schemas() -> dict[str, VolDictType]:
             raise probatio.Invalid("Expected declarative form values")
         return value
 
+    def changes_validator(name: str) -> Callable[[object], object]:
+        schema = definitions[name]
+        # The request validator uses the same property constraints as the document.
+        properties = {
+            field: clarifications[field] if field == "milling_indices" else value
+            for field, value in schema["properties"].items()
+        }
+        if name == "CoolingChanges":
+            properties["chiller_type"] = {
+                "anyOf": [clarifications["chiller_type"], {"type": "null"}]
+            }
+        return schema_validator({**schema, "properties": properties}, "Invalid changes")
+
     fields = {
+        ("$ref", "#/$defs/CoolingChanges"): changes_validator("CoolingChanges"),
+        ("$ref", "#/$defs/GrainChanges"): changes_validator("GrainChanges"),
         ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(
             "SelectedPreparationTasks", "Expected distinct preparation task kinds"
         ),
@@ -1141,6 +1156,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,
         "brewery/batches/set_mash_ph_target": _admin_planning,
+        "brewery/batches/patch_cooling": _admin_planning,
+        "brewery/batches/patch_grain": _admin_planning,
         "brewery/batches/set_cooling": _admin_planning,
         "brewery/batches/set_grain": _admin_planning,
         "brewery/batches/preview_scaling": _async_planning,

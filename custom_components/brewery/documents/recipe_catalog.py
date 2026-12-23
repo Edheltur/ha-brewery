@@ -4,6 +4,7 @@ from sys import float_info
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from ..domain.quantities import is_mass  # noqa: TID252
 from ..domain.storage.sqlite import (  # noqa: TID252
     RevisionConflictError,
     StorageFormatError,
@@ -24,9 +25,17 @@ if TYPE_CHECKING:
 _RECIPE = "recipe"
 
 
-def _indexed_grains(recipe: Recipe) -> list[tuple[int, object]]:
+def _indexed_grains(recipe: Recipe) -> list[tuple[int, bool, object]]:
     return [
-        (index, ingredient)
+        (
+            index,
+            is_mass(ingredient["amount"]),
+            {
+                key: value
+                for key, value in ingredient.items()
+                if key not in {"amount", "color"}
+            },
+        )
         for index, ingredient in enumerate(
             recipe["beerjson"]["ingredients"]["fermentable_additions"]
         )

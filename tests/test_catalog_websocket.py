@@ -1984,9 +1984,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(ph_profile["reading"], {"minimum": 0, "maximum": 14})
         self.assertEqual(ph_profile["recommended_c"], {"minimum": 20, "maximum": 25})
         self.assertEqual(ph_profile["maximum_sample_c"], 60)
-        self.assertEqual(
-            (await self._batch_command("get", batch_id=batch_id))["result"], success
-        )
+        started_read = (await self._batch_command("get", batch_id=batch_id))["result"]
+        grain_snapshot = started_read.pop("grain_snapshot")
+        self.assertTrue(grain_snapshot["grain"]["has_grain"])
+        self.assertEqual(started_read, success)
 
     async def test_mash_ph_plan_is_revisioned_and_pinned(self) -> None:
         recipe = {
@@ -2254,6 +2255,114 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             [entry["type"] for entry in after["brew"]["journal"]],
             ["transition", "transition"],
         )
+
+    async def test_partial_technology_commands_preserve_other_choices(self) -> None:
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2090-02-01T10:00:00Z")
+
+        async def patch(group: str, changes: dict, revision: int, **basis: int) -> dict:
+            return await self._batch_command(
+                f"patch_{group}",
+                batch_id=batch_id,
+                expected_revision=revision,
+                changes=changes,
+                **basis,
+            )
+
+        async def read() -> dict:
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        initial = await read()
+        self.client = self._connect(admin=False)
+        for group, changes, basis in (
+            ("cooling", {"use_prechiller": True}, {}),
+            ("grain", {"milling_indices": []}, {"expected_recipe_revision": 1}),
+        ):
+            with self.subTest(group=group):
+                reply = await patch(group, changes, 1, **basis)
+                self.assertEqual(reply["error"]["code"], "unauthorized")
+        self.client = self._connect(admin=True)
+        self.assertEqual(await read(), initial)
+
+        self.assertTrue(
+            (
+                await patch(
+                    "cooling", {"chiller_type": "plate", "use_prechiller": True}, 1
+                )
+            )["success"]
+        )
+        self.assertTrue(
+            (await patch("cooling", {"use_prechiller": False}, 2))["success"]
+        )
+        current = await read()
+        self.assertEqual(current["batch"]["clarifications"]["chiller_type"], "plate")
+        self.assertIs(current["batch"]["clarifications"]["use_prechiller"], False)
+        for changes in (
+            {},
+            {"extra": True},
+            {"use_prechiller": 1},
+            {"chiller_type": "invalid"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertFalse((await patch("cooling", changes, 3))["success"])
+        stale = await patch("cooling", {"chiller_type": None}, 2)
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
+        self.assertEqual(await read(), current)
+
+        self.assertTrue((await patch("cooling", {"chiller_type": None}, 3))["success"])
+        current = await read()
+        self.assertNotIn("chiller_type", current["batch"]["clarifications"])
+        self.assertIs(current["batch"]["clarifications"]["use_prechiller"], False)
+        self.assertTrue(
+            (await patch("cooling", {"use_prechiller": None}, 4))["success"]
+        )
+
+        basis = {"expected_recipe_revision": 1}
+        self.assertTrue(
+            (
+                await patch(
+                    "grain",
+                    {"grain_conditioning": 0},
+                    5,
+                    **basis,
+                )
+            )["success"]
+        )
+        conditioned = await read()
+        self.assertNotIn("milling_indices", conditioned["batch"]["clarifications"])
+        self.assertTrue(
+            (await patch("grain", {"milling_indices": []}, 6, **basis))["success"]
+        )
+        current = await read()
+        self.assertEqual(current["batch"]["clarifications"]["milling_indices"], [])
+        self.assertEqual(
+            current["batch"]["clarifications"]["grain_conditioning"]["value"], 0
+        )
+        self.assertNotIn("use_prechiller", current["batch"]["clarifications"])
+        for changes in (
+            {"milling_indices": None},
+            {"milling_indices": [999]},
+            {"grain_conditioning": -1},
+        ):
+            with self.subTest(changes=changes):
+                self.assertFalse((await patch("grain", changes, 7, **basis))["success"])
+        for revision, recipe_revision in ((6, 1), (7, 2)):
+            with self.subTest(revision=revision, recipe_revision=recipe_revision):
+                stale = await patch(
+                    "grain",
+                    {"grain_conditioning": None},
+                    revision,
+                    expected_recipe_revision=recipe_revision,
+                )
+                self.assertEqual(stale["error"]["code"], "planning_conflict")
+        self.assertEqual(await read(), current)
+        self.assertTrue(
+            (await patch("grain", {"grain_conditioning": None}, 7, **basis))["success"]
+        )
+        cleared = await read()
+        self.assertNotIn("grain_conditioning", cleared["batch"]["clarifications"])
+        self.assertEqual(cleared["batch"]["clarifications"]["milling_indices"], [])
+        self.assertEqual(cleared["batch"]["water_plan"], current["batch"]["water_plan"])
 
     async def test_batch_cooling_replaces_choices_without_touching_accepted_water(
         self,

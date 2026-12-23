@@ -47,6 +47,7 @@ const props = defineProps<{
   confirmLabel?: string;
   cancelLabel?: string;
   shortPair?: boolean;
+  inline?: boolean;
   stackedActions?: boolean;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
@@ -315,6 +316,9 @@ function setNumbers(values: Readonly<Record<string, number | undefined>>) {
 
 defineExpose({
   setNumbers,
+  setBoolean: (name: string, value: boolean) => {
+    draft.value = { ...draft.value, [name]: value };
+  },
   values: () => result.value.values,
   hasNumberText: (name: string) => Boolean(numericInput.value[name]?.trim()),
 });
@@ -679,6 +683,7 @@ function confirm() {
       <slot name="before-actions" />
     </template>
     <div
+      v-if="!inline"
       class="actions"
       :class="{ 'stacked-actions': stackedActions }"
       @focusin="fallbackFocused = nativeActions"

@@ -998,7 +998,7 @@
       "confirm_milling_selection": "Confirm milling selection"
     },
     "messages": {
-      "milling_selection_outdated": "The grain selection is out of date.",
+      "milling_selection_outdated": "Milling selection was reset after the recipe changed. Review the grain before brewing",
       "water_plan_outdated": "The water plan is out of date.",
       "water_plan_required": "A water plan is required."
     },
@@ -1208,6 +1208,7 @@
       "back_to_report": "Return to report",
       "back_to_journal": "Return to log",
 
+      "batch-technology": "Batch technology settings",
       "interrupted_write": "Home Assistant did not confirm an operation. Check the current recipes or batches before trying it again.",
       "verified": "I checked the result",
       "import": "Import recipe",
@@ -1283,6 +1284,10 @@
       "mash_ph_outside": "Out of range",
       "mash_ph_age": "{age} ago",
       "cooling": "Cooling",
+      "technology_unconfirmed": "Finish the technology settings",
+      "technology_uncertain": "Save outcome is unknown",
+      "technology_failed": "Settings could not be saved",
+      "technology_check": "Check the plan",
       "edit_cooling": "Edit cooling",
       "chiller_unspecified": "Unspecified",
       "prechiller_not_applicable": "Not applicable",
@@ -1299,6 +1304,9 @@
       "grain_add_water": "Add {amount} of water",
       "grain_total_mass": "Total grain mass",
       "water_total": "Total water",
+      "water_mash_label": "Mash",
+      "water_sparge_label": "Sparge",
+      "water_reserve_label": "Reserve",
       "water_ratio": "Mash ratio",
       "water_scale": "Scale factor",
       "batch_volume": "Batch volume",
