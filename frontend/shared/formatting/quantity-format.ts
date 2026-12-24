@@ -32,6 +32,7 @@ const summaryDigits = {
 const fractionDigits = {
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
   fermentable: { mg: -2, g: 1, kg: 3 },
+  calculatedIngredientVolume: { ml: 0, l: 3 },
   conditioningWater: { ml: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
@@ -78,6 +79,7 @@ const fixedDigits = new Set(["sg", "ph", "wcf"]);
 const exactSmallDoses = new Set<QuantityContext>([
   "fermentable",
   "ingredientDose",
+  "calculatedIngredientVolume",
   "saltDose",
   "liquidAcidDose",
 ]);
@@ -200,9 +202,11 @@ export function createQuantityFormatter(
   i18n: BreweryLocalization,
   language: string,
   regionalFormat?: string,
+  numberStyle?: Pick<Intl.NumberFormatOptions, "useGrouping" | "numberingSystem">,
 ) {
   const sourcePrecision = createRegionalNumberFormatter(language, regionalFormat, {
     maximumSignificantDigits: 21,
+    ...numberStyle,
   });
   const roundedFormatters = new Map<string, Intl.NumberFormat>();
 
@@ -218,7 +222,10 @@ export function createQuantityFormatter(
     const key = `${options.minimumFractionDigits}/${options.maximumFractionDigits}/${options.roundingIncrement}`;
     let rounded = roundedFormatters.get(key);
     if (!rounded) {
-      rounded = createRegionalNumberFormatter(language, regionalFormat, options);
+      rounded = createRegionalNumberFormatter(language, regionalFormat, {
+        ...options,
+        ...numberStyle,
+      });
       roundedFormatters.set(key, rounded);
     }
     const ion = context === "waterPlanConcentration" || context === "waterPlanDeviation";

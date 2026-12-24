@@ -2999,6 +2999,7 @@ watch(technologyEditable, (editable) => {
         <template v-if="savedRecipe && hass">
           <IngredientTable
             :recipe="savedRecipe.beerjson"
+            :scaled="(batch.batch.recipe_scale ?? 1) !== 1"
             :language="hass.language"
             :number-format="hass.locale?.number_format"
             :i18n="i18n"

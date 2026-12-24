@@ -9,6 +9,7 @@ type Recipe = RecipeResult["recipe"]["beerjson"];
 const props = defineProps<{
   recipe: Recipe;
   comparison?: Recipe;
+  scaled?: boolean;
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
@@ -23,28 +24,38 @@ const categories = [
 const format = computed(() =>
   createQuantityFormatter(props.i18n, props.language, props.numberFormat),
 );
+function amountText(
+  amount: Readonly<{ value: number; unit: string }> | undefined,
+  context: "fermentable" | "ingredientDose",
+  calculated: boolean,
+) {
+  const volume = amount?.unit === "ml" || amount?.unit === "l";
+  return format.value.quantity(
+    amount,
+    calculated && volume ? "calculatedIngredientVolume" : context,
+  );
+}
+
 const rows = computed(() =>
   categories.flatMap(([field, label, kind, context]) => {
     const source = props.recipe.ingredients[field] ?? [];
     const effective = props.comparison?.ingredients[field];
     // Scaling preserves the order of every addition within its category.
-    return source.flatMap((item, index) =>
-      "type" in item && item.type === "water agent"
-        ? []
-        : [
-            {
-              key: `${field}:${index}`,
-              name: item.name,
-              label: props.i18n.t(label),
-              kind,
-              color: "color" in item ? item.color : undefined,
-              amount: item.amount && format.value.quantity(item.amount, context),
-              effective:
-                effective?.[index]?.amount &&
-                format.value.quantity(effective[index].amount, context),
-            },
-          ],
-    );
+    return source.flatMap((item, index) => {
+      if ("type" in item && item.type === "water agent") return [];
+      const scaled = effective?.[index]?.amount;
+      return [
+        {
+          key: `${field}:${index}`,
+          name: item.name,
+          label: props.i18n.t(label),
+          kind,
+          color: "color" in item ? item.color : undefined,
+          amount: amountText(item.amount, context, props.scaled === true),
+          effective: amountText(scaled, context, scaled?.value !== item.amount?.value),
+        },
+      ];
+    });
   }),
 );
 const authorWaterTreatment = computed(() =>
