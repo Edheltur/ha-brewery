@@ -12754,70 +12754,75 @@ it("confirms identical boil additions independently from the active brew and rem
   ).toHaveLength(2);
 });
 
+const lactosePlan = 530.2226086956522;
 it.each([
-  ["fermentable", 530.2226086956522, "530,2"],
-  ["hop", 25.93456789, "25,9"],
-  ["malt", 757.5, "758"],
-  ["fermentable", 500.12345, "500,12345"],
-] as const)("keeps %s dose %s exact on log save until edited", async (kind, initial, shown) => {
-  const planned = initial === 500.12345 ? 530.2226086956522 : initial;
-  const unit = "g";
-  const snapshot = brewSnapshot({
-    stage: "boil",
-    journal: [
-      {
-        stage: "boil",
-        entered_at: brewStart,
-        duration_seconds: 30,
-        entries: [
-          {
-            entry: {
-              type: "ingredient_added",
-              ingredient_kind: kind,
-              recipe_addition_index: 0,
-              id: "ingredient-dose",
-              stage: "boil",
-              occurred_at: brewObserved,
-              amount: { unit, value: initial },
+  ["fermentable", lactosePlan, lactosePlan, "530,2", undefined],
+  ["fermentable", lactosePlan, lactosePlan, "530,2", 500],
+  ["hop", 25.93456789, 25.93456789, "25,9", undefined],
+  ["malt", 757.5, 757.5, "758", undefined],
+  ["fermentable", lactosePlan, 500.12345, "500,12345", undefined],
+] as const)(
+  "saves %s plan %s and fact %s displayed as %s with edit %s",
+  async (kind, planned, initial, shown, edit) => {
+    const unit = "g";
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: initial },
+              },
+              can_delete: true,
+              ingredient: { name: "Lactose", amount: { unit, value: planned } },
+              form: {
+                schema: [
+                  localField,
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
+              },
             },
-            can_delete: true,
-            ingredient: { name: "Lactose", amount: { unit, value: planned } },
-            form: {
-              schema: [
-                localField,
-                {
-                  name: "amount",
-                  label_key: "brew.journal.fields.amount",
-                  required: true,
-                  selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
-                },
-              ],
-              data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
-            },
-          },
-        ],
-      },
-    ],
-  });
+          ],
+        },
+      ],
+    });
 
-  const fixture = brewFixture(
-    snapshot,
-    () => ({ outcome: "applied", state: { ...snapshot, revision: 2 } }),
-    "en",
-    "decimal_comma",
-  );
-  await fixture.open();
-  await fixture.click("Open log");
-  const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
-  await vi.waitFor(() => expect(pencil()).toBeTruthy());
-  pencil()!.click();
-  await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
-  fixture.enter("occurred_at", "2026-10-25T04:00:01");
-  await fixture.click("Save entry");
-  expect(
-    fixture.callWS.mock.calls.find(([r]) => r.type === "brewery/brews/correct_entry")?.[0],
-  ).toMatchObject({ values: { amount: initial } });
-});
+    const fixture = brewFixture(
+      snapshot,
+      () => ({ outcome: "applied", state: { ...snapshot, revision: 2 } }),
+      "en",
+      "decimal_comma",
+    );
+    await fixture.open();
+    await fixture.click("Open log");
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
+    if (edit !== undefined) fixture.enter("amount", String(edit));
+    else fixture.enter("occurred_at", "2026-10-25T04:00:01");
+    await fixture.click("Save entry");
+    expect(
+      fixture.callWS.mock.calls.find(([r]) => r.type === "brewery/brews/correct_entry")?.[0],
+    ).toMatchObject({ values: { amount: edit ?? initial } });
+  },
+);
 
 it.each([
   ["hop", "g", "g"],
