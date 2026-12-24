@@ -56,7 +56,7 @@ onScopeDispose(() => {
   inFlight = undefined;
 });
 watch(
-  [() => props.batchId, () => hass.value?.user?.id],
+  [() => props.batchId, () => hass.value?.user?.id, () => props.session],
   () => {
     inFlight = undefined;
     if (sending.value) {

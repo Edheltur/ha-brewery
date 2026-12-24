@@ -2890,6 +2890,7 @@ async function openPreparation(
   calls: (message: { type: string }) => Promise<unknown>,
   initiallyWaterOnly = false,
   sessionUser?: string,
+  mode: "keyed" | "unkeyed" | "fallback" = "keyed",
 ) {
   const planned = {
     id: "batch_1",
@@ -2945,7 +2946,10 @@ async function openPreparation(
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   if (sessionUser)
-    card.setConfig({ navigation_session_key: sessionUser, navigation_history: false });
+    card.setConfig({
+      navigation_session_key: mode === "unkeyed" ? undefined : sessionUser,
+      navigation_history: mode === "unkeyed" ? undefined : false,
+    });
   const client: HomeAssistant = {
     language: "en",
     user: { id: sessionUser, is_admin: Boolean(sessionUser) },
@@ -2992,9 +2996,27 @@ async function openPreparation(
   };
 }
 
-it.each(["pending", "partial", "another user"] as const)(
-  "restores preparation safely after a detached role change (%s)",
-  async (scenario) => {
+it.each([
+  ["keyed", "pending"],
+  ["keyed", "partial"],
+  ["keyed", "another user"],
+  ["unkeyed", "pending"],
+  ["unkeyed", "lost"],
+  ["unkeyed", "another user"],
+  ["unkeyed", "another configuration"],
+  ["fallback", "partial"],
+  ["fallback", "pending"],
+] as const)(
+  "restores preparation safely after a detached role change (%s, %s)",
+  async (mode, scenario) => {
+    const storage = vi.spyOn(window, "sessionStorage", "get");
+    onTestFinished(() => storage.mockRestore());
+    if (mode === "fallback")
+      storage.mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+    const pending = scenario === "pending" || scenario === "lost";
+    const isolated = scenario === "another user" || scenario === "another configuration";
     const write = Promise.withResolvers<unknown>();
     const items: string[] = [];
     const calls = vi
@@ -3008,7 +3030,7 @@ it.each(["pending", "partial", "another user"] as const)(
         return Promise.resolve({ added: ["collect_ro_water"], failed: [], uncertain: [] });
       });
     const { card, client, root, panel, findPanel, request, refresh, ice, water } =
-      await openPreparation(calls, false, "preparation-role-" + scenario);
+      await openPreparation(calls, false, `preparation-role-${mode}-${scenario}`, mode);
     panel.querySelector("ha-button")!.click();
     expect(items).toEqual([ice]);
     expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
@@ -3025,8 +3047,9 @@ it.each(["pending", "partial", "another user"] as const)(
         is_admin: false,
       },
     };
+    if (scenario === "another configuration") card.setConfig({ navigation_history: false });
     document.body.append(card);
-    if (scenario === "another user") {
+    if (mode !== "keyed" || isolated) {
       await vi.waitFor(() =>
         expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy(),
       );
@@ -3036,7 +3059,9 @@ it.each(["pending", "partial", "another user"] as const)(
     expect(root.firstElementChild).not.toBe(mount);
     expect(restored).not.toBe(panel);
     const [iceRow, waterRow] = restored.querySelectorAll("li");
-    if (scenario === "another user") {
+    if (mode === "unkeyed" && scenario !== "another configuration")
+      expect(storage).not.toHaveBeenCalled();
+    if (isolated) {
       expect(iceRow.querySelector("ha-checkbox")).toBeTruthy();
       expect(waterRow.querySelector("ha-checkbox")).toBeTruthy();
       expect(restored.textContent).not.toContain("Outcome unconfirmed");
@@ -3047,11 +3072,12 @@ it.each(["pending", "partial", "another user"] as const)(
       return;
     }
     expect(iceRow.querySelector("ha-checkbox")).toBeNull();
-    if (scenario === "pending") {
+    if (pending) {
       expect(iceRow.textContent).toContain("Outcome unconfirmed");
       expect(waterRow.textContent).toContain("Outcome unconfirmed");
       expect(restored.textContent).toContain("Check the preparation list");
-      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      if (scenario === "lost") write.reject(new Error("Connection lost"));
+      else write.resolve({ added: [ice], failed: [water], uncertain: [] });
       await nextTick();
       expect(waterRow.textContent).toContain("Outcome unconfirmed");
       expect(restored.textContent).not.toContain("Retry");
@@ -3072,11 +3098,62 @@ it.each(["pending", "partial", "another user"] as const)(
     expect(calls.mock.calls[1]).toEqual([
       {
         ...request,
-        expected_revision: scenario === "pending" ? 5 : 4,
+        expected_revision: pending ? 5 : 4,
         selected: [water],
       },
     ]);
     expect(items).toEqual([ice, water]);
+  },
+);
+
+it.each(["unkeyed", "fallback"] as const)(
+  "keeps preparation outcomes on the originating element (%s)",
+  async (mode) => {
+    const storage = vi.spyOn(window, "sessionStorage", "get");
+    onTestFinished(() => storage.mockRestore());
+    if (mode === "fallback")
+      storage.mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+    const write = Promise.withResolvers<unknown>();
+    const calls = vi.fn().mockReturnValueOnce(write.promise);
+    const user = "preparation-new-element-" + mode;
+    const { card, client, panel, ice } = await openPreparation(calls, false, user, mode);
+    panel.querySelector("ha-button")!.click();
+    expect(calls).toHaveBeenCalledOnce();
+    const mount = card.shadowRoot!.firstElementChild;
+    card.remove();
+
+    const next = document.createElement("brewery-card") as CardElement;
+    next.layout = undefined;
+    next.preview = false;
+    next.setConfig({
+      navigation_session_key: mode === "fallback" ? user : undefined,
+      navigation_history: mode === "fallback" ? false : undefined,
+    });
+    next.hass = client;
+    document.body.append(next);
+    const root = next.shadowRoot!;
+    if (mode === "unkeyed") {
+      const row = await vi.waitFor(() => {
+        const row = root.querySelector<HTMLElement>(".batches ha-list-item-button");
+        expect(row).toBeTruthy();
+        return row!;
+      });
+      expect(root.firstElementChild).not.toBe(mount);
+      expect(storage).not.toHaveBeenCalled();
+      row.click();
+    } else {
+      await vi.waitFor(() => expect(root.firstElementChild).toBe(mount));
+    }
+
+    const choices = () => root.querySelectorAll(".tasks ha-checkbox");
+    await vi.waitFor(() => expect(choices()).toHaveLength(2));
+    write.resolve({ added: [ice], failed: [], uncertain: [] });
+    await nextTick();
+    expect(choices()).toHaveLength(2);
+    expect(root.textContent).not.toContain("Outcome unconfirmed");
+    expect(calls).toHaveBeenCalledOnce();
   },
 );
 
