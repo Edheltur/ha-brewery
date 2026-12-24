@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
+import { fermentableAppearanceKind } from "./ingredient-appearance";
 import { computed } from "vue";
 import type { BreweryLocalization } from "../../shared/localization/localization";
 import {
@@ -51,7 +52,10 @@ const rows = computed(() =>
           key: `${field}:${index}`,
           name: item.name,
           label: props.i18n.t(label),
-          kind,
+          kind:
+            field === "fermentable_additions"
+              ? fermentableAppearanceKind("type" in item ? item.type : undefined)
+              : kind,
           color: "color" in item ? item.color : undefined,
           amount: amountText(item.amount, context, props.scaled === true),
           effective: amountText(scaled, context, scaled?.value !== item.amount?.value),

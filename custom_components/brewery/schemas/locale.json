@@ -558,8 +558,8 @@
         "ingredient_kinds": {
           "description": "Виды ингредиентов из журнала.",
           "$ref": "#/$defs/title_map",
-          "required": ["hop", "malt", "miscellaneous", "acid"],
-          "maxProperties": 4
+          "required": ["hop", "malt", "fermentable", "miscellaneous", "acid"],
+          "maxProperties": 5
         },
         "acids": {
           "description": "Формы кислоты из brew.json.",

@@ -77,6 +77,72 @@ class AdditionTimingTest(unittest.TestCase):
             self.assertIsNone(rows[index]["to_end_seconds"])
         self.assertEqual(rows[5]["to_end_seconds"], 30)
 
+    def test_extract_uses_full_index_and_only_the_new_pinned_process(self) -> None:
+        self.recipe["boil"] = {"boil_time": {"unit": "min", "value": 60}}
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        for use, minutes, duration in [
+            ("add_to_boil", 10, 0),
+            ("add_to_mash", 0, 0),
+            ("add_to_boil", 0, 15),
+            ("add_to_fermentation", 0, 0),
+        ]:
+            items.append(
+                {
+                    "name": "Lactose",
+                    "type": "sugar",
+                    "yield": {"fine_grind": {"unit": "%", "value": 100}},
+                    "color": {"unit": "EBC", "value": 0},
+                    "amount": {"unit": "g", "value": 750},
+                    "timing": {
+                        "use": use,
+                        "time": {"unit": "min", "value": minutes},
+                        "duration": {"unit": "min", "value": duration},
+                    },
+                }
+            )
+        items.append(
+            {
+                **items[1],
+                "name": "Volume-only syrup",
+                "amount": {"unit": "ml", "value": 500},
+            }
+        )
+        brew = self._started()
+        plan = build_action_time_plan(brew)
+        for stage, index in (("boil", 1), ("mashing", 2), ("cooling", 3)):
+            row = next(
+                r
+                for r in addition_rows(brew, plan, stage)
+                if r["kind"] == "fermentable"
+            )
+            self.assertEqual(row["index"], index)
+            self.assertEqual(row["command"], "add_fermentable")
+            self.assertEqual(row["fermentable_type"], "sugar")
+            if stage == "boil":
+                self.assertEqual(
+                    (row["from_start_seconds"], row["to_end_seconds"]), (3000, 600)
+                )
+        self.assertEqual(
+            [
+                row.addition.index
+                for row in plan
+                if row.addition and row.addition.kind == "fermentable"
+            ],
+            [2, 1, 3, 5],
+        )
+        unsupported = next(
+            row for row in plan if row.addition and row.addition.index == 5
+        )
+        self.assertIsNone(unsupported.command)
+        self.assertIsNone(unsupported.stage)
+        self.brew["process"] = self.example["process"]
+        self.assertFalse(
+            any(
+                row.addition and row.addition.kind == "fermentable"
+                for row in build_action_time_plan(self._started())
+            )
+        )
+
     def test_planned_malt_color_uses_snapshot_index(self) -> None:
         ingredients = self.recipe["ingredients"]
         malt = ingredients["fermentable_additions"][0]

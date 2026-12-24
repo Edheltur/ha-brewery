@@ -693,6 +693,62 @@ class BeerJsonExportTest(TestCase):
         )
         self.assertEqual(recipe, original)
 
+    def test_extract_export_keeps_unconfirmed_plan_and_updates_full_index(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        items = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        dose = {
+            "name": "Lactose",
+            "type": "sugar",
+            "amount": _quantity(500, "g"),
+            "yield": {"fine_grind": _quantity(100, "%")},
+            "color": _quantity(0, "EBC"),
+            "timing": {
+                "use": "add_to_boil",
+                "time": _quantity(10, "min"),
+                "duration": _quantity(5, "min"),
+            },
+        }
+        items.extend([deepcopy(dose), deepcopy(dose)])
+        boil = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "boil"
+        )
+        boil["commands"].append(
+            {
+                "name": "add_fermentable",
+                "type": "recipe_addition",
+                "parameters": {"ingredient_kind": "fermentable", "phase": "boil"},
+                "on_stage_exit": "warn",
+            }
+        )
+        brew["journal"].append(
+            _entry(
+                110,
+                "boil",
+                "ingredient_added",
+                id="extract",
+                ingredient_kind="fermentable",
+                recipe_addition_index=2,
+                amount=_quantity(0.7, "kg"),
+            )
+        )
+        result = self._batch_recipe(raw)
+        [recipe] = result.document["beerjson"]["recipes"]
+        self.assertEqual(
+            recipe["ingredients"]["fermentable_additions"][1:],
+            [
+                dose,
+                {
+                    **dose,
+                    "amount": _quantity(0.7, "kg"),
+                    "timing": {**dose["timing"], "time": _quantity(1320, "sec")},
+                },
+            ],
+        )
+        self.assertIn("Lactose (fermentable #2): no recorded addition", recipe["notes"])
+        self.assertEqual(items[1:], [dose, dose])
+        self.assertEqual(self.loader.beerjson_payload(result.document), result.document)
+
     def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
         source = self.loader.recipe_payload(_example("recipe"))
         first = export_recipe(source, loader=self.loader)

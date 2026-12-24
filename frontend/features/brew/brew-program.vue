@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { additionAppearanceKind } from "../recipe/ingredient-appearance";
 import IngredientIcon from "../recipe/ingredient-icon.vue";
 import { instrumentType } from "../../shared/formatting/instrument-display";
 import { computed } from "vue";
@@ -92,7 +93,9 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     >
       <dt>
         <span class="ingredient-name"
-          ><IngredientIcon :kind="addition.kind" /><span>{{ addition.name }}</span></span
+          ><IngredientIcon :kind="additionAppearanceKind(addition)" /><span>{{
+            addition.name
+          }}</span></span
         >
       </dt>
       <dd>{{ display.quantity(addition.amount, "ingredientDose") }}</dd>
@@ -156,9 +159,10 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
           >
             <th scope="row" role="rowheader">
               <span class="ingredient-name"
-                ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
-                  >{{ addition.number }}. {{ addition.name }}</span
-                ></span
+                ><IngredientIcon
+                  :kind="additionAppearanceKind(addition)"
+                  :color="addition.color"
+                /><span>{{ addition.number }}. {{ addition.name }}</span></span
               >
             </th>
             <td role="cell" class="quantity">
@@ -189,7 +193,10 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <ul>
         <li v-for="addition in group.additions" :key="`${addition.kind}:${addition.index}`">
           <span class="ingredient-name"
-            ><IngredientIcon :kind="addition.kind" :color="addition.color" /><span
+            ><IngredientIcon
+              :kind="additionAppearanceKind(addition)"
+              :color="addition.color"
+            /><span
               >{{ addition.number }}. {{ addition.name }} ·
               {{ display.quantity(addition.amount, "ingredientDose") }} ·
               {{ display.additionCondition(addition) }}</span

@@ -110,6 +110,9 @@
       "mashing": {
         "title": "Затирание",
         "commands": {
+          "add_fermentable": {
+            "title": "Внести источник экстракта"
+          },
           "measure_sample": {
             "title": "Измерить пробу"
           },
@@ -173,6 +176,9 @@
       "boil": {
         "title": "Кипячение",
         "commands": {
+          "add_fermentable": {
+            "title": "Внести источник экстракта"
+          },
           "observe_wort": {
             "title": "Измерить сусло"
           },
@@ -226,6 +232,9 @@
       "cooling": {
         "title": "Охлаждение",
         "commands": {
+          "add_fermentable": {
+            "title": "Внести источник экстракта"
+          },
           "observe_wort": {
             "title": "Измерить сусло"
           },
@@ -738,6 +747,9 @@
       }
     },
     "ingredient_kinds": {
+      "fermentable": {
+        "title": "Источник экстракта"
+      },
       "hop": {
         "title": "Хмель"
       },

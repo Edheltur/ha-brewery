@@ -141,9 +141,9 @@ def addition_rows(
         relative_step = (
             addition.timing.get("step") if time_only(addition.timing) else None
         )
-        grain = (
+        fermentable = (
             recipe_ingredient(brew, addition.kind, addition.index)
-            if addition.kind == "malt"
+            if addition.kind in {"malt", "fermentable"}
             else None
         )
         positions.append(
@@ -155,8 +155,15 @@ def addition_rows(
                 "amount": addition.amount,
                 "command": row.command,
                 **(
-                    {"color": grain["color"]}
-                    if grain is not None and "color" in grain
+                    {"color": fermentable["color"]}
+                    if fermentable is not None
+                    and addition.kind == "malt"
+                    and "color" in fermentable
+                    else {}
+                ),
+                **(
+                    {"fermentable_type": fermentable["type"]}
+                    if fermentable is not None and addition.kind == "fermentable"
                     else {}
                 ),
                 "from_start_seconds": start

@@ -323,6 +323,21 @@ def _apply_additions(
         for index, item in enumerate(misc)
         if item["type"] == "water agent" and ingredient_key(item["name"]) in _ACID_NAMES
     }
+    confirmed_extract = {
+        fact["recipe_addition_index"]
+        for fact in report.additions
+        if fact["ingredient_kind"] == "fermentable"
+    }
+    for index, ingredient in enumerate(ingredients["fermentable_additions"]):
+        if (
+            ingredient["type"] != "grain"
+            and index not in confirmed_extract
+            and ingredient.get("timing", {}).get("use")
+            not in {"add_to_fermentation", "add_to_package"}
+        ):
+            notes.append(
+                f"{ingredient['name']} (fermentable #{index + 1}): no recorded addition; original plan retained."
+            )
     ambiguous = False
     for fact in report.additions:
         timing: TimingType = {}
@@ -390,6 +405,26 @@ def _apply_recipe_addition(
         return
     position = fact["recipe_addition_index"]
     actual = fact.get("amount")
+    if fact["ingredient_kind"] == "fermentable":
+        additions = ingredients["fermentable_additions"]
+        if position >= len(additions) or additions[position]["type"] == "grain":
+            return
+        extract = additions[position]
+        if actual is not None and is_mass(actual):
+            extract["amount"] = actual.copy()
+        else:
+            notes.append(
+                f"{extract['name']} (fermentable #{position + 1}): compatible actual dose unavailable; original amount retained."
+            )
+        if fact["stage"] == "boil":
+            _apply_addition_timing(
+                extract["name"],
+                extract.get("timing", {}),
+                timing,
+                fact["occurred_at"],
+                notes,
+            )
+        return
     if fact["ingredient_kind"] == "malt":
         grain = ingredients["fermentable_additions"]
         if position < len(grain) and actual is not None:

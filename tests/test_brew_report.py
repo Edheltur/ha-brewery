@@ -603,6 +603,88 @@ class BrewReportTest(TestCase):
         )
         self.assertEqual(additions[1]["amount"], _quantity(500, "g"))
 
+    def test_nongrain_extract_follows_checkpoint_and_journal_order(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        for stage, phase in (("boil", "boil"), ("cooling", "cooling")):
+            process_stage = next(
+                item for item in brew["process"]["stages"] if item["name"] == stage
+            )
+            process_stage["commands"].append(
+                {
+                    "name": "add_fermentable",
+                    "type": "recipe_addition",
+                    "parameters": {"ingredient_kind": "fermentable", "phase": phase},
+                    "on_stage_exit": "warn",
+                }
+            )
+        addition = {
+            "name": "Lactose",
+            "type": "sugar",
+            "amount": _quantity(750, "g"),
+            "timing": {"use": "add_to_boil", "time": _quantity(10, "min")},
+            "yield": {"fine_grind": _quantity(100, "%")},
+            "color": _quantity(0, "EBC"),
+        }
+        brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"].append(
+            addition
+        )
+        fact = _entry(
+            110,
+            "boil",
+            "ingredient_added",
+            id="lactose",
+            ingredient_kind="fermentable",
+            recipe_addition_index=1,
+            amount=_quantity(0.7, "kg"),
+        )
+        brew["journal"].append(fact)
+        baseline = self._report(_batch())
+        report = self._report(raw)
+        self.assertEqual(report.extract.boil_start, baseline.extract.boil_start)
+        self.assertEqual(report.extract.grain_kg, baseline.extract.grain_kg)
+        self.assertAlmostEqual(report.extract.boil_added_extract_kg, 0.7)
+        self.assertAlmostEqual(report.extract.boil_end.potential_kg, 4.3)
+        self.assertAlmostEqual(report.extract.fermenters_estimate.potential_kg, 4.3)
+        self.assertAlmostEqual(
+            report.extract.boil_extract_balance_kg,
+            baseline.extract.boil_extract_balance_kg - 0.7,
+        )
+        self.assertEqual(
+            report.volumes.evaporation_balance_l, baseline.volumes.evaporation_balance_l
+        )
+        self.assertIsNone(report.volumes.evaporation_l_per_hour)
+        addition["yield"]["fine_grind"]["value"] = 80
+        self.assertAlmostEqual(self._report(raw).extract.boil_added_extract_kg, 0.56)
+        fact["occurred_at"] = _entry(132, "boil", "ingredient_added")["occurred_at"]
+        after_end = self._report(raw)
+        self.assertEqual(after_end.extract.boil_end, baseline.extract.boil_end)
+        self.assertEqual(after_end.extract.boil_added_extract_kg, 0)
+        self.assertAlmostEqual(
+            after_end.extract.extract_left_out_of_fermenters_kg,
+            baseline.extract.extract_left_out_of_fermenters_kg + 0.56,
+        )
+        addition["timing"] = {
+            "use": "add_to_boil",
+            "time": _quantity(0, "sec"),
+            "duration": _quantity(10, "min"),
+        }
+        fact.update(
+            stage="cooling",
+            occurred_at=_entry(135, "cooling", "ingredient_added")["occurred_at"],
+        )
+        cooling = self._report(raw)
+        self.assertAlmostEqual(
+            cooling.extract.extract_left_out_of_fermenters_kg,
+            after_end.extract.extract_left_out_of_fermenters_kg,
+        )
+        self.assertEqual(
+            cooling.volumes.evaporation_l_per_hour,
+            baseline.volumes.evaporation_l_per_hour,
+        )
+        fact["amount"]["value"] = 0
+        self.assertEqual(self._report(raw).extract, baseline.extract)
+
     def test_unconfirmed_late_fermentable_preserves_independent_measurements(
         self,
     ) -> None:

@@ -374,7 +374,7 @@
         "recipe_addition_index": {
           "type": "integer",
           "minimum": 0,
-          "description": "Индекс с нуля в полном массиве ингредиентов сохранённого снимка рецепта. Хмель использует hop_additions, солод — fermentable_additions, специи — miscellaneous_additions. Запись фактического внесения кислоты может ссылаться на исходную позицию в miscellaneous_additions."
+          "description": "Индекс с нуля в полном массиве ингредиентов сохранённого снимка рецепта. Хмель использует hop_additions, зерно (malt) и незерновой экстракт (fermentable) — fermentable_additions, специи — miscellaneous_additions. Запись фактического внесения кислоты может ссылаться на исходную позицию в miscellaneous_additions."
         }
       },
       "required": [
@@ -465,6 +465,13 @@
             "ingredient",
             "amount"
           ]
+        },
+        {
+          "properties": {
+            "ingredient_kind": {"const": "fermentable"},
+            "amount": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"}
+          },
+          "required": ["recipe_addition_index", "amount"]
         }
       ]
     },
