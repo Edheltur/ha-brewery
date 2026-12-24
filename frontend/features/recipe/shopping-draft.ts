@@ -4,8 +4,10 @@ export function createShoppingDraft() {
   return ref<{
     key: string;
     rows: {
-      kind: "malt" | "hop" | "yeast";
+      kind: "fermentable" | "hop" | "yeast" | "miscellaneous";
       name: string;
+      type?: string;
+      grainGroup?: string;
       unit: string;
       alphaAcid: number | undefined;
       quantity: string;

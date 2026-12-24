@@ -755,6 +755,7 @@ const callWS = async (msg) => {
         recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
         ...(batchStatus === "planned" && {
+          ...(numericEditors && { effective_recipe: recipe }),
           ...(buttonStyles && {
             recipe_revision: 1,
             water_plan_status: "manual",

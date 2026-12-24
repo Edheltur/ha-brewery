@@ -1348,26 +1348,15 @@ async function main() {
               } else if (mode === "recipe") {
                 await card.locator(".recipes .recipe-row").click();
                 const profile = card.locator(".recipe-water");
-                const shopping = card.locator("ha-expansion-panel:has(> .row)");
+                assert.equal(await card.locator("ha-expansion-panel:has(> .row)").count(), 0);
                 await profile.locator("ha-icon-button").click();
-                await shopping.getByRole("button").first().click();
                 const actions = card.locator(".planning-actions");
                 const primary = actions.locator("> ha-button[appearance=filled]");
                 assert.equal(await primary.count(), 1);
                 await geometry(primary, recipePrimary[lang]);
-                await shopping.locator(".row").first().waitFor({ state: "visible" });
                 await profile.getByRole("tab").first().waitFor({ state: "visible" });
-                await shopping.evaluate(async (node) => {
-                  await Promise.allSettled(
-                    [...node.shadowRoot.querySelectorAll("*")]
-                      .flatMap((element) => element.getAnimations())
-                      .map((animation) => animation.finished),
-                  );
-                });
-                for (const section of [profile, shopping]) {
-                  const box = await section.boundingBox();
-                  assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);
-                }
+                const box = await profile.boundingBox();
+                assert.ok((await actions.boundingBox()).y >= box.y + box.height - 1);
               }
               if (params.has("batch")) await card.locator(".batches ha-list-item-button").click();
               await checkMenu(page, menu, mode, lang, dark, width);

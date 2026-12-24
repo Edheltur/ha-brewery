@@ -1053,8 +1053,9 @@
         },
         "shopping": {
           "$ref": "#/$defs/message_map",
-          "required": ["title", "malt", "hop", "yeast", "send", "sending", "unavailable", "added", "failed", "unconfirmed"],
-          "maxProperties": 10
+          "required": ["title", "hop", "yeast", "send", "sending", "unavailable", "added", "failed", "unconfirmed",
+            "fermentable_dry_extract", "fermentable_extract", "fermentable_grain", "fermentable_sugar", "fermentable_fruit", "fermentable_juice", "fermentable_honey", "fermentable_other", "grain_base", "grain_caramel", "grain_flaked", "grain_roasted", "grain_specialty", "grain_smoked", "grain_adjunct", "miscellaneous_spice", "miscellaneous_fining", "miscellaneous_herb", "miscellaneous_flavor", "miscellaneous_wood", "miscellaneous_other", "yeast_ale", "yeast_brett", "yeast_champagne", "yeast_kveik", "yeast_lager", "yeast_wheat", "yeast_wine"],
+          "maxProperties": 37
         },
         "export": {
           "type": "object",

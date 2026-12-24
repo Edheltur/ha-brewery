@@ -399,8 +399,9 @@ module.exports = {
   },
   "spacing-shopping": {
     async open(page, url, language, dark) {
-      const card = await open(page, url, language, dark, { numericEditors: "" });
-      await card.locator(".recipes .recipe-row").click();
+      const card = await open(page, url, language, dark, { numericEditors: "", batch: "planned" });
+      await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-ingredients").click();
       const panel = card.locator("ha-expansion-panel:has(> .row)");
       await panel.getByRole("button").first().click();
       await panel.locator(".row").first().waitFor();

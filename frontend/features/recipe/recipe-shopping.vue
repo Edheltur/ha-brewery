@@ -42,15 +42,21 @@ const decimal = computed(() =>
 function initialRows() {
   const ingredients = props.recipe.ingredients;
   const groups = [
-    ["malt", ingredients.fermentable_additions?.filter((item) => item.type === "grain")],
+    ["fermentable", ingredients.fermentable_additions],
     ["hop", ingredients.hop_additions],
     ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
+    [
+      "miscellaneous",
+      ingredients.miscellaneous_additions?.filter((item) => item.type !== "water agent"),
+    ],
   ] as const;
 
   const purchases = new Map<
     string,
     {
       kind: ShoppingDraft["rows"][number]["kind"];
+      type?: string;
+      grainGroup?: string;
       name: string;
       unit: string;
       alphaAcid: number | undefined;
@@ -60,11 +66,20 @@ function initialRows() {
   for (const [kind, items] of groups) {
     for (const ingredient of items ?? []) {
       const { name, amount } = ingredient;
-      if (!amount || amount.value <= 0) continue;
+      if (!amount || !Number.isFinite(amount.value) || amount.value <= 0) continue;
 
       const alphaAcid = "alpha_acid" in ingredient ? ingredient.alpha_acid?.value : undefined;
       const family = unitFamilies.findIndex((units) => Object.hasOwn(units, amount.unit));
-      const key = JSON.stringify([kind, name, alphaAcid, family < 0 ? amount.unit : family]);
+      const type = "type" in ingredient ? ingredient.type : undefined;
+      const grainGroup = "grain_group" in ingredient ? ingredient.grain_group : undefined;
+      const key = JSON.stringify([
+        kind,
+        type,
+        grainGroup,
+        name,
+        alphaAcid,
+        family < 0 ? amount.unit : family,
+      ]);
       const purchase = purchases.get(key);
       if (purchase) {
         const units = unitFamilies[family];
@@ -73,13 +88,21 @@ function initialRows() {
             ? amount.value
             : (amount.value * units[amount.unit]!) / units[purchase.unit]!;
       } else {
-        purchases.set(key, { kind, name, unit: amount.unit, alphaAcid, value: amount.value });
+        purchases.set(key, {
+          kind,
+          type,
+          grainGroup,
+          name,
+          unit: amount.unit,
+          alphaAcid,
+          value: amount.value,
+        });
       }
     }
   }
 
   return [...purchases.values()].map((row) =>
-    row.kind === "malt" ? { ...row, ...grainAmount(row) } : row,
+    row.kind === "fermentable" && row.type === "grain" ? { ...row, ...grainAmount(row) } : row,
   );
 }
 
@@ -106,6 +129,21 @@ watch(
 
 const draft = computed(() => (props.draft?.key === source.value.key ? props.draft : undefined));
 const rows = computed(() => draft.value?.rows ?? []);
+const ambiguousRows = computed(() => {
+  const groups = new Map<string, ShoppingDraft["rows"]>();
+  for (const row of rows.value) {
+    // Quantities can be edited. A type hint must survive an edit or a send result.
+    const key = JSON.stringify([
+      baseLabel(row),
+      quantityUnitLabel(i18n.value, row.unit),
+      row.alphaAcid,
+    ]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return new Set([...groups.values()].filter((group) => group.length > 1).flat());
+});
 const sending = computed(() => draft.value?.sending ?? false);
 let disposed = false;
 let submission: ShoppingDraft | undefined;
@@ -161,11 +199,24 @@ function alphaAcidSuffix(row: (typeof rows.value)[number]) {
 }
 
 function rowLabel(row: (typeof rows.value)[number]) {
-  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name + alphaAcidSuffix(row) });
+  return ingredientLabel(row) + alphaAcidSuffix(row);
 }
 
 function ingredientLabel(row: (typeof rows.value)[number]) {
-  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+  const label = baseLabel(row);
+  if (!ambiguousRows.value.has(row)) return label;
+  const { translateOptional } = i18n.value;
+  const type = translateOptional(`ui.shopping.${row.kind}_${row.type?.replaceAll(" ", "_")}`);
+  const group = row.grainGroup && translateOptional(`ui.shopping.grain_${row.grainGroup}`);
+  const qualifier = group && row.type !== "grain" ? `${type}, ${group}` : group || type;
+  return qualifier ? `${label} (${qualifier})` : label;
+}
+
+function baseLabel(row: (typeof rows.value)[number]) {
+  if (row.kind === "hop" || row.kind === "yeast") {
+    return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+  }
+  return row.name;
 }
 
 function currentDisconnected() {
