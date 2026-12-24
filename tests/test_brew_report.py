@@ -606,7 +606,11 @@ class BrewReportTest(TestCase):
     def test_nongrain_extract_follows_checkpoint_and_journal_order(self) -> None:
         raw = _batch()
         brew = raw["brew"]
-        for stage, phase in (("boil", "boil"), ("cooling", "cooling")):
+        for stage, phase in (
+            ("boil", "boil"),
+            ("cooling", "cooling"),
+            ("mashing", "mash"),
+        ):
             process_stage = next(
                 item for item in brew["process"]["stages"] if item["name"] == stage
             )
@@ -682,6 +686,43 @@ class BrewReportTest(TestCase):
             cooling.volumes.evaporation_l_per_hour,
             baseline.volumes.evaporation_l_per_hour,
         )
+        brew["journal"].append(
+            _entry(
+                157, "transfer", "transfer", id="second_transfer", volume=_volume(3, 25)
+            )
+        )
+        split = self._report(raw)
+        self.assertAlmostEqual(split.volumes.transferred_l, 23)
+        self.assertEqual(
+            split.extract.fermenters_estimate.density,
+            cooling.extract.fermenters_estimate.density,
+        )
+        self.assertAlmostEqual(
+            split.extract.extract_left_out_of_fermenters_kg,
+            split.extract.boil_end.mass_kg
+            + 0.56
+            - split.extract.fermenters_estimate.mass_kg,
+        )
+        brew["journal"].pop()
+
+        addition["type"] = "extract"
+        addition["timing"] = {"use": "add_to_mash", "time": _quantity(0, "sec")}
+        fact.update(
+            stage="mashing",
+            occurred_at=_entry(20, "mashing", "ingredient_added")["occurred_at"],
+        )
+        early = self._report(raw)
+        self.assertAlmostEqual(
+            early.extract.boil_start.potential_kg,
+            baseline.extract.boil_start.potential_kg + 0.56,
+        )
+        self.assertEqual(
+            early.extract.boil_start.mass_kg, baseline.extract.boil_start.mass_kg
+        )
+        self.assertEqual(early.volumes.total_water_l, baseline.volumes.total_water_l)
+        self.assertIsNone(early.extract.estimated_pre_boil_water_loss_kg)
+        self.assertIsNone(early.extract.estimated_pre_boil_water_loss_kg_per_kg)
+
         fact["amount"]["value"] = 0
         self.assertEqual(self._report(raw).extract, baseline.extract)
 
