@@ -2763,7 +2763,7 @@ it("locks an unconfirmed purchase and sends only the remaining rows after reconn
   await reconnect();
   await vi.waitFor(() => expect(send.disabled).toBe(false));
 
-  const first = purchases.querySelector("ha-checkbox")!;
+  const first = purchases.querySelector<HaCheckbox>("ha-checkbox")!;
   expect(first.checked).toBe(true);
   expect(first.disabled).toBe(true);
   send.click();
