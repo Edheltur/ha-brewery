@@ -63,6 +63,14 @@ it.each([
   expect(formatter.quantity(Object.freeze({ value, unit }), "fermentable")).toBe(expected);
 });
 
+it("rounds calculated grain to grams without changing lactose or losing a small dose", async () => {
+  const format = createQuantityFormatter(await localization("en"), "en");
+  const amount = Object.freeze({ value: 530.2226086956522, unit: "g" });
+  expect(format.quantity(amount, "grain")).toBe("530 g");
+  expect(format.quantity(amount, "fermentable")).toBe("530.2 g");
+  expect(format.quantity({ value: 0.024, unit: "g" }, "grain")).toBe("0.024 g");
+});
+
 it("uses the display step for the context and keeps the supplied unit", async () => {
   const formatter = createQuantityFormatter(await localization("en"), "en");
   const amount = { value: 1.23456, unit: "kg" };
