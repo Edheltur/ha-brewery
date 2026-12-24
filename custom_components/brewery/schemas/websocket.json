@@ -325,9 +325,11 @@
     "BrewAdditionRow": {
       "type": "object",
       "properties": {
+        "fermentable_type": {"type": "string"},
         "kind": {
           "enum": [
             "malt",
+            "fermentable",
             "hop",
             "miscellaneous"
           ]

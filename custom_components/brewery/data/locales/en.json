@@ -110,6 +110,9 @@
       "mashing": {
         "title": "Mashing",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "measure_sample": {
             "title": "Measure sample"
           },
@@ -173,6 +176,9 @@
       "boil": {
         "title": "Boiling",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "observe_wort": {
             "title": "Measure wort"
           },
@@ -226,6 +232,9 @@
       "cooling": {
         "title": "Cooling",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "observe_wort": {
             "title": "Measure wort"
           },
@@ -738,6 +747,9 @@
       }
     },
     "ingredient_kinds": {
+      "fermentable": {
+        "title": "Extract source"
+      },
       "hop": {
         "title": "Hops"
       },

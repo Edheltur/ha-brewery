@@ -1,3 +1,4 @@
+import { fermentableAppearanceKind, ingredientAppearance } from "../recipe/ingredient-appearance";
 import { createEventTimeFormatter } from "../../shared/formatting/date-time-format";
 import { visibleFields } from "../../shared/forms/form-values";
 import type { BreweryLocalization } from "../../shared/localization/localization";
@@ -323,7 +324,7 @@ export function journalDisplay(
   zone: string,
 ) {
   const display = brewDisplay(i18n, preferences, zone);
-  function icon({ entry }: JournalEntry) {
+  function icon({ entry, ingredient }: JournalEntry) {
     switch (entry.type) {
       case "transition":
         return "mdi:arrow-right";
@@ -345,6 +346,13 @@ export function journalDisplay(
             return "mdi:hops";
           case "malt":
             return "mdi:barley";
+          case "fermentable":
+            return ingredientAppearance(
+              fermentableAppearanceKind(
+                typeof ingredient?.type === "string" ? ingredient.type : undefined,
+              ),
+              false,
+            ).icon;
           default:
             return "mdi:plus";
         }

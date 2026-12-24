@@ -16,6 +16,7 @@ from referencing.jsonschema import DRAFT202012
 
 from ..domain.density import density_profiles, index_profiles, validate_reading
 from ..domain.density_pairs import linked_samples
+from ..domain.efsm.addition_timing import validate_extract_additions
 from ..domain.efsm.transfer import validate_transfers
 from ..domain.samples import validate_sample
 from ..serialization import strict_json
@@ -204,6 +205,7 @@ class DocumentLoader:
         )
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
+        validate_extract_additions(batch["brew"])
         return batch
 
     @staticmethod
@@ -255,6 +257,7 @@ class DocumentLoader:
         batch = cast("Batch", self._load(document, "batch.json"))
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
+        validate_extract_additions(batch["brew"])
         return batch
 
     def brew(self, document: str) -> Brew:
@@ -262,6 +265,7 @@ class DocumentLoader:
         brew = cast("Brew", self._load(document, "brew.json"))
         self._validate_instrument_snapshots(brew)
         validate_transfers(brew)
+        validate_extract_additions(brew)
         return brew
 
     def process(self, document: str) -> Process:

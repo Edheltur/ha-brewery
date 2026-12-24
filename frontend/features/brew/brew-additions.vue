@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { additionAppearanceKind } from "../recipe/ingredient-appearance";
 import { grainAmount } from "../../shared/formatting/quantity-format";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { brewDisplay, BrewAction } from "./brew-display";
@@ -55,7 +56,7 @@ function condition(position: Position) {
       :pressed="Boolean(row.fact)"
       :pending="pending === row.key"
       :disabled="disabled || (row.fact ? !row.fact.can_delete : !row.command)"
-      :kind="row.position.kind"
+      :kind="additionAppearanceKind(row.position)"
       :color="row.position.color"
       :detail="condition(row.position)"
       @toggle="$emit('toggle', row)"

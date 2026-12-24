@@ -88,8 +88,19 @@ it("compares individual additions in order and leaves the recipe quantities inta
   await setLocale("en");
   const ingredients = (scale: number) => ({
     fermentable_additions: [
-      { name: "Malt", amount: { value: 5 * scale, unit: "kg" }, color: { value: 2, unit: "Lovi" } },
-      { name: "Malt", amount: { value: 3 * scale, unit: "kg" }, color: { value: 80, unit: "EBC" } },
+      {
+        name: "Malt",
+        type: "grain",
+        amount: { value: 5 * scale, unit: "kg" },
+        color: { value: 2, unit: "Lovi" },
+      },
+      {
+        name: "Malt",
+        type: "grain",
+        amount: { value: 3 * scale, unit: "kg" },
+        color: { value: 80, unit: "EBC" },
+      },
+      { name: "Lactose", type: "sugar", amount: { value: 500 * scale, unit: "g" } },
     ],
     hop_additions: [20, 30, 70].map((value, index) => ({
       name: index === 0 ? "Northern Brewer" : "Cascade",
@@ -132,12 +143,14 @@ it("compares individual additions in order and leaves the recipe quantities inta
   expect(rows).toEqual([
     ["Malt", "5 kg", "2.5 kg"],
     ["Malt", "3 kg", "1.5 kg"],
+    ["Lactose", "500 g", "250 g"],
     ["Northern Brewer", "20 g", "10 g"],
     ["Cascade", "30 g", "15 g"],
     ["Cascade", "70 g", "35 g"],
     ["US-05", "18 g", "9 g"],
     ["Coriander", "10 g", "5 g"],
   ]);
+  expect(container.querySelector('ha-icon[icon="mdi:cube-outline"]')).not.toBeNull();
   const grains = () =>
     [...container.querySelectorAll('ha-icon[icon="mdi:barley"]')].map((icon) =>
       icon.getAttribute("style"),

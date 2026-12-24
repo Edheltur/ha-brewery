@@ -216,3 +216,6 @@ class RecipeExtract:
     unconfirmed_mash: bool
     unconfirmed_later: bool
     grain_applicable: bool
+    post_boil_added_kg: float | None
+    pre_boil_added_material: bool
+    final_scope_changed: bool

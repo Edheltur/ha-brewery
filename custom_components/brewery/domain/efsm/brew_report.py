@@ -2,6 +2,7 @@
 
 # ruff: noqa: TID252
 
+from dataclasses import dataclass, field
 from datetime import datetime
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
@@ -14,7 +15,13 @@ from ..tempered_volumes import (
     WATER_DENSITY_AT_20_C,
     TemperedVolume,
 )
-from .addition_timing import build_action_time_plan, duration_seconds, initial_charge
+from .addition_timing import (
+    build_action_time_plan,
+    duration_seconds,
+    initial_charge,
+    is_cooling_addition,
+    supports_fermentable_additions,
+)
 from .extract_yield import extract_potential_kg
 from .journal import current_end_volume
 from .journal_corrections import stage_intervals
@@ -53,6 +60,7 @@ if TYPE_CHECKING:
     from ...models.generated.brew import BoilConditions, IngredientAdded, StartedBrew
     from ...models.generated.vendor.beerjson.measureable_units import VolumeType
     from ...models.generated.vendor.beerjson.recipe import RecipeType
+    from ...models.generated.vendor.beerjson.timing import TimingType
     from .report_measurements import BoilCheckpoint
 
 
@@ -232,6 +240,48 @@ def _planned_liters(amount: VolumeType | None) -> float | None:
     return liters if isfinite(liters) and liters >= 0 else None
 
 
+def _extract_changes_volume(
+    brew: StartedBrew,
+    start: tuple[datetime, int] | None,
+    end: tuple[datetime, int] | None,
+) -> bool:
+    if start is None or end is None:
+        return False
+    facts = {
+        entry["recipe_addition_index"]: ((time, index), entry["amount"]["value"])
+        for time, index, entry in journal_order(brew)
+        if entry["type"] == "ingredient_added"
+        and entry["ingredient_kind"] == "fermentable"
+    }
+    supports_extract = supports_fermentable_additions(brew["process"])
+    for index, ingredient in enumerate(
+        brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    ):
+        if ingredient["type"] == "grain":
+            continue
+        if index in facts:
+            order, amount = facts[index]
+            if start < order < end and amount > 0:
+                return True
+        elif (
+            supports_extract or ingredient["amount"]["value"] != 0
+        ) and _extract_phase(ingredient.get("timing", {})) in {"boil", None}:
+            return True
+    return False
+
+
+def _extract_phase(timing: TimingType) -> str | None:
+    match timing.get("use"):
+        case "add_to_mash":
+            return "mashing"
+        case "add_to_boil":
+            return "cooling" if is_cooling_addition(timing) else "boil"
+        case "add_to_fermentation" | "add_to_package":
+            return "outside"
+        case _:
+            return None
+
+
 def _volumes(
     batch: Batch,
     brew: StartedBrew,
@@ -246,7 +296,7 @@ def _volumes(
     start_volume, start_order = start.latest_volume or (None, None)
     sparge_values, top_up_values, top_up_before_start, interval_top_ups = [], [], [], []
     top_up_before_pair = []
-    other_withdrawal = False
+    unaccounted_volume_change = _extract_changes_volume(brew, start_order, end_order)
     for time, index, entry in journal_order(brew):
         order = (time, index)
         in_interval = (
@@ -256,7 +306,7 @@ def _volumes(
         )
         # Recorded transfer volumes are positive when present. An unmeasured
         # transfer also prevents interpreting the balance as evaporation.
-        other_withdrawal |= in_interval and entry["type"] == "transfer"
+        unaccounted_volume_change |= in_interval and entry["type"] == "transfer"
         if entry["type"] not in {"sparge_water_added", "top_up_water_added"}:
             continue
         liters = TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
@@ -306,7 +356,9 @@ def _volumes(
     )
     evaporation_rate = (
         _ratio(evaporation, interval_seconds, 3600)
-        if evaporation is not None and evaporation >= 0 and not other_withdrawal
+        if evaporation is not None
+        and evaporation >= 0
+        and not unaccounted_volume_change
         else None
     )
     return VolumeBalance(
@@ -340,6 +392,91 @@ def _sum_known(values: list[float | None]) -> float | None:
     if None in values:
         return None
     return fsum(value for value in values if value is not None)
+
+
+@dataclass(slots=True)
+class _NonGrainExtract:
+    mash: list[float | None] = field(default_factory=list)
+    kettle: list[float | None] = field(default_factory=list)
+    fermenters: list[float | None] = field(default_factory=list)
+    boil: list[float | None] = field(default_factory=list)
+    after_boil: list[float | None] = field(default_factory=list)
+    pre_boil_material: bool = False
+    final_scope_changed: bool = False
+    unconfirmed_mash: bool = False
+    unconfirmed_later: bool = False
+
+    def unconfirmed(self, phase: str | None) -> None:
+        if phase in {"mashing", None}:
+            self.mash.append(None)
+            self.pre_boil_material = self.unconfirmed_mash = True
+        if phase != "cooling":
+            self.kettle.append(None)
+        if phase in {"boil", None}:
+            self.boil.append(None)
+        if phase != "mashing":
+            self.after_boil.append(None)
+            self.unconfirmed_later = True
+        self.fermenters.append(None)
+
+
+def _non_grain_extract(
+    brew: StartedBrew, start: BoilCheckpoint, end: BoilCheckpoint
+) -> _NonGrainExtract:
+    result = _NonGrainExtract()
+    ordered = journal_order(brew)
+    confirmed = {
+        entry["recipe_addition_index"]: ((time, index), entry)
+        for time, index, entry in ordered
+        if entry["type"] == "ingredient_added"
+        and entry["ingredient_kind"] == "fermentable"
+    }
+    last_transfer = max(
+        (
+            (time, index)
+            for time, index, entry in ordered
+            if entry["type"] == "transfer" and entry["stage"] == "transfer"
+        ),
+        default=None,
+    )
+    supports_extract = supports_fermentable_additions(brew["process"])
+    for index, ingredient in enumerate(
+        brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    ):
+        if ingredient["type"] == "grain":
+            continue
+        if index not in confirmed:
+            phase = _extract_phase(ingredient.get("timing", {}))
+            if (
+                supports_extract or ingredient["amount"]["value"] != 0
+            ) and phase != "outside":
+                result.unconfirmed(phase)
+            continue
+        order, fact = confirmed[index]
+        amount = fact["amount"]
+        if amount["value"] == 0:
+            continue
+        potential = extract_potential_kg({**ingredient, "amount": amount})
+        early = fact["stage"] == "mashing"
+        before_start = order <= start.order if start.order is not None else early
+        before_end = order <= end.order if end.order is not None else early
+        if before_start:
+            result.mash.append(potential)
+            result.pre_boil_material = True
+        if before_end:
+            result.kettle.append(potential)
+            if start.order is not None and start.order < order:
+                result.boil.append(potential)
+        elif end.order is None and fact["stage"] == "boil":
+            result.kettle.append(None)
+        if last_transfer is not None and order < last_transfer:
+            result.fermenters.append(potential)
+            if end.order is None:
+                result.after_boil.append(None)
+            elif end.order < order:
+                result.after_boil.append(potential)
+        result.final_scope_changed |= not early
+    return result
 
 
 def _recipe_extract(
@@ -381,18 +518,17 @@ def _recipe_extract(
         fact = confirmed.get(index)
         timing = addition.get("timing", {})
         use = timing.get("use")
+        if addition["type"] != "grain":
+            continue
         if fact is None:
             if amount["value"] == 0 or use in {"add_to_fermentation", "add_to_package"}:
                 continue
-            early = use == "add_to_mash" or (
-                use is None and addition["type"] == "grain"
-            )
+            early = use in {"add_to_mash", None}
             if early:
                 unconfirmed_mash = True
                 mash.append(None)
-                if addition["type"] == "grain":
-                    grain.append(None)
-                    grain_applicable = True
+                grain.append(None)
+                grain_applicable = True
                 kettle.append(None)
             else:
                 unconfirmed_later = True
@@ -416,11 +552,8 @@ def _recipe_extract(
         if stage == "mashing":
             mash.append(potential)
             kettle.append(potential)
-            if addition["type"] == "grain":
-                grain_applicable |= amount["value"] > 0
-                grain.append(
-                    Mass(amount).magnitude_in("kg") if is_mass(amount) else None
-                )
+            grain_applicable |= amount["value"] > 0
+            grain.append(Mass(amount).magnitude_in("kg") if is_mass(amount) else None)
         elif stage == "boil" and end.order is not None and order <= end.order:
             kettle.append(potential)
             if start.order is not None and start.order < order:
@@ -428,6 +561,11 @@ def _recipe_extract(
             elif potential != 0:
                 mash.append(None)
 
+    late = _non_grain_extract(brew, start, end)
+    mash.extend(late.mash)
+    kettle.extend(late.kettle)
+    fermenters.extend(late.fermenters)
+    boil_added.extend(late.boil)
     return RecipeExtract(
         _sum_known(grain) if grain else None,
         _sum_known(mash) if mash else None,
@@ -436,9 +574,12 @@ def _recipe_extract(
         _sum_known(boil_added)
         if start.order is not None and end.order is not None
         else None,
-        unconfirmed_mash,
-        unconfirmed_later,
+        unconfirmed_mash or late.unconfirmed_mash,
+        unconfirmed_later or late.unconfirmed_later,
         grain_applicable,
+        _sum_known(late.after_boil),
+        late.pre_boil_material,
+        late.final_scope_changed,
     )
 
 
@@ -485,9 +626,15 @@ def _extract_balance(
         wort_water_kg = (
             early_volume * early_density.sg * WATER_DENSITY_AT_20_C - early_mass
         )
-    water_loss_kg = _difference(
-        pre_boil_water * WATER_DENSITY_AT_20_C if pre_boil_water is not None else None,
-        wort_water_kg,
+    water_loss_kg = (
+        _difference(
+            pre_boil_water * WATER_DENSITY_AT_20_C
+            if pre_boil_water is not None
+            else None,
+            wort_water_kg,
+        )
+        if not recipe_extract.pre_boil_added_material
+        else None
     )
     boil_change = _difference(kettle_mass, early_mass)
     recipe = brew["recipe"]["beerjson"]
@@ -516,7 +663,12 @@ def _extract_balance(
         pre_boil_extract_kg_per_kg=_ratio(early_mass, recipe_extract.grain_kg),
         boil_added_extract_kg=recipe_extract.boil_added_kg,
         boil_extract_balance_kg=_difference(boil_change, recipe_extract.boil_added_kg),
-        extract_left_out_of_fermenters_kg=_difference(kettle_mass, transfer_mass),
+        extract_left_out_of_fermenters_kg=_difference(
+            kettle_mass + recipe_extract.post_boil_added_kg
+            if kettle_mass is not None and recipe_extract.post_boil_added_kg is not None
+            else None,
+            transfer_mass,
+        ),
         target_density=target,
         final_density_delta=Density(
             final_density.sg - target.sg, final_density.plato - target.plato
@@ -525,7 +677,10 @@ def _extract_balance(
         else None,
         planned_brewhouse_efficiency_pct=planned_efficiency,
         brewhouse_efficiency_delta_pp=_difference(
-            fermenters.efficiency_pct, planned_efficiency
+            fermenters.efficiency_pct
+            if not recipe_extract.final_scope_changed
+            else None,
+            planned_efficiency,
         ),
     )
 

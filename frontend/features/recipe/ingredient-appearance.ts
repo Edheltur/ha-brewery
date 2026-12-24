@@ -1,15 +1,44 @@
 export type IngredientColor = Readonly<{ value: number; unit: string }>;
 
+const neutral = { light: "#626970", dark: "#ACB5BF" };
+
 const appearances = {
   malt: { icon: "mdi:barley", light: "#916712", dark: "#E3B550" },
   hop: { icon: "mdi:hops", light: "#397332", dark: "#8EC678" },
   culture: { icon: "mdi:bacteria-outline", light: "#8051A7", dark: "#CBA1EA" },
-  miscellaneous: { icon: "mdi:flask-outline", light: "#626970", dark: "#ACB5BF" },
+  miscellaneous: { icon: "mdi:flask-outline", ...neutral },
+  sugar: { icon: "mdi:cube-outline", ...neutral },
+  dryExtract: { icon: "mdi:sack-outline", ...neutral },
+  liquidExtract: { icon: "mdi:bottle-tonic-outline", ...neutral },
   water: { icon: "mdi:water", light: "#176F9B", dark: "#73C5EE" },
   shopping: { icon: "mdi:cart-outline", light: "#626970", dark: "#ACB5BF" },
 };
 
 export type IngredientKind = keyof typeof appearances;
+
+export function fermentableAppearanceKind(type: string | undefined): IngredientKind {
+  switch (type) {
+    case "grain":
+      return "malt";
+    case "sugar":
+      return "sugar";
+    case "dry extract":
+      return "dryExtract";
+    case "extract":
+      return "liquidExtract";
+    default:
+      return "miscellaneous";
+  }
+}
+
+export function additionAppearanceKind(addition: {
+  kind: "malt" | "fermentable" | "hop" | "miscellaneous";
+  fermentable_type?: string;
+}): IngredientKind {
+  return addition.kind === "fermentable"
+    ? fermentableAppearanceKind(addition.fermentable_type)
+    : addition.kind;
+}
 
 // Use a display-only scale. Changing theme shifts lightness and preserves hue and order.
 function grainColor(color: IngredientColor | undefined, dark: boolean) {

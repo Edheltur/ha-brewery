@@ -23,6 +23,7 @@ from custom_components.brewery.documents.beerjson_export import (
 from custom_components.brewery.documents.beerjson_import import import_recipe
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
+from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
 from custom_components.brewery.serialization.strict_json import dumps
 from scripts.catalog_validation.schemas import DATA
 
@@ -692,6 +693,130 @@ class BeerJsonExportTest(TestCase):
             ],
         )
         self.assertEqual(recipe, original)
+
+    def test_extract_export_keeps_unconfirmed_plan_and_updates_full_index(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        items = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        dose = {
+            "name": "Lactose",
+            "type": "sugar",
+            "amount": _quantity(500, "g"),
+            "yield": {"fine_grind": _quantity(100, "%")},
+            "color": _quantity(0, "EBC"),
+            "timing": {
+                "use": "add_to_boil",
+                "time": _quantity(10, "min"),
+                "duration": _quantity(5, "min"),
+            },
+        }
+        items.extend([deepcopy(dose), deepcopy(dose)])
+        boil = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "boil"
+        )
+        boil["commands"].append(
+            {
+                "name": "add_fermentable",
+                "type": "recipe_addition",
+                "parameters": {"ingredient_kind": "fermentable", "phase": "boil"},
+                "on_stage_exit": "warn",
+            }
+        )
+        brew["journal"].append(
+            _entry(
+                110,
+                "boil",
+                "ingredient_added",
+                id="extract",
+                ingredient_kind="fermentable",
+                recipe_addition_index=2,
+                amount=_quantity(0.7, "kg"),
+            )
+        )
+        result = self._batch_recipe(raw)
+        [recipe] = result.document["beerjson"]["recipes"]
+        self.assertEqual(
+            recipe["ingredients"]["fermentable_additions"][1:],
+            [
+                dose,
+                {
+                    **dose,
+                    "amount": _quantity(0.7, "kg"),
+                    "timing": {**dose["timing"], "time": _quantity(1320, "sec")},
+                },
+            ],
+        )
+        self.assertIn("Lactose (fermentable #2): no recorded addition", recipe["notes"])
+        self.assertEqual(items[1:], [dose, dose])
+        self.assertEqual(self.loader.beerjson_payload(result.document), result.document)
+
+        cooling_dose = deepcopy(dose)
+        cooling_dose["timing"]["time"] = _quantity(0, "sec")
+        items.append(cooling_dose)
+        cooling = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "cooling"
+        )
+        cooling["commands"].append(
+            {
+                **boil["commands"][-1],
+                "parameters": {"ingredient_kind": "fermentable", "phase": "cooling"},
+            }
+        )
+        fact = brew["journal"][-1]
+        brew["journal"].append(
+            _entry(
+                135,
+                "cooling",
+                "ingredient_added",
+                id="cooling_extract",
+                ingredient_kind="fermentable",
+                recipe_addition_index=3,
+                amount=_quantity(600, "g"),
+            )
+        )
+        for remaining in (1320, 0.4, 0):
+            with self.subTest(remaining=remaining):
+                fact["occurred_at"] = (
+                    _START + timedelta(minutes=132, seconds=-remaining)
+                ).isoformat()
+                exported = self._batch_recipe(raw)
+                restored = import_recipe(
+                    json.dumps(exported.document), 0, loader=self.loader
+                )
+                extract = restored["ingredients"]["fermentable_additions"][2]
+                self.assertEqual(extract["amount"], _quantity(0.7, "kg"))
+                self.assertEqual(
+                    extract["timing"]["duration"], dose["timing"]["duration"]
+                )
+                if remaining < 1:
+                    self.assertEqual(extract["timing"], dose["timing"])
+                    self.assertIn(fact["occurred_at"], restored["notes"])
+                else:
+                    self.assertEqual(extract["timing"]["time"], _quantity(1320, "sec"))
+                self.assertEqual(
+                    restored["ingredients"]["fermentable_additions"][3],
+                    {**cooling_dose, "amount": _quantity(600, "g")},
+                )
+                new_brew = self.loader.batch_payload(
+                    {
+                        **raw,
+                        "brew": {
+                            **brew,
+                            "recipe": {**brew["recipe"], "beerjson": restored},
+                            "journal": [],
+                        },
+                    }
+                )["brew"]
+                self.assertIn("recipe", new_brew)
+                plan = build_action_time_plan(new_brew)
+                self.assertEqual(
+                    {
+                        row.addition.index: row.stage
+                        for row in plan
+                        if row.addition and row.addition.kind == "fermentable"
+                    },
+                    {1: "boil", 2: "boil", 3: "cooling"},
+                )
 
     def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
         source = self.loader.recipe_payload(_example("recipe"))
