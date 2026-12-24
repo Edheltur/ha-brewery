@@ -62,6 +62,7 @@ import IngredientTable from "../recipe/ingredient-table.vue";
 import RecipeIngredients from "../recipe/recipe-ingredients.vue";
 import MashPhReference from "../water/mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
+import type { PreparationSession } from "./preparation-draft";
 import TechnologySaveStatus from "./technology-save-status.vue";
 import { createShoppingDraft, type ShoppingSession } from "../recipe/shopping-draft";
 import RecipeShopping from "../recipe/recipe-shopping.vue";
@@ -95,6 +96,7 @@ const props = defineProps<{
   recipeCreation?: RecipeCreation;
   drafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
+  preparationSession?: PreparationSession;
   startSession?: StartBrewSession;
 }>();
 const emit = defineEmits<{
@@ -2260,6 +2262,7 @@ watch(technologyEditable, (editable) => {
           v-show="preparationPlan && !entry && hass?.user"
           ref="preparation"
           :batch-id="batch.batch.id"
+          :session="preparationSession"
           :revision="mountedPreparationPlan.revision"
           :recipe-revision="mountedPreparationPlan.recipeRevision"
           :suggestions="mountedPreparationPlan.suggestions"

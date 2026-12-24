@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { Commands } from "../../websocket/models.jsonschema";
 import HaDestination from "../../shared/ha/ha-destination.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+
+import type { PreparationOutcome, PreparationSession } from "./preparation-draft";
 
 type Plan = Commands["brewery/batches/get"]["result"];
 type Suggestion = NonNullable<Plan["preparation_tasks"]>[number];
@@ -12,6 +14,7 @@ type Result = Commands["brewery/batches/send_preparation"]["result"];
 
 const props = defineProps<{
   batchId: string;
+  session?: PreparationSession;
   revision: number;
   recipeRevision: number;
   suggestions: Suggestion[];
@@ -19,8 +22,18 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
 const { hass, i18n, onlineContext } = useRecipeScreenUi();
+function taskKey({ kind, recipe_name, due_date, water_l }: Suggestion) {
+  return JSON.stringify([kind, recipe_name, due_date, water_l]);
+}
+function savedDraft() {
+  const draft = props.session?.draft;
+  return draft && draft.batchId === props.batchId && draft.userId === hass.value?.user?.id
+    ? draft
+    : undefined;
+}
 function newRow(task: Suggestion) {
-  return { task, selected: true, outcome: "" as "" | "added" | "failed" | "unconfirmed" };
+  const outcome: PreparationOutcome | "" = savedDraft()?.outcomes.get(taskKey(task)) ?? "";
+  return { task, selected: outcome === "" || outcome === "failed", outcome };
 }
 const rows = ref(props.suggestions.map(newRow));
 const sending = ref(false);
@@ -38,12 +51,19 @@ function markUnconfirmed(row: (typeof rows.value)[number]) {
   row.selected = false;
 }
 let inFlight: typeof rows.value | undefined;
-const entityId = ref<string>();
+const entityId = ref(savedDraft()?.entityId);
+onScopeDispose(() => {
+  inFlight = undefined;
+});
 watch(
   [() => props.batchId, () => hass.value?.user?.id],
   () => {
     inFlight = undefined;
-    entityId.value = undefined;
+    if (sending.value) {
+      sending.value = false;
+      emit("sending", false);
+    }
+    entityId.value = savedDraft()?.entityId;
     rows.value = props.suggestions.map(newRow);
     stale.value = false;
   },
@@ -109,26 +129,26 @@ function dueDate(date: string) {
   }).format(new Date(date + "T00:00:00Z"));
 }
 
-function applyResult(result: Result, submitted: typeof rows.value) {
-  entityId.value = result.entity_id;
-  for (const row of submitted) {
-    if (result.added.includes(row.task.kind)) {
-      row.outcome = "added";
-      row.selected = false;
-    } else if (result.failed.includes(row.task.kind)) {
-      row.outcome = "failed";
-    } else {
-      markUnconfirmed(row);
-    }
-  }
-}
-
 async function send(submitted: typeof rows.value) {
   const client = hass.value;
   if (!client || blocked.value || !submitted.length) return;
 
   const { revision, recipeRevision } = props;
   const plan = rows.value;
+  let draft = savedDraft();
+  const userId = client.user?.id;
+  if (!draft && props.session && userId) {
+    draft = { batchId: props.batchId, userId, outcomes: new Map() };
+    props.session.draft = draft;
+  }
+  const remember = (row: (typeof rows.value)[number], outcome = row.outcome) => {
+    if (!draft) return;
+    const key = taskKey(row.task);
+    if (outcome) draft.outcomes.set(key, outcome);
+    else draft.outcomes.delete(key);
+  };
+  // Persist the uncertainty fence before dispatch. The live form still shows progress.
+  submitted.forEach((row) => remember(row, "unconfirmed"));
   inFlight = submitted;
   sending.value = true;
   emit("sending", true);
@@ -141,8 +161,21 @@ async function send(submitted: typeof rows.value) {
       selected: submitted.map(({ task }) => task.kind),
     });
     if (inFlight !== submitted) return;
-    const matched = submitted.filter((row) => rows.value.includes(row));
-    if (matched.length) applyResult(result, matched);
+    if (submitted.some((row) => rows.value.includes(row))) {
+      entityId.value = result.entity_id;
+      if (draft) draft.entityId = result.entity_id;
+    }
+    for (const row of submitted) {
+      if (result.added.includes(row.task.kind)) {
+        row.outcome = "added";
+        row.selected = false;
+      } else if (result.failed.includes(row.task.kind)) {
+        row.outcome = "failed";
+      } else {
+        markUnconfirmed(row);
+      }
+      remember(row);
+    }
   } catch (error) {
     if (inFlight !== submitted) return;
     const code = wsErrorCode(error);
@@ -154,12 +187,15 @@ async function send(submitted: typeof rows.value) {
     if (rejected) {
       if (rows.value === plan) stale.value = true;
     } else {
-      submitted.filter((row) => rows.value.includes(row)).forEach(markUnconfirmed);
+      submitted.forEach(markUnconfirmed);
     }
+    submitted.forEach((row) => remember(row));
   } finally {
-    inFlight = undefined;
-    sending.value = false;
-    emit("sending", false);
+    if (inFlight === submitted) {
+      inFlight = undefined;
+      sending.value = false;
+      emit("sending", false);
+    }
   }
 }
 </script>

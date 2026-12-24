@@ -2889,6 +2889,7 @@ function expectDestination(panel: HTMLElement, path: string) {
 async function openPreparation(
   calls: (message: { type: string }) => Promise<unknown>,
   initiallyWaterOnly = false,
+  sessionUser?: string,
 ) {
   const planned = {
     id: "batch_1",
@@ -2943,25 +2944,32 @@ async function openPreparation(
     throw new Error(message.type);
   });
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
-  card.hass = {
+  if (sessionUser)
+    card.setConfig({ navigation_session_key: sessionUser, navigation_history: false });
+  const client: HomeAssistant = {
     language: "en",
-    user: { is_admin: false },
+    user: { id: sessionUser, is_admin: Boolean(sessionUser) },
     states: { "todo.brewery": { state: "0" }, "todo.renamed": { state: "1" } },
     connection,
     callWS: callWS as HomeAssistant["callWS"],
   };
+  card.hass = client;
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-  const panel = await vi.waitFor(() => {
-    const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
-      (panel) => panel.header === "Preparation tasks",
-    );
-    expect(found).toBeTruthy();
-    return found!;
-  });
+  const findPanel = () =>
+    vi.waitFor(() => {
+      const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
+        (panel) => panel.header === "Preparation tasks",
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
   return {
-    panel,
+    panel: await findPanel(),
+    card,
+    client,
+    findPanel,
     root,
     request,
     ice,
@@ -2983,6 +2991,94 @@ async function openPreparation(
     },
   };
 }
+
+it.each(["pending", "partial", "another user"] as const)(
+  "restores preparation safely after a detached role change (%s)",
+  async (scenario) => {
+    const write = Promise.withResolvers<unknown>();
+    const items: string[] = [];
+    const calls = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        items.push("freeze_prechiller_ice");
+        return write.promise;
+      })
+      .mockImplementationOnce(() => {
+        items.push("collect_ro_water");
+        return Promise.resolve({ added: ["collect_ro_water"], failed: [], uncertain: [] });
+      });
+    const { card, client, root, panel, findPanel, request, refresh, ice, water } =
+      await openPreparation(calls, false, "preparation-role-" + scenario);
+    panel.querySelector("ha-button")!.click();
+    expect(items).toEqual([ice]);
+    expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
+    if (scenario === "partial") {
+      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await vi.waitFor(() => expect(panel.textContent).toContain("Retry (1)"));
+    }
+    const mount = root.firstElementChild;
+    card.remove();
+    card.hass = {
+      ...client,
+      user: {
+        id: scenario === "another user" ? "preparation-other" : client.user?.id,
+        is_admin: false,
+      },
+    };
+    document.body.append(card);
+    if (scenario === "another user") {
+      await vi.waitFor(() =>
+        expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy(),
+      );
+      root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    }
+    const restored = await findPanel();
+    expect(root.firstElementChild).not.toBe(mount);
+    expect(restored).not.toBe(panel);
+    const [iceRow, waterRow] = restored.querySelectorAll("li");
+    if (scenario === "another user") {
+      expect(iceRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(waterRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(restored.textContent).not.toContain("Outcome unconfirmed");
+      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await nextTick();
+      expect(iceRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(calls).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+    if (scenario === "pending") {
+      expect(iceRow.textContent).toContain("Outcome unconfirmed");
+      expect(waterRow.textContent).toContain("Outcome unconfirmed");
+      expect(restored.textContent).toContain("Check the preparation list");
+      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await nextTick();
+      expect(waterRow.textContent).toContain("Outcome unconfirmed");
+      expect(restored.textContent).not.toContain("Retry");
+      await refresh({ volume: 31 });
+      expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+      expect(restored.querySelectorAll("li")[1].querySelector("ha-checkbox")).toBeTruthy();
+    } else {
+      expect(iceRow.textContent).toContain("Added");
+      expect(waterRow.textContent).toContain("Could not add this item");
+    }
+    expect(calls).toHaveBeenCalledOnce();
+    const send = () => restored.querySelector<HTMLButtonElement>("ha-button:not(.ha-destination)");
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    send()!.click();
+    await vi.waitFor(() =>
+      expect(restored.querySelectorAll("li")[1].textContent).toContain("Added"),
+    );
+    expect(calls.mock.calls[1]).toEqual([
+      {
+        ...request,
+        expected_revision: scenario === "pending" ? 5 : 4,
+        selected: [water],
+      },
+    ]);
+    expect(items).toEqual([ice, water]);
+  },
+);
 
 it("sends selected preparation from a saved plan and retries only failed rows", async () => {
   const calls = vi

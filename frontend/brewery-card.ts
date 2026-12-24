@@ -332,6 +332,7 @@ class CardRuntime {
           panelScroll: panel && !preview,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
+          preparationSession: this.#session?.preparation,
           startSession: this.#session?.start,
         }),
     });
