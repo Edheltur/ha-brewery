@@ -21,7 +21,7 @@ from homeassistant.components.websocket_api import (
 from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util import slugify
 
 from custom_components import brewery
@@ -744,6 +744,23 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             self.assertEqual(
                 add.await_args.kwargs["context"].user_id, self.client.user.id
             )
+            # HA can refuse at service dispatch after Brewery checked the entity.
+            add.reset_mock()
+            add.side_effect = Unauthorized()
+            refused = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                refused["result"],
+                {
+                    "entity_id": entity_id,
+                    "added": [],
+                    "failed": [water],
+                    "uncertain": [],
+                },
+            )
+            add.assert_awaited_once()
+            add.side_effect = None
             flow.assert_awaited_once()
             add.reset_mock()
             self.client, self.replies = admin, admin_replies

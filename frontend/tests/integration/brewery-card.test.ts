@@ -2942,10 +2942,10 @@ async function openPreparation(
     }
     throw new Error(message.type);
   });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   card.hass = {
     language: "en",
-    user: { is_admin: true },
+    user: { is_admin: false },
     states: { "todo.brewery": { state: "0" }, "todo.renamed": { state: "1" } },
     connection,
     callWS: callWS as HomeAssistant["callWS"],
