@@ -23,7 +23,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ back: []; reimported: [] }>();
 const { hass, onlineContext, i18n, language } = useRecipeScreenUi();
-const allowed = computed(() => Boolean(hass.value?.user?.is_admin));
+const allowed = computed(() => Boolean(hass.value?.user));
 
 type Draft = {
   file: File;

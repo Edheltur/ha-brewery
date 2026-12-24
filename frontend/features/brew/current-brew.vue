@@ -14,7 +14,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "../../shared/components/
 
 const props = defineProps<{ autoOpen: boolean; panel?: boolean }>();
 const emit = defineEmits<{ open: [batchId: string, recipeId: string, recipeName: string] }>();
-const { opening, admin, hass, i18n, onlineContext } = useRecipeScreenUi();
+const { opening, canBrew, hass, i18n, onlineContext } = useRecipeScreenUi();
 
 const brews = shallowRef<ActiveBrewEntry[]>([]);
 const loading = ref(true);
@@ -236,7 +236,7 @@ watch(
           :section="!panel"
           icon="mdi:pot-steam-outline"
           :heading="i18n.t('ui.card.no_active_brews')"
-          :description="admin ? i18n.t('ui.card.no_active_brews_description') : undefined"
+          :description="canBrew ? i18n.t('ui.card.no_active_brews_description') : undefined"
         />
       </template>
       <p v-if="disconnected || (failure && brews.length)" role="status">

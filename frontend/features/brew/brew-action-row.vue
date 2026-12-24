@@ -12,7 +12,7 @@ const props = defineProps<{
   details: BrewActionDetail[];
   temperature?: string;
   sparge: boolean;
-  admin: boolean;
+  canBrew: boolean;
   disabled: boolean;
   pending: boolean;
   indicator: boolean;
@@ -33,7 +33,7 @@ const description = computed(() =>
     <div :class="{ 'sparge-portion': temperature }">
       <ha-button
         class="brewery-button-wrap brewery-button-wrap-roomy"
-        v-if="admin"
+        v-if="canBrew"
         :id="id"
         v-describe="description"
         appearance="plain"
@@ -70,7 +70,7 @@ const description = computed(() =>
       </ha-button>
       <span v-if="temperature" class="sparge-secondary">{{ temperature }}</span>
     </div>
-    <div v-if="!admin && details.length" class="command-details">
+    <div v-if="!canBrew && details.length" class="command-details">
       <span
         v-for="({ text, due, diagnostic }, index) in details"
         :key="index"
