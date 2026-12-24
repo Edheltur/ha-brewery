@@ -6,6 +6,8 @@ export function createShoppingDraft() {
     rows: {
       kind: "fermentable" | "hop" | "yeast" | "miscellaneous";
       name: string;
+      type?: string;
+      grainGroup?: string;
       unit: string;
       alphaAcid: number | undefined;
       quantity: string;

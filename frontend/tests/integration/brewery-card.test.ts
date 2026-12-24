@@ -2358,12 +2358,79 @@ it("sends all supported purchase categories with known amounts and keeps types a
       ["Lactose — 0.5 kg"],
       ["Flaked oats — 400 g"],
       ["Raw barley — 300 g"],
-      ["Vanilla — 5 g"],
+      ["Vanilla (Flavoring) — 5 g"],
       ["Vanilla — 4 mL"],
-      ["Vanilla — 2 g"],
+      ["Vanilla (Spice) — 2 g"],
     ]),
   );
 });
+
+it.each([
+  {
+    language: "en",
+    labels: [
+      "Malt extract (Dry extract)",
+      "Malt extract (Liquid extract)",
+      "Barley (Flaked grain)",
+      "Barley (Roasted grain)",
+      "Ordinary sugar",
+      "Vanilla (Flavoring)",
+      "Vanilla (Spice)",
+    ],
+    item: "Malt extract (Liquid extract) — 0.5 kg",
+  },
+  {
+    language: "ru",
+    labels: [
+      "Malt extract (Сухой экстракт)",
+      "Malt extract (Жидкий экстракт)",
+      "Barley (Хлопья)",
+      "Barley (Жжёное зерно)",
+      "Ordinary sugar",
+      "Vanilla (Вкусовая добавка)",
+      "Vanilla (Пряность)",
+    ],
+    item: "Vanilla (Пряность) — 5 г",
+  },
+])(
+  "distinguishes equally sized purchases with different types in $language",
+  async ({ language, labels, item }) => {
+    const mass = { value: 0.5, unit: "kg" };
+    const dose = { value: 5, unit: "g" };
+    const { openBatch, addItem } = mountShopping("0", false, language, undefined, {
+      fermentable_additions: [
+        { name: "Malt extract", type: "dry extract", amount: mass },
+        { name: "Malt extract", type: "extract", amount: mass },
+        { name: "Barley", type: "grain", grain_group: "flaked", amount: mass },
+        { name: "Barley", type: "grain", grain_group: "roasted", amount: mass },
+        { name: "Ordinary sugar", type: "sugar", amount: mass },
+      ],
+      hop_additions: [],
+      culture_additions: [],
+      miscellaneous_additions: [
+        { name: "Vanilla", type: "flavor", amount: dose },
+        { name: "Vanilla", type: "spice", amount: dose },
+      ],
+    });
+    const panel = await openBatch();
+    const rows = [...panel.querySelectorAll(".row")];
+    const choices = [...panel.querySelectorAll<HaCheckbox>("ha-checkbox")];
+    expect(choices.map((choice) => choice.textContent?.trim())).toEqual(labels);
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(labels);
+    const fields = [...panel.querySelectorAll('input[inputmode="decimal"]')];
+    expect(fields.map((field) => field.getAttribute("aria-label")?.split(" · ").at(-1))).toEqual(
+      labels,
+    );
+
+    const selectedLabel = item.split(" — ")[0];
+    for (const [index, choice] of choices.entries()) {
+      if (labels[index] !== selectedLabel) choice.click();
+    }
+    await nextTick();
+    panel.querySelector("ha-button")!.click();
+    await vi.waitFor(() => expect(addItem.mock.calls).toEqual([[item]]));
+  },
+);
 
 it("sends imperial malt in the metric units shown in the editable shopping list", async () => {
   const { openBatch, addItem } = mountShopping("0", false, "ru", undefined, {
