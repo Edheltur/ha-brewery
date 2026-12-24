@@ -30,7 +30,7 @@ const format = computed(() =>
 );
 function amountText(
   amount: Readonly<{ value: number; unit: string }> | undefined,
-  context: "fermentable" | "ingredientDose",
+  context: "grain" | "fermentable" | "ingredientDose",
   calculated: boolean,
 ) {
   return format.value.quantity(
@@ -46,6 +46,8 @@ const rows = computed(() =>
     // Scaling preserves the order of every addition within its category.
     return source.flatMap((item, index) => {
       if ("type" in item && item.type === "water agent") return [];
+      const doseContext =
+        context === "fermentable" && "type" in item && item.type === "grain" ? "grain" : context;
       const scaled = effective?.[index]?.amount;
       return [
         {
@@ -57,8 +59,12 @@ const rows = computed(() =>
               ? fermentableAppearanceKind("type" in item ? item.type : undefined)
               : kind,
           color: "color" in item ? item.color : undefined,
-          amount: amountText(item.amount, context, props.scaled === true),
-          effective: amountText(scaled, context, scaled?.value !== item.amount?.value),
+          amount: amountText(
+            item.amount,
+            props.scaled ? doseContext : context,
+            props.scaled === true,
+          ),
+          effective: amountText(scaled, doseContext, scaled?.value !== item.amount?.value),
         },
       ];
     });

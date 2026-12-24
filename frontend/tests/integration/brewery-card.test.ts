@@ -2452,7 +2452,7 @@ it("sends imperial malt in the metric units shown in the editable shopping list"
   const purchases = await openBatch();
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() =>
-    expect(addItem.mock.calls).toEqual([["Pale — 453,6 г"], ["Munich — 1,021 кг"]]),
+    expect(addItem.mock.calls).toEqual([["Pale — 454 г"], ["Munich — 1,021 кг"]]),
   );
 });
 
@@ -2514,7 +2514,7 @@ it("rounds calculated purchases after combining units and preserves close AA thr
   const inputs = [...panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')];
   expect(inputs.map(({ value }) => value)).toEqual([
     "4,174",
-    "782,6",
+    "783",
     "1",
     "1000",
     "600",
@@ -2536,7 +2536,7 @@ it("rounds calculated purchases after combining units and preserves close AA thr
   await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')).not.toBeNull());
   expect(addItem.mock.calls).toEqual([
     ["Base — 4,174 кг"],
-    ["Crystal — 782,6 г"],
+    ["Crystal — 783 г"],
     ["Mixed — 1 кг"],
     [`Below — ${new Intl.NumberFormat("ru").format(1000)} г`],
     ["Scaled — 600 г"],
@@ -12358,7 +12358,7 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   expect([...group.querySelectorAll("tbody .quantity")].map((cell) => cell.textContent)).toEqual([
     "1,235 kg",
     "3,665 kg",
-    "12,3 g",
+    "12 g",
   ]);
   expect(group.querySelector(".grain-summary")?.textContent).toContain("4,912 kg");
   expect(group.querySelector(".water-instruction")?.textContent?.trim()).toBe("Add 98 mL of water");
@@ -12754,6 +12754,76 @@ it("confirms identical boil additions independently from the active brew and rem
   ).toHaveLength(2);
 });
 
+const lactosePlan = 530.2226086956522;
+it.each([
+  ["fermentable", lactosePlan, lactosePlan, "530,2", undefined],
+  ["fermentable", lactosePlan, lactosePlan, "530,2", 500],
+  ["hop", 25.93456789, 25.93456789, "25,9", undefined],
+  ["malt", 757.5, 757.5, "758", undefined],
+  ["fermentable", lactosePlan, 500.12345, "500,12345", undefined],
+] as const)(
+  "saves %s plan %s and fact %s displayed as %s with edit %s",
+  async (kind, planned, initial, shown, edit) => {
+    const unit = "g";
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: initial },
+              },
+              can_delete: true,
+              ingredient: { name: "Lactose", amount: { unit, value: planned } },
+              form: {
+                schema: [
+                  localField,
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const fixture = brewFixture(
+      snapshot,
+      () => ({ outcome: "applied", state: { ...snapshot, revision: 2 } }),
+      "en",
+      "decimal_comma",
+    );
+    await fixture.open();
+    await fixture.click("Open log");
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
+    if (edit !== undefined) fixture.enter("amount", String(edit));
+    else fixture.enter("occurred_at", "2026-10-25T04:00:01");
+    await fixture.click("Save entry");
+    expect(
+      fixture.callWS.mock.calls.find(([r]) => r.type === "brewery/brews/correct_entry")?.[0],
+    ).toMatchObject({ values: { amount: edit ?? initial } });
+  },
+);
+
 it.each([
   ["hop", "g", "g"],
   ["miscellaneous", "unit", "pcs"],
@@ -12975,8 +13045,8 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       ).toEqual(labels),
     );
     if (stage === "mashing") {
-      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
-      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+      expect(normalized(rows()[0].textContent)).toContain("347 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.235 kg");
       fixture.push(
         brewSnapshot({
           stage,
@@ -13004,8 +13074,8 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
         }),
       );
       await vi.waitFor(() => expect(rows().map((row) => row.checked)).toEqual([true, true]));
-      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
-      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+      expect(normalized(rows()[0].textContent)).toContain("347 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.235 kg");
     }
   }
 });

@@ -51,7 +51,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               }}</span></span
             >
           </td>
-          <td class="quantity">{{ display.quantity(grain.mass, "fermentable") }}</td>
+          <td class="quantity">{{ display.quantity(grain.mass, "grain") }}</td>
         </tr>
       </tbody>
     </table>
@@ -85,7 +85,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </template>
     <template v-if="program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
-      <dd>{{ display.quantity(program.initial_grain, "fermentable") }}</dd>
+      <dd>{{ display.quantity(program.initial_grain, "grain") }}</dd>
     </template>
     <template
       v-for="addition in program.initial_other_additions"
@@ -166,7 +166,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               >
             </th>
             <td role="cell" class="quantity">
-              {{ display.quantity(addition.amount, "ingredientDose")?.replace(/ (?=\S+$)/, " ") }}
+              {{ display.additionAmount(addition)?.replace(/ (?=\S+$)/, " ") }}
             </td>
             <template
               v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
@@ -197,8 +197,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               :kind="additionAppearanceKind(addition)"
               :color="addition.color"
             /><span
-              >{{ addition.number }}. {{ addition.name }} ·
-              {{ display.quantity(addition.amount, "ingredientDose") }} ·
+              >{{ addition.number }}. {{ addition.name }} · {{ display.additionAmount(addition) }} ·
               {{ display.additionCondition(addition) }}</span
             ></span
           >

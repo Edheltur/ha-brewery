@@ -318,7 +318,7 @@ watch(
         <span class="grain-name"
           ><IngredientIcon kind="malt" :color="option.color" /><span>{{ option.name }}</span></span
         >
-        <span>{{ formatter.quantity(option.mass, "fermentable") }}</span>
+        <span>{{ formatter.quantity(option.mass, "grain") }}</span>
       </li>
     </ul>
     <fieldset v-if="editing && options.length" :disabled="disabled">
@@ -335,7 +335,7 @@ watch(
                 option.name
               }}</span></span
             >
-            <span>{{ formatter.quantity(option.mass, "fermentable") }}</span>
+            <span>{{ formatter.quantity(option.mass, "grain") }}</span>
           </span>
         </ha-checkbox>
       </template>

@@ -39,6 +39,7 @@ const ingredientVolumeDigits: Readonly<Record<string, number>> = Object.fromEntr
 
 const fractionDigits = {
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
+  grain: { mg: -3, g: 0, kg: 3 },
   fermentable: { mg: -2, g: 1, kg: 3 },
   calculatedIngredientVolume: ingredientVolumeDigits,
   conditioningWater: { ml: 0 },
@@ -72,7 +73,7 @@ const massFactors: Readonly<Record<string, number | undefined>> = unitFactors[0]
 
 export function calculatedIngredientContext(
   unit: string,
-  context: "fermentable" | "ingredientDose",
+  context: "grain" | "fermentable" | "ingredientDose",
 ) {
   return Object.hasOwn(ingredientVolumeDigits, unit) ? "calculatedIngredientVolume" : context;
 }
@@ -92,6 +93,7 @@ export function grainAmount(amount: Quantity): Quantity {
 
 const fixedDigits = new Set(["sg", "ph", "wcf"]);
 const exactSmallDoses = new Set<QuantityContext>([
+  "grain",
   "fermentable",
   "ingredientDose",
   "calculatedIngredientVolume",
@@ -267,7 +269,7 @@ export function createQuantityFormatter(
     },
     quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
-      if (context === "fermentable") amount = grainAmount(amount);
+      if (context === "fermentable" || context === "grain") amount = grainAmount(amount);
       const text = number(amount.value, amount.unit, context, signed);
       return withUnit(
         text,

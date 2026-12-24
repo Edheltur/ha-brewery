@@ -123,7 +123,11 @@ watch(
           purchase.unit,
           calculatedIngredientContext(
             purchase.unit,
-            purchase.kind === "fermentable" ? "fermentable" : "ingredientDose",
+            purchase.kind === "fermentable"
+              ? purchase.type === "grain"
+                ? "grain"
+                : "fermentable"
+              : "ingredientDose",
           ),
         ),
         selected: true,

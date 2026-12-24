@@ -16,13 +16,13 @@ const formatter = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
 );
 const mass = computed(() => {
-  const total = formatter.value.quantity(props.total, "fermentable") ?? "—";
+  const total = formatter.value.quantity(props.total, "grain") ?? "—";
   if (!props.milling) return total;
   const selected = grainAmount(props.milling);
   const milling =
     props.total && selected.unit === grainAmount(props.total).unit
-      ? formatter.value.number(selected.value, selected.unit, "fermentable")
-      : (formatter.value.quantity(props.milling, "fermentable") ?? "—");
+      ? formatter.value.number(selected.value, selected.unit, "grain")
+      : (formatter.value.quantity(props.milling, "grain") ?? "—");
   return i18n.value.t("ui.planning.grain_mass_fraction", { milling, total });
 });
 </script>
