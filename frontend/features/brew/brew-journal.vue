@@ -30,7 +30,7 @@ const props = defineProps<{
   readOnly?: boolean;
   readSnapshot?: () => Promise<BrewState>;
 }>();
-const { hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
+const { hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
 const elapsed = useBrewClock();
 const currentDuration = computed(() => {
@@ -75,7 +75,7 @@ function stageSecondary(stage: JournalStage) {
   if (elapsed && !props.readOnly && stage.stage === props.state.stage) return undefined;
   return display.value.duration(stage.duration_seconds);
 }
-const canEdit = computed(() => !props.readOnly && Boolean(admin.value && props.mutate));
+const canEdit = computed(() => !props.readOnly && Boolean(canBrew.value && props.mutate));
 const pencilPath =
   "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25M20.71 7.04a1 1 0 0 0 0-1.42l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
 type Anchor = { stage: string; revision: number; zone: string };

@@ -113,14 +113,12 @@ const attempt = useStore(props.creation.state);
 const uncertainCreate = computed(() =>
   attempt.value?.phase === "uncertain" ? attempt.value.request : undefined,
 );
-const restored = shallowRef(
-  hass.value?.user?.is_admin ? props.drafts?.read(props.recipeId, id) : undefined,
-);
+const restored = shallowRef(hass.value?.user ? props.drafts?.read(props.recipeId, id) : undefined);
 let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
 let applyingScalePreview = false;
 const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
-const resumeStart = id && startDraft.value?.batchId === id && hass.value?.user?.is_admin !== false;
+const resumeStart = id && startDraft.value?.batchId === id && Boolean(hass.value?.user);
 const entry = ref<"date" | "volumes" | "start" | undefined>(
   resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
@@ -164,17 +162,8 @@ watch(
   },
   { flush: "sync" },
 );
-watch(
-  () => hass.value?.user?.is_admin,
-  (admin) => {
-    if (admin === false) invalidateStart();
-  },
-  { immediate: true, flush: "sync" },
-);
-
 function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
-  if (disposed || savingVolumes || !hass.value?.user?.is_admin || (id && entry.value !== "volumes"))
-    return;
+  if (disposed || savingVolumes || !hass.value?.user || (id && entry.value !== "volumes")) return;
   draft = { ...draft, ...update };
   props.drafts?.save(props.recipeId, id, draft, applyingScalePreview ? "derived" : source);
 }
@@ -242,7 +231,7 @@ function editGrainDraft(input: GrainInput) {
 
 type GrainChanges = Commands["brewery/batches/patch_grain"]["request"]["changes"];
 type CoolingDraft = Commands["brewery/batches/patch_cooling"]["request"]["changes"];
-const technologyEditable = computed(() => !!batch.value?.edit_form && !!hass.value?.user?.is_admin);
+const technologyEditable = computed(() => !!batch.value?.edit_form && !!hass.value?.user);
 const coolingFormView = useTemplateRef<InstanceType<typeof BreweryForm>>("coolingFormView");
 const coolingChoice = ref<FormValues[string]>();
 const coolingNames = new Set(["chiller_type", "use_prechiller"]);
@@ -589,7 +578,7 @@ async function flushTechnology() {
     reloadRequired.value ||
     disposed ||
     !onlineContext.value ||
-    !hass.value?.user?.is_admin ||
+    !hass.value?.user ||
     technologyFailure.value ||
     reconcileTechnology.value ||
     props.technologyReview
@@ -1080,7 +1069,7 @@ const formatter = computed(() =>
 
 const dateForm = computed<FormDefinition | undefined>(() => {
   const base = batch.value?.edit_form;
-  if (!hass.value?.user?.is_admin || !base) return undefined;
+  if (!hass.value?.user || !base) return undefined;
   const field = base.schema.find(({ name }) => name === "planned_at");
   return field ? { data: base.data, schema: [field] } : undefined;
 });
@@ -1265,7 +1254,7 @@ const canPreviewMineralization = computed(
   () =>
     planningVolumes.value &&
     !!onlineContext.value &&
-    hass.value?.user?.is_admin === true &&
+    hass.value?.user !== undefined &&
     hass.value.connection?.connected !== false &&
     !!mineralizationRequest.value &&
     !reloadRequired.value &&
@@ -1860,7 +1849,7 @@ function waterVolumes(values: Partial<FormValues>) {
 const canRepeatCreate = computed(
   () =>
     !id &&
-    Boolean(uncertainCreate.value && creationPlan.value && hass.value?.user?.is_admin) &&
+    Boolean(uncertainCreate.value && creationPlan.value && hass.value?.user) &&
     !reloadRequired.value &&
     !running.value &&
     !pending.value,
@@ -1869,7 +1858,7 @@ const canRepeatCreate = computed(
 function repeatCreate() {
   if (!canRepeatCreate.value) return;
   void run(async (client) => {
-    if (client.user?.is_admin && (await props.creation.repeat(client))) clearDraft();
+    if (client.user && (await props.creation.repeat(client))) clearDraft();
   });
 }
 
@@ -1928,7 +1917,7 @@ async function previewMineralization() {
 function createBatch(values: FormValues) {
   void run(async (client) => {
     const plan = creationPlan.value;
-    if (!client.user?.is_admin || !plan || reloadRequired.value || uncertainCreate.value) return;
+    if (!client.user || !plan || reloadRequired.value || uncertainCreate.value) return;
     const planned_at = date(values, client);
     const water = waterVolumes({ ...creationFields.value?.defaults, ...values });
     if (!planned_at || !water) return;
@@ -1946,7 +1935,7 @@ function createBatch(values: FormValues) {
 
 function submit(values: FormValues) {
   void run(async (client) => {
-    if (!client.user?.is_admin || reloadRequired.value) return;
+    if (!client.user || reloadRequired.value) return;
     const epoch = connectionEpoch;
     const current = batch.value;
     const scalingFields =
@@ -2206,7 +2195,7 @@ watch(technologyEditable, (editable) => {
       <div v-if="uncertainCreate">
         <p role="alert">{{ i18n.t("ui.planning.create_uncertain") }}</p>
         <ha-button
-          v-if="hass?.user?.is_admin"
+          v-if="hass?.user"
           type="button"
           appearance="filled"
           :disabled.prop="!canRepeatCreate"
@@ -2216,7 +2205,7 @@ watch(technologyEditable, (editable) => {
         </ha-button>
       </div>
       <BreweryForm
-        v-if="creationFields && hass?.user?.is_admin"
+        v-if="creationFields && hass?.user"
         v-show="!uncertainCreate"
         :key="creationFields.key"
         :definition="creationFields.definition"
@@ -2268,7 +2257,7 @@ watch(technologyEditable, (editable) => {
         />
         <BatchPreparation
           v-if="mountedPreparationPlan"
-          v-show="preparationPlan && !entry && hass?.user?.is_admin"
+          v-show="preparationPlan && !entry && hass?.user"
           ref="preparation"
           :batch-id="batch.batch.id"
           :revision="mountedPreparationPlan.revision"
@@ -2287,9 +2276,7 @@ watch(technologyEditable, (editable) => {
           @sending="preparationPending = $event"
           @stale="reloadPreparation"
         />
-        <template
-          v-if="entry === 'start' && startDraft && batch.start_form && hass?.user?.is_admin"
-        >
+        <template v-if="entry === 'start' && startDraft && batch.start_form && hass?.user">
           <ContextMessage
             v-if="grainOutdated"
             severity="warning"
@@ -2359,10 +2346,7 @@ watch(technologyEditable, (editable) => {
               </ha-button>
               <div
                 v-if="
-                  batchState === 'planned' &&
-                  batch.start_form &&
-                  hass?.user?.is_admin &&
-                  startReasons.length
+                  batchState === 'planned' && batch.start_form && hass?.user && startReasons.length
                 "
                 class="start-reasons"
               >
@@ -2402,7 +2386,7 @@ watch(technologyEditable, (editable) => {
               </ha-button>
               <ha-button
                 class="brewery-button-wrap brewery-button-wrap-roomy"
-                v-else-if="batchState === 'planned' && batch.start_form && hass?.user?.is_admin"
+                v-else-if="batchState === 'planned' && batch.start_form && hass?.user"
                 type="button"
                 appearance="filled"
                 variant="brand"
@@ -2484,13 +2468,13 @@ watch(technologyEditable, (editable) => {
         <section v-if="batch.edit_form || displayVolumes || hasTargets">
           <ExpandableSection
             swap
-            :open="Boolean(form && hass?.user?.is_admin)"
+            :open="Boolean(form && hass?.user)"
             :animate="animationIntent === 'volumes'"
           >
             <div v-if="id" class="editor-heading">
               <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
               <ha-icon-button
-                v-if="batch?.edit_form && !planningVolumes && hass?.user?.is_admin"
+                v-if="batch?.edit_form && !planningVolumes && hass?.user"
                 ref="waterEditTrigger"
                 :path="pencilIcon"
                 :label="waterEditLabel"
@@ -2501,7 +2485,7 @@ watch(technologyEditable, (editable) => {
                 @click="editVolumes"
               />
               <ha-icon-button
-                v-if="form && hass?.user?.is_admin"
+                v-if="form && hass?.user"
                 :path="restoreIcon"
                 :label="i18n.t('ui.planning.restore_original_volumes')"
                 :title="i18n.t('ui.planning.restore_original_volumes')"
@@ -2572,7 +2556,7 @@ watch(technologyEditable, (editable) => {
               }}
             </ContextMessage>
             <BreweryForm
-              v-if="form && hass?.user?.is_admin"
+              v-if="form && hass?.user"
               ref="formView"
               :format-number="waterNumber"
               :aria-busy="scaleWaiting"
@@ -2807,10 +2791,7 @@ watch(technologyEditable, (editable) => {
                 </small>
               </template>
             </BreweryForm>
-            <WaterTargets
-              v-if="batch && hasTargets && !(form && hass?.user?.is_admin)"
-              :targets="targets"
-            />
+            <WaterTargets v-if="batch && hasTargets && !(form && hass?.user)" :targets="targets" />
             <WaterPlanDetails
               v-if="
                 entry !== 'volumes' &&
@@ -2997,7 +2978,7 @@ watch(technologyEditable, (editable) => {
           />
         </section>
         <TechnologySaveStatus
-          v-if="!technologyEditable && technologyReview && hass?.user?.is_admin"
+          v-if="!technologyEditable && technologyReview && hass?.user"
           :saving="false"
           failure="uncertain"
           :disabled="pending"

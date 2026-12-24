@@ -96,7 +96,7 @@ async function selectMoreAction(
 ) {
   const current = recipe.value;
   if (!current || pending.value || confirming.value) return;
-  if (action === "reimport" && !waterLocked.value && hass.value?.user?.is_admin) {
+  if (action === "reimport" && !waterLocked.value && hass.value?.user) {
     emit("reimport", {
       id: props.id,
       name: current.recipe.beerjson.name,
@@ -220,7 +220,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
         <div class="planning-actions">
           <ha-button
             class="brewery-button-wrap brewery-button-wrap-roomy"
-            v-if="hass?.user?.is_admin"
+            v-if="hass?.user"
             appearance="filled"
             variant="brand"
             :disabled="!recipe || pending || waterLocked"
@@ -236,7 +236,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
             @select="(action, trigger) => selectMoreAction(action, trigger, download)"
           >
             <ha-dropdown-item
-              v-if="hass?.user?.is_admin"
+              v-if="hass?.user"
               value="reimport"
               :disabled="!recipe || pending || confirming || waterLocked"
             >

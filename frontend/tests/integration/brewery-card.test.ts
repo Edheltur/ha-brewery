@@ -629,7 +629,7 @@ it("retries a batch catalog error without replacing the recipe catalog", async (
   await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog"));
   expect(root.querySelector(".recipes")).toBeTruthy();
   expect(root.textContent).not.toContain("No batches");
-  root.querySelector("ha-button")!.click();
+  root.querySelector<HTMLElement>("ha-alert + ha-button")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("No batches"));
   expect(root.querySelector(".recipes")).toBeTruthy();
 });
@@ -654,8 +654,8 @@ it("retains independent retry actions through refusal and transfers focus only o
   await vi.waitFor(() => expect(root.querySelectorAll("ha-alert")).toHaveLength(2));
   const recipeSection = section("Recipes");
   const batchSection = section("Batches");
-  const recipeRetry = recipeSection.querySelector("ha-button")!;
-  const batchRetry = batchSection.querySelector("ha-button")!;
+  const recipeRetry = recipeSection.querySelector<HTMLElement>("ha-alert + ha-button")!;
+  const batchRetry = batchSection.querySelector<HTMLElement>("ha-alert + ha-button")!;
   expect(recipeRetry.textContent).toContain("Retry");
   recipeRetry.tabIndex = 0;
   recipeRetry.focus();
@@ -1231,7 +1231,7 @@ it.each(["panel", "masonry"])(
       language: "en",
       callWS: callWS as HomeAssistant["callWS"],
       connection: connection as HomeAssistant["connection"],
-      user: { is_admin: false },
+      user: undefined,
     };
     await vi.waitFor(() => expect(action()).toBeNull());
     expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
@@ -1352,7 +1352,7 @@ async function openImport(root: ShadowRoot) {
   return root.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
 
-it("restores import focus to the heading if permission changes during button rendering", async ({
+it("restores import focus to the heading if the user becomes unavailable during button rendering", async ({
   onTestFinished,
 }) => {
   const gate = Promise.withResolvers<void>();
@@ -1376,7 +1376,7 @@ it("restores import focus to the heading if permission changes during button ren
   await vi.waitFor(() => expect(root.querySelector("input[type=file]")).toBeTruthy());
   root.querySelector<HTMLElement>("ha-button")!.click();
   await vi.waitFor(() => expect(awaitingButton).toBe(true));
-  card.hass = { language: "en", callWS, user: { is_admin: false } };
+  card.hass = { language: "en", callWS, user: undefined };
   await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeNull());
   gate.resolve();
   await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
@@ -1629,7 +1629,7 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
   }
 });
 
-it("shows the catalog to a non-admin without offering import", async () => {
+it("shows the catalog to a non-admin with brewing actions and without whole-recipe deletion", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
     type === "brewery/recipes/get"
       ? stout
@@ -1643,18 +1643,20 @@ it("shows the catalog to a non-admin without offering import", async () => {
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
   const empty = root.querySelector(".empty-state")!;
-  expect(empty.querySelector("p")).toBeNull();
-  expect(root.querySelector(".catalog-import-action")).toBeNull();
+  expect(empty.querySelector("p")).toBeTruthy();
+  expect(root.querySelector(".catalog-import-action")).toBeTruthy();
   expect(root.querySelectorAll("ha-card")).toHaveLength(1);
   const client = { language: "en", callWS: callWS as HomeAssistant["callWS"] };
   card.hass = { ...client, user: { is_admin: true } };
   await vi.waitFor(() => expect(empty.querySelector("p")).toBeTruthy());
   expect(root.querySelector(".catalog-import-action")).toBeTruthy();
   card.hass = { ...client, user: { is_admin: false } };
-  await vi.waitFor(() => expect(empty.querySelector("p")).toBeNull());
+  await vi.waitFor(() => expect(empty.querySelector("p")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipe-row")!.click();
   await vi.waitFor(() => expect(root.querySelector("ha-dropdown-item[value=export]")).toBeTruthy());
-  expect(root.querySelectorAll("ha-dropdown-item")).toHaveLength(1);
+  expect(
+    [...root.querySelectorAll("ha-dropdown-item")].map((item) => item.getAttribute("value")),
+  ).toEqual(["reimport", "export"]);
   expect(root.querySelector("ha-dropdown hr")).toBeNull();
 });
 
@@ -3050,6 +3052,7 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
     .mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce({
       added: ["freeze_prechiller_ice"],
+      entity_id: "todo.brewery",
       failed: ["collect_ro_water"],
       uncertain: [],
     });
@@ -3282,7 +3285,7 @@ async function mountWaterProfileEditor(
   options: {
     duplicateAuthor?: boolean;
     noTarget?: boolean;
-    readOnly?: boolean;
+    nonAdmin?: boolean;
     custom?: boolean;
     readBack?: () => Promise<void>;
     connection?: HomeAssistant["connection"];
@@ -3377,7 +3380,7 @@ async function mountWaterProfileEditor(
   });
   const card = mountCatalog(
     callWS as HomeAssistant["callWS"],
-    !options.readOnly,
+    !options.nonAdmin,
     undefined,
     options.connection,
   );
@@ -3652,16 +3655,19 @@ it("saves only the ions of the explicitly selected replacement water profile", a
 });
 
 it.each([
-  [{ readOnly: true }, "Pale hoppy", ["80.005", "—", "—", "50", "150", "—"]],
-  [{ readOnly: true, custom: true }, "Custom composition", ["—", "—", "0", "—", "40.5", "—"]],
-  [{ readOnly: true, noTarget: true }, "Not set", []],
-] as const)("shows saved goals to a read-only user", async (options, title, values) => {
-  const { overview, toggle, requests } = await mountWaterProfileEditor(undefined, options);
-  expect(overview()?.textContent).toContain(title);
-  expect([...overview()!.querySelectorAll("dd")].map((item) => item.textContent)).toEqual(values);
-  expect(toggle()).toBeNull();
-  expect(requests("/set_water_targets")).toHaveLength(0);
-});
+  [{ nonAdmin: true }, "Pale hoppy", ["80.005", "—", "—", "50", "150", "—"]],
+  [{ nonAdmin: true, custom: true }, "Custom composition", ["—", "—", "0", "—", "40.5", "—"]],
+  [{ nonAdmin: true, noTarget: true }, "Not set", []],
+] as const)(
+  "shows saved goals and editing actions to a non-admin",
+  async (options, title, values) => {
+    const { overview, toggle, requests } = await mountWaterProfileEditor(undefined, options);
+    expect(overview()?.textContent).toContain(title);
+    expect([...overview()!.querySelectorAll("dd")].map((item) => item.textContent)).toEqual(values);
+    expect(toggle()).toBeTruthy();
+    expect(requests("/set_water_targets")).toHaveLength(0);
+  },
+);
 
 it("retains a collapsed invalid water draft until explicit cancellation", async () => {
   const { card, callWS, editor, overview, toggle, expand, tab, input, requests } =
@@ -3836,7 +3842,7 @@ it("allows Back while retaining an unanswered water write across reopening the r
     expect(saveButton().disabled).toBe(true);
     await save();
     expect(back().disabled).toBe(false);
-    card.hass = { callWS, language: "en", user: { is_admin: false } };
+    card.hass = { callWS, language: "en", user: undefined };
     await nextTick();
     back().click();
     await vi.advanceTimersByTimeAsync(0);
@@ -3901,7 +3907,7 @@ it("reconciles an unanswered water write and ignores its late acknowledgement", 
 });
 
 it.each(["ack", "reconnect", "timeout", "refused"] as const)(
-  "reconciles an accepted water write after admin access is revoked (%s)",
+  "reconciles an accepted water write after the user becomes unavailable (%s)",
   async (scenario) => {
     const reply = Promise.withResolvers<void>();
     const readBack = Promise.withResolvers<void>();
@@ -3923,7 +3929,7 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
     try {
       await save();
       const reads = requests("/get").length;
-      card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+      card.hass = { callWS, language: "en", user: undefined, connection };
       await nextTick();
       expect(editor.querySelector("form")).toBeNull();
       expect(toggle()).toBeNull();
@@ -3951,7 +3957,7 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
         toggle().click();
         await nextTick();
         expect(editor.querySelector("form")).toBeNull();
-        card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+        card.hass = { callWS, language: "en", user: undefined, connection };
       }
       if (scenario === "refused") reply.reject({ code: "invalid_water_targets" });
       else reply.resolve();
@@ -3980,8 +3986,8 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
   },
 );
 
-it("keeps the water draft and its revision on a conflict, and discards it on loss of rights", async () => {
-  const { card, callWS, editor, overview, expand, tab, choose, save, saveButton, requests } =
+it("keeps the water draft and its revision on a conflict, through loss of admin rights", async () => {
+  const { card, callWS, editor, expand, tab, choose, save, saveButton, requests } =
     await mountWaterProfileEditor(async () => {
       throw { code: "revision_conflict" };
     });
@@ -3999,12 +4005,9 @@ it("keeps the water draft and its revision on a conflict, and discards it on los
   expect(requests("/set_water_targets")).toHaveLength(1);
   card.hass = { callWS, language: "en", user: { is_admin: false } };
   await nextTick();
-  expect(editor.querySelector("form")).toBeNull();
-  expect(overview()?.textContent).toContain("Pale hoppy");
-  card.hass = { callWS, language: "en", user: { is_admin: true } };
-  await nextTick();
-  await expand(true);
-  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pale hoppy");
+  expect(editor.querySelector("form")).toBeTruthy();
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+  expect(saveButton().disabled).toBe(true);
 });
 
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
@@ -4162,7 +4165,7 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
-it.each(["start", "downgrade", "late rejection", "late success"] as const)(
+it.each(["start", "user unavailable", "late rejection", "late success"] as const)(
   "does not reuse the reschedule editor after %s",
   async (scenario) => {
     const batch_id = "batch-reschedule";
@@ -4223,7 +4226,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     };
     const card = mountCatalog(client.callWS, true);
     const setAdmin = (is_admin: boolean) => {
-      card.hass = { ...client, user: { is_admin } };
+      card.hass = { ...client, user: is_admin ? { is_admin } : undefined };
     };
     setAdmin(true);
     const root = card.shadowRoot!;
@@ -4254,7 +4257,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     const form = root.querySelector("form")!;
     const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
     const expectedRequests =
-      scenario === "downgrade"
+      scenario === "user unavailable"
         ? []
         : [
             {
@@ -4264,7 +4267,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
               planned_at: changed,
             },
           ];
-    if (scenario !== "downgrade") {
+    if (scenario !== "user unavailable") {
       submit();
       await vi.waitFor(() => {
         expect(moves()).toEqual(expectedRequests);
@@ -7010,10 +7013,10 @@ it("keeps the active brew menu usable without a cancellation command", async () 
     language: "en",
     user: { is_admin: false },
   };
-  await vi.waitFor(() => expect(values()).toEqual(["report", "journal"]));
+  await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
   fixture.socket.connected = false;
   fixture.socket.dispatchEvent(new Event("disconnected"));
-  await vi.waitFor(() => expect(values()).toEqual(["journal"]));
+  await vi.waitFor(() => expect(values()).toEqual(["note", "journal"]));
   await fixture.click("Open log");
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
 });
@@ -9207,8 +9210,8 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   await vi.waitFor(() => expect(button()).toBeTruthy());
-  expect(root.querySelector(".planning-actions ha-button")).toBeNull();
-  expect([...root.querySelectorAll(".planning-actions ha-dropdown-item")]).toEqual([button()]);
+  expect(root.querySelector(".planning-actions ha-button")).toBeTruthy();
+  expect(root.querySelector(".planning-actions ha-dropdown-item[value=delete]")).toBeNull();
   const trigger = root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
   const focus = vi.spyOn(trigger, "focus");
   selectMenuItem(button());
@@ -14709,7 +14712,7 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
     expect(second.shadowRoot!.firstElementChild).not.toBe(mount);
     if (change === "collision") {
       expect(first.shadowRoot!.firstElementChild).toBe(mount);
-      expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy();
+      await vi.waitFor(() => expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy());
       expect(sessionStorage.getItem(saved)).toBe(previous);
     }
     if (!first.isConnected) first.hass = { language: "en", callWS };

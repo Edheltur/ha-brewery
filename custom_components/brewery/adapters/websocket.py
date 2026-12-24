@@ -307,7 +307,6 @@ async def _async_preview(
     connection.send_result(msg["id"], recipes)
 
 
-@websocket_api.require_admin
 @websocket_api.async_response
 async def _async_import(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -326,7 +325,6 @@ async def _async_import(
     connection.send_result(msg["id"], result)
 
 
-@websocket_api.require_admin
 @websocket_api.async_response
 async def _async_reimport(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -370,7 +368,6 @@ async def _async_diagnose_water_targets(
     connection.send_result(msg["id"], result)
 
 
-@websocket_api.require_admin
 @websocket_api.async_response
 async def _async_set_water_targets(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -633,9 +630,6 @@ async def _async_export(
         connection.send_result(msg["id"], result)
 
 
-_admin_export = websocket_api.require_admin(_async_export)
-
-
 _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     BatchNotFoundError: ("batch_not_found", "Batch was not found"),
     BatchStartedError: ("batch_started", "The brew has already started"),
@@ -738,10 +732,9 @@ async def _async_planning(
     connection.send_result(msg["id"], result)
 
 
-_admin_planning = websocket_api.require_admin(_async_planning)
+_admin_delete_batch = websocket_api.require_admin(_async_planning)
 
 
-@websocket_api.require_admin
 @websocket_api.async_response
 async def _async_preparation(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -763,7 +756,9 @@ async def _async_preparation(
     ) as error:
         _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
         return
-    result = await async_send_preparation(hass, connection.context(msg), tasks)
+    result = await async_send_preparation(
+        hass, connection.user, connection.context(msg), tasks
+    )
     connection.send_result(msg["id"], result)
 
 
@@ -957,9 +952,6 @@ async def _async_brew(
         connection.send_result(msg_id, result)
 
 
-_admin_brew = websocket_api.require_admin(_async_brew)
-
-
 @websocket_api.require_admin
 @websocket_api.async_response
 async def _async_fermentation(
@@ -1145,36 +1137,36 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/recipes/get": _async_get,
         "brewery/recipes/export": _async_export,
         "brewery/batches/export": _async_export,
-        "brewery/batches/create_recipe": _admin_export,
+        "brewery/batches/create_recipe": _async_export,
         "brewery/batches/create_form": _async_planning,
         "brewery/batches/list": _async_planning,
         "brewery/batches/get": _async_planning,
-        "brewery/batches/create": _admin_planning,
-        "brewery/batches/delete": _admin_planning,
-        "brewery/batches/reschedule": _admin_planning,
-        "brewery/batches/set_water_volumes": _admin_planning,
+        "brewery/batches/create": _async_planning,
+        "brewery/batches/delete": _admin_delete_batch,
+        "brewery/batches/reschedule": _async_planning,
+        "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,
-        "brewery/batches/set_mash_ph_target": _admin_planning,
-        "brewery/batches/patch_cooling": _admin_planning,
-        "brewery/batches/patch_grain": _admin_planning,
-        "brewery/batches/set_cooling": _admin_planning,
-        "brewery/batches/set_grain": _admin_planning,
+        "brewery/batches/set_mash_ph_target": _async_planning,
+        "brewery/batches/patch_cooling": _async_planning,
+        "brewery/batches/patch_grain": _async_planning,
+        "brewery/batches/set_cooling": _async_planning,
+        "brewery/batches/set_grain": _async_planning,
         "brewery/batches/preview_scaling": _async_planning,
         "brewery/batches/preview_draft_water_plan": _async_planning,
         "brewery/batches/preview_water_plan": _async_planning,
-        "brewery/batches/accept_water_plan": _admin_planning,
-        "brewery/batches/start": _admin_planning,
+        "brewery/batches/accept_water_plan": _async_planning,
+        "brewery/batches/start": _async_planning,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
         "brewery/brews/fermentation": _async_fermentation,
         "brewery/brews/subscribe": _async_brew,
         "brewery/brews/subscribe_active": _async_subscribe_active,
         "brewery/brews/historical_actions": _async_brew,
-        "brewery/brews/execute": _admin_brew,
-        "brewery/brews/correct_entry": _admin_brew,
-        "brewery/brews/delete_entry": _admin_brew,
-        "brewery/brews/add_historical": _admin_brew,
+        "brewery/brews/execute": _async_brew,
+        "brewery/brews/correct_entry": _async_brew,
+        "brewery/brews/delete_entry": _async_brew,
+        "brewery/brews/add_historical": _async_brew,
     }
     schemas = await hass.async_add_executor_job(_command_schemas)
     if schemas.keys() != handlers.keys():

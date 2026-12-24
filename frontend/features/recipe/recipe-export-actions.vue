@@ -27,11 +27,7 @@ defineExpose({ pending, downloading, download });
 const formVisible = computed(() => editing.value || attempt.value?.phase === "failed");
 const canCreate = computed(() =>
   Boolean(
-    props.creation &&
-    props.completed &&
-    hass.value?.user?.is_admin &&
-    !formVisible.value &&
-    !attempt.value,
+    props.creation && props.completed && hass.value?.user && !formVisible.value && !attempt.value,
   ),
 );
 function openCreation() {
@@ -114,7 +110,7 @@ async function download(
 
 function create(values: FormValues) {
   const client = hass.value;
-  if (!props.completed || !client?.user?.is_admin || props.disabled || pending.value) return;
+  if (!props.completed || !client?.user || props.disabled || pending.value) return;
   if (typeof values.name === "string") void props.creation?.create(client, values.name);
 }
 
@@ -130,7 +126,7 @@ function cancel() {
     v-if="
       formVisible &&
       completed &&
-      hass?.user?.is_admin &&
+      hass?.user &&
       (!attempt || attempt.phase === 'failed' || attempt.phase === 'pending')
     "
     :definition="form"

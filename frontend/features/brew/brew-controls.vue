@@ -47,7 +47,7 @@ const props = defineProps<{
   refresh: () => void;
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
-const { opening, hass, i18n, formatting, dark, admin } = useRecipeScreenUi();
+const { opening, hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
 const spargeVolumes = computed(() => {
   const progress = props.state.sparge;
@@ -268,7 +268,10 @@ const draftHeading = useTemplateRef<HTMLElement>("draftHeading");
 const draftForm = useTemplateRef<InstanceType<typeof BreweryForm>>("draftForm");
 const disabledDraft = computed(
   () =>
-    pending.value || !props.live || !admin.value || draft.value?.revision !== props.state.revision,
+    pending.value ||
+    !props.live ||
+    !canBrew.value ||
+    draft.value?.revision !== props.state.revision,
 );
 const destinations = computed(() => draft.value?.row?.actions.filter(availableAction) ?? []);
 
@@ -515,7 +518,7 @@ const confirmation = shallowRef<{
 }>();
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
-const disabled = computed(() => blocked.value || !props.live || !admin.value);
+const disabled = computed(() => blocked.value || !props.live || !canBrew.value);
 watch(
   [focusRequest, () => props.live, () => props.state, pending, draft, disabled],
   async ([request, live, state, saving, currentDraft, rowDisabled], _, onCleanup) => {
@@ -692,7 +695,7 @@ async function commit(
   feedback?: "selection",
   trigger?: HTMLElement,
 ) {
-  if (pending.value || !props.live || !admin.value) return;
+  if (pending.value || !props.live || !canBrew.value) return;
   inFlight.value = name;
   failure.value = undefined;
   const haptic = feedback ?? commandFeedback(command);
@@ -800,7 +803,7 @@ function selectMoreAction(action: string, trigger: HTMLElement) {
 function confirmTransition() {
   const current = confirmation.value;
   if (!current) return;
-  if (!props.live || !admin.value || props.state.revision !== current.revision) {
+  if (!props.live || !canBrew.value || props.state.revision !== current.revision) {
     confirmation.value = undefined;
     return;
   }
@@ -1234,7 +1237,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
             "
             @change="failure = undefined"
             @number-text-change="failure = undefined"
-            :confirm-disabled="!admin || !live || draft.revision !== state.revision"
+            :confirm-disabled="!canBrew || !live || draft.revision !== state.revision"
             @confirm="submitDraft"
             @cancel="cancelDraft"
           />
@@ -1261,7 +1264,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           :details="rowDetails(row)"
           :temperature="row.portion && display.quantity(row.portion.temperature)"
           :sparge="row.sparge"
-          :admin="admin"
+          :can-brew="canBrew"
           :disabled="disabled || !row.actions.some(availableAction)"
           :pending="row.actions.some(({ name }) => name === inFlight)"
           :indicator="!row.actions[0].form.schema.length"
@@ -1278,7 +1281,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <code v-if="failure.path !== undefined && !failure.message">{{ failure.path }}</code>
     </ha-alert>
     <div v-if="!draft" class="transition-actions">
-      <div v-if="admin" class="transitions">
+      <div v-if="canBrew" class="transitions">
         <div v-for="command in primaryTransitions" :key="command.name" class="transition">
           <ContextMessage
             v-for="reason in visibleTransitionReasons(command)"
@@ -1316,7 +1319,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         :pending="cancelPending || opening?.name === 'journal' || opening?.name === 'report'"
         @select="selectMoreAction"
       >
-        <ha-dropdown-item v-if="admin && note" value="note" :disabled="disabled">
+        <ha-dropdown-item v-if="canBrew && note" value="note" :disabled="disabled">
           {{ title(note) }}
         </ha-dropdown-item>
         <ha-dropdown-item v-if="live" value="report" :disabled="blocked">
@@ -1325,7 +1328,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <ha-dropdown-item value="journal" :disabled="blocked">
           {{ i18n.t("brew.actions.open_journal") }}
         </ha-dropdown-item>
-        <template v-if="admin && cancelTransition" #danger>
+        <template v-if="canBrew && cancelTransition" #danger>
           <ha-dropdown-item value="cancel" variant="danger" :disabled="disabled">
             <ha-icon slot="icon" icon="mdi:cancel" aria-hidden="true" />
             {{ title(cancelTransition) }}

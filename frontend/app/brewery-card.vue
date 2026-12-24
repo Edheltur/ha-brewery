@@ -464,7 +464,7 @@ provide(missingBatchRoute, leaveMissingBatch);
   <div :class="{ panel: panelScroll }">
     <ha-alert
       class="interrupted-write"
-      v-if="needsReview.length && hass?.user?.is_admin"
+      v-if="needsReview.length && hass?.user"
       alert-type="warning"
       role="alert"
     >

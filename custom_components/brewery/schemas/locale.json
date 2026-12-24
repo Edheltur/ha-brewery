@@ -1029,8 +1029,8 @@
               "description": "Параметр count — число добавленных строк; ICU plural, только карточка."
             }
           },
-          "required": ["added_count", "partial_failure", "failed", "added", "stale", "uncertain", "sending", "unconfirmed", "check_unconfirmed"],
-          "maxProperties": 9,
+          "required": ["added_count", "list_unavailable", "partial_failure", "failed", "added", "stale", "uncertain", "sending", "unconfirmed", "check_unconfirmed"],
+          "maxProperties": 10,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

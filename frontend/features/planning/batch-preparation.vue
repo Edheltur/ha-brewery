@@ -68,7 +68,7 @@ watch(
 const exactList = computed(() => {
   const id = entityId.value;
   const state = id && hass.value?.states?.[id];
-  return hass.value?.user?.is_admin && state && state.state !== "unavailable"
+  return state && state.state !== "unavailable"
     ? `/todo?${new URLSearchParams({ entity_id: id })}`
     : undefined;
 });
@@ -89,7 +89,7 @@ const blocked = computed(
   () =>
     !onlineContext.value ||
     hass.value?.connection?.connected === false ||
-    !hass.value?.user?.is_admin ||
+    !hass.value?.user ||
     props.disabled ||
     stale.value ||
     sending.value,
@@ -243,7 +243,9 @@ async function send(submitted: typeof rows.value) {
     <p role="status" :class="{ 'visually-hidden': !failed && !unconfirmed }">
       {{ added ? i18n.t("tasks.results.added_count", { count: added }) : "" }}
     </p>
-    <p v-if="failed" role="alert">{{ i18n.t("tasks.results.partial_failure") }}</p>
+    <p v-if="failed" role="alert">
+      {{ i18n.t(entityId ? "tasks.results.partial_failure" : "tasks.results.list_unavailable") }}
+    </p>
     <p v-if="unconfirmed" role="alert">{{ i18n.t("tasks.results.check_unconfirmed") }}</p>
     <p v-if="stale" role="alert">{{ i18n.t("tasks.results.stale") }}</p>
   </ha-expansion-panel>

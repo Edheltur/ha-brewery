@@ -355,9 +355,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         fields = {"recipe_id": recipe_id, "expected_revision": 1}
         targets = {"sulfate": 120, "chloride": 0}
         self.client = self._connect(admin=False)
-        denied = await self._command("set_water_targets", **fields, values=targets)
-        self.assertEqual(denied["error"]["code"], "unauthorized")
-        self.client = self._connect(admin=True)
         for values in ({"sulfate": -1}, {"unknown": 2}, {"sulfate": True}):
             with self.subTest(values=values):
                 invalid = await self._command(
@@ -467,13 +464,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertEqual((await self._command("list"))["result"], [])
 
-    async def test_non_admin_cannot_import(self) -> None:
+    async def test_non_admin_can_import(self) -> None:
         self.client = self._connect(admin=False)
         response = await self._command(
             "import", document=self._document(self.original), position=0
         )
-        self.assertEqual(response["error"]["code"], "unauthorized")
-        self.assertEqual((await self._command("list"))["result"], [])
+        self.assertTrue(response["success"], response)
+        [recipe] = (await self._command("list"))["result"]
+        self.assertEqual(recipe["id"], response["result"]["recipe"]["id"])
 
     async def test_invalid_unicode_does_not_change_catalog(self) -> None:
         original = self._document(self.original)
@@ -497,7 +495,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             (await self._command("list"))["result"], [self._recipe_entry(imported)]
         )
 
-    async def test_reimport_checks_revision_and_admin(self) -> None:
+    async def test_non_admin_reimport_checks_revision(self) -> None:
         original = self._document(self.original)
         imported = (await self._command("import", document=original, position=0))[
             "result"
@@ -521,9 +519,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "expected_revision": 1,
         }
         self.client = self._connect(admin=False)
-        denied = await self._command("reimport", **fields)
-        self.assertEqual(denied["error"]["code"], "unauthorized")
-        self.client = self._connect(admin=True)
         reply = await self._command("reimport", **fields)
         self.assertTrue(reply["success"], reply)
         result = reply["result"]
@@ -650,6 +645,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             flow.assert_not_awaited()
             add.assert_not_awaited()
 
+            admin, admin_replies = self.client, self.replies
+            self.client = self._connect(admin=False)
+            absent = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                absent["result"], {"added": [], "failed": [water], "uncertain": []}
+            )
+            flow.assert_not_awaited()
+            add.assert_not_awaited()
+            self.client, self.replies = admin, admin_replies
+
             calendar: list[str] = []
             persisted: list[str] = []
 
@@ -717,6 +724,29 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     f"Набрать осмотическую воду · {name}",
                 ],
             )
+            add.reset_mock()
+            add.side_effect = None
+            self.client = self._connect(admin=False)
+            denied = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(
+                denied["result"], {"added": [], "failed": [water], "uncertain": []}
+            )
+            add.assert_not_awaited()
+            permission = Mock()
+            self.client.user.__dict__["permissions"] = permission
+            allowed = await self._batch_command(
+                "send_preparation", **request, selected=[water]
+            )
+            self.assertEqual(allowed["result"]["added"], [water])
+            permission.check_entity.assert_called_once_with(entity_id, "control")
+            self.assertEqual(
+                add.await_args.kwargs["context"].user_id, self.client.user.id
+            )
+            flow.assert_awaited_once()
+            add.reset_mock()
+            self.client, self.replies = admin, admin_replies
             self.hass.states.async_set(entity_id, "unavailable")
             rejected = await self._batch_command(
                 "send_preparation", **request, selected=[water]
@@ -730,7 +760,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     "uncertain": [],
                 },
             )
-            self.assertEqual(add.await_count, 2)
+            add.assert_not_awaited()
             renamed = "todo.renamed_preparation"
             registry.async_get_entity_id.return_value = renamed
             self.hass.states.async_remove(entity_id)
@@ -786,7 +816,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             read = (await self._batch_command("get", batch_id=batch_id))["result"]
             self.assertEqual(read["preparation_tasks"][0]["recipe_name"], new_name)
             flow.assert_awaited_once()
-            self.assertEqual(add.await_count, 3)
+            add.assert_awaited_once()
 
     async def test_created_conditioning_is_used_in_brew_preparation(self) -> None:
         malt = self.original["ingredients"]["fermentable_additions"][0]
@@ -1139,9 +1169,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "expected_recipe_revision": preview["recipe_revision"],
             "recipe_scale": scale,
         }
-        denied = await self._batch_command("create", **fields)
-        self.assertEqual(denied["error"]["code"], "unauthorized")
-        self.client = self._connect(admin=True)
         invalid = await self._batch_command("create", **{**fields, "recipe_scale": 1})
         self.assertEqual(invalid["error"]["code"], "invalid_planning")
         self.assertEqual((await self._batch_command("list"))["result"], [])
@@ -1415,10 +1442,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         read = await self._batch_command("get", batch_id=future)
         self.assertEqual(read["result"]["batch"]["id"], future)
-        denied = await self._batch_command(
-            "reschedule", batch_id=moved, planned_at=new_date, expected_revision=2
+        stale = await self._batch_command(
+            "reschedule", batch_id=moved, planned_at=new_date, expected_revision=1
         )
-        self.assertEqual(denied["error"]["code"], "unauthorized")
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
 
     async def test_catalog_projections_diagnose_corruption_without_reading_payload(
         self,
@@ -1889,10 +1916,6 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "mash_ph_upper",
             },
         )
-        denied = await self._batch_command("create", **creation)
-        self.assertEqual(denied["error"]["code"], "unauthorized")
-
-        self.client = self._connect(admin=True)
         incomplete = {
             field: value
             for field, value in creation.items()
@@ -2272,17 +2295,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         async def read() -> dict:
             return (await self._batch_command("get", batch_id=batch_id))["result"]
 
-        initial = await read()
         self.client = self._connect(admin=False)
-        for group, changes, basis in (
-            ("cooling", {"use_prechiller": True}, {}),
-            ("grain", {"milling_indices": []}, {"expected_recipe_revision": 1}),
-        ):
-            with self.subTest(group=group):
-                reply = await patch(group, changes, 1, **basis)
-                self.assertEqual(reply["error"]["code"], "unauthorized")
-        self.client = self._connect(admin=True)
-        self.assertEqual(await read(), initial)
 
         self.assertTrue(
             (
@@ -2777,13 +2790,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertIn("chloride", catalog_export["notes"].lower())
         planned_export = await export("batches", batch_id=batch_id)
         self.assertIn("HA Brewery — batch plan", planned_export["notes"])
-        denied = await batch_command("create_recipe", name="Refined")
-        self.assertEqual(denied["error"]["code"], "unauthorized")
         missing = await self._command("export", recipe_id="missing")
         self.assertEqual(missing["error"]["code"], "recipe_not_found")
         self.assertNotIn("result", missing)
 
-        self.client = self._connect(admin=True)
         refused = await batch_command("create_recipe", name="Refined")
         self.assertEqual(refused["error"]["code"], "brew_not_completed")
         calculation = {"preferred_forms": ["calcium_chloride_dihydrate"]}
@@ -5121,6 +5131,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         await check_report(40, "plan")
 
     async def test_brew_forms_and_atomic_journal_mutations(self) -> None:
+        self.client = self._connect(admin=False)
         started = await self._start_brew_for_ws()
         batch_id = started["batch"]["id"]
         revision = started["revision"]
@@ -5396,6 +5407,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             second.async_handle_close()
 
     async def test_brew_available_history_and_hop_timing(self) -> None:
+        self.client = self._connect(admin=False)
         recipe = {
             name: value for name, value in self.original.items() if name != "mash"
         }
@@ -5770,6 +5782,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
     async def test_transfer_completion_preserves_facts_and_checks_latest_revision(
         self,
     ) -> None:
+        self.client = self._connect(admin=False)
         for measured in (False, True):
             with self.subTest(measured=measured):
                 await self._check_transfer_completion(measured=measured)
