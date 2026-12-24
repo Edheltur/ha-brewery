@@ -15,7 +15,13 @@ from ..tempered_volumes import (
     WATER_DENSITY_AT_20_C,
     TemperedVolume,
 )
-from .addition_timing import build_action_time_plan, duration_seconds, initial_charge
+from .addition_timing import (
+    build_action_time_plan,
+    duration_seconds,
+    initial_charge,
+    is_cooling_addition,
+    supports_fermentable_additions,
+)
 from .extract_yield import extract_potential_kg
 from .journal import current_end_volume
 from .journal_corrections import stage_intervals
@@ -247,6 +253,7 @@ def _extract_changes_volume(
         if entry["type"] == "ingredient_added"
         and entry["ingredient_kind"] == "fermentable"
     }
+    supports_extract = supports_fermentable_additions(brew["process"])
     for index, ingredient in enumerate(
         brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     ):
@@ -256,9 +263,9 @@ def _extract_changes_volume(
             order, amount = facts[index]
             if start < order < end and amount > 0:
                 return True
-        elif ingredient["amount"]["value"] != 0 and _extract_phase(
-            ingredient.get("timing", {})
-        ) in {"boil", None}:
+        elif (
+            supports_extract or ingredient["amount"]["value"] != 0
+        ) and _extract_phase(ingredient.get("timing", {})) in {"boil", None}:
             return True
     return False
 
@@ -268,12 +275,7 @@ def _extract_phase(timing: TimingType) -> str | None:
         case "add_to_mash":
             return "mashing"
         case "add_to_boil":
-            if (
-                timing.get("time", {}).get("value") == 0
-                and timing.get("duration", {}).get("value", 0) > 0
-            ):
-                return "cooling"
-            return "boil"
+            return "cooling" if is_cooling_addition(timing) else "boil"
         case "add_to_fermentation" | "add_to_package":
             return "outside"
         case _:
@@ -437,6 +439,7 @@ def _non_grain_extract(
         ),
         default=None,
     )
+    supports_extract = supports_fermentable_additions(brew["process"])
     for index, ingredient in enumerate(
         brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     ):
@@ -444,7 +447,9 @@ def _non_grain_extract(
             continue
         if index not in confirmed:
             phase = _extract_phase(ingredient.get("timing", {}))
-            if ingredient["amount"]["value"] != 0 and phase != "outside":
+            if (
+                supports_extract or ingredient["amount"]["value"] != 0
+            ) and phase != "outside":
                 result.unconfirmed(phase)
             continue
         order, fact = confirmed[index]

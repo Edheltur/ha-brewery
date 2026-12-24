@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import groupby
 from typing import TYPE_CHECKING, Literal, cast
 
 from custom_components.brewery.domain.quantities import is_mass
@@ -197,15 +198,17 @@ def _phase(addition: RecipeAddition) -> Phase | None:
     if use == "add_to_mash" or (use is None and addition.kind == "malt"):
         return "mash"
     if use == "add_to_boil":
-        if (
-            "time" in timing
-            and timing["time"]["value"] == 0
-            and "duration" in timing
-            and timing["duration"]["value"] > 0
-        ):
-            return "cooling"
-        return "boil"
+        return "cooling" if is_cooling_addition(timing) else "boil"
     return None
+
+
+def is_cooling_addition(timing: TimingType) -> bool:
+    """Recognize BeerJSON's zero-time boil steep as a cooling addition."""
+    return (
+        timing.get("use") == "add_to_boil"
+        and timing.get("time", {}).get("value") == 0
+        and timing.get("duration", {}).get("value", 0) > 0
+    )
 
 
 def _steep_temperature(
@@ -339,6 +342,41 @@ def _time_order(row: PlannedActionTime, *, relative_boil: bool) -> tuple[int, in
     return 2, 0
 
 
+def _ordered_stage_plan(
+    rows: list[PlannedActionTime], *, relative_boil: bool
+) -> Iterator[PlannedActionTime]:
+    def time_key(row: PlannedActionTime) -> tuple[int, int]:
+        return _time_order(row, relative_boil=relative_boil)
+
+    for (kind, _), group in groupby(sorted(rows, key=time_key), key=time_key):
+        tied = list(group)
+        if kind != 2 and any(
+            row.addition is not None and row.addition.kind == "fermentable"
+            for row in tied
+        ):
+            # Reorder only the slots for positions in the shared recipe array.
+            slots = [
+                (index, row.addition.index, row)
+                for index, row in enumerate(tied)
+                if row.addition is not None
+                and row.addition.kind in {"malt", "fermentable"}
+            ]
+            ordered = sorted(slots, key=lambda slot: slot[1])
+            for (target, _, _), (_, _, row) in zip(slots, ordered, strict=True):
+                tied[target] = row
+        yield from tied
+
+
+def supports_fermentable_additions(process: Process) -> bool:
+    """Check whether the pinned process recognizes the new addition kind."""
+    return any(
+        command.get("type") == "recipe_addition"
+        and command.get("parameters", {}).get("ingredient_kind") == "fermentable"
+        for stage in process["stages"]
+        for command in stage.get("commands", [])
+    )
+
+
 def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     """Compute stage-ordered times, followed by additions without a command.
 
@@ -349,12 +387,7 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     process = brew["process"]
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     heating = has_mash_water_heating(process)
-    include_extract = any(
-        command.get("type") == "recipe_addition"
-        and command.get("parameters", {}).get("ingredient_kind") == "fermentable"
-        for stage in process["stages"]
-        for command in stage.get("commands", [])
-    )
+    include_extract = supports_fermentable_additions(process)
     additions = [
         (addition, _phase(addition))
         for addition in _recipe_additions(
@@ -413,12 +446,8 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                         _elapsed(timing, duration),
                     )
                 )
-        relative_boil = heating and duration is None
         plan.extend(
-            sorted(
-                stage_plan,
-                key=lambda row: _time_order(row, relative_boil=relative_boil),
-            )
+            _ordered_stage_plan(stage_plan, relative_boil=heating and duration is None)
         )
     plan.extend(
         PlannedActionTime(None, None, None, None, addition)

@@ -7,6 +7,7 @@ from datetime import datetime
 from math import floor
 from typing import TYPE_CHECKING
 
+from ..domain.efsm.addition_timing import is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
@@ -417,10 +418,16 @@ def _apply_recipe_addition(
                 f"{extract['name']} (fermentable #{position + 1}): compatible actual dose unavailable; original amount retained."
             )
         if fact["stage"] == "boil":
+            original = extract.get("timing", {})
+            recorded = timing
+            if "time" in timing and is_cooling_addition(
+                {**original, "time": timing["time"]}
+            ):
+                recorded = {}
             _apply_addition_timing(
                 extract["name"],
-                extract.get("timing", {}),
-                timing,
+                original,
+                recorded,
                 fact["occurred_at"],
                 notes,
             )

@@ -77,6 +77,38 @@ class AdditionTimingTest(unittest.TestCase):
             self.assertIsNone(rows[index]["to_end_seconds"])
         self.assertEqual(rows[5]["to_end_seconds"], 30)
 
+    def test_tied_fermentables_keep_full_array_order_and_hop_slot(self) -> None:
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        grain = {
+            **items[0],
+            "name": "Same",
+            "timing": {"use": "add_to_mash", "time": {"value": 10, "unit": "min"}},
+        }
+        sugar = {**grain, "type": "sugar"}
+        items[:] = [grain, sugar, grain, sugar]
+        self._hops(grain["timing"])
+        stage = next(
+            stage
+            for stage in self.brew["process"]["stages"]
+            if stage["name"] == "mashing"
+        )
+        commands = stage["commands"]
+        hops = next(command for command in commands if command["name"] == "add_hop")
+        commands.remove(hops)
+        commands.insert(1, hops)
+        brew = self._started()
+        rows = addition_rows(brew, build_action_time_plan(brew), "mashing")
+        self.assertEqual(
+            [(row["kind"], row["index"]) for row in rows],
+            [
+                ("malt", 0),
+                ("fermentable", 1),
+                ("hop", 0),
+                ("malt", 2),
+                ("fermentable", 3),
+            ],
+        )
+
     def test_extract_uses_full_index_and_only_the_new_pinned_process(self) -> None:
         self.recipe["boil"] = {"boil_time": {"unit": "min", "value": 60}}
         items = self.recipe["ingredients"]["fermentable_additions"]

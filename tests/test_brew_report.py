@@ -625,7 +625,7 @@ class BrewReportTest(TestCase):
         addition = {
             "name": "Lactose",
             "type": "sugar",
-            "amount": _quantity(750, "g"),
+            "amount": _quantity(0, "g"),
             "timing": {"use": "add_to_boil", "time": _quantity(10, "min")},
             "yield": {"fine_grind": _quantity(100, "%")},
             "color": _quantity(0, "EBC"),
@@ -642,8 +642,21 @@ class BrewReportTest(TestCase):
             recipe_addition_index=1,
             amount=_quantity(0.7, "kg"),
         )
-        brew["journal"].append(fact)
         baseline = self._report(_batch())
+        missing = self._report(raw)
+        self.assertIsNone(missing.extract.boil_added_extract_kg)
+        self.assertIsNone(missing.extract.boil_extract_balance_kg)
+        self.assertIsNone(missing.volumes.evaporation_l_per_hour)
+        self.assertEqual(
+            missing.volumes.evaporation_balance_l,
+            baseline.volumes.evaporation_balance_l,
+        )
+
+        brew["journal"].append(fact)
+        fact["amount"]["value"] = 0
+        self.assertEqual(self._report(raw).extract, baseline.extract)
+        self.assertEqual(self._report(raw).volumes, baseline.volumes)
+        fact["amount"]["value"] = 0.7
         report = self._report(raw)
         self.assertEqual(report.extract.boil_start, baseline.extract.boil_start)
         self.assertEqual(report.extract.grain_kg, baseline.extract.grain_kg)
@@ -658,6 +671,23 @@ class BrewReportTest(TestCase):
             report.volumes.evaporation_balance_l, baseline.volumes.evaporation_balance_l
         )
         self.assertIsNone(report.volumes.evaporation_l_per_hour)
+        brew["journal"].pop()
+        self.assertEqual(self._report(raw).extract, missing.extract)
+        self.assertEqual(self._report(raw).volumes, missing.volumes)
+        timing = addition.pop("timing")
+        unknown_timing = self._report(raw)
+        self.assertIsNone(unknown_timing.extract.boil_start.potential_kg)
+        self.assertIsNone(unknown_timing.extract.extract_left_out_of_fermenters_kg)
+        addition["timing"] = timing
+        brew["journal"].append(fact)
+        known_yield = addition.pop("yield")
+        addition["yield"] = {"fine_coarse_difference": _quantity(2, "%")}
+        unknown_yield = self._report(raw)
+        self.assertIsNone(unknown_yield.extract.boil_added_extract_kg)
+        self.assertEqual(
+            unknown_yield.extract.boil_end.mass_kg, baseline.extract.boil_end.mass_kg
+        )
+        addition["yield"] = known_yield
         addition["yield"]["fine_grind"]["value"] = 80
         self.assertAlmostEqual(self._report(raw).extract.boil_added_extract_kg, 0.56)
         fact["occurred_at"] = _entry(132, "boil", "ingredient_added")["occurred_at"]
@@ -668,6 +698,24 @@ class BrewReportTest(TestCase):
             after_end.extract.extract_left_out_of_fermenters_kg,
             baseline.extract.extract_left_out_of_fermenters_kg + 0.56,
         )
+        journal = brew["journal"]
+        end_positions = [
+            index
+            for index, entry in enumerate(journal)
+            if entry["stage"] == "boil" and entry.get("checkpoint") == "end"
+        ]
+        journal.pop()
+        journal.insert(end_positions[0], fact)
+        before_end = self._report(raw)
+        self.assertAlmostEqual(before_end.extract.boil_added_extract_kg, 0.56)
+        journal.remove(fact)
+        journal.insert(end_positions[0] + 1, fact)
+        between = self._report(raw)
+        self.assertIsNone(between.extract.boil_end.mass_kg)
+        self.assertIsNotNone(between.extract.boil_end.density)
+        self.assertEqual(between.volumes.boil_end_l, baseline.volumes.boil_end_l)
+        journal.remove(fact)
+        journal.append(fact)
         addition["timing"] = {
             "use": "add_to_boil",
             "time": _quantity(0, "sec"),
@@ -703,6 +751,20 @@ class BrewReportTest(TestCase):
             + 0.56
             - split.extract.fermenters_estimate.mass_kg,
         )
+        brew["journal"].append(
+            _entry(
+                156,
+                "transfer",
+                "top_up_water_added",
+                id="changed_wort",
+                volume=_volume(1, 20),
+            )
+        )
+        incomparable = self._report(raw)
+        self.assertAlmostEqual(incomparable.volumes.transferred_l, 23)
+        self.assertIsNone(incomparable.extract.fermenters_estimate.density)
+        self.assertIsNone(incomparable.extract.extract_left_out_of_fermenters_kg)
+        brew["journal"].pop()
         brew["journal"].pop()
 
         addition["type"] = "extract"
@@ -723,6 +785,11 @@ class BrewReportTest(TestCase):
         self.assertIsNone(early.extract.estimated_pre_boil_water_loss_kg)
         self.assertIsNone(early.extract.estimated_pre_boil_water_loss_kg_per_kg)
 
+        brew["journal"].pop()
+        early_missing = self._report(raw)
+        self.assertIsNone(early_missing.extract.estimated_pre_boil_water_loss_kg)
+        self.assertIsNone(early_missing.extract.estimated_pre_boil_water_loss_kg_per_kg)
+        brew["journal"].append(fact)
         fact["amount"]["value"] = 0
         self.assertEqual(self._report(raw).extract, baseline.extract)
 
