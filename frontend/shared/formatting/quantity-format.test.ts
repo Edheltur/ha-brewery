@@ -1,6 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { createBreweryLocalization } from "../localization/localization";
-import { createQuantityFormatter, quantityUnitLabel } from "./quantity-format";
+import {
+  calculatedIngredientContext,
+  createQuantityFormatter,
+  quantityUnitLabel,
+} from "./quantity-format";
 import { brewDisplay } from "../../features/brew/brew-display";
 
 async function localization(language: string) {
@@ -73,6 +77,34 @@ it("uses the display step for the context and keeps the supplied unit", async ()
   expect(formatter.quantity({ value: 15, unit: "mg" }, "saltDose")).toBe("20 mg");
   expect(formatter.quantity({ value: 1.25, unit: "l" }, "measuredVolume")).toBe("1.3 L");
   expect(formatter.quantity({ value: 0.01234, unit: "l" }, "source")).toBe("0.01234 L");
+});
+
+it("uses the coarsest decimal volume step at most 1 mL only for calculated ingredients", async () => {
+  const format = createQuantityFormatter(await localization("en"), "en");
+  const quantities = {
+    ml: "1",
+    l: "1.347",
+    tsp: "1.3",
+    tbsp: "1.35",
+    floz: "1.35",
+    cup: "1.347",
+    pt: "1.347",
+    qt: "1.347",
+    gal: "1.3468",
+    bbl: "1.346789",
+    ifloz: "1.35",
+    ipt: "1.347",
+    iqt: "1.3468",
+    igal: "1.3468",
+    ibbl: "1.346789",
+    custom: "1.3467894",
+  };
+  for (const [unit, expected] of Object.entries(quantities)) {
+    const context = calculatedIngredientContext(unit, "ingredientDose");
+    expect(format.number(1.3467894, unit, context), unit).toBe(expected);
+    expect(format.number(1.3467894, unit, "ingredientDose"), unit).toBe("1.3467894");
+  }
+  expect(format.number(0.034567, "tsp", "calculatedIngredientVolume")).toBe("0.034567");
 });
 
 it.each([

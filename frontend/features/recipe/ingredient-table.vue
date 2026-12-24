@@ -2,7 +2,10 @@
 import IngredientIcon from "./ingredient-icon.vue";
 import { computed } from "vue";
 import type { BreweryLocalization } from "../../shared/localization/localization";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
+import {
+  calculatedIngredientContext,
+  createQuantityFormatter,
+} from "../../shared/formatting/quantity-format";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 
 type Recipe = RecipeResult["recipe"]["beerjson"];
@@ -29,10 +32,9 @@ function amountText(
   context: "fermentable" | "ingredientDose",
   calculated: boolean,
 ) {
-  const volume = amount?.unit === "ml" || amount?.unit === "l";
   return format.value.quantity(
     amount,
-    calculated && volume ? "calculatedIngredientVolume" : context,
+    calculated && amount ? calculatedIngredientContext(amount.unit, context) : context,
   );
 }
 

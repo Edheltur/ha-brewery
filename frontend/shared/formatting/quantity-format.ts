@@ -29,10 +29,18 @@ const summaryDigits = {
   count: 0,
 };
 
+// Largest decimal step whose volume is at most 1 mL in the selected unit.
+const ingredientVolumeDigits: Readonly<Record<string, number>> = Object.fromEntries(
+  Object.entries(unitFactors[1]).map(([unit, milliliters]) => [
+    unit,
+    Math.ceil(Math.log10(milliliters)),
+  ]),
+);
+
 const fractionDigits = {
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
   fermentable: { mg: -2, g: 1, kg: 3 },
-  calculatedIngredientVolume: { ml: 0, l: 3 },
+  calculatedIngredientVolume: ingredientVolumeDigits,
   conditioningWater: { ml: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
@@ -61,6 +69,13 @@ type QuantityContext = keyof typeof fractionDigits;
 type Quantity = Readonly<{ value: number; unit: string }>;
 
 const massFactors: Readonly<Record<string, number | undefined>> = unitFactors[0]!;
+
+export function calculatedIngredientContext(
+  unit: string,
+  context: "fermentable" | "ingredientDose",
+) {
+  return Object.hasOwn(ingredientVolumeDigits, unit) ? "calculatedIngredientVolume" : context;
+}
 
 export function massInGrams(amount: Quantity): number | undefined {
   const factor = massFactors[amount.unit];

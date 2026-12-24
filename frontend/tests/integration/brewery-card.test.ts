@@ -2179,6 +2179,11 @@ function mountShopping(
                       { name: "Pale ale", type: "grain", amount: { value: 1, unit: "kg" } },
                       { name: "Pale Ale ", type: "grain", amount: { value: 2, unit: "kg" } },
                     ],
+                    miscellaneous_additions: [
+                      { name: "Vanilla", type: "flavor", amount: { value: 30 / 23, unit: "tsp" } },
+                      { name: "Trace", type: "flavor", amount: { value: 0.024, unit: "tsp" } },
+                      { name: "Liquid", type: "flavor", amount: { value: 0.123456, unit: "l" } },
+                    ],
                     culture_additions: [
                       ...recipe.recipe.beerjson.ingredients.culture_additions,
                       { name: "US-05", type: "ale", amount: { value: 0.0015, unit: "kg" } },
@@ -2878,8 +2883,18 @@ it("sends purchases from the effective recipe of a saved batch", async () => {
   const amounts = root.querySelector(".ingredient-table")?.textContent;
   expect(amounts).toContain("20 mL");
   expect(amounts).not.toContain("20.123456");
+  expect(amounts).toContain("1.3 US tsp");
+  expect(amounts).toContain("0.024 US tsp");
+  expect(amounts).toContain("0.123 L");
+  const volumes = [
+    ...purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]'),
+  ].slice(-3);
+  expect(volumes.map(({ value }) => value)).toEqual(["1.3", "0.024", "0.123"]);
+  volumes[2].value = "0.1223456";
+  volumes[2].dispatchEvent(new Event("input"));
+  await nextTick();
   purchases.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(10));
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(13));
   expect(addItem.mock.calls).toEqual([
     ["Pale Ale — 5.25 kg"],
     ["Pale ale — 1 kg"],
@@ -2891,6 +2906,9 @@ it("sends purchases from the effective recipe of a saved batch", async () => {
     ["Yeast: US-05 — 12.5 g"],
     ["Yeast: US-05 — 8,352 mL"],
     ["Yeast: Pale Ale — 4 kg"],
+    ["Vanilla — 1.3 US tsp"],
+    ["Trace — 0.024 US tsp"],
+    ["Liquid — 0.1223456 L"],
   ]);
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
@@ -13927,6 +13945,43 @@ function planningReviewFixture(
     },
   };
 }
+
+it("shows a scaled nonmetric ingredient beside the exact original in the comparison", async () => {
+  const scale = 30 / 23;
+  const plan = planningReviewFixture("precision-tsp", "precision-tsp");
+  await plan.open();
+  plan.scaling(true);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  const recipe = (value: number) => ({
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      ingredients: {
+        ...stout.recipe.beerjson.ingredients,
+        miscellaneous_additions: [
+          { name: "Vanilla", type: "flavor", amount: { value, unit: "tsp" } },
+          { name: "Other", type: "flavor", amount: { value: 1.234567 * value, unit: "tsp" } },
+        ],
+      },
+    },
+  });
+  plan.previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash: 30, sparge: 15 * scale },
+    original: recipe(1),
+    effective: recipe(scale),
+  });
+  const amounts = (name: string) => {
+    const row = [...plan.root().querySelectorAll(".ingredient-table.comparison tbody tr")].find(
+      (row) => row.querySelector("th")?.textContent?.trim() === name,
+    );
+    return [...(row?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent?.trim());
+  };
+  await vi.waitFor(() => expect(amounts("Vanilla")).toEqual(["1 US tsp", "1.3 US tsp"]));
+  expect(amounts("Other")).toEqual(["1.234567 US tsp", "1.6 US tsp"]);
+  expect(plan.writes()).toHaveLength(0);
+});
 
 it.each([
   [15.2, 12, "0.8"],

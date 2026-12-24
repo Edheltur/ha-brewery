@@ -6,6 +6,7 @@ import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../shared/forms/form-values";
 import {
+  calculatedIngredientContext,
   createQuantityFormatter,
   quantityUnitLabel,
   grainAmount,
@@ -37,11 +38,6 @@ const editorFormat = computed(() =>
   }),
 );
 type ShoppingRow = ShoppingDraft["rows"][number];
-
-function purchaseContext(kind: ShoppingRow["kind"], unit: string) {
-  if (unit === "ml" || unit === "l") return "calculatedIngredientVolume";
-  return kind === "fermentable" ? "fermentable" : "ingredientDose";
-}
 
 function initialRows() {
   const ingredients = props.recipe.ingredients;
@@ -125,7 +121,10 @@ watch(
         quantity: editorFormat.value.number(
           value,
           purchase.unit,
-          purchaseContext(purchase.kind, purchase.unit),
+          calculatedIngredientContext(
+            purchase.unit,
+            purchase.kind === "fermentable" ? "fermentable" : "ingredientDose",
+          ),
         ),
         selected: true,
       })),
