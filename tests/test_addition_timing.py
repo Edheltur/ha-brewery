@@ -107,6 +107,13 @@ class AdditionTimingTest(unittest.TestCase):
                 "amount": {"unit": "ml", "value": 500},
             }
         )
+        items.append(
+            {
+                **items[1],
+                "name": "Invalid extract amount",
+                "amount": {"unit": "g", "value": -1},
+            }
+        )
         brew = self._started()
         plan = build_action_time_plan(brew)
         for stage, index in (("boil", 1), ("mashing", 2), ("cooling", 3)):
@@ -128,13 +135,35 @@ class AdditionTimingTest(unittest.TestCase):
                 for row in plan
                 if row.addition and row.addition.kind == "fermentable"
             ],
-            [2, 1, 3, 5],
+            [2, 1, 3, 5, 6],
         )
-        unsupported = next(
-            row for row in plan if row.addition and row.addition.index == 5
-        )
-        self.assertIsNone(unsupported.command)
-        self.assertIsNone(unsupported.stage)
+        for index in (5, 6):
+            unsupported = next(
+                row for row in plan if row.addition and row.addition.index == index
+            )
+            self.assertIsNone(unsupported.command)
+            self.assertIsNone(unsupported.stage)
+        fact = {
+            "id": "lactose",
+            "stage": "boil",
+            "type": "ingredient_added",
+            "occurred_at": brew["started_at"],
+            "ingredient_kind": "fermentable",
+            "recipe_addition_index": 1,
+            "amount": {"unit": "g", "value": 700},
+        }
+        self.brew["journal"] = [fact]
+        self.assertEqual(self._started()["journal"][0], fact)
+        with self.subTest("negative stored dose"), self.assertRaises(ValueError):
+            self.brew["journal"] = [{**fact, "amount": {"unit": "g", "value": -1}}]
+            self._started()
+        with (
+            self.subTest("grain index"),
+            self.assertRaisesRegex(ValueError, "pinned recipe"),
+        ):
+            self.brew["journal"] = [{**fact, "recipe_addition_index": 0}]
+            self._started()
+        self.brew["journal"] = []
         self.brew["process"] = self.example["process"]
         self.assertFalse(
             any(

@@ -146,7 +146,10 @@ def _recipe_additions(
                 deepcopy(ingredient.get("timing", {})),
                 ingredient["name"],
                 ingredient["amount"].copy(),
-                grain or is_mass(ingredient["amount"]),
+                grain
+                or (
+                    is_mass(ingredient["amount"]) and ingredient["amount"]["value"] >= 0
+                ),
             )
     for index, hop in enumerate(ingredients.get("hop_additions", [])):
         yield RecipeAddition(

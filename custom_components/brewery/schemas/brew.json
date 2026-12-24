@@ -469,7 +469,10 @@
         {
           "properties": {
             "ingredient_kind": {"const": "fermentable"},
-            "amount": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"}
+            "amount": {
+              "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType",
+              "properties": {"value": {"minimum": 0}}
+            }
           },
           "required": ["recipe_addition_index", "amount"]
         }

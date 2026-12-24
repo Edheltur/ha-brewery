@@ -256,7 +256,7 @@ def _extract_changes_volume(
             order, amount = facts[index]
             if start < order < end and amount > 0:
                 return True
-        elif ingredient["amount"]["value"] > 0 and _extract_phase(
+        elif ingredient["amount"]["value"] != 0 and _extract_phase(
             ingredient.get("timing", {})
         ) in {"boil", None}:
             return True
@@ -444,7 +444,7 @@ def _non_grain_extract(
             continue
         if index not in confirmed:
             phase = _extract_phase(ingredient.get("timing", {}))
-            if ingredient["amount"]["value"] > 0 and phase != "outside":
+            if ingredient["amount"]["value"] != 0 and phase != "outside":
                 result.unconfirmed(phase)
             continue
         order, fact = confirmed[index]
