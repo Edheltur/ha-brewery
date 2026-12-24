@@ -2134,6 +2134,7 @@ function mountShopping(
   };
   const planned = {
     id: "batch_1",
+    ...(effectiveExtras && { recipe_scale: 30 / 23 }),
     brew: { recipe_id: recipe.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
   };
   let batchRevision = 1;
@@ -2178,10 +2179,15 @@ function mountShopping(
                       { name: "Pale ale", type: "grain", amount: { value: 1, unit: "kg" } },
                       { name: "Pale Ale ", type: "grain", amount: { value: 2, unit: "kg" } },
                     ],
+                    miscellaneous_additions: [
+                      { name: "Vanilla", type: "flavor", amount: { value: 30 / 23, unit: "tsp" } },
+                      { name: "Trace", type: "flavor", amount: { value: 0.024, unit: "tsp" } },
+                      { name: "Liquid", type: "flavor", amount: { value: 0.123456, unit: "l" } },
+                    ],
                     culture_additions: [
                       ...recipe.recipe.beerjson.ingredients.culture_additions,
                       { name: "US-05", type: "ale", amount: { value: 0.0015, unit: "kg" } },
-                      { name: "US-05", type: "ale", amount: { value: 20, unit: "ml" } },
+                      { name: "US-05", type: "ale", amount: { value: 20.123456, unit: "ml" } },
                       { name: "US-05", type: "ale", amount: { value: 1, unit: "gal" } },
                       { name: "US-05", type: "ale", amount: { value: 1, unit: "igal" } },
                       { name: "Pale Ale", type: "ale", amount: { value: 4, unit: "kg" } },
@@ -2446,7 +2452,7 @@ it("sends imperial malt in the metric units shown in the editable shopping list"
   const purchases = await openBatch();
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() =>
-    expect(addItem.mock.calls).toEqual([["Pale — 453,59237 г"], ["Munich — 1,0205828325 кг"]]),
+    expect(addItem.mock.calls).toEqual([["Pale — 453,6 г"], ["Munich — 1,021 кг"]]),
   );
 });
 
@@ -2481,6 +2487,69 @@ it("counts and sends only the four selected rows in the compact batch shopping e
     ["Хмель Northern Brewer (8,5 % AA) — 20 г"],
     ["Хмель Cascade (5,7 % AA) — 110,5 г"],
   ]);
+});
+
+it("rounds calculated purchases after combining units and preserves close AA through retry", async () => {
+  const scale = 30 / 23;
+  const { openBatch, addItem } = mountShopping("0", false, "ru", undefined, {
+    fermentable_additions: [
+      { name: "Base", type: "grain", amount: { value: 3.2 * scale, unit: "kg" } },
+      { name: "Crystal", type: "grain", amount: { value: 0.6 * scale, unit: "kg" } },
+      { name: "Mixed", type: "grain", amount: { value: 500.025, unit: "g" } },
+      { name: "Mixed", type: "grain", amount: { value: 0.500025, unit: "kg" } },
+      { name: "Below", type: "grain", amount: { value: 999.96, unit: "g" } },
+      { name: "Scaled", type: "grain", amount: { value: 600.0000000000001, unit: "g" } },
+    ],
+    hop_additions: [5.01, 5.04].map((value) => ({
+      name: "Cascade",
+      alpha_acid: { value, unit: "%" },
+      amount: { value: 8 * scale, unit: "g" },
+    })),
+    culture_additions: [
+      { name: "Small", type: "ale", amount: { value: 0.024, unit: "g" } },
+      { name: "Midpoint", type: "ale", amount: { value: 19.05, unit: "g" } },
+    ],
+  });
+  const panel = await openBatch();
+  const inputs = [...panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')];
+  expect(inputs.map(({ value }) => value)).toEqual([
+    "4,174",
+    "782,6",
+    "1",
+    "1000",
+    "600",
+    "10,4",
+    "10,4",
+    "0,024",
+    "19,1",
+  ]);
+  expect(inputs[5].getAttribute("aria-label")).toContain("Cascade (5,01 % AA)");
+  expect(inputs[6].getAttribute("aria-label")).toContain("Cascade (5,04 % AA)");
+  const boxes = panel.querySelectorAll<HaCheckbox>("ha-checkbox");
+  boxes[6].click();
+  boxes[6].click();
+  expect(inputs[6].value).toBe("10,4");
+  addItem.mockImplementation(async (item) => {
+    if (item.includes("5,04 % AA")) throw new Error("Unavailable");
+  });
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')).not.toBeNull());
+  expect(addItem.mock.calls).toEqual([
+    ["Base — 4,174 кг"],
+    ["Crystal — 782,6 г"],
+    ["Mixed — 1 кг"],
+    [`Below — ${new Intl.NumberFormat("ru").format(1000)} г`],
+    ["Scaled — 600 г"],
+    ["Хмель Cascade (5,01 % AA) — 10,4 г"],
+    ["Хмель Cascade (5,04 % AA) — 10,4 г"],
+    ["Дрожжи Small — 0,024 г"],
+    ["Дрожжи Midpoint — 19,1 г"],
+  ]);
+  expect(inputs[6].getAttribute("aria-label")).toContain("Cascade (5,04 % AA)");
+  addItem.mockResolvedValue(undefined);
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(boxes[6].checked).toBe(false));
+  expect(addItem.mock.calls.at(-1)).toEqual(["Хмель Cascade (5,04 % AA) — 10,4 г"]);
 });
 
 it("retains only the edited failed purchase through a batch refresh", async () => {
@@ -2531,8 +2600,8 @@ it("retains only the edited failed purchase through a batch refresh", async () =
   remounted.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(remaining[hop].checked).toBe(false));
   expect(addItem.mock.calls.slice(1)).toEqual([
-    ["Hops: Cascade (6.25 % AA) — 63.125 g"],
-    ["Hops: Cascade (6.25 % AA) — 63.125 g"],
+    ["Hops: Cascade (6.3 % AA) — 63.125 g"],
+    ["Hops: Cascade (6.3 % AA) — 63.125 g"],
   ]);
 
   changeIngredients();
@@ -2676,16 +2745,16 @@ it("updates the AA display and outgoing AA when locale changes without rewriting
   const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
   inputs[1].value = "63,125";
   inputs[1].dispatchEvent(new Event("input"));
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   setState("0", "en", "decimal_comma");
   await nextTick();
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   setState("0", "en", "comma_decimal");
-  await vi.waitFor(() => expect(purchases.textContent).toContain("Cascade (6.25 % AA)"));
+  await vi.waitFor(() => expect(purchases.textContent).toContain("Cascade (6.3 % AA)"));
   expect(inputs[1].value).toBe("63,125");
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() =>
-    expect(addItem).toHaveBeenCalledWith("Hops: Cascade (6.25 % AA) — 63.125 g"),
+    expect(addItem).toHaveBeenCalledWith("Hops: Cascade (6.3 % AA) — 63.125 g"),
   );
 });
 
@@ -2747,7 +2816,7 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
   const choices = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
   expect([...inputs].map(({ value }) => value)).toEqual(["5", "62,5", "20", "10", "2", "11"]);
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   expect(purchases.textContent).toContain("Cascade (7 % AA)");
   for (const index of [0, 2, 4, 5]) choices[index].click();
 
@@ -2787,7 +2856,7 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   send.click();
   await vi.waitFor(() => expect(purchases.querySelector('[role="alert"]')).not.toBeNull());
   expect(addItem.mock.calls.map(([item]) => item)).toEqual([
-    expect.stringMatching(/Cascade \(6,25 % AA\).*63,125/),
+    expect.stringMatching(/Cascade \(6,3 % AA\).*63,125/),
     expect.stringMatching(/Cascade \(7 % AA\).*10/),
   ]);
   expect(choices[1].checked).toBe(false);
@@ -2801,22 +2870,45 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
 });
 
 it("sends purchases from the effective recipe of a saved batch", async () => {
-  const { openBatch, addItem, callWS } = mountShopping("0", true, "en", undefined, undefined, true);
+  const { root, openBatch, addItem, callWS } = mountShopping(
+    "0",
+    true,
+    "en",
+    undefined,
+    undefined,
+    true,
+  );
   const purchases = await openBatch();
   expect(purchases.header).toBe("Shopping list");
+  const amounts = root.querySelector(".ingredient-table")?.textContent;
+  expect(amounts).toContain("20 mL");
+  expect(amounts).not.toContain("20.123456");
+  expect(amounts).toContain("1.3 US tsp");
+  expect(amounts).toContain("0.024 US tsp");
+  expect(amounts).toContain("0.123 L");
+  const volumes = [
+    ...purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]'),
+  ].slice(-3);
+  expect(volumes.map(({ value }) => value)).toEqual(["1.3", "0.024", "0.123"]);
+  volumes[2].value = "0.1223456";
+  volumes[2].dispatchEvent(new Event("input"));
+  await nextTick();
   purchases.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(10));
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(13));
   expect(addItem.mock.calls).toEqual([
     ["Pale Ale — 5.25 kg"],
     ["Pale ale — 1 kg"],
     ["Pale Ale  — 2 kg"],
-    ["Hops: Cascade (6.25 % AA) — 62.5 g"],
+    ["Hops: Cascade (6.3 % AA) — 62.5 g"],
     ["Hops: Northern Brewer — 20 g"],
     ["Hops: Cascade (7 % AA) — 10 g"],
     ["Hops: Cascade — 2 g"],
     ["Yeast: US-05 — 12.5 g"],
-    ["Yeast: US-05 — 8,351.501784 mL"],
+    ["Yeast: US-05 — 8,352 mL"],
     ["Yeast: Pale Ale — 4 kg"],
+    ["Vanilla — 1.3 US tsp"],
+    ["Trace — 0.024 US tsp"],
+    ["Liquid — 0.1223456 L"],
   ]);
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
@@ -13853,6 +13945,43 @@ function planningReviewFixture(
     },
   };
 }
+
+it("shows a scaled nonmetric ingredient beside the exact original in the comparison", async () => {
+  const scale = 30 / 23;
+  const plan = planningReviewFixture("precision-tsp", "precision-tsp");
+  await plan.open();
+  plan.scaling(true);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  const recipe = (value: number) => ({
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      ingredients: {
+        ...stout.recipe.beerjson.ingredients,
+        miscellaneous_additions: [
+          { name: "Vanilla", type: "flavor", amount: { value, unit: "tsp" } },
+          { name: "Other", type: "flavor", amount: { value: 1.234567 * value, unit: "tsp" } },
+        ],
+      },
+    },
+  });
+  plan.previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash: 30, sparge: 15 * scale },
+    original: recipe(1),
+    effective: recipe(scale),
+  });
+  const amounts = (name: string) => {
+    const row = [...plan.root().querySelectorAll(".ingredient-table.comparison tbody tr")].find(
+      (row) => row.querySelector("th")?.textContent?.trim() === name,
+    );
+    return [...(row?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent?.trim());
+  };
+  await vi.waitFor(() => expect(amounts("Vanilla")).toEqual(["1 US tsp", "1.3 US tsp"]));
+  expect(amounts("Other")).toEqual(["1.234567 US tsp", "1.6 US tsp"]);
+  expect(plan.writes()).toHaveLength(0);
+});
 
 it.each([
   [15.2, 12, "0.8"],

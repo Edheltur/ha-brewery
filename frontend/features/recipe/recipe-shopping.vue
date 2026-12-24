@@ -6,8 +6,8 @@ import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../shared/forms/form-values";
 import {
+  calculatedIngredientContext,
   createQuantityFormatter,
-  createRegionalNumberFormatter,
   quantityUnitLabel,
   grainAmount,
 } from "../../shared/formatting/quantity-format";
@@ -31,13 +31,13 @@ const unitFamilies: readonly Readonly<Record<string, number | undefined>>[] = [
   { each: 1, unit: 1 },
 ];
 
-const decimal = computed(() =>
-  createRegionalNumberFormatter(formatting.value.language, formatting.value.numberFormat, {
+const editorFormat = computed(() =>
+  createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat, {
     useGrouping: false,
-    maximumSignificantDigits: 21,
     numberingSystem: "latn",
   }),
 );
+type ShoppingRow = ShoppingDraft["rows"][number];
 
 function initialRows() {
   const ingredients = props.recipe.ingredients;
@@ -118,7 +118,14 @@ watch(
       key,
       rows: purchases.map(({ value, ...purchase }) => ({
         ...purchase,
-        quantity: decimal.value.format(value),
+        quantity: editorFormat.value.number(
+          value,
+          purchase.unit,
+          calculatedIngredientContext(
+            purchase.unit,
+            purchase.kind === "fermentable" ? "fermentable" : "ingredientDose",
+          ),
+        ),
         selected: true,
       })),
       sending: false,
@@ -191,11 +198,30 @@ function quantityError(row: (typeof rows.value)[number]) {
   if (!row.quantity.trim()) return t("ui.form.required");
   if (invalidQuantities.value.get(row) === undefined) return t("ui.form.number_invalid");
   const unit = quantityUnitLabel(i18n.value, row.unit);
-  const zero = decimal.value.format(0);
+  const zero = editorFormat.value.number(0, row.unit, "source");
   return t("ui.form.number_gt", { min: unit ? `${zero} ${unit}` : zero });
 }
-function alphaAcidSuffix(row: (typeof rows.value)[number]) {
-  return row.alphaAcid === undefined ? "" : ` (${decimal.value.format(row.alphaAcid)} % AA)`;
+const collidingAlphaAcids = computed(() => {
+  const groups = new Map<string, Set<number>>();
+  for (const row of rows.value) {
+    if (row.alphaAcid === undefined) continue;
+    const compact = editorFormat.value.number(row.alphaAcid, "%", "recipeTarget");
+    const key = JSON.stringify([baseLabel(row), compact]);
+    const values = groups.get(key) ?? new Set<number>();
+    values.add(row.alphaAcid);
+    groups.set(key, values);
+  }
+  return groups;
+});
+
+function alphaAcidSuffix(row: ShoppingRow) {
+  if (row.alphaAcid === undefined) return "";
+  const format = editorFormat.value;
+  const compact = format.number(row.alphaAcid, "%", "recipeTarget");
+  const key = JSON.stringify([baseLabel(row), compact]);
+  const distinct = collidingAlphaAcids.value.get(key)?.size ?? 0;
+  const value = distinct > 1 ? format.number(row.alphaAcid, "%", "source") : compact;
+  return ` (${value} % AA)`;
 }
 
 function rowLabel(row: (typeof rows.value)[number]) {
