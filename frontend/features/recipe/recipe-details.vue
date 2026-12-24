@@ -14,8 +14,6 @@ import { useDeletion } from "../catalog/use-deletion";
 import MoreActions from "../../shared/components/more-actions.vue";
 import RecipeIngredients from "./recipe-ingredients.vue";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
-import { createShoppingDraft } from "./shopping-draft";
-import RecipeShopping from "./recipe-shopping.vue";
 import { waterWritesKey } from "../water/water-write";
 import RecipeWater from "../water/recipe-water.vue";
 import RecipeExportActions from "./recipe-export-actions.vue";
@@ -41,8 +39,6 @@ type Load =
   | { phase: "ready"; recipe: RecipeResult }
   | { phase: "failed"; failure: CatalogFailure };
 
-const shoppingDraft = createShoppingDraft();
-const sending = computed(() => shoppingDraft.value?.sending ?? false);
 const savingWater = ref(false);
 const readVersion = ref(0);
 const exporter = useTemplateRef<{ pending: boolean }>("exporter");
@@ -50,7 +46,7 @@ const exportPending = computed(() => Boolean(exporter.value?.pending));
 const exportEpoch = ref(0);
 const waterWrites = inject(waterWritesKey)!;
 const waterLocked = computed(() => waterWrites.has(props.id));
-const busy = computed(() => sending.value || savingWater.value || exportPending.value);
+const busy = computed(() => savingWater.value || exportPending.value);
 const pending = computed(() => busy.value || deletePending.value);
 defineExpose({ pending });
 const load = shallowRef<Load>(
@@ -61,11 +57,6 @@ const recipe = computed(() => (load.value.phase === "ready" ? load.value.recipe 
 const displayed = computed<RecipeResult | undefined>(
   (previous) => recipe.value ?? (previous?.recipe.id === props.id ? previous : undefined),
 );
-const shoppingRecipe = computed<RecipeResult | undefined>((previous) => {
-  if (recipe.value) return recipe.value;
-  // Preserve the editor during reads, while keeping the existing disposal path for an in-flight write.
-  return !sending.value && previous?.recipe.id === props.id ? previous : undefined;
-});
 const {
   ask,
   components: dialog,
@@ -177,7 +168,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
 
 <template>
   <RecipeScreen
-    :requires="['lists', 'expansion', 'dropdown']"
+    :requires="['lists', 'dropdown']"
     :title="displayed?.recipe.beerjson.name"
     :initial-pending="load.phase === 'loading' && !displayed"
     :scroll-ready="Boolean(displayed)"
@@ -213,17 +204,9 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :read-version="readVersion"
       :reading="load.phase === 'loading'"
       :water="displayed.water"
-      :blocked="sending || deletePending || confirming || exportPending"
+      :blocked="deletePending || confirming || exportPending"
       :refresh="() => void loadRecipe(hass)"
       @sending="savingWater = $event"
-    />
-    <RecipeShopping
-      v-if="shoppingRecipe"
-      :recipe="shoppingRecipe.recipe.beerjson"
-      v-model:draft="shoppingDraft"
-      :source-id="id"
-      :disabled="waterLocked"
-      :stale="!recipe || !hass || hass.connection?.connected === false"
     />
     <RecipeExportActions
       v-if="displayed"
@@ -231,7 +214,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :key="exportEpoch"
       source="recipe"
       :id="id"
-      :disabled="!recipe || sending || savingWater || deletePending || confirming"
+      :disabled="!recipe || savingWater || deletePending || confirming"
     >
       <template #actions="{ download }">
         <div class="planning-actions">

@@ -42,15 +42,20 @@ const decimal = computed(() =>
 function initialRows() {
   const ingredients = props.recipe.ingredients;
   const groups = [
-    ["malt", ingredients.fermentable_additions?.filter((item) => item.type === "grain")],
+    ["fermentable", ingredients.fermentable_additions],
     ["hop", ingredients.hop_additions],
     ["yeast", ingredients.culture_additions?.filter((item) => yeastTypes.has(item.type))],
+    [
+      "miscellaneous",
+      ingredients.miscellaneous_additions?.filter((item) => item.type !== "water agent"),
+    ],
   ] as const;
 
   const purchases = new Map<
     string,
     {
       kind: ShoppingDraft["rows"][number]["kind"];
+      grain: boolean;
       name: string;
       unit: string;
       alphaAcid: number | undefined;
@@ -60,11 +65,21 @@ function initialRows() {
   for (const [kind, items] of groups) {
     for (const ingredient of items ?? []) {
       const { name, amount } = ingredient;
-      if (!amount || amount.value <= 0) continue;
+      if (!amount || !Number.isFinite(amount.value) || amount.value <= 0) continue;
 
       const alphaAcid = "alpha_acid" in ingredient ? ingredient.alpha_acid?.value : undefined;
       const family = unitFamilies.findIndex((units) => Object.hasOwn(units, amount.unit));
-      const key = JSON.stringify([kind, name, alphaAcid, family < 0 ? amount.unit : family]);
+      const type = "type" in ingredient ? ingredient.type : undefined;
+      const grain = kind === "fermentable" && type === "grain";
+      const grainGroup = "grain_group" in ingredient ? ingredient.grain_group : undefined;
+      const key = JSON.stringify([
+        kind,
+        type,
+        grainGroup,
+        name,
+        alphaAcid,
+        family < 0 ? amount.unit : family,
+      ]);
       const purchase = purchases.get(key);
       if (purchase) {
         const units = unitFamilies[family];
@@ -73,13 +88,20 @@ function initialRows() {
             ? amount.value
             : (amount.value * units[amount.unit]!) / units[purchase.unit]!;
       } else {
-        purchases.set(key, { kind, name, unit: amount.unit, alphaAcid, value: amount.value });
+        purchases.set(key, {
+          kind,
+          grain,
+          name,
+          unit: amount.unit,
+          alphaAcid,
+          value: amount.value,
+        });
       }
     }
   }
 
-  return [...purchases.values()].map((row) =>
-    row.kind === "malt" ? { ...row, ...grainAmount(row) } : row,
+  return [...purchases.values()].map(({ grain, ...row }) =>
+    grain ? { ...row, ...grainAmount(row) } : row,
   );
 }
 
@@ -161,11 +183,14 @@ function alphaAcidSuffix(row: (typeof rows.value)[number]) {
 }
 
 function rowLabel(row: (typeof rows.value)[number]) {
-  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name + alphaAcidSuffix(row) });
+  return ingredientLabel(row) + alphaAcidSuffix(row);
 }
 
 function ingredientLabel(row: (typeof rows.value)[number]) {
-  return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+  if (row.kind === "hop" || row.kind === "yeast") {
+    return i18n.value.t(`ui.shopping.${row.kind}`, { name: row.name });
+  }
+  return row.name;
 }
 
 function currentDisconnected() {

@@ -115,7 +115,7 @@ async function geometry(grid, description, size, columns) {
 }
 
 async function scenario(page, lang, size, dark) {
-  const params = new URLSearchParams({ lang, size, numericEditors: "" });
+  const params = new URLSearchParams({ lang, size, numericEditors: "", batch: "planned" });
   if (dark) params.set("dark", "");
   await page.goto(`${url}?${params}`);
   const card = page.locator("brewery-card");
@@ -153,6 +153,9 @@ async function scenario(page, lang, size, dark) {
     `Input identity, focus and caret: ${label}`,
   );
 
+  await card.locator(".navigation > ha-button").click();
+  await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-ingredients").click();
   await card.locator("ha-expansion-panel:has(> .row)").getByRole("button").first().click();
   const row = card.locator(".row").filter({ hasText: "Cascade" });
   const quantity = row.locator(".quantity ha-input input");

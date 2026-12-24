@@ -4,7 +4,7 @@ export function createShoppingDraft() {
   return ref<{
     key: string;
     rows: {
-      kind: "malt" | "hop" | "yeast";
+      kind: "fermentable" | "hop" | "yeast" | "miscellaneous";
       name: string;
       unit: string;
       alphaAcid: number | undefined;

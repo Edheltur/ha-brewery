@@ -1447,7 +1447,6 @@
     "shopping": {
       "unconfirmed": "The shopping list did not confirm an item. Check the list before adding it again.",
       "title": "Shopping list",
-      "malt": "Malt: {name}",
       "hop": "Hops: {name}",
       "yeast": "Yeast: {name}",
       "send": "Add to shopping list ({count})",

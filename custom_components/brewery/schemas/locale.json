@@ -1053,8 +1053,8 @@
         },
         "shopping": {
           "$ref": "#/$defs/message_map",
-          "required": ["title", "malt", "hop", "yeast", "send", "sending", "unavailable", "added", "failed", "unconfirmed"],
-          "maxProperties": 10
+          "required": ["title", "hop", "yeast", "send", "sending", "unavailable", "added", "failed", "unconfirmed"],
+          "maxProperties": 9
         },
         "export": {
           "type": "object",
