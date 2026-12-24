@@ -426,6 +426,7 @@ function rows(stage: JournalStage) {
             <BrewFormContext retain-on-disconnect v-slot="{ hass: editorHass }">
               <BreweryForm
                 :definition="draft.row.form"
+                :format-number="display.plannedDoseFormatter(draft.row)"
                 :hass="editorHass"
                 visually-hidden-date-label="occurred_at"
                 :i18n="i18n"
