@@ -6,7 +6,7 @@
 <style>.panel{fill:white;stroke:#ddd}.rule{stroke:#ddd}.action{fill:#007691}</style>
 <g transform="translate(8 12)">
 <rect x="0" y="0" width="350" height="770" rx="12" fill="#fff" stroke="#ddd"/>
-<text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><circle cx="23" cy="87" r="7" fill="#a464c2"/><text x="40" y="92" class="b">Перелив в ферментеры</text><text x="336" y="92" class="muted" text-anchor="end">0:05</text>
+<text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><g transform="translate(328 56)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><circle cx="23" cy="87" r="7" fill="#a464c2"/><text x="40" y="92" class="b">Перелив в ферментеры</text><text x="336" y="92" class="muted" text-anchor="end">0:05</text>
 <text x="14" y="137">Всего перелито</text><text x="336" y="137" text-anchor="end">—</text>
 <text x="14" y="170">План</text><text x="336" y="170" text-anchor="end">21,6 л при 20 °C</text>
 <text x="14" y="203">Остаток в котле</text><text x="336" y="203" text-anchor="end">—</text>
