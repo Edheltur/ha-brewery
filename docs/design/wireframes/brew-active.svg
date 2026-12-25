@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1824" height="1420" viewBox="0 0 1824 1420" role="img" aria-labelledby="title desc">
-<title id="title">Варочный день · активные этапы</title><desc id="desc">Отдельные состояния. После долива старое показание зачёркнуто. Внизу приведён отдельный пример предупреждения при пропуске контрольных замеров. Иконка общих примечаний в заголовке, локальные панели на применимых этапах, описание шага у строки; ниже раскрытые примеры.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1824" height="1560" viewBox="0 0 1824 1560" role="img" aria-labelledby="title desc">
+<title id="title">Варочный день · активные этапы</title><desc id="desc">Отдельные состояния. После долива старое показание зачёркнуто. Внизу приведён отдельный пример предупреждения при пропуске контрольных замеров. Иконка общих примечаний в заголовке, локальные панели на применимых этапах, описание шага у строки; ниже раскрытые примеры полного справочника, возврата из длинного текста, пояснения масштаба и соседних описаний пауз.</desc>
 <style>text{font:13px Roboto,sans-serif;fill:#202020}</style>
 <style>.link{fill:#007691;font-weight:600}.inv{fill:white;font-weight:600}.b{font-weight:600}.muted{fill:#616161;font-size:12px}.heading{font-weight:600;font-size:17px}</style>
-<rect width="1824" height="1420" fill="#f7f7f7"/>
+<rect width="1824" height="1560" fill="#f7f7f7"/>
 <defs><g id="hop-addition" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M12 2C7 5 4 10 5 15c1 4 4 7 7 9 3-2 6-5 7-9 1-5-2-10-7-13Z"/><path d="m7 8 5 4 5-4m-12 6 7 5 7-5M12 4v17"/></g></defs>
 <g transform="translate(8 12)">
 <rect x="0" y="0" width="350" height="628" rx="12" fill="#fff" stroke="#ddd"/>
@@ -151,47 +151,68 @@
 </g>
 <text x="1100" y="854" class="muted">После долива 3,5 л · предыдущая проба устарела</text>
 <text x="8" y="925" class="muted">Этапы показаны выборочно. Числа и время условны.</text>
-<text x="8" y="992" class="muted">Раскрытые примечания · фрагменты основных экранов</text>
+<text x="8" y="992" class="muted">Раскрытые примечания · отдельные фрагменты · полный справочник без каталога / локальные блоки</text>
 <g transform="translate(8 1008)">
-  <rect width="350" height="320" rx="12" fill="#fff" stroke="#ddd"/>
+  <rect width="350" height="480" rx="12" fill="#fff" stroke="#ddd"/>
   <text x="14" y="28" class="heading">Кармелита</text><g transform="translate(328 24)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g>
-  <text x="14" y="64" class="b">Затирание</text><text x="336" y="64" class="muted" text-anchor="end">0:24</text>
+  <text x="14" y="64" class="b">Охлаждение</text><text x="336" y="64" class="muted" text-anchor="end">0:24</text>
   <text x="14" y="99" class="b">Примечания рецепта</text>
-  <text x="14" y="121">Цель: ириска, глубокая карамель,</text>
-  <text x="14" y="139">тёмный шоколад, мягкое тело.</text>
-  <path d="M14 156H336" stroke="#ddd"/>
-  <text x="14" y="181">Целевой pH · 5,4–5,5</text>
-  <text x="22" y="215" font-weight="500">Примечания к затиранию</text><path d="M316 208l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="26" y="266" class="link">Измерить пробу</text>
-  <text x="14" y="301" class="muted">Повторное нажатие иконки закрывает текст.</text>
+  <text x="14" y="120" class="muted">Справочник · не инструкции текущего этапа</text>
+  <text x="22" y="153" font-weight="500">Кипячение и охлаждение</text><path d="M316 152l6 -6 6 6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="22" y="177" class="muted">Исходный текст рецепта. Числа не</text><text x="22" y="194" class="muted">пересчитываются; актуальные дозы</text><text x="22" y="211" class="muted">и цели — в плане партии.</text>
+  <text x="22" y="237" class="b">Охлаждение · описание шага</text>
+  <text x="22" y="260">Охладить сусло (условный пример).</text>
+  <text x="22" y="311" font-weight="500">Ферментация</text><path d="M316 304l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="22" y="359" font-weight="500">Розлив</text><path d="M316 352l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M14 385H336" stroke="#ddd"/>
+  <text x="14" y="414">Температура · 20 °C</text>
+  <text x="26" y="453" class="link">Измерить сусло</text>
 </g>
 <g transform="translate(372 1008)">
-  <rect width="350" height="365" rx="12" fill="#fff" stroke="#ddd"/>
+  <rect width="350" height="480" rx="12" fill="#fff" stroke="#ddd"/>
   <text x="14" y="28" class="heading">Кармелита</text><g transform="translate(328 24)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g>
   <text x="14" y="64" class="b">Затирание</text><text x="336" y="64" class="muted" text-anchor="end">0:24</text>
-  <text x="22" y="100" font-weight="500">Примечания к затиранию</text><path d="M316 99l6 -6 6 6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="22" y="125">pH охлаждённой пробы 5,4–5,5;</text>
-  <text x="22" y="143">независимый термометр и йодная</text>
-  <text x="22" y="161">проба до мэш-аута.</text>
-  <text x="14" y="192">Мэш-аут</text><g transform="translate(156 187)" role="img" aria-label="Описание шага Мэш-аут" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><text x="227" y="192" text-anchor="end">75 °C</text><text x="336" y="192" text-anchor="end">10 мин</text>
-  <text x="22" y="224" class="muted">Описание шага (условный пример)</text>
-  <text x="22" y="246">Проверить завершение осахаривания.</text>
-  <text x="26" y="286" class="link">Измерить пробу</text>
-  <rect x="14" y="308" width="278" height="44" rx="22" fill="#006d88"/><text x="153" y="335" class="inv" text-anchor="middle">Закончить затирание →</text>
+  <text x="22" y="100" font-weight="500">Примечания к затиранию</text><path d="M316 93l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="14" y="147">Длительная пауза</text><text x="14" y="164">осахаривания I</text><g transform="translate(167 150)" role="img" aria-label="Описание первой паузы" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><text x="247" y="155" text-anchor="end">65 °C</text><text x="336" y="155" text-anchor="end">40 мин</text>
+  <text x="14" y="201">Осахаривание II</text><g transform="translate(167 196)" role="img" aria-label="Описание второй паузы" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><text x="247" y="201" text-anchor="end">68,5 °C</text><text x="336" y="201" text-anchor="end">25 мин</text>
+  <text x="22" y="234" class="muted">Исходный текст рецепта. Числа не</text><text x="22" y="251" class="muted">пересчитываются; актуальные дозы</text><text x="22" y="268" class="muted">и цели — в плане партии.</text>
+  <text x="22" y="294" class="muted">… длинное описание шага …</text>
+  <text x="22" y="318">Последний абзац (условный пример).</text>
+  <text x="22" y="354" class="link">Закончить чтение</text>
+  <text x="26" y="397" class="link">Измерить пробу</text>
+  <rect x="14" y="423" width="278" height="44" rx="22" fill="#006d88"/><text x="153" y="450" class="inv" text-anchor="middle">Закончить затирание →</text>
 </g>
 <g transform="translate(736 1008)">
-  <rect width="350" height="310" rx="12" fill="#fff" stroke="#ddd"/>
+  <rect width="350" height="422" rx="12" fill="#fff" stroke="#ddd"/>
   <text x="14" y="28" class="heading">Кармелита</text><g transform="translate(328 24)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g>
-  <text x="14" y="64" class="b">Фильтрация и промывка</text>
-  <text x="22" y="100" font-weight="500">Примечания к затиранию</text><path d="M316 93l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="22" y="149">Промывка</text><g transform="translate(322 144)" role="img" aria-label="Описание промывки" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g>
-  <text x="22" y="180">Без плановой выдержки;</text>
-  <text x="22" y="198">продолжительность фильтрации по факту.</text>
-  <text x="14" y="232" class="b">Промывочная вода</text>
-  <text x="26" y="273" class="link">Другая порция</text>
+  <text x="14" y="64" class="b">Кипячение</text>
+  <text x="22" y="100" font-weight="500">Примечания к кипячению</text><path d="M316 99l6 -6 6 6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="22" y="124" class="muted">Исходный текст рецепта. Числа не</text><text x="22" y="141" class="muted">пересчитываются; актуальные дозы</text><text x="22" y="158" class="muted">и цели — в плане партии.</text>
+  <text x="22" y="186">Внести 500 г лактозы за 10 мин</text>
+  <text x="22" y="204">до конца (условный исходный текст).</text>
+  <text x="22" y="236" class="muted">… остальные абзацы выше …</text>
+  <text x="22" y="260">Последний абзац.</text>
+  <text x="22" y="296" class="link">Закончить чтение</text>
+  <path d="M14 323H336" stroke="#ddd"/>
+  <text x="14" y="351">Лактоза</text><text x="294" y="351" text-anchor="end">750 г</text>
+  <rect x="306" y="336" width="21" height="21" rx="4" fill="#fff" stroke="#ddd"/>
+  <text x="14" y="377" class="muted">От начала: 50 · До конца: 10 мин</text>
 </g>
-<text x="1100" y="1036" class="muted">ha-icon-button · mdi:note-text-outline</text>
-<text x="1100" y="1058" class="muted">ha-expansion-panel · без outlined</text>
-<text x="1100" y="1080" class="muted">Фрагменты текста условны / сокращены только в SVG.</text>
-<text x="1100" y="1102" class="muted">В UI — полный текст, штатная прокрутка, без диалога.</text>
+<g transform="translate(1100 1008)">
+  <rect width="350" height="280" rx="12" fill="#fff" stroke="#ddd"/>
+  <text x="14" y="28" class="b">Конец длинного справочника</text>
+  <text x="14" y="58" class="muted">… предыдущие абзацы выше …</text>
+  <text x="14" y="88">Оба кега — одна партия.</text>
+  <text x="14" y="126" class="link">Закончить чтение</text>
+  <path d="M14 152H336" stroke="#ddd"/>
+  <text x="14" y="178" class="muted">После нажатия — закрытый справочник,</text>
+  <text x="14" y="197" class="muted">тот же этап, якорь и фокус на иконке.</text>
+  <text x="14" y="239">Температура · 20 °C</text>
+  <text x="26" y="263" class="link">Измерить сусло</text>
+</g>
+<text x="1100" y="1320" class="muted">ha-icon-button · mdi:note-text-outline</text>
+<text x="1100" y="1342" class="muted">ha-expansion-panel · без outlined</text>
+<text x="1100" y="1364" class="muted">ha-button · текстовая, только для длинного текста</text>
+<text x="1100" y="1386" class="muted">Одна область чтения: справочник или локальный блок.</text>
+<text x="1100" y="1408" class="muted">Размеры условны; оригинал без обрезания.</text>
 </svg>
