@@ -200,7 +200,7 @@ const format = computed(() =>
         size="s"
         variant="neutral"
         role="group"
-        :aria-label="i18n.t('recipe.composition.title')"
+        :aria-label="`${i18n.t('recipe.composition.title')}. ${i18n.t(`recipe.composition.${mode}`)}`"
         @value-changed="changeMode"
       />
     </div>

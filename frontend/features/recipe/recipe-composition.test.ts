@@ -21,6 +21,26 @@ it("keeps recipe rows, author timing and the original volume across mode changes
     ...recipeFixture,
     ingredients: {
       ...recipeFixture.ingredients,
+      fermentable_additions: [
+        {
+          name: "Initial",
+          type: "grain",
+          amount: { value: 1, unit: "kg" },
+          timing: { use: "add_to_mash", time: { value: 0, unit: "min" } },
+        },
+        {
+          name: "Manual",
+          type: "grain",
+          amount: { value: 1, unit: "kg" },
+          timing: { use: "add_to_mash" },
+        },
+        {
+          name: "Manual step",
+          type: "grain",
+          amount: { value: 1, unit: "kg" },
+          timing: { use: "add_to_mash", step: 0 },
+        },
+      ],
       hop_additions: [
         hop,
         {
@@ -57,7 +77,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   await nextTick();
   await nextTick();
   const control = root.querySelector("ha-button-toggle-group")!;
-  expect(control).not.toBeNull();
+  expect(control.getAttribute("aria-label")).toBe("Ingredients. Per unit");
   const rows = [...root.querySelectorAll("tbody tr")];
   const volume = root.querySelector(".source-volume");
   const labels = () =>
@@ -68,10 +88,12 @@ it("keeps recipe rows, author timing and the original volume across mode changes
     );
   expect(values()).toEqual(["< 0.01 g/L", "0 g/L"]);
   const secondary = labels();
+  expect(secondary.slice(0, 2)).toEqual(["Mash", "Mash · Step 0"]);
   expect(secondary).toContain("13.96 % AA · Boil · 40 min before step end");
   expect(secondary).toContain("14.04 % AA · Fermentation · At pH 4.2");
   control.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "original" } }));
   await nextTick();
+  expect(control.getAttribute("aria-label")).toBe("Ingredients. Original");
   expect(values()).toEqual(["1 g", "1 g"]);
   doses.value = doses.value?.map((dose) => ({ ...dose }));
   await nextTick();

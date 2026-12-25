@@ -87,9 +87,8 @@ function secondaryText(
     !(
       grain &&
       (!timing.use || timing.use === "add_to_mash") &&
-      !timing.time?.value &&
-      !timing.duration &&
-      !timing.step &&
+      (timing.time ? timing.time.value === 0 : !timing.use && !timing.duration) &&
+      timing.step === undefined &&
       !timing.continuous &&
       !timing.specific_gravity &&
       !timing.pH
