@@ -27,15 +27,18 @@ if TYPE_CHECKING:
 
 
 def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
-    pauses = [step for step in steps if step["type"] != "sparge"]
-    durations = [duration_seconds(step["step_time"]) for step in pauses]
+    pauses = [
+        (index, step) for index, step in enumerate(steps) if step["type"] != "sparge"
+    ]
+    durations = [duration_seconds(step["step_time"]) for _, step in pauses]
     rests = [
         {
             "name": step["name"],
+            "source_index": index,
             "temperature": step["step_temperature"],
             "seconds": seconds,
         }
-        for step, seconds in zip(pauses, durations, strict=True)
+        for (index, step), seconds in zip(pauses, durations, strict=True)
     ]
     return {"rests": rests, "seconds": sum(durations)}
 

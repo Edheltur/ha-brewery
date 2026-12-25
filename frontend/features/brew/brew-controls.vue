@@ -21,6 +21,11 @@ import BrewFormContext from "./brew-form-context.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
+import BrewLocalNotes from "./brew-local-notes.vue";
+import BrewNoteReference from "./brew-note-reference.vue";
+import BrewNoteTrigger from "./brew-note-trigger.vue";
+import BrewNoteBody from "./brew-note-body.vue";
+import { useBrewNoteReading } from "./brew-note-reading";
 import BrewProgram from "./brew-program.vue";
 import BrewReadinessGroup from "./brew-readiness-group.vue";
 import { stageAppearance } from "./brew-stage-appearance";
@@ -42,6 +47,7 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
 const props = defineProps<{
+  notesId?: string;
   state: BrewState;
   live: boolean;
   refresh: () => void;
@@ -264,6 +270,34 @@ const draft = shallowRef<{
 }>();
 const emptyFormDraft: FormDraft = { edits: {}, numbers: {} };
 const stageHeading = useTemplateRef<HTMLElement>("stageHeading");
+const reading = useBrewNoteReading();
+watch(stageHeading, (heading) => reading?.setStageHeading(heading ?? undefined));
+const mashNotes = computed(
+  () => props.state.recipe_notes?.groups.find(({ key }) => key === "mash")?.notes ?? [],
+);
+const unattachedStepNotes = computed(() => {
+  if (props.state.stage === "lautering") return mashNotes.value.filter(({ sparge }) => sparge);
+  if (props.state.stage !== "mashing") return [];
+  const rests = props.state.stage_program?.mash?.rests;
+  return mashNotes.value.filter(
+    ({ kind, sparge, source_index }) =>
+      kind === "step" && !sparge && !rests?.some((rest) => rest.source_index === source_index),
+  );
+});
+const localProfile = computed(() =>
+  props.state.stage === "boil"
+    ? "boil"
+    : ["mashing", "lautering"].includes(props.state.stage)
+      ? "mash"
+      : undefined,
+);
+const localNotes = computed(
+  () =>
+    props.state.recipe_notes?.groups
+      .find(({ key }) => key === localProfile.value)
+      ?.notes.filter(({ kind }) => kind !== "step") ?? [],
+);
+
 const draftHeading = useTemplateRef<HTMLElement>("draftHeading");
 const draftForm = useTemplateRef<InstanceType<typeof BreweryForm>>("draftForm");
 const disabledDraft = computed(
@@ -974,6 +1008,41 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </time>
       </BrewClock>
     </header>
+    <section
+      v-if="state.recipe_notes && notesId && reading"
+      :id="notesId"
+      :hidden="reading.opened.value !== 'reference'"
+      :aria-label="i18n.t('ui.recipe_notes.title')"
+    >
+      <BrewNoteReference
+        v-if="reading.opened.value === 'reference'"
+        :projection="state.recipe_notes"
+      />
+    </section>
+    <BrewLocalNotes
+      v-if="localProfile && state.recipe_notes && localNotes.length"
+      :profile="localProfile"
+      :scale="state.recipe_notes.scale"
+      :notes="localNotes"
+    />
+    <div v-if="state.recipe_notes && reading && unattachedStepNotes.length">
+      <div v-for="note in unattachedStepNotes" :key="note.source_index">
+        {{ note.title }}
+        <BrewNoteTrigger
+          :area="`step-${note.source_index}`"
+          :controls="`${id}-step-note-${note.source_index}`"
+          :label="i18n.t('ui.recipe_notes.step', { name: note.title ?? '' })"
+        />
+        <div :id="`${id}-step-note-${note.source_index}`">
+          <BrewNoteBody
+            v-if="reading.opened.value === `step-${note.source_index}`"
+            :notes="[{ ...note, title: undefined }]"
+            :scale="state.recipe_notes.scale"
+            @finish="reading.finish()"
+          />
+        </div>
+      </div>
+    </div>
     <div v-if="state.stage === 'mashing'" class="mash-ph">
       <p>
         {{ i18n.t("ui.planning.active_mash_ph_target") }} ·
@@ -1128,6 +1197,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         state.stage_program && (state.stage === 'mash_water_heating' || state.stage === 'mashing')
       "
       :program="state.stage_program"
+      :mash-notes="state.stage === 'mashing' ? state.recipe_notes : undefined"
       :section="state.stage === 'mash_water_heating' ? 'heating' : undefined"
       :time-zone="state.time_zone"
     />

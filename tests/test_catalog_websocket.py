@@ -3275,6 +3275,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self,
     ) -> None:
         source = json.loads(await asyncio.to_thread(_RECIPE_NOTES.read_text))
+        steps = source["mash"]["mash_steps"]
+        steps.append(
+            {**steps[0], "description": "Second rest, same name and temperature."}
+        )
         imported = await self._command(
             "import", document=self._document(source), position=0
         )
@@ -3283,7 +3287,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         fields = {
             "recipe_id": recipe_id,
             "planned_at": "2026-12-10T12:15:00Z",
-            "mash_water_volume": 30,
+            "mash_water_volume": 60,
             "sparge_water_volume": 15,
             "sparge_water_reserve_volume": 2,
             "expected_recipe_revision": 1,
@@ -3313,8 +3317,88 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             batch_id=batch_id,
             expected_revision=current["revision"],
             expected_recipe_revision=1,
+            instruments=["ph818"],
         )
         self.assertTrue(started["success"], started)
+        revision = started["result"]["revision"]
+        writer, writer_replies = self.client, self.replies
+        subscriber = self._connect(admin=True)
+        subscriber_replies = self.replies
+        self.client, self.replies = writer, writer_replies
+        for action in _START_MASH:
+            state = (
+                await self._command(
+                    "execute",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    action=action,
+                    expected_revision=revision,
+                    confirm_skips=True,
+                )
+            )["result"]["state"]
+            revision = state["revision"]
+        notes = state["recipe_notes"]
+        self.assertEqual(notes["scale"], "scaled")
+        self.assertEqual(
+            [group["key"] for group in notes["groups"]],
+            ["general", "mash", "boil", "fermentation", "packaging"],
+        )
+        mash_notes = notes["groups"][1]["notes"]
+        self.assertEqual(
+            [
+                (item["source_index"], item.get("sparge", False), item["text"])
+                for item in mash_notes
+                if item["kind"] == "step"
+            ],
+            [
+                (0, False, steps[0]["description"]),
+                (1, True, steps[1]["description"]),
+                (2, False, steps[2]["description"]),
+            ],
+        )
+        self.assertEqual(
+            [row["source_index"] for row in state["stage_program"]["mash"]["rests"]],
+            [0, 2],
+        )
+
+        self.client, self.replies = subscriber, subscriber_replies
+        subscribed = await self._command(
+            "subscribe", namespace="brews", batch_id=batch_id
+        )
+        self.assertTrue(subscribed["success"], subscribed)
+        initial = await asyncio.wait_for(self.replies.get(), 5)
+        self.assertEqual(
+            (initial if isinstance(initial, dict) else json.loads(initial))["event"][
+                "recipe_notes"
+            ],
+            notes,
+        )
+        events = self.replies
+        self.client = writer
+        self.replies = writer_replies
+        get = await self._command("get", namespace="brews", batch_id=batch_id)
+        self.assertEqual(get["result"]["recipe_notes"], notes)
+        request = {
+            "namespace": "brews",
+            "batch_id": batch_id,
+            "action": "measure_sample",
+            "expected_revision": revision,
+            "values": {"ph": 5.4},
+        }
+        result = await self._command("execute", **request)
+        self.assertTrue(result["success"], result)
+        measured = result["result"]["state"]
+        self.assertEqual(measured["stage"], "mashing")
+        self.assertEqual(measured["recipe_notes"], notes)
+        event = await asyncio.wait_for(events.get(), 5)
+        self.assertEqual(
+            (event if isinstance(event, dict) else json.loads(event))["event"], measured
+        )
+        stale = await self._command("execute", **request)
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        self.assertEqual(stale["result"]["state"]["recipe_notes"], notes)
+        subscriber.async_handle_close()
+
         exported = (await self._batch_command("export", batch_id=batch_id))["result"]
         [exported_recipe] = json.loads(exported["document"])["beerjson"]["recipes"]
         self.assertTrue(
@@ -3343,12 +3427,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         ]
         self.assertEqual(catalog["notes"], revised["notes"])
 
+        pinned = await self._command("get", namespace="brews", batch_id=batch_id)
+        self.assertEqual(pinned["result"]["recipe_notes"], notes)
         cancelled = await self._command(
             "execute",
             namespace="brews",
             batch_id=batch_id,
             action="cancel_brew",
-            expected_revision=started["result"]["revision"],
+            expected_revision=measured["revision"],
         )
         self.assertTrue(cancelled["success"], cancelled)
         historical = (await self._batch_command("get", batch_id=batch_id))["result"]

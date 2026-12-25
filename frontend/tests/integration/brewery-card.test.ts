@@ -15773,3 +15773,104 @@ it("retains the fermenter blocker on refusal and clears it only when the server 
     expect(description()).toBeNull();
   });
 });
+
+it("keeps an open scaled brew note through measurement ACK, event, and journal return", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mashing",
+    recipe_notes: {
+      scale: "scaled",
+      groups: [{ key: "general", notes: [{ kind: "notes", text: "Lactose 500 g.\n".repeat(90) }] }],
+    },
+    commands: [
+      {
+        kind: "action",
+        name: "measure_sample",
+        action_type: "measurement",
+        parameters: { metric: "sample" },
+        timing: [],
+        hints: [],
+        form: {
+          schema: [
+            {
+              name: "ph",
+              label_key: "brew.measurements.ph.title",
+              selector: { number: { mode: "box", min: 0, max: 14, step: "any" } },
+            },
+          ],
+          data: {},
+        },
+      },
+    ],
+  });
+  const reply = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const fixture = brewFixture(snapshot, () => reply.promise);
+  await fixture.open();
+  const trigger = fixture.root.querySelector<HTMLElement>("ha-icon-button[aria-controls]")!;
+  const calls = fixture.callWS.mock.calls.length;
+  trigger.click();
+  await nextTick();
+  const body = fixture.root.querySelector(".note p");
+  expect(body?.textContent).toContain("Lactose 500 g.");
+  expect(fixture.root.querySelector(".notes-context")).not.toBeNull();
+  expect(fixture.callWS.mock.calls).toHaveLength(calls);
+  await fixture.click("Measure sample");
+  fixture.enter("ph", "5.4");
+  fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
+  const measured = { ...snapshot, revision: snapshot.revision + 1 };
+  reply.resolve({ outcome: "applied", state: structuredClone(measured) });
+  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  expect(fixture.root.querySelector(".note p")).toBe(body);
+  fixture.push({ ...structuredClone(measured), observed_at: "2026-12-10T12:15:00Z" });
+  await nextTick();
+  expect(fixture.root.querySelector(".note p")).toBe(body);
+  expect(fixture.callWS.mock.calls.slice(calls)).toEqual([
+    [
+      {
+        type: "brewery/brews/execute",
+        batch_id: snapshot.batch_id,
+        expected_revision: snapshot.revision,
+        action: "measure_sample",
+        values: { ph: 5.4 },
+      },
+    ],
+  ]);
+  await fixture.click("Open log");
+  await fixture.click("Brew");
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".note p")?.textContent).toContain("Lactose 500 g."),
+  );
+  fixture.push({ ...measured, revision: measured.revision + 1, stage: "lautering" });
+  await nextTick();
+  expect(fixture.root.querySelector(".note p")).toBeNull();
+});
+
+it("opens the pinned chilling description from standalone Current brew without additional reads", async () => {
+  const state = brewSnapshot({
+    stage: "cooling",
+    recipe_notes: {
+      scale: "original",
+      groups: [
+        {
+          key: "boil",
+          notes: [
+            { kind: "step", title: "Cooling", source_index: 1, text: "Use the immersion chiller." },
+          ],
+        },
+      ],
+    },
+  });
+  const fixture = currentFixture([state], [currentBatch(state.batch_id)]);
+  const card = fixture.mount();
+  const reference = () =>
+    card.shadowRoot!.querySelector<HTMLElement>("ha-icon-button[aria-controls]");
+  await vi.waitFor(() => expect(reference()).not.toBeNull());
+  const calls = fixture.callWS.mock.calls.length;
+  reference()!.click();
+  await nextTick();
+  expect(card.shadowRoot!.textContent).toContain("Use the immersion chiller.");
+  expect(card.shadowRoot!.querySelector(".notes-context")).toBeNull();
+  reference()!.click();
+  await nextTick();
+  expect(card.shadowRoot!.textContent).not.toContain("Use the immersion chiller.");
+  expect(fixture.callWS.mock.calls).toHaveLength(calls);
+});

@@ -32,6 +32,7 @@ import type { BrewState, Commands, RecipeResult } from "../websocket/models.json
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
 import BrewReportScreen from "../features/report/brew-report-screen.vue";
+import { createBrewNotePosition } from "../features/brew/brew-note-reading";
 import BrewScreen from "../features/brew/brew-screen.vue";
 import BatchPlanning from "../features/planning/batch-planning.vue";
 import RecipeCatalog from "../features/catalog/recipe-catalog.vue";
@@ -80,6 +81,28 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
+const notePosition = shallowRef(createBrewNotePosition());
+watch(
+  screen,
+  (to, from) => {
+    const sameBrew =
+      (to.name === "brew" || to.name === "journal") &&
+      (from.name === "brew" || from.name === "journal") &&
+      to.batchId === from.batchId;
+    if (!sameBrew) notePosition.value = createBrewNotePosition();
+  },
+  { flush: "sync" },
+);
+watch(
+  () => hass.value?.user?.id,
+  (id, previous) => {
+    if (id && previous && id !== previous) {
+      notePosition.value.opened.value = undefined;
+      notePosition.value.referenceGroups.value.clear();
+    }
+  },
+);
+
 const returningFromImport = ref(false);
 watch(
   screen,
@@ -576,6 +599,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         :batch-id="screen.batchId"
         :journal="screen.name === 'journal'"
         :initial-state="brewSeed(screen)"
+        :note-position="notePosition"
         :recipe-name="screen.name === 'brew' ? screen.recipeName : undefined"
         :can-back="current.canBack"
         @back="back()"
