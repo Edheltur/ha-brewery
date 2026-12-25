@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, useTemplateRef, watchEffect } from "vue";
 
-const props = defineProps<{ header: string; expanded?: boolean; collapseLabel?: string }>();
-const emit = defineEmits<{ "update:expanded": [boolean] }>();
+const props = defineProps<{ header: string; collapseLabel?: string }>();
+const expanded = ref(false);
 const content = useTemplateRef<HTMLElement>("content");
 const panel = useTemplateRef<HTMLElementTagNameMap["ha-expansion-panel"]>("panel");
 const long = ref(false);
@@ -31,7 +31,7 @@ function viewport(element: HTMLElement) {
 watchEffect(
   (cleanup) => {
     const body = content.value;
-    if (!body || !props.expanded || !props.collapseLabel) return;
+    if (!body || !expanded.value || !props.collapseLabel) return;
     const measure = () => {
       if (!body.getClientRects().length) return;
       const { top, bottom } = viewport(body);
@@ -72,9 +72,9 @@ function close() {
   <ha-expansion-panel
     ref="panel"
     :header="header"
-    :expanded.prop="expanded ?? false"
+    :expanded.prop="expanded"
     @expanded-will-change.self="remember"
-    @expanded-changed.self="emit('update:expanded', $event.detail.expanded)"
+    @expanded-changed.self="expanded = $event.detail.expanded"
   >
     <div ref="content"><slot /></div>
     <ha-button

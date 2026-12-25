@@ -1043,8 +1043,8 @@
       "properties": {
         "recipe_notes": {
           "$ref": "#/$defs/message_map",
-          "required": ["title", "general", "mash", "boil", "fermentation", "packaging", "close_all", "close_group", "original"],
-          "maxProperties": 9
+          "required": ["title", "general", "mash", "boil", "fermentation", "packaging", "close_group", "original"],
+          "maxProperties": 8
         },
         "density": {
           "$ref": "#/$defs/message_map",

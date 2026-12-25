@@ -652,11 +652,30 @@ window.setWaterTargets = (targets) => {
   waterRevision++;
   connection.dispatchEvent(new Event("ready"));
 };
+const secondNotesRecipe =
+  notesMode === "single"
+    ? {
+        ...recipe,
+        id: "other-notes",
+        beerjson: { ...recipe.beerjson, name: "Other recipe", notes: "Текст второго рецепта." },
+      }
+    : undefined;
 if (notesMode) {
-  window.refreshRecipeNotes = (notes) => {
-    catalogRecipe = { ...recipe, beerjson: { ...recipe.beerjson, notes } };
+  window.refreshRecipeNotes = (notes, packaging) => {
+    catalogRecipe = {
+      ...recipe,
+      beerjson: {
+        ...recipe.beerjson,
+        notes,
+        ...(packaging && { packaging: { name: "Packaging", notes: packaging } }),
+      },
+    };
     recipeWater = { ...recipeWater, revision: recipeWater.revision + 1 };
     connection.dispatchEvent(new Event("ready"));
+  };
+  window.setRecipeNotesConnected = (connected) => {
+    connection.connected = connected;
+    connection.dispatchEvent(new Event(connected ? "ready" : "disconnected"));
   };
 }
 const callWS = async (msg) => {
@@ -666,7 +685,12 @@ const callWS = async (msg) => {
     case "brewery/recipes/list":
       return brew || (buttonStyles && params.has("empty"))
         ? []
-        : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
+        : [
+            { id: "stout", name: "Dry stout", revision: 1, glass: "pint" },
+            ...(secondNotesRecipe
+              ? [{ id: secondNotesRecipe.id, name: "Other recipe", revision: 1, glass: "pint" }]
+              : []),
+          ];
     case "brewery/batches/list":
       return brew || params.has("batch")
         ? [
@@ -996,7 +1020,10 @@ const callWS = async (msg) => {
     case "brewery/recipes/get":
       if (failRecipeRead) throw { code: "unauthorized" };
       return {
-        recipe: catalogRecipe,
+        recipe:
+          secondNotesRecipe && msg.recipe_id === secondNotesRecipe.id
+            ? secondNotesRecipe
+            : catalogRecipe,
         revision: recipeWater.revision,
         water: {
           targets: recipeWater.targets,

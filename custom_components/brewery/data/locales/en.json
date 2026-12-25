@@ -1216,7 +1216,6 @@
       "boil": "Boil and cooling",
       "fermentation": "Fermentation",
       "packaging": "Packaging",
-      "close_all": "Collapse notes",
       "close_group": "Collapse section",
       "original": "Original recipe text. Numbers are not rescaled. See the batch plan for current amounts and targets."
     },
