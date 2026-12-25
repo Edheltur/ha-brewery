@@ -326,6 +326,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self,
     ) -> None:
         timing = {"use": "add_to_boil", "time": {"value": 10, "unit": "min"}}
+        grain = self.original["ingredients"]["fermentable_additions"][0]
         recipe = {
             **self.original,
             "ingredients": {
@@ -342,6 +343,26 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     {
                         **self.original["ingredients"]["fermentable_additions"][0],
                         "amount": {"value": -1, "unit": "kg"},
+                    },
+                    {
+                        **grain,
+                        "name": "Late grain",
+                        "amount": {"value": 1, "unit": "l"},
+                        "timing": timing,
+                    },
+                    {
+                        **grain,
+                        "name": "Untimed grain",
+                        "amount": {"value": 1, "unit": "l"},
+                        "timing": {"use": "add_to_mash"},
+                    },
+                    {
+                        "name": "Liquid extract",
+                        "type": "extract",
+                        "color": {"value": 0, "unit": "EBC"},
+                        "amount": {"value": 1, "unit": "l"},
+                        "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+                        "timing": timing,
                     },
                 ],
                 "hop_additions": [
@@ -374,12 +395,40 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(imported["success"], imported)
         recipe_id = imported["result"]["recipe"]["id"]
         result = (await self._command("get", recipe_id=recipe_id))["result"]
-        diagnostics = {group["code"]: group for group in result["diagnostics"]}
+        groups = result["diagnostics"]
+        diagnostics = {group["code"]: group for group in groups}
+        positions = [
+            (position["array"], position["index"])
+            for group in groups
+            for position in group.get("positions", [])
+        ]
+        self.assertEqual(len(positions), len(set(positions)))
+        by_name = {
+            position["name"]: group
+            for group in groups
+            for position in group.get("positions", [])
+        }
+        for name, code, manual, points in (
+            ("Late grain", "grain_volume", "manual_operation", ["boil", "transfer"]),
+            (
+                "Untimed grain",
+                "grain_volume",
+                "manual_timing",
+                ["mash", "boil", "transfer"],
+            ),
+            ("Liquid extract", "manual_operation", None, ["boil", "transfer"]),
+        ):
+            group = by_name[name]
+            self.assertEqual(group["code"], code)
+            self.assertEqual(group["severity"], "warning")
+            self.assertEqual(group.get("manual_addition"), manual)
+            self.assertEqual(group["extract_points"], points)
+            self.assertNotIn("actions", group)
         self.assertEqual(
             set(diagnostics),
             {
                 "invalid_grain",
-                "ingredient_scaling",
+                "grain_volume",
                 "water_volumes",
                 "boil_time",
                 "original_gravity",
@@ -389,13 +438,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(diagnostics["invalid_grain"]["actions"], ["start"])
+        self.assertTrue(diagnostics["invalid_grain"]["dose_scaling_limited"])
         self.assertEqual(
             diagnostics["water_volumes"]["missing_volumes"], ["mash", "sparge"]
         )
         self.assertTrue(diagnostics["water_volumes"]["scaling_unavailable"])
-        self.assertEqual(
-            [x["name"] for x in diagnostics["manual_operation"]["positions"]], ["Cocoa"]
-        )
+        self.assertEqual([x["name"] for x in by_name["Cocoa"]["positions"]], ["Cocoa"])
         self.assertEqual(
             [x["index"] for x in diagnostics["manual_timing"]["positions"]], [1]
         )

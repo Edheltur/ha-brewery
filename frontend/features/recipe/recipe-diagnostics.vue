@@ -105,7 +105,11 @@ watch(
       <ul class="diagnostic-list">
         <li
           v-for="group in groups"
-          :key="group.code + ':' + (group.extract_points ?? []).join(',')"
+          :key="
+            group.code +
+            ':' +
+            (group.positions ?? []).map(({ array, index }) => array + ':' + index).join(',')
+          "
         >
           <ContextMessage :severity="group.severity" :code="group.code" inline quiet>
             <strong>{{ i18n.t(`recipe.diagnostics.${summaryKey(group)}`) }}</strong>
@@ -148,6 +152,19 @@ watch(
               :key="`${position.array}:${position.index}`"
             >
               {{ position.name }} · {{ format.quantity(position.amount, "source") }}
+            </span>
+
+            <span class="diagnostic-line" v-if="group.dose_scaling_limited">
+              {{ i18n.t("recipe.diagnostics.ingredient_scaling") }}
+            </span>
+            <span class="diagnostic-line" v-if="group.manual_addition">
+              {{ i18n.t(`recipe.diagnostics.detail_${group.manual_addition}`) }}
+            </span>
+            <span
+              class="diagnostic-line"
+              v-if="group.code === 'manual_operation' && group.extract_points?.length"
+            >
+              {{ i18n.t("recipe.diagnostics.detail_volume_extract") }}
             </span>
             <span class="diagnostic-line" v-if="group.extract_points?.length">
               {{

@@ -992,6 +992,7 @@
       "boil_time": "Boil duration unavailable",
       "detail_boil_time": "Specify the boil duration to calculate the boil schedule and absolute addition times that depend on it.",
       "extract_potential": "Extract potential unavailable",
+      "detail_volume_extract": "Specify the mass in the recipe editor and reimport to assess the extract potential.",
       "detail_extract_potential": "Clarify the extract yield or amount in the recipe editor and reimport.",
       "affected_efficiency": "Efficiency calculations affected: {points}.",
       "point_mash": "before boil",

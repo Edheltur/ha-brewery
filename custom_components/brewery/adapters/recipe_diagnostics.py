@@ -221,14 +221,62 @@ def _extract_issues(beer: RecipeType) -> list[RecipeDiagnostic]:
     return result
 
 
+def _combine_ingredient_issues(
+    issues: list[RecipeDiagnostic], beer: RecipeType
+) -> list[RecipeDiagnostic]:
+    """Keep distinct remedies together when they concern the same dose."""
+    combined: dict[tuple[object, ...], RecipeDiagnostic] = {}
+    # Volume-based grain owns the preparation consequence and absorbs addition details.
+    for group in sorted(issues, key=lambda group: group["code"] == "manual_operation"):
+        if group["code"] not in {"invalid_grain", "grain_volume", "manual_operation"}:
+            continue
+        for position in group["positions"][:]:
+            if position["array"] != "fermentable_additions":
+                continue
+            index = position["index"]
+            amount = beer["ingredients"]["fermentable_additions"][index]["amount"]
+            joined: RecipeDiagnostic = {**group, "positions": [position]}
+            for other in issues:
+                if position not in other.get("positions", []):
+                    continue
+                match group["code"], other["code"]:
+                    case "invalid_grain", "ingredient_scaling" if amount["value"] < 0:
+                        joined["dose_scaling_limited"] = True
+                    case "grain_volume", "manual_operation" | "manual_timing":
+                        joined["manual_addition"] = other["code"]
+                    case "manual_operation", "extract_potential" if not is_mass(amount):
+                        joined["extract_points"] = other["extract_points"]
+                    case _:
+                        continue
+                other["positions"].remove(position)
+            if joined != {**group, "positions": [position]}:
+                group["positions"].remove(position)
+                key = (
+                    joined["code"],
+                    joined.get("dose_scaling_limited"),
+                    joined.get("manual_addition"),
+                    tuple(joined.get("extract_points", [])),
+                )
+                if key in combined:
+                    combined[key]["positions"].append(position)
+                else:
+                    combined[key] = joined
+    return [group for group in issues if group["positions"]] + list(combined.values())
+
+
 def recipe_diagnostics(recipe: Recipe, process: Process) -> list[RecipeDiagnostic]:
     """Describe limitations that can be determined before brewing."""
     beer = recipe["beerjson"]
     result = [
         *_water_issues(recipe),
-        *_ingredient_issues(recipe),
-        *_addition_issues(beer, process),
-        *_extract_issues(beer),
+        *_combine_ingredient_issues(
+            [
+                *_ingredient_issues(recipe),
+                *_addition_issues(beer, process),
+                *_extract_issues(beer),
+            ],
+            beer,
+        ),
     ]
     if "boil" not in beer:
         result.append({"code": "boil_time", "severity": "info"})

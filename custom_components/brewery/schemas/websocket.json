@@ -1843,6 +1843,8 @@
         "scaling_unavailable": {
           "type": "boolean"
         },
+        "dose_scaling_limited": { "type": "boolean" },
+        "manual_addition": { "enum": ["manual_operation", "manual_timing"] },
         "extract_points": {
           "type": "array",
           "items": {

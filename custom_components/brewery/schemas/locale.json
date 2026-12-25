@@ -813,6 +813,7 @@
             "detail_boil_time",
             "extract_potential",
             "detail_extract_potential",
+            "detail_volume_extract",
             "affected_efficiency",
             "point_mash",
             "point_boil",
@@ -835,7 +836,7 @@
             "type_wine",
             "type_other"
           ],
-          "maxProperties": 48
+          "maxProperties": 49
         },
         "messages": {
           "type": "object",

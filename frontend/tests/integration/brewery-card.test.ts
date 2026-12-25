@@ -13310,6 +13310,106 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
   },
 );
 
+it("keeps the mounted recipe coherent across reconnect and ignores a superseded diagnostic read", async () => {
+  const initial = {
+    ...stout,
+    diagnostics: [{ code: "boil_time", severity: "info" }],
+  };
+  const clean = {
+    ...initial,
+    revision: initial.revision + 1,
+    recipe: { ...initial.recipe, beerjson: { ...initial.recipe.beerjson, name: "Updated A" } },
+    diagnostics: [],
+  };
+  const other = {
+    ...initial,
+    recipe: {
+      ...initial.recipe,
+      id: "other",
+      beerjson: { ...initial.recipe.beerjson, name: "Recipe B" },
+    },
+    diagnostics: [{ code: "efficiency", severity: "info" }],
+  };
+  const socket = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const old = Promise.withResolvers<typeof initial>();
+  const fresh = Promise.withResolvers<typeof clean>();
+  const reads = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const callWS = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [recipeEntry(initial), recipeEntry(other)];
+      case "brewery/batches/list":
+        return [];
+      case "brewery/recipes/get":
+        return request.recipe_id === other.recipe.id ? other : reads();
+      default:
+        throw new Error(String(request.type));
+    }
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    false,
+    undefined,
+    socket,
+  ).shadowRoot!;
+  const rows = () => [...root.querySelectorAll<HTMLElement>(".recipes ha-list-item-button")];
+  const panel = () => root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel");
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  rows()
+    .find((row) => row.textContent?.includes(initial.recipe.beerjson.name))!
+    .click();
+  await vi.waitFor(() => expect(panel()).toBeTruthy());
+  const originalPanel = panel()!;
+  const heading = root.querySelector("h2")!;
+  const focus = vi.spyOn(heading, "focus");
+  const button = originalPanel.shadowRoot!.querySelector("button")!;
+  const before = callWS.mock.calls.length;
+  button.click();
+  button.focus();
+  expect(callWS.mock.calls).toHaveLength(before);
+  socket.connected = false;
+  socket.dispatchEvent(new Event("disconnected"));
+  await nextTick();
+  socket.connected = true;
+  socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  expect(panel()).toBe(originalPanel);
+  expect(originalPanel.expanded).toBe(true);
+  expect(originalPanel.shadowRoot!.activeElement).toBe(button);
+  expect(heading.textContent).toBe(initial.recipe.beerjson.name);
+  expect(originalPanel.querySelector('[data-code="boil_time"]')).toBeTruthy();
+  socket.dispatchEvent(new Event("ready"));
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+  fresh.resolve(clean);
+  await vi.waitFor(() => {
+    expect(panel()).toBeNull();
+    expect(heading.textContent).toBe("Updated A");
+    expect(root.activeElement).toBe(heading);
+  });
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  old.resolve(initial);
+  await nextTick();
+  await nextTick();
+  expect(panel()).toBeNull();
+  expect(heading.textContent).toBe("Updated A");
+
+  root.querySelector<HTMLElement>(".navigation ha-button")!.click();
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  rows()
+    .find((row) => row.textContent?.includes("Recipe B"))!
+    .click();
+  await vi.waitFor(() => expect(panel()?.querySelector('[data-code="efficiency"]')).toBeTruthy());
+  expect(panel()!.expanded).toBe(false);
+  expect(panel()!.querySelector('[data-code="boil_time"]')).toBeNull();
+});
+
 it.each(["empty", "absent"] as const)(
   "keeps recipe diagnostics revision-aligned through refusal and a delayed reimport read (%s)",
   async (projection) => {
