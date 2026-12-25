@@ -13,6 +13,7 @@ import { actionFocusAvailable, restoreDeletionFocus } from "../../shared/ha/ha-c
 import { useDeletion } from "../catalog/use-deletion";
 import MoreActions from "../../shared/components/more-actions.vue";
 import RecipeNotes from "./recipe-notes.vue";
+import RecipeDiagnostics from "./recipe-diagnostics.vue";
 import RecipeIngredients from "./recipe-ingredients.vue";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { waterWritesKey } from "../water/water-write";
@@ -24,6 +25,7 @@ import { useRecipeScreenUi, type CatalogFailure } from "../../shared/components/
 const props = defineProps<{
   id: string;
   initialRecipe?: RecipeResult;
+  returnFocus?: boolean;
   canBack: boolean;
   deletion: CardDeletion;
 }>();
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   plan: [];
   catalog: [uncertain?: boolean];
   reimport: [target: ReimportTarget];
+  returnFocusDone: [];
 }>();
 const { opening, hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 
@@ -57,6 +60,22 @@ let seeded = Boolean(props.initialRecipe);
 const recipe = computed(() => (load.value.phase === "ready" ? load.value.recipe : undefined));
 const displayed = computed<RecipeResult | undefined>(
   (previous) => recipe.value ?? (previous?.recipe.id === props.id ? previous : undefined),
+);
+const heading = useTemplateRef<HTMLElement>("heading");
+const planningBlocked = computed(() =>
+  recipe.value?.diagnostics?.some((group) => group.actions?.includes("plan")),
+);
+function focusHeading() {
+  heading.value?.focus({ preventScroll: true });
+}
+watch(
+  heading,
+  (element) => {
+    if (!element || !props.returnFocus) return;
+    focusHeading();
+    emit("returnFocusDone");
+  },
+  { flush: "post" },
 );
 const {
   ask,
@@ -183,7 +202,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
   >
     <template v-if="displayed && displayed.recipe.beerjson.name" #heading>
       <RecipeHeading :glass="displayed.glass" :color="displayed.recipe.beerjson.color_estimate"
-        ><h2>{{ displayed.recipe.beerjson.name }}</h2></RecipeHeading
+        ><h2 ref="heading" tabindex="-1">{{ displayed.recipe.beerjson.name }}</h2></RecipeHeading
       >
     </template>
     <RecipeIngredients
@@ -191,10 +210,29 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :recipe="displayed.recipe.beerjson"
       :bjcp-style="displayed.bjcp_style"
       :style-ranges="displayed.style_ranges"
+      diagnostics-own-style-warnings
       :language="language"
       :number-format="numberFormat"
       :i18n="i18n"
-    />
+    >
+      <template #after-targets>
+        <RecipeDiagnostics
+          :key="id"
+          :diagnostics="displayed.diagnostics"
+          :i18n="i18n"
+          :language="language"
+          :number-format="numberFormat"
+          @focused-panel-removed="focusHeading"
+        />
+        <p
+          v-if="recipe && displayed.diagnostics === undefined"
+          role="status"
+          class="diagnostics-unavailable"
+        >
+          {{ i18n.t("recipe.diagnostics.unavailable") }}
+        </p>
+      </template>
+    </RecipeIngredients>
     <RecipeWater
       v-if="displayed?.water"
       :key="id"
@@ -225,7 +263,14 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
             v-if="hass?.user"
             appearance="filled"
             variant="brand"
-            :disabled="!recipe || pending || waterLocked"
+            :disabled="!recipe || pending || waterLocked || planningBlocked"
+            :accessibleLabel.prop="
+              planningBlocked
+                ? i18n.t('ui.planning.create') +
+                  '. ' +
+                  i18n.t('recipe.diagnostics.detail_unsupported_mash')
+                : undefined
+            "
             :loading.prop="opening?.name === 'planning'"
             @click="emit('plan')"
           >
@@ -258,6 +303,9 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
               </ha-dropdown-item>
             </template>
           </MoreActions>
+          <p v-if="planningBlocked" class="planning-limit">
+            {{ i18n.t("recipe.diagnostics.detail_unsupported_mash") }}
+          </p>
         </div>
       </template>
     </RecipeExportActions>
@@ -286,5 +334,12 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
   align-items: end;
   gap: var(--ha-space-2, 8px);
   margin-block: var(--ha-space-3, 12px);
+}
+.planning-limit {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.diagnostics-unavailable {
+  color: var(--secondary-text-color, inherit);
 }
 </style>

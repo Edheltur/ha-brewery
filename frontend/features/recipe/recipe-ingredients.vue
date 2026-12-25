@@ -17,6 +17,7 @@ const props = defineProps<{
   language: string;
   numberFormat?: string;
   i18n: BreweryLocalization;
+  diagnosticsOwnStyleWarnings?: boolean;
   part?: "style" | "targets";
 }>();
 const styleName = computed(() => {
@@ -149,13 +150,20 @@ const format = computed(() =>
         <dd v-if="target.secondary" class="target-secondary">
           <span>{{ format.quantity(target.secondary, "recipeTarget") }}</span>
         </dd>
-        <dd v-if="target.range" class="target-secondary" :class="{ outside: target.range.outside }">
+        <dd
+          v-if="target.range"
+          class="target-secondary"
+          :class="{ outside: !diagnosticsOwnStyleWarnings && target.range.outside }"
+        >
           {{ format.range(target.range.min, target.range.max, target.amount.unit, "recipeTarget") }}
-          <div v-if="target.range.outside">{{ i18n.t("recipe.messages.bjcp_outside_range") }}</div>
+          <div v-if="!diagnosticsOwnStyleWarnings && target.range.outside">
+            {{ i18n.t("recipe.messages.bjcp_outside_range") }}
+          </div>
         </dd>
       </div>
     </dl>
   </div>
+  <slot name="after-targets" />
   <IngredientTable
     v-if="!part"
     :recipe="recipe"

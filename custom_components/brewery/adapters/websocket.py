@@ -68,6 +68,7 @@ from .fermentation import async_transfer_flow
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
+from .recipe_diagnostics import recipe_diagnostics
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
         BeerJsonExport,
         CatalogEvent,
         CatalogWaterProfileOption,
+        DiagnosticRange,
         RecipeBjcpStyle,
         RecipeListEntry,
         RecipePreview,
@@ -228,19 +230,38 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             result["bjcp_style"] = confirmed
             result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     result["water"] = _water_options(document.payload, style_code, edition)
-    if match is not None:
-        ranges = recipe_style_ranges(beerjson, match)
-        if ranges:
-            result["style_ranges"] = [
-                {
-                    "metric": interval.metric,
-                    "code": interval.code,
-                    "min": interval.minimum,
-                    "max": interval.maximum,
-                    "outside": interval.outside,
-                }
-                for interval in ranges
-            ]
+    process = _loader().process(
+        (_SCHEMA.parent.parent / "data" / "process.json").read_text(encoding="utf-8")
+    )
+    diagnostics = recipe_diagnostics(document.payload, process)
+    ranges = recipe_style_ranges(beerjson, match)
+    if ranges:
+        result["style_ranges"] = [
+            {
+                "metric": interval.metric,
+                "code": interval.code,
+                "min": interval.minimum,
+                "max": interval.maximum,
+                "outside": interval.outside,
+            }
+            for interval in ranges
+        ]
+    deviations: list[DiagnosticRange] = [
+        {
+            "metric": interval.metric,
+            "min": interval.minimum,
+            "max": interval.maximum,
+            "value": interval.value,
+            "unit": interval.unit,
+        }
+        for interval in ranges
+        if interval.outside
+    ]
+    if deviations:
+        diagnostics.append(
+            {"code": "bjcp", "severity": "warning", "ranges": deviations}
+        )
+    result["diagnostics"] = diagnostics
     return result
 
 

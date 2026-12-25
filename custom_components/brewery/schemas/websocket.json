@@ -1706,6 +1706,181 @@
       "required": ["name", "document"],
       "additionalProperties": false
     },
+    "DiagnosticPosition": {
+      "title": "DiagnosticPosition",
+      "type": "object",
+      "properties": {
+        "array": {
+          "enum": [
+            "fermentable_additions",
+            "hop_additions",
+            "miscellaneous_additions",
+            "culture_additions",
+            "water_additions"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "amount": {
+          "title": "DiagnosticDose",
+          "type": "object",
+          "properties": {
+            "unit": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "unit",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "array",
+        "index",
+        "name",
+        "amount"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticRange": {
+      "title": "DiagnosticRange",
+      "type": "object",
+      "properties": {
+        "metric": {
+          "enum": [
+            "original_gravity",
+            "final_gravity",
+            "ibu",
+            "color",
+            "alcohol_by_volume"
+          ]
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "metric",
+        "min",
+        "max",
+        "value",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "RecipeDiagnostic": {
+      "title": "RecipeDiagnostic",
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "unsupported_mash",
+            "invalid_grain",
+            "water_volumes",
+            "ingredient_scaling",
+            "manual_operation",
+            "manual_timing",
+            "grain_volume",
+            "boil_time",
+            "extract_potential",
+            "original_gravity",
+            "efficiency",
+            "batch_size",
+            "bjcp",
+            "recipe_type"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "plan",
+              "start"
+            ]
+          }
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticPosition"
+          }
+        },
+        "missing_volumes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mash",
+              "sparge"
+            ]
+          }
+        },
+        "scaling_unavailable": {
+          "type": "boolean"
+        },
+        "extract_points": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mash",
+              "boil",
+              "transfer"
+            ]
+          }
+        },
+        "ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticRange"
+          }
+        },
+        "mash_type": {
+          "type": "string"
+        },
+        "recipe_type": {
+          "enum": [
+            "extract",
+            "partial mash",
+            "cider",
+            "kombucha",
+            "soda",
+        "mead",
+        "wine",
+            "other"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "severity"
+      ],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",
@@ -1720,6 +1895,7 @@
         "water": { "$ref": "#/$defs/RecipeWaterOptions" },
         "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/RecipeDiagnostic" } },
         "style_ranges": {
           "type": "array",
           "items": { "$ref": "#/$defs/RecipeStyleRange" }

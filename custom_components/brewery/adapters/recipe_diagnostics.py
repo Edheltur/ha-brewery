@@ -1,0 +1,249 @@
+"""Diagnose catalog recipes using the existing planning and report rules."""
+
+from math import isfinite
+from typing import TYPE_CHECKING, Literal
+
+from custom_components.brewery.domain.calculations.brew_context import (
+    grain_preparation_issues,
+)
+from custom_components.brewery.domain.calculations.recipe_scaling import (
+    RecipeScalingError,
+    UnscalableIngredientError,
+    scalable_ingredients,
+    scaled_amount,
+    scaling_basis,
+)
+from custom_components.brewery.domain.calculations.water_volumes import (
+    UnsupportedMashError,
+    water_volume_defaults,
+)
+from custom_components.brewery.domain.efsm.addition_timing import (
+    boil_times,
+    recipe_action_time_plan,
+)
+from custom_components.brewery.domain.efsm.brew_report import (
+    extract_phase,
+    planned_efficiency,
+    planned_liters,
+    target_density,
+)
+from custom_components.brewery.domain.efsm.extract_yield import extract_potential_kg
+from custom_components.brewery.domain.quantities import is_mass
+
+if TYPE_CHECKING:
+    from custom_components.brewery.models.generated.process import Process
+    from custom_components.brewery.models.generated.recipe import Recipe
+    from custom_components.brewery.models.generated.vendor.beerjson.recipe import (
+        RecipeType,
+    )
+    from custom_components.brewery.models.generated.websocket import (
+        DiagnosticPosition,
+        RecipeDiagnostic,
+    )
+
+
+def _water_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
+    result: list[RecipeDiagnostic] = []
+    try:
+        mash, sparge, _ = water_volume_defaults(recipe)
+    except UnsupportedMashError as error:
+        result.append(
+            {
+                "code": "unsupported_mash",
+                "severity": "error",
+                "mash_type": str(error),
+                "actions": ["plan"],
+            }
+        )
+    else:
+        missing: list[Literal["mash", "sparge"]] = []
+        if mash is None or not isfinite(mash) or mash < 0:
+            missing.append("mash")
+        if sparge is None or not isfinite(sparge) or sparge < 0:
+            missing.append("sparge")
+        try:
+            scaling_basis(mash, sparge)
+        except RecipeScalingError:
+            scale_unavailable = True
+        else:
+            scale_unavailable = False
+        if missing or scale_unavailable:
+            result.append(
+                {
+                    "code": "water_volumes",
+                    "severity": "info",
+                    "missing_volumes": missing,
+                    "scaling_unavailable": scale_unavailable,
+                }
+            )
+
+    return result
+
+
+def _ingredient_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
+    result: list[RecipeDiagnostic] = []
+    invalid_grain: list[DiagnosticPosition] = [
+        {
+            "array": "fermentable_additions",
+            "index": index,
+            "name": item["name"],
+            "amount": {
+                "unit": item["amount"]["unit"],
+                "value": item["amount"]["value"],
+            },
+        }
+        for index, item, _ in grain_preparation_issues(recipe)
+    ]
+    if invalid_grain:
+        result.append(
+            {
+                "code": "invalid_grain",
+                "severity": "error",
+                "actions": ["start"],
+                "positions": invalid_grain,
+            }
+        )
+
+    unscalable: list[DiagnosticPosition] = []
+    for array, index, ingredient in scalable_ingredients(recipe):
+        amount = ingredient.get("amount")
+        if amount is None:
+            continue
+        try:
+            scaled_amount(amount, 1, ingredient["name"])
+        except UnscalableIngredientError:
+            unscalable.append(
+                {
+                    "array": array,
+                    "index": index,
+                    "name": ingredient["name"],
+                    "amount": {"unit": amount["unit"], "value": amount["value"]},
+                }
+            )
+    if unscalable:
+        result.append(
+            {"code": "ingredient_scaling", "severity": "info", "positions": unscalable}
+        )
+
+    return result
+
+
+def _addition_issues(beer: RecipeType, process: Process) -> list[RecipeDiagnostic]:
+    result: list[RecipeDiagnostic] = []
+    manual: list[DiagnosticPosition] = []
+    untimed: list[DiagnosticPosition] = []
+    boil_time = beer["boil"]["boil_time"] if "boil" in beer else None
+    for row in recipe_action_time_plan(beer, process):
+        addition = row.addition
+        if addition is None or addition.amount["value"] == 0:
+            continue
+        array_name: Literal[
+            "fermentable_additions", "hop_additions", "miscellaneous_additions"
+        ]
+        match addition.kind:
+            case "malt" | "fermentable":
+                array_name = "fermentable_additions"
+            case "hop":
+                array_name = "hop_additions"
+            case "miscellaneous":
+                array_name = "miscellaneous_additions"
+        position: DiagnosticPosition = {
+            "array": array_name,
+            "index": addition.index,
+            "name": addition.name,
+            "amount": {
+                "unit": addition.amount["unit"],
+                "value": addition.amount["value"],
+            },
+        }
+        if row.stage is None:
+            manual.append(position)
+        elif row.command is not None and (
+            row.timing is None
+            or (row.phase == "boil" and boil_times(row, boil_time) == (None, None))
+        ):
+            untimed.append(position)
+    if manual:
+        result.append(
+            {"code": "manual_operation", "severity": "warning", "positions": manual}
+        )
+    if untimed:
+        result.append(
+            {"code": "manual_timing", "severity": "warning", "positions": untimed}
+        )
+
+    return result
+
+
+def _extract_issues(beer: RecipeType) -> list[RecipeDiagnostic]:
+    result: list[RecipeDiagnostic] = []
+    potential_groups: dict[tuple[str, ...], RecipeDiagnostic] = {}
+    volume_groups: dict[tuple[str, ...], RecipeDiagnostic] = {}
+    for index, ingredient in enumerate(beer["ingredients"]["fermentable_additions"]):
+        timing = ingredient.get("timing", {})
+        phase = extract_phase(timing)
+        if phase == "outside":
+            continue
+        amount = ingredient["amount"]
+        grain = ingredient["type"] == "grain"
+        volume_grain = grain and not is_mass(amount)
+        points: list[Literal["mash", "boil", "transfer"]] = []
+        if amount["value"] > 0 and extract_potential_kg(ingredient) is None:
+            if phase == "mashing" or (
+                phase is None and (not grain or "use" not in timing)
+            ):
+                points.append("mash")
+            if phase != "cooling":
+                points.append("boil")
+            points.append("transfer")
+        if not volume_grain and not points:
+            continue
+        groups = volume_groups if volume_grain else potential_groups
+        key = tuple(points)
+        if key not in groups:
+            groups[key] = {
+                "code": "grain_volume" if volume_grain else "extract_potential",
+                "severity": "warning" if volume_grain else "info",
+                "positions": [],
+                "extract_points": points,
+            }
+        groups[key]["positions"].append(
+            {
+                "array": "fermentable_additions",
+                "index": index,
+                "name": ingredient["name"],
+                "amount": {"unit": amount["unit"], "value": amount["value"]},
+            }
+        )
+    result.extend(volume_groups.values())
+    result.extend(potential_groups.values())
+
+    return result
+
+
+def recipe_diagnostics(recipe: Recipe, process: Process) -> list[RecipeDiagnostic]:
+    """Describe limitations that can be determined before brewing."""
+    beer = recipe["beerjson"]
+    result = [
+        *_water_issues(recipe),
+        *_ingredient_issues(recipe),
+        *_addition_issues(beer, process),
+        *_extract_issues(beer),
+    ]
+    if "boil" not in beer:
+        result.append({"code": "boil_time", "severity": "info"})
+    if target_density(beer) is None:
+        result.append({"code": "original_gravity", "severity": "info"})
+    if planned_efficiency(beer) is None:
+        result.append({"code": "efficiency", "severity": "info"})
+    if planned_liters(beer["batch_size"]) is None:
+        result.append({"code": "batch_size", "severity": "info"})
+    recipe_type = beer.get("type")
+    if recipe_type is not None and recipe_type != "all grain":
+        result.append(
+            {"code": "recipe_type", "severity": "warning", "recipe_type": recipe_type}
+        )
+    return sorted(
+        result,
+        key=lambda group: {"error": 0, "warning": 1, "info": 2}[group["severity"]],
+    )

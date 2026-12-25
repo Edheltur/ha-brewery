@@ -383,8 +383,13 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     The caller applies command availability independently of the timestamps.
     Unknown times sort after known times, preserving their source order.
     """
-    recipe = brew["recipe"]["beerjson"]
-    process = brew["process"]
+    return recipe_action_time_plan(brew["recipe"]["beerjson"], brew["process"])
+
+
+def recipe_action_time_plan(
+    recipe: RecipeType, process: Process
+) -> tuple[PlannedActionTime, ...]:
+    """Project the planned operations from a recipe and process alone."""
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     heating = has_mash_water_heating(process)
     include_extract = supports_fermentable_additions(process)

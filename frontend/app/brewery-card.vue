@@ -166,6 +166,12 @@ let seed:
   | { screen: ReadTarget; brew: BrewState }
   | { screen: ReadTarget; report: ReportSnapshot }
   | undefined;
+const returnRecipeFocus = shallowRef<string>();
+function reimported() {
+  const currentScreen = screen.value;
+  if (currentScreen.name === "import") returnRecipeFocus.value = currentScreen.target?.id;
+  props.back();
+}
 const recipeSeed = (target: Screen) =>
   seed?.screen === target && "recipe" in seed ? seed.recipe : undefined;
 const planningSeed = (target: Screen) =>
@@ -243,6 +249,11 @@ watch(
     opening.value = undefined;
     interruptedOpening = undefined;
     if (seed?.screen !== screen.value) seed = undefined;
+    if (
+      screen.value.name !== "import" &&
+      (screen.value.name !== "recipe" || screen.value.id !== returnRecipeFocus.value)
+    )
+      returnRecipeFocus.value = undefined;
   },
   { flush: "sync" },
 );
@@ -511,13 +522,15 @@ provide(missingBatchRoute, leaveMissingBatch);
         :operation="navigation.importOperation(screen.target)"
         :confirm-import="screen.target ? undefined : confirmImport(current.key, screen)"
         @back="back()"
-        @reimported="back()"
+        @reimported="reimported"
       />
       <RecipeDetails
         v-else-if="screen.name === 'recipe'"
         ref="active"
         :id="screen.id"
         :initial-recipe="recipeSeed(screen)"
+        :return-focus="returnRecipeFocus === screen.id"
+        @return-focus-done="returnRecipeFocus = undefined"
         :deletion="navigation.deletion(screen)"
         :key="current.key"
         @plan="screen.name === 'recipe' && openObject({ name: 'planning', recipeId: screen.id })"

@@ -1950,6 +1950,15 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
               style_ranges: hasRange
                 ? [{ metric: "color", code: "18A", min: 3, max: 6, outside: true }]
                 : undefined,
+              diagnostics: hasRange
+                ? [
+                    {
+                      code: "bjcp",
+                      severity: "warning",
+                      ranges: [{ metric: "color", min: 3, max: 6, value: 10, unit: "SRM" }],
+                    },
+                  ]
+                : [],
             },
     );
     const card = mountCatalog(callWS as HomeAssistant["callWS"]);
@@ -1963,7 +1972,8 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
     }
     expect(root.textContent?.includes("3–6 SRM")).toBe(hasRange);
     expect(root.textContent?.match(/BJCP 18A/g) ?? []).toHaveLength(scenario === "missing" ? 0 : 1);
-    expect(root.textContent?.includes("Outside style range")).toBe(hasRange);
+    expect(root.querySelector(".targets .outside")).toBeNull();
+    expect(Boolean(root.querySelector('[data-code="bjcp"]'))).toBe(hasRange);
     const link = root.querySelector(".recipe-style a");
     if (linked) {
       expect(link?.getAttribute("href")).toBe(url);
@@ -13300,110 +13310,148 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
   },
 );
 
-it("reimports from recipe details only after confirmation and preserves the recipe after a yeast refusal", async () => {
-  const path = "$.beerjson.recipes[0].ingredients.culture_additions";
-  const requestFailed = "Add yeast in the recipe editor";
-  let current = stout;
-  const callWS = vi.fn(async (request: Record<string, unknown>) => {
-    switch (request.type) {
-      case "brewery/recipes/list":
-        return [recipeEntry(current)];
-      case "brewery/recipes/get":
-        return current;
-      case "brewery/batches/list":
-        return [
-          { recipe_id: stout.recipe.id, status: "planned", revision: 1 },
-          { recipe_id: stout.recipe.id, status: "active", revision: 2 },
-          { recipe_id: "other", status: "planned", revision: 1 },
-        ];
-      case "brewery/recipes/preview":
-        return [{ position: 0, name: "Revised stout" }];
-      case "brewery/recipes/reimport":
-        if (request.document === "missing yeast") {
-          throw {
-            code: "missing_yeast",
-            translation_domain: "brewery",
-            translation_key: "missing_yeast",
-            translation_placeholders: { path },
+it.each(["empty", "absent"] as const)(
+  "keeps recipe diagnostics revision-aligned through refusal and a delayed reimport read (%s)",
+  async (projection) => {
+    const path = "$.beerjson.recipes[0].ingredients.culture_additions";
+    const requestFailed = "Add yeast in the recipe editor";
+    let current = stout;
+    const refreshed = Promise.withResolvers<typeof stout & { diagnostics?: [] }>();
+    const initialDiagnostics = [
+      {
+        code: "bjcp",
+        severity: "warning",
+        ranges: [
+          { metric: "ibu", min: 20, max: 40, value: 40.1, unit: "IBUs" },
+          { metric: "alcohol_by_volume", min: 4, max: 6, value: 6.04, unit: "%" },
+        ],
+      },
+    ];
+    const callWS = vi.fn(async (request: Record<string, unknown>) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(current)];
+        case "brewery/recipes/get":
+          return current === stout
+            ? { ...current, diagnostics: initialDiagnostics }
+            : refreshed.promise;
+        case "brewery/batches/list":
+          return [
+            { recipe_id: stout.recipe.id, status: "planned", revision: 1 },
+            { recipe_id: stout.recipe.id, status: "active", revision: 2 },
+            { recipe_id: "other", status: "planned", revision: 1 },
+          ];
+        case "brewery/recipes/preview":
+          return [{ position: 0, name: "Revised stout" }];
+        case "brewery/recipes/reimport":
+          if (request.document === "missing yeast") {
+            throw {
+              code: "missing_yeast",
+              translation_domain: "brewery",
+              translation_key: "missing_yeast",
+              translation_placeholders: { path },
+            };
+          }
+          current = {
+            ...stout,
+            revision: stout.revision + 1,
+            recipe: {
+              ...stout.recipe,
+              beerjson: { ...stout.recipe.beerjson, name: "Revised stout" },
+            },
           };
-        }
-        current = {
-          ...stout,
-          revision: stout.revision + 1,
-          recipe: {
-            ...stout.recipe,
-            beerjson: { ...stout.recipe.beerjson, name: "Revised stout" },
-          },
-        };
-        return current;
-      default:
-        throw new Error(String(request.type));
-    }
-  });
-  const root = mountCatalog(
-    callWS as HomeAssistant["callWS"],
-    true,
-    async () => (_key, values) => `${requestFailed}. ${values?.path}`,
-  ).shadowRoot!;
-  const reimport = () =>
-    [...root.querySelectorAll<HTMLButtonElement>("ha-button, ha-dropdown-item")].find(
-      (button) => button.textContent?.trim() === "Update from BeerJSON",
+          return current;
+        default:
+          throw new Error(String(request.type));
+      }
+    });
+    const root = mountCatalog(
+      callWS as HomeAssistant["callWS"],
+      true,
+      async () => (_key, values) => `${requestFailed}. ${values?.path}`,
+    ).shadowRoot!;
+    const reimport = () =>
+      [...root.querySelectorAll<HTMLButtonElement>("ha-button, ha-dropdown-item")].find(
+        (button) => button.textContent?.trim() === "Update from BeerJSON",
+      );
+    const writes = () =>
+      callWS.mock.calls
+        .map(([request]) => request)
+        .filter(({ type }) => type === "brewery/recipes/reimport");
+    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
+    await vi.waitFor(() => expect(reimport()).toBeTruthy());
+    selectMenuItem(reimport()!);
+    await vi.waitFor(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
+    const back = root.querySelector<HTMLElement & { accessibleLabel: string }>(
+      ".navigation ha-button",
+    )!;
+    expect(back.textContent?.trim()).toBe("Recipe");
+    expect(back.accessibleLabel).toBe("Return to recipe");
+    back.click();
+    await vi.waitFor(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
+    expect(writes()).toHaveLength(0);
+    const panel = root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel")!;
+    const callsBeforeDisclosure = callWS.mock.calls.length;
+    panel.shadowRoot!.querySelector("button")!.click();
+    expect(panel.expanded).toBe(true);
+    expect(panel.textContent).toContain("40.1");
+    expect(panel.textContent).toContain("6.04");
+    expect(callWS.mock.calls).toHaveLength(callsBeforeDisclosure);
+    selectMenuItem(reimport()!);
+    await vi.waitFor(() => expect(root.querySelector('input[type="file"]')).toBeTruthy());
+    const file = root.querySelector<HTMLInputElement>('input[type="file"]')!;
+    chooseFile(file, "missing yeast");
+    await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
+    expect(writes()).toHaveLength(0);
+    reimport()!.click();
+    await vi.waitFor(() =>
+      expect(root.querySelector("[role=alert]")?.textContent).toContain(requestFailed),
     );
-  const writes = () =>
-    callWS.mock.calls
-      .map(([request]) => request)
-      .filter(({ type }) => type === "brewery/recipes/reimport");
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
-  root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-  await vi.waitFor(() => expect(reimport()).toBeTruthy());
-  selectMenuItem(reimport()!);
-  await vi.waitFor(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
-  const back = root.querySelector<HTMLElement & { accessibleLabel: string }>(
-    ".navigation ha-button",
-  )!;
-  expect(back.textContent?.trim()).toBe("Recipe");
-  expect(back.accessibleLabel).toBe("Return to recipe");
-  back.click();
-  await vi.waitFor(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
-  expect(writes()).toHaveLength(0);
-  selectMenuItem(reimport()!);
-  await vi.waitFor(() => expect(root.querySelector('input[type="file"]')).toBeTruthy());
-  const file = root.querySelector<HTMLInputElement>('input[type="file"]')!;
-  chooseFile(file, "missing yeast");
-  await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
-  expect(writes()).toHaveLength(0);
-  reimport()!.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector("[role=alert]")?.textContent).toContain(requestFailed),
-  );
-  expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
-  expect(current).toBe(stout);
-  const readsAndWrites = callWS.mock.calls.length;
-  const openPicker = vi.spyOn(file, "click");
-  root
-    .querySelector<HTMLElement>('.selected-file ha-icon-button[label="Choose a BeerJSON file"]')!
-    .click();
-  expect(openPicker).toHaveBeenCalledOnce();
-  file.dispatchEvent(new Event("cancel"));
-  await nextTick();
-  expect(callWS.mock.calls).toHaveLength(readsAndWrites);
-  expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
-  expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
-  chooseFile(file, "valid recipe");
-  await nextTick();
-  await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
-  reimport()!.click();
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Revised stout"));
-  expect(writes()).toEqual(
-    ["missing yeast", "valid recipe"].map((document) => ({
-      type: "brewery/recipes/reimport",
-      recipe_id: stout.recipe.id,
-      expected_revision: stout.revision,
-      document,
-      position: 0,
-    })),
-  );
-});
+    expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
+    expect(current).toBe(stout);
+    const readsAndWrites = callWS.mock.calls.length;
+    const openPicker = vi.spyOn(file, "click");
+    root
+      .querySelector<HTMLElement>('.selected-file ha-icon-button[label="Choose a BeerJSON file"]')!
+      .click();
+    expect(openPicker).toHaveBeenCalledOnce();
+    file.dispatchEvent(new Event("cancel"));
+    await nextTick();
+    expect(callWS.mock.calls).toHaveLength(readsAndWrites);
+    expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
+    expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
+    chooseFile(file, "valid recipe");
+    await nextTick();
+    await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
+    reimport()!.click();
+    await vi.waitFor(() => {
+      expect(
+        callWS.mock.calls.filter(([request]) => request.type === "brewery/recipes/get"),
+      ).toHaveLength(3);
+      expect(root.querySelector('input[type="file"]')).toBeNull();
+    });
+    expect(root.textContent).not.toContain("Revised stout");
+    expect(root.querySelector(".diagnostics-unavailable")).toBeNull();
+    refreshed.resolve(projection === "empty" ? { ...current, diagnostics: [] } : current);
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Revised stout"));
+    expect(root.querySelector(".recipe-diagnostics")).toBeNull();
+    expect(Boolean(root.querySelector(".diagnostics-unavailable"))).toBe(projection === "absent");
+    expect(root.activeElement).toBe(root.querySelector("h2"));
+    expect(
+      callWS.mock.calls.filter(([request]) => request.type === "brewery/recipes/get"),
+    ).toHaveLength(3);
+    expect(writes()).toEqual(
+      ["missing yeast", "valid recipe"].map((document) => ({
+        type: "brewery/recipes/reimport",
+        recipe_id: stout.recipe.id,
+        expected_revision: stout.revision,
+        document,
+        position: 0,
+      })),
+    );
+  },
+);
 
 it.each(["catalog", "current"] as const)(
   "keeps cancellation addressable through dismissal, rejection and a late reply (%s)",

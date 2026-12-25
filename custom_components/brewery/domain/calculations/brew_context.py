@@ -44,16 +44,32 @@ def grain_mass_kg(recipe: Recipe) -> float:
     )
 
 
-def validate_grain_preparation(recipe: Recipe) -> None:
-    """Reject grain entries that cannot be represented in the preparation context."""
+def grain_preparation_issues(
+    recipe: Recipe,
+) -> Iterator[tuple[int, FermentableAdditionType, str]]:
+    """Identify the grain entries that cannot be represented in preparation."""
     for index, addition, amount in _grain_additions(recipe):
         name = addition["name"]
         if not name:
-            raise ValueError(f"Fermentable addition #{index + 1}: grain name is empty")
-        if amount["value"] < 0:
-            raise ValueError(
-                f"Fermentable addition #{index + 1} ({name!r}): grain mass is negative"
+            yield (
+                index,
+                addition,
+                f"Fermentable addition #{index + 1}: grain name is empty",
             )
+        elif amount["value"] < 0:
+            yield (
+                index,
+                addition,
+                (
+                    f"Fermentable addition #{index + 1} ({name!r}): grain mass is negative"
+                ),
+            )
+
+
+def validate_grain_preparation(recipe: Recipe) -> None:
+    """Reject grain entries that cannot be represented in the preparation context."""
+    for _, _, message in grain_preparation_issues(recipe):
+        raise ValueError(message)
 
 
 def _eligible_for_milling(addition: FermentableAdditionType) -> bool:
