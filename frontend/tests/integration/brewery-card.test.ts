@@ -13395,8 +13395,7 @@ it("keeps the mounted recipe coherent across reconnect and ignores a superseded 
   });
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   old.resolve(initial);
-  await nextTick();
-  await nextTick();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(panel()).toBeNull();
   expect(heading.textContent).toBe("Updated A");
 
