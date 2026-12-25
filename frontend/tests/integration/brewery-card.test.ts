@@ -15774,7 +15774,7 @@ it("retains the fermenter blocker on refusal and clears it only when the server 
   });
 });
 
-it("keeps an open scaled brew note through measurement ACK, event, and journal return", async () => {
+it("keeps an open scaled brew note through measurement ACK, event, reconnect, and journal return", async () => {
   const snapshot = brewSnapshot({
     stage: "mashing",
     recipe_notes: {
@@ -15839,6 +15839,15 @@ it("keeps an open scaled brew note through measurement ACK, event, and journal r
   await vi.waitFor(() =>
     expect(fixture.root.querySelector(".note p")?.textContent).toContain("Lactose 500 g."),
   );
+  const returnedBody = fixture.root.querySelector(".note p");
+  const beforeReconnect = fixture.callWS.mock.calls.length;
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  expect(fixture.root.querySelector(".note p")).toBe(returnedBody);
+  fixture.push({ ...structuredClone(measured), observed_at: "2026-12-10T12:16:00Z" });
+  await nextTick();
+  expect(fixture.root.querySelector(".note p")).toBe(returnedBody);
+  expect(fixture.callWS.mock.calls).toHaveLength(beforeReconnect);
   fixture.push({ ...measured, revision: measured.revision + 1, stage: "lautering" });
   await nextTick();
   expect(fixture.root.querySelector(".note p")).toBeNull();
@@ -15873,4 +15882,71 @@ it("opens the pinned chilling description from standalone Current brew without a
   await nextTick();
   expect(card.shadowRoot!.textContent).not.toContain("Use the immersion chiller.");
   expect(fixture.callWS.mock.calls).toHaveLength(calls);
+});
+
+it("counts only expanded short texts for the shared Finish reading button", async () => {
+  const snapshot = brewSnapshot({
+    recipe_notes: {
+      scale: "original",
+      groups: [
+        { key: "general", notes: [{ kind: "notes", text: "First short" }] },
+        { key: "mash", notes: [{ kind: "notes", text: "Earlier long" }] },
+        { key: "boil", notes: [{ kind: "notes", text: "Second short" }] },
+        { key: "packaging", notes: [{ kind: "notes", text: "Last long" }] },
+      ],
+    },
+  });
+  const fixture = currentFixture([snapshot], [currentBatch(snapshot.batch_id)]);
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  const trigger = await vi.waitFor(() => {
+    const button = root.querySelector<HTMLElement>("ha-icon-button[aria-controls]");
+    expect(button).not.toBeNull();
+    return button!;
+  });
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  const oldRect = HTMLElement.prototype.getBoundingClientRect;
+  const oldRects = HTMLElement.prototype.getClientRects;
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const text = this.querySelector(":scope > .note")?.textContent?.trim();
+      if (text) return new DOMRect(0, 0, 320, text.endsWith("long") ? 500 : 250);
+      return oldRect.call(this);
+    });
+  const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.querySelector(":scope > .note")) {
+      return [this.getBoundingClientRect()] as unknown as DOMRectList;
+    }
+    return oldRects.call(this);
+  });
+  onTestFinished(() => {
+    height.mockRestore();
+    rect.mockRestore();
+    rects.mockRestore();
+  });
+  trigger.click();
+  await nextTick();
+  const reference = root.getElementById(trigger.getAttribute("aria-controls")!)!;
+  const panels = [...reference.querySelectorAll("ha-expansion-panel")];
+  const count = () =>
+    [...reference.querySelectorAll("ha-button")].filter(
+      (button) => button.textContent?.trim() === "Finish reading",
+    ).length;
+  async function expand(index: number) {
+    panels[index].dispatchEvent(
+      new CustomEvent("expanded-will-change", { detail: { expanded: true } }),
+    );
+    await nextTick();
+  }
+  await expand(0);
+  expect(count()).toBe(0);
+  await expand(2);
+  expect(count()).toBe(1);
+  await expand(1);
+  expect(count()).toBe(2);
+  await expand(3);
+  expect(count()).toBe(2);
 });

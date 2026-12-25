@@ -1,44 +1,33 @@
 <script setup lang="ts">
-import { computed, reactive, ref, useTemplateRef, watchEffect } from "vue";
+import { computed, reactive } from "vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import BrewNoteBody from "./brew-note-body.vue";
-import { readingHeight, useBrewNoteReading } from "./brew-note-reading";
+import { useBrewNoteReading } from "./brew-note-reading";
 
 const props = defineProps<{ projection: NonNullable<BrewState["recipe_notes"]> }>();
 const { i18n } = useRecipeScreenUi();
 const reading = useBrewNoteReading();
-const reference = useTemplateRef<HTMLElement>("reference");
 const expanded = reading?.referenceGroups.value ?? reactive(new Set<string>());
-const longGroups = reactive(new Set<string>());
-const longReference = ref(false);
-const lastExpanded = computed(() =>
-  props.projection.groups.findLast(({ key }) => expanded.has(key)),
-);
-watchEffect(
-  (cleanup) => {
-    const element = reference.value;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      longReference.value = element.getBoundingClientRect().height > readingHeight(element);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    window.addEventListener("resize", measure);
-    window.visualViewport?.addEventListener("resize", measure);
-    measure();
-    cleanup(() => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-      window.visualViewport?.removeEventListener("resize", measure);
-    });
-  },
-  { flush: "post" },
-);
+const sizes = reactive(new Map<string, { height: number; available: number }>());
+const needsFooter = computed(() => {
+  const measured = props.projection.groups.flatMap(({ key }) => {
+    const size = sizes.get(key);
+    return expanded.has(key) && size ? [size] : [];
+  });
+  const last = measured.at(-1);
+  if (!last || last.height > last.available) return false;
+
+  const shortHeight = measured.reduce(
+    (total, size) => total + (size.height <= size.available ? size.height : 0),
+    0,
+  );
+  return shortHeight > last.available;
+});
 </script>
 
 <template>
-  <div ref="reference">
+  <div>
     <BrewNoteBody
       v-if="projection.groups.length === 1"
       :notes="projection.groups[0].notes"
@@ -59,18 +48,13 @@ watchEffect(
           v-if="expanded.has(group.key)"
           :notes="group.notes"
           :scale="projection.scale"
-          @length="$event ? longGroups.add(group.key) : longGroups.delete(group.key)"
+          @measure="$event ? sizes.set(group.key, $event) : sizes.delete(group.key)"
           @finish="reading?.finish()"
         />
       </ha-expansion-panel>
     </template>
   </div>
-  <ha-button
-    v-if="longReference && lastExpanded && !longGroups.has(lastExpanded.key)"
-    appearance="plain"
-    type="button"
-    @click="reading?.finish()"
-  >
+  <ha-button v-if="needsFooter" appearance="plain" type="button" @click="reading?.finish()">
     {{ i18n.t("ui.recipe_notes.finish") }}
   </ha-button>
 </template>

@@ -10,7 +10,7 @@ defineProps<{
   notes: Projection["groups"][number]["notes"][number][];
   scale: Projection["scale"];
 }>();
-const emit = defineEmits<{ finish: []; length: [long: boolean] }>();
+const emit = defineEmits<{ finish: []; measure: [size?: { height: number; available: number }] }>();
 const { i18n } = useRecipeScreenUi();
 const body = useTemplateRef<HTMLElement>("body");
 const long = ref(false);
@@ -20,8 +20,10 @@ watchEffect(
     if (!element) return;
     const measure = () => {
       if (!element.getClientRects().length) return;
-      long.value = element.getBoundingClientRect().height > readingHeight(element);
-      emit("length", long.value);
+      const height = element.getBoundingClientRect().height;
+      const available = readingHeight(element);
+      long.value = height > available;
+      emit("measure", { height, available });
     };
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -33,7 +35,7 @@ watchEffect(
       observer.disconnect();
       window.removeEventListener("resize", measure);
       window.visualViewport?.removeEventListener("resize", measure);
-      emit("length", false);
+      emit("measure");
     });
   },
   { flush: "post" },

@@ -3271,6 +3271,101 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                     reply["error"]["translation_placeholders"]["path"], "$.brew"
                 )
 
+    async def test_brew_notes_distinguish_new_unit_scale_and_legacy_snapshot(
+        self,
+    ) -> None:
+        source = json.loads(await asyncio.to_thread(_RECIPE_NOTES.read_text))
+        recipe_id = (
+            await self._command(
+                "import",
+                document=self._document(source),
+                position=0,
+            )
+        )["result"]["recipe"]["id"]
+
+        async def start(recipe_id: str, **scale: float) -> dict:
+            created = await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-12-10T12:15:00Z",
+                mash_water_volume=20,
+                sparge_water_volume=10,
+                sparge_water_reserve_volume=2,
+                expected_recipe_revision=1,
+                **scale,
+            )
+            self.assertTrue(created["success"], created)
+            batch = created["result"]["batch"]
+            self.assertEqual(batch.get("recipe_scale"), scale.get("recipe_scale"))
+            started = await self._batch_command(
+                "start",
+                batch_id=batch["id"],
+                expected_revision=created["result"]["revision"],
+                expected_recipe_revision=1,
+            )
+            self.assertTrue(started["success"], started)
+            return started["result"]["batch"]
+
+        async def read(batch_id: str) -> dict:
+            return (await self._command("get", namespace="brews", batch_id=batch_id))[
+                "result"
+            ]
+
+        ordinary = await start(recipe_id)
+        explicit = await start(recipe_id, recipe_scale=1)
+        for batch in (ordinary, explicit):
+            self.assertEqual(batch["recipe_scale"], 1)
+            self.assertEqual(
+                (await read(batch["id"]))["recipe_notes"]["scale"], "original"
+            )
+
+        def legacy_snapshot(store: DocumentStore) -> None:
+            with store.transaction():
+                current = store.read("batch", ordinary["id"])
+                assert current is not None
+                del current.payload["recipe_scale"]
+                store.update(
+                    "batch",
+                    ordinary["id"],
+                    current.payload,
+                    summary=batch_summary(current.payload),
+                    expected_revision=current.revision,
+                )
+
+        storage = self.hass.data[STORAGE]
+        await storage.async_run(legacy_snapshot)
+        self.assertEqual(
+            (await read(ordinary["id"]))["recipe_notes"]["scale"], "unknown"
+        )
+        legacy = (await self._batch_command("get", batch_id=ordinary["id"]))["result"][
+            "batch"
+        ]
+        self.assertNotIn("recipe_scale", legacy)
+
+        empty = {
+            **source,
+            "name": "No note text",
+            "notes": "    ",
+            "mash": {
+                **source["mash"],
+                "notes": "  ",
+                "mash_steps": [
+                    {**step, "description": " "}
+                    for step in source["mash"]["mash_steps"]
+                ],
+            },
+            "boil": {"boil_time": source["boil"]["boil_time"]},
+        }
+        del empty["fermentation"], empty["packaging"]
+        empty_id = (
+            await self._command(
+                "import",
+                document=self._document(empty),
+                position=0,
+            )
+        )["result"]["recipe"]["id"]
+        self.assertNotIn("recipe_notes", await read((await start(empty_id))["id"]))
+
     async def test_recipe_notes_survive_scale_start_export_and_catalog_reimport(
         self,
     ) -> None:
@@ -3342,6 +3437,40 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             [group["key"] for group in notes["groups"]],
             ["general", "mash", "boil", "fermentation", "packaging"],
+        )
+        self.assertEqual(started["result"]["batch"]["recipe_scale"], 1.5)
+        self.assertEqual(
+            {
+                group["key"]: [(note["kind"], note["text"]) for note in group["notes"]]
+                for group in notes["groups"]
+            },
+            {
+                "general": [("notes", source["notes"])],
+                "mash": [
+                    ("notes", source["mash"]["notes"]),
+                    *(("step", step["description"]) for step in steps),
+                ],
+                "boil": [
+                    ("description", source["boil"]["description"]),
+                    ("notes", source["boil"]["notes"]),
+                    *(
+                        ("step", step["description"])
+                        for step in source["boil"]["boil_steps"]
+                    ),
+                ],
+                "fermentation": [
+                    ("description", source["fermentation"]["description"]),
+                    ("notes", source["fermentation"]["notes"]),
+                    (
+                        "step",
+                        source["fermentation"]["fermentation_steps"][0]["description"],
+                    ),
+                ],
+                "packaging": [
+                    ("description", source["packaging"]["description"]),
+                    ("notes", source["packaging"]["notes"]),
+                ],
+            },
         )
         mash_notes = notes["groups"][1]["notes"]
         self.assertEqual(
