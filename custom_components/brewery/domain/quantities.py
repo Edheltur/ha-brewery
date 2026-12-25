@@ -1,4 +1,4 @@
-"""Nominal mass and volume values for brewery calculations."""
+"""Physical quantities and unit conversions for brewery calculations."""
 
 from collections.abc import Mapping
 from decimal import Context, Decimal, localcontext
@@ -11,6 +11,8 @@ from pint import Quantity, UnitRegistry
 from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
     MassType,
     MassUnitType,
+    PressureType,
+    PressureUnitType,
     TemperatureUnitType,
     UnitType,
     VolumeType,
@@ -169,6 +171,20 @@ class Volume(_Quantity[VolumeUnitType]):
 
     def to_dict(self) -> VolumeType:
         """Return a fresh BeerJSON volume document."""
+        return {"value": _finite_number(self._quantity.magnitude), "unit": self._unit}
+
+
+@final
+class GaugePressure(_Quantity[PressureUnitType]):
+    """Pressure relative to atmosphere, expressed in a BeerJSON pressure unit."""
+
+    __slots__ = ()
+    _units: Mapping[PressureUnitType, str] = MappingProxyType(
+        {"bar": "bar", "kPa": "kilopascal", "psi": "psi"}
+    )
+
+    def to_dict(self) -> PressureType:
+        """Return a fresh BeerJSON pressure document."""
         return {"value": _finite_number(self._quantity.magnitude), "unit": self._unit}
 
 
