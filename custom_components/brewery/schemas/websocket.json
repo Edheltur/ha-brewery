@@ -323,9 +323,22 @@
       },
       "additionalProperties": false
     },
+    "BrewManualAddition": {
+      "type": "object",
+      "properties": {
+        "position": {"$ref": "#/$defs/DiagnosticPosition"},
+        "phase": {"enum": ["mash", "boil", "cooling"]},
+        "timing": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/timing.json#/$defs/TimingType"},
+        "preparation": {"type": "boolean"},
+        "missing_operation": {"type": "boolean"}
+      },
+      "required": ["position", "timing", "preparation", "missing_operation"],
+      "additionalProperties": false
+    },
     "BrewAdditionRow": {
       "type": "object",
       "properties": {
+        "author_condition": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/timing.json#/$defs/TimingType"},
         "fermentable_type": {"type": "string"},
         "kind": {
           "enum": [
@@ -442,6 +455,7 @@
         "time_zone": {"type": "string"},
         "additions": {"type": "array", "items": {"$ref": "#/$defs/BrewAdditionRow"}},
         "recipe_notes": {"$ref": "#/$defs/BrewRecipeNotes"},
+        "manual_additions": {"type": "array", "items": {"$ref": "#/$defs/BrewManualAddition"}},
         "stage_program": {"$ref": "#/$defs/BrewStageProgram"},
         "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
         "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},
@@ -2059,6 +2073,7 @@
       "title": "BatchPlanningResult",
       "type": "object",
       "properties": {
+        "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/RecipeDiagnostic"}},
         "batch": { "$ref": "batch.json" },
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },

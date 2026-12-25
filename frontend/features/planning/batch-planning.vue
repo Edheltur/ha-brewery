@@ -59,6 +59,7 @@ import WaterSaltTable from "../water/water-salt-table.vue";
 import { hasFermentation } from "../fermentation/fermentation-data";
 import { useDeletion } from "../catalog/use-deletion";
 import IngredientTable from "../recipe/ingredient-table.vue";
+import RecipeDiagnostics from "../recipe/recipe-diagnostics.vue";
 import RecipeNotes from "../recipe/recipe-notes.vue";
 import RecipeIngredients from "../recipe/recipe-ingredients.vue";
 import MashPhReference from "../water/mash-ph-reference.vue";
@@ -1027,10 +1028,25 @@ const waterBlock = computed(() => {
     ? state
     : undefined;
 });
+const overview = useTemplateRef<HTMLElement>("overview");
+function restoreOverviewFocus() {
+  void nextTick(() => overview.value?.focus({ preventScroll: true }));
+}
+
+const startDiagnosticReasons = computed(() =>
+  (reloadRequired.value ? [] : (batch.value?.diagnostics ?? []))
+    .filter((group) => group.actions?.includes("start"))
+    .map((group) =>
+      group.code === "unsupported_mash"
+        ? ("recipe.diagnostics.detail_unsupported_mash" as const)
+        : ("recipe.diagnostics.detail_invalid_grain" as const),
+    ),
+);
 const canStart = computed(
   () =>
     status.value !== undefined &&
     !batch.value?.scaling_outdated &&
+    !startDiagnosticReasons.value.length &&
     !technologyBlocked() &&
     !waterDirty.value &&
     !activeScale.value &&
@@ -1041,6 +1057,7 @@ const startReasons = computed(() => {
   const block = waterBlock.value;
   return (
     [
+      ...startDiagnosticReasons.value,
       batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
       block === "required"
         ? "ui.planning.mineralization_missing"
@@ -2230,6 +2247,7 @@ watch(technologyEditable, (editable) => {
         v-if="batch"
         v-show="tab === 'overview'"
         id="batch-panel-overview"
+        ref="overview"
         role="tabpanel"
         aria-labelledby="batch-tab-overview"
         tabindex="0"
@@ -2242,6 +2260,18 @@ watch(technologyEditable, (editable) => {
           :number-format="hass.locale?.number_format"
           :i18n="i18n"
         />
+        <RecipeDiagnostics
+          v-if="hass"
+          :key="batch.batch.id"
+          :diagnostics="batch.diagnostics"
+          :language="hass.language"
+          :number-format="hass.locale?.number_format"
+          :i18n="i18n"
+          @focused-panel-removed="restoreOverviewFocus"
+        />
+        <p v-if="!reloadRequired && batch.diagnostics === undefined" role="status">
+          {{ i18n.t("recipe.diagnostics.unavailable") }}
+        </p>
         <RecipeNotes
           v-if="savedRecipe"
           :key="batch.batch.id"

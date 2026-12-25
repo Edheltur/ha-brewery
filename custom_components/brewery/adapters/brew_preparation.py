@@ -4,11 +4,14 @@ from math import fsum
 from typing import TYPE_CHECKING
 
 from ..domain.efsm.addition_timing import (  # noqa: TID252
+    author_phase,
     boil_times,
     duration_seconds,
     has_mash_water_heating,
     initial_charge,
+    manual_additions,
     recipe_ingredient,
+    requires_manual_timing,
     time_only,
 )
 from ..domain.efsm.report_measurements import mash_water_balance  # noqa: TID252
@@ -17,6 +20,7 @@ from ..domain.tempered_volumes import (  # noqa: TID252
     REFERENCE_TEMPERATURE_C,
     TemperedVolume,
 )
+from .recipe_diagnostics import diagnostic_position
 
 if TYPE_CHECKING:
     from ..domain.efsm.addition_timing import PlannedActionTime  # noqa: TID252
@@ -158,6 +162,11 @@ def addition_rows(
                 "amount": addition.amount,
                 "command": row.command,
                 **(
+                    {"author_condition": addition.timing}
+                    if requires_manual_timing(row, boil_time)
+                    else {}
+                ),
+                **(
                     {"color": fermentable["color"]}
                     if fermentable is not None
                     and addition.kind == "malt"
@@ -182,3 +191,31 @@ def addition_rows(
             }
         )
     return positions
+
+
+def manual_addition_rows(
+    brew: StartedBrew, plan: tuple[PlannedActionTime, ...]
+) -> list[dict[str, object]]:
+    """Project exceptions independently of numbered operations."""
+    recipe = brew["recipe"]["beerjson"]
+    missing = {
+        (addition.kind, addition.index): addition
+        for addition in manual_additions(recipe, plan)
+    }
+    exceptions = dict(missing)
+    for row in plan:
+        addition = row.addition
+        if addition is not None and addition.kind == "malt":
+            if addition.amount["value"] != 0 and not is_mass(addition.amount):
+                exceptions[(addition.kind, addition.index)] = addition
+
+    return [
+        {
+            "position": diagnostic_position(addition),
+            "timing": addition.timing,
+            **({"phase": phase} if (phase := author_phase(addition)) else {}),
+            "preparation": addition.kind == "malt" and not is_mass(addition.amount),
+            "missing_operation": identity in missing,
+        }
+        for identity, addition in exceptions.items()
+    ]

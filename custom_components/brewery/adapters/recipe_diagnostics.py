@@ -13,13 +13,17 @@ from custom_components.brewery.domain.calculations.recipe_scaling import (
     scaled_amount,
     scaling_basis,
 )
+from custom_components.brewery.domain.calculations.recipe_style import (
+    recipe_style_ranges,
+)
 from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
     water_volume_defaults,
 )
 from custom_components.brewery.domain.efsm.addition_timing import (
-    boil_times,
+    manual_additions,
     recipe_action_time_plan,
+    requires_manual_timing,
 )
 from custom_components.brewery.domain.efsm.brew_report import (
     extract_phase,
@@ -34,6 +38,8 @@ if TYPE_CHECKING:
     from custom_components.brewery.domain.calculations.recipe_composition import (
         RecipeComposition,
     )
+    from custom_components.brewery.domain.efsm.addition_timing import RecipeAddition
+    from custom_components.brewery.models.generated.bjcp import Style
     from custom_components.brewery.models.generated.process import Process
     from custom_components.brewery.models.generated.recipe import Recipe
     from custom_components.brewery.models.generated.vendor.beerjson.recipe import (
@@ -41,11 +47,14 @@ if TYPE_CHECKING:
     )
     from custom_components.brewery.models.generated.websocket import (
         DiagnosticPosition,
+        DiagnosticRange,
         RecipeDiagnostic,
     )
 
 
-def _water_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
+def _water_issues(
+    recipe: Recipe, saved_volumes: tuple[bool, bool] | None
+) -> list[RecipeDiagnostic]:
     result: list[RecipeDiagnostic] = []
     try:
         mash, sparge, _ = water_volume_defaults(recipe)
@@ -55,7 +64,7 @@ def _water_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
                 "code": "unsupported_mash",
                 "severity": "error",
                 "mash_type": str(error),
-                "actions": ["plan"],
+                "actions": ["plan" if saved_volumes is None else "start"],
             }
         )
     else:
@@ -70,6 +79,13 @@ def _water_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
             scale_unavailable = True
         else:
             scale_unavailable = False
+        if saved_volumes is not None:
+            mash_saved, sparge_saved = saved_volumes
+            missing = [
+                volume
+                for volume in missing
+                if not (mash_saved if volume == "mash" else sparge_saved)
+            ]
         if missing or scale_unavailable:
             result.append(
                 {
@@ -131,41 +147,40 @@ def _ingredient_issues(recipe: Recipe) -> list[RecipeDiagnostic]:
     return result
 
 
+def diagnostic_position(addition: RecipeAddition) -> DiagnosticPosition:
+    """Preserve the identity and absolute dose of a recipe position."""
+    array_name: Literal[
+        "fermentable_additions", "hop_additions", "miscellaneous_additions"
+    ]
+    match addition.kind:
+        case "malt" | "fermentable":
+            array_name = "fermentable_additions"
+        case "hop":
+            array_name = "hop_additions"
+        case "miscellaneous":
+            array_name = "miscellaneous_additions"
+    return {
+        "array": array_name,
+        "index": addition.index,
+        "name": addition.name,
+        "amount": {"unit": addition.amount["unit"], "value": addition.amount["value"]},
+    }
+
+
 def _addition_issues(beer: RecipeType, process: Process) -> list[RecipeDiagnostic]:
     result: list[RecipeDiagnostic] = []
-    manual: list[DiagnosticPosition] = []
-    untimed: list[DiagnosticPosition] = []
     boil_time = beer["boil"]["boil_time"] if "boil" in beer else None
-    for row in recipe_action_time_plan(beer, process):
-        addition = row.addition
-        if addition is None or addition.amount["value"] == 0:
-            continue
-        array_name: Literal[
-            "fermentable_additions", "hop_additions", "miscellaneous_additions"
-        ]
-        match addition.kind:
-            case "malt" | "fermentable":
-                array_name = "fermentable_additions"
-            case "hop":
-                array_name = "hop_additions"
-            case "miscellaneous":
-                array_name = "miscellaneous_additions"
-        position: DiagnosticPosition = {
-            "array": array_name,
-            "index": addition.index,
-            "name": addition.name,
-            "amount": {
-                "unit": addition.amount["unit"],
-                "value": addition.amount["value"],
-            },
-        }
-        if row.stage is None:
-            manual.append(position)
-        elif row.command is not None and (
-            row.timing is None
-            or (row.phase == "boil" and boil_times(row, boil_time) == (None, None))
-        ):
-            untimed.append(position)
+    plan = recipe_action_time_plan(beer, process)
+    manual = [
+        diagnostic_position(addition) for addition in manual_additions(beer, plan)
+    ]
+    untimed = [
+        diagnostic_position(row.addition)
+        for row in plan
+        if row.addition is not None
+        and row.addition.amount["value"] != 0
+        and requires_manual_timing(row, boil_time)
+    ]
     if manual:
         result.append(
             {"code": "manual_operation", "severity": "warning", "positions": manual}
@@ -268,12 +283,17 @@ def _combine_ingredient_issues(
 
 
 def recipe_diagnostics(
-    recipe: Recipe, process: Process, composition: RecipeComposition
+    recipe: Recipe,
+    process: Process,
+    composition: RecipeComposition | None = None,
+    *,
+    original: Recipe | None = None,
+    saved_volumes: tuple[bool, bool] | None = None,
 ) -> list[RecipeDiagnostic]:
     """Describe limitations that can be determined before brewing."""
     beer = recipe["beerjson"]
     result = [
-        *_water_issues(recipe),
+        *_water_issues(original if original is not None else recipe, saved_volumes),
         *_combine_ingredient_issues(
             [
                 *_ingredient_issues(recipe),
@@ -293,16 +313,17 @@ def recipe_diagnostics(
         report_unavailable = planned_liters(beer.get("batch_size")) is None
     except TypeError, ValueError:
         report_unavailable = True
-    if report_unavailable or composition.invalid_batch_volume:
+    per_liter_unavailable = composition is not None and composition.invalid_batch_volume
+    if report_unavailable or per_liter_unavailable:
         result.append(
             {
                 "code": "batch_size",
                 "severity": "info",
                 "planned_volume_unavailable": report_unavailable,
-                "per_liter_unavailable": composition.invalid_batch_volume,
+                "per_liter_unavailable": per_liter_unavailable,
             }
         )
-    unmatched = composition.invalid_grain.copy()
+    unmatched = composition.invalid_grain.copy() if composition is not None else set()
     for group in result:
         if group["code"] not in {
             "grain_volume",
@@ -319,7 +340,7 @@ def recipe_diagnostics(
         if indices & unmatched:
             group["grain_shares_unavailable"] = True
             unmatched -= indices
-    if unmatched or composition.invalid_grain_total:
+    if unmatched or (composition is not None and composition.invalid_grain_total):
         positions: list[DiagnosticPosition] = [
             {
                 "array": "fermentable_additions",
@@ -344,4 +365,24 @@ def recipe_diagnostics(
     return sorted(
         result,
         key=lambda group: {"error": 0, "warning": 1, "info": 2}[group["severity"]],
+    )
+
+
+def style_diagnostics(beer: RecipeType, match: Style | None) -> list[RecipeDiagnostic]:
+    """Describe deviations from the same intervals used for recipe targets."""
+    deviations: list[DiagnosticRange] = [
+        {
+            "metric": interval.metric,
+            "min": interval.minimum,
+            "max": interval.maximum,
+            "value": interval.value,
+            "unit": interval.unit,
+        }
+        for interval in recipe_style_ranges(beer, match)
+        if interval.outside
+    ]
+    return (
+        [{"code": "bjcp", "severity": "warning", "ranges": deviations}]
+        if deviations
+        else []
     )

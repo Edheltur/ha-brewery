@@ -268,8 +268,37 @@ export function brewDisplay(
       : { compact: minute, label };
   }
 
+  type ManualAddition = NonNullable<BrewState["manual_additions"]>[number];
+  function authorCondition(timing: ManualAddition["timing"], phase?: ManualAddition["phase"]) {
+    const time = quantity(timing.time);
+    return [
+      time &&
+        (phase
+          ? `${i18n.t(phase === "mash" ? "brew.preparation.from_start" : "brew.preparation.to_end")} ${time}`
+          : time),
+      timing.step === undefined
+        ? undefined
+        : i18n.t("brew.preparation.manual_step", { step: timing.step }),
+      timing.duration &&
+        i18n.t("brew.preparation.manual_duration", { duration: quantity(timing.duration) ?? "" }),
+      quantity(timing.pH),
+      quantity(timing.specific_gravity),
+      timing.continuous && i18n.t("brew.preparation.manual_continuous"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
     const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
+    if (position.author_condition) {
+      return [
+        authorCondition(position.author_condition, phase),
+        i18n.t("brew.preparation.manual_timing"),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
     if (phase === "cooling" && start !== null) {
       return [localize("process.stages.cooling.title"), quantity(temperature)]
         .filter(Boolean)
@@ -299,6 +328,7 @@ export function brewDisplay(
 
   return {
     quantity,
+    authorCondition,
     measurement,
     command,
     volumeAtReference,

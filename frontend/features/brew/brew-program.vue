@@ -212,7 +212,11 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               {{ display.additionAmount(addition)?.replace(/ (?=\S+$)/, " ") }}
             </td>
             <template
-              v-if="addition.from_start_seconds !== null && addition.to_end_seconds !== null"
+              v-if="
+                !addition.author_condition &&
+                addition.from_start_seconds !== null &&
+                addition.to_end_seconds !== null
+              "
             >
               <td
                 v-for="(elapsed, index) in [addition.from_start_seconds, addition.to_end_seconds]"

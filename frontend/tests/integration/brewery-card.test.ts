@@ -13310,6 +13310,100 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
   },
 );
 
+it("retains batch diagnostics and recipe notes through reconnect until a fresh overview arrives", async () => {
+  const plannedAt = "2026-12-09T14:00:00Z";
+  const initial = {
+    batch: {
+      id: "batch-1",
+      brew: { recipe_id: stout.recipe.id, planned_at: plannedAt, journal: [] },
+    },
+    revision: 1,
+    effective_recipe: {
+      ...stout.recipe,
+      beerjson: { ...stout.recipe.beerjson, notes: "Keep the brew day notes open." },
+    },
+    diagnostics: [{ code: "boil_time", severity: "info" }],
+  };
+  const clean = { ...initial, revision: 2, diagnostics: [] };
+  const late = Promise.withResolvers<typeof initial>();
+  const fresh = Promise.withResolvers<typeof clean>();
+  const reads = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(late.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: initial.batch.id,
+            recipe_id: stout.recipe.id,
+            recipe_name: stout.recipe.beerjson.name,
+            planned_at: plannedAt,
+            status: "planned",
+            revision: 1,
+          },
+        ];
+      case "brewery/batches/get":
+        return reads();
+      default:
+        throw new Error(type);
+    }
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    false,
+    undefined,
+    connection,
+  ).shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const diagnostics = () =>
+    root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() => expect(diagnostics()).toBeTruthy());
+  const panel = diagnostics()!;
+  const notes = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
+    (section) => section.header === "Recipe notes",
+  )!;
+  const count = callWS.mock.calls.length;
+  notes.shadowRoot!.querySelector("button")!.click();
+  const button = panel.shadowRoot!.querySelector("button")!;
+  button.click();
+  button.focus();
+  expect(callWS.mock.calls).toHaveLength(count);
+  const overview = root.querySelector<HTMLElement>("#batch-panel-overview")!;
+  const restoreFocus = vi.spyOn(overview, "focus");
+
+  function reconnect() {
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  }
+  reconnect();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  expect(diagnostics()).toBe(panel);
+  expect(panel.expanded).toBe(true);
+  expect(notes.expanded).toBe(true);
+  reconnect();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+  fresh.resolve(clean);
+  await vi.waitFor(() => expect(diagnostics()).toBeNull());
+  expect(restoreFocus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(notes.isConnected && notes.expanded).toBe(true);
+  late.resolve(initial);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(diagnostics()).toBeNull();
+});
+
 it("keeps the mounted recipe coherent across reconnect and ignores a superseded diagnostic read", async () => {
   const initial = {
     ...stout,

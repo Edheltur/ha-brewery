@@ -69,7 +69,7 @@ from .fermentation import async_transfer_flow
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
-from .recipe_diagnostics import recipe_diagnostics
+from .recipe_diagnostics import recipe_diagnostics, style_diagnostics
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,7 +90,6 @@ if TYPE_CHECKING:
         BeerJsonExport,
         CatalogEvent,
         CatalogWaterProfileOption,
-        DiagnosticRange,
         RecipeBjcpStyle,
         RecipeListEntry,
         RecipePreview,
@@ -257,22 +256,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             }
             for interval in ranges
         ]
-    deviations: list[DiagnosticRange] = [
-        {
-            "metric": interval.metric,
-            "min": interval.minimum,
-            "max": interval.maximum,
-            "value": interval.value,
-            "unit": interval.unit,
-        }
-        for interval in ranges
-        if interval.outside
-    ]
-    if deviations:
-        diagnostics.append(
-            {"code": "bjcp", "severity": "warning", "ranges": deviations}
-        )
-    result["diagnostics"] = diagnostics
+    result["diagnostics"] = diagnostics + style_diagnostics(beerjson, match)
     return result
 
 

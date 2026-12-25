@@ -497,6 +497,13 @@
       "chiller_installed": "Immersion chiller installed",
       "automatic_temperature": "Initial temperature (automatic)",
       "heating_hint": "Add the grain after heating. Start the stirrer if using one",
+      "manual_step": "Step {step}",
+      "manual_duration": "Duration {duration}",
+      "manual_continuous": "Continuous addition",
+      "manual_timing": "Control the timing manually",
+      "manual_unknown_phase": "Phase unknown",
+      "manual_operation": "Add manually. No separate operation is available.",
+      "manual_grain": "Account for this grain manually. Its mass is excluded from the mash ratio.",
       "incomplete_additions": "Some recipe additions have no supported phase. Check the original recipe.",
       "milling_selected": "Grain selected for milling"
     },
