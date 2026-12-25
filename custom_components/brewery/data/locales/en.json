@@ -1261,6 +1261,12 @@
   },
   "ui": {
     "recipe_notes": {
+      "finish": "Finish reading",
+      "local_mash": "Mash and sparge notes",
+      "local_boil": "Boil notes",
+      "field_description": "Description",
+      "field_notes": "Notes",
+      "step": "Step description: {name}",
       "title": "Recipe notes",
       "general": "General",
       "mash": "Mash",

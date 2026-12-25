@@ -256,6 +256,7 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "source_index": {"type": "integer", "minimum": 0},
                   "name": {
                     "type": "string"
                   },
@@ -392,6 +393,42 @@
       ],
       "additionalProperties": false
     },
+    "BrewRecipeNotes": {
+      "type": "object",
+      "properties": {
+        "scale": {"enum": ["original", "scaled", "unknown"]},
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {"enum": ["general", "mash", "boil", "fermentation", "packaging"]},
+              "notes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"enum": ["description", "notes", "step"]},
+                    "text": {"type": "string"},
+                    "title": {"type": "string"},
+                    "source_index": {"type": "integer", "minimum": 0},
+                    "sparge": {"type": "boolean"}
+                  },
+                  "required": ["kind", "text"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["key", "notes"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["scale", "groups"],
+      "additionalProperties": false
+    },
     "BrewState": {
       "type": "object",
       "properties": {
@@ -404,6 +441,7 @@
         "observed_at": {"type": "string"},
         "time_zone": {"type": "string"},
         "additions": {"type": "array", "items": {"$ref": "#/$defs/BrewAdditionRow"}},
+        "recipe_notes": {"$ref": "#/$defs/BrewRecipeNotes"},
         "stage_program": {"$ref": "#/$defs/BrewStageProgram"},
         "commands": {"type": "array", "items": {"$ref": "#/$defs/BrewCommand"}},
         "cooling": {"type": "array", "items": {"$ref": "#/$defs/BrewReportTemperaturePoint"}},

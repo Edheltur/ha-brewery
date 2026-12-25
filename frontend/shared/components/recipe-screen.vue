@@ -73,9 +73,11 @@ const showLoader = useDelayedPending(() => initial.value, 500);
         {{ backLabel }}
       </ha-button>
       <h2 v-if="navigationTitle && !initial">{{ navigationTitle }}</h2>
+      <slot v-if="!initial && components === 'ready'" name="navigation-action" />
     </div>
     <div v-if="title && !initial" class="heading">
       <slot name="heading"><h2 :tabindex="focusableTitle ? -1 : undefined">{{ title }}</h2></slot>
+      <slot v-if="components === 'ready'" name="navigation-action" />
     </div>
     <div v-if="!initial && components === 'ready'" class="screen-content" :inert="blockActions">
       <slot />

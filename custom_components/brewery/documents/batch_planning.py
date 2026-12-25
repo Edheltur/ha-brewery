@@ -560,6 +560,7 @@ class BatchPlanning:
                 "mash_ph_target", default_mash_ph_target()
             )
             _validate_mash_ph_target(target)
+            batch["recipe_scale"] = scale
             batch["brew"] = started
             return self._update(batch, expected_revision)
 

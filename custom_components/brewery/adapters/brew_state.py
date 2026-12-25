@@ -152,6 +152,71 @@ def _project_volume_and_yeast(
             cast("FormDefinition", view["form"])["data"]["value"] = value
 
 
+def _recipe_notes(batch: Batch, brew: StartedBrew) -> dict[str, object] | None:
+    recipe = brew["recipe"]["beerjson"]
+    profiles: tuple[
+        tuple[
+            str, Mapping[str, object], tuple[str, ...], tuple[Mapping[str, object], ...]
+        ],
+        ...,
+    ] = (
+        ("general", recipe, ("notes",), ()),
+        (
+            "mash",
+            recipe.get("mash", {}),
+            ("notes",),
+            tuple(recipe["mash"]["mash_steps"]) if "mash" in recipe else (),
+        ),
+        (
+            "boil",
+            recipe.get("boil", {}),
+            ("description", "notes"),
+            tuple(recipe["boil"].get("boil_steps", [])) if "boil" in recipe else (),
+        ),
+        (
+            "fermentation",
+            recipe.get("fermentation", {}),
+            ("description", "notes"),
+            tuple(recipe["fermentation"]["fermentation_steps"])
+            if "fermentation" in recipe
+            else (),
+        ),
+        ("packaging", recipe.get("packaging", {}), ("description", "notes"), ()),
+    )
+    groups = []
+    for key, profile, fields, steps in profiles:
+        notes: list[dict[str, object]] = []
+        for field in fields:
+            text = profile.get(field)
+            if isinstance(text, str) and text.strip():
+                notes.append({"kind": field, "text": text})
+        for index, step in enumerate(steps):
+            text = step.get("description")
+            if isinstance(text, str) and text.strip():
+                notes.append(
+                    {
+                        "kind": "step",
+                        "text": text,
+                        "title": step["name"],
+                        "source_index": index,
+                        **(
+                            {"sparge": True}
+                            if key == "mash" and step["type"] == "sparge"
+                            else {}
+                        ),
+                    }
+                )
+        if notes:
+            groups.append({"key": key, "notes": notes})
+    if not groups:
+        return None
+    scale = batch.get("recipe_scale")
+    return {
+        "scale": "unknown" if scale is None else "original" if scale == 1 else "scaled",
+        "groups": groups,
+    }
+
+
 def project(
     journal: BrewJournal,
     current: StoredDocument[Batch],
@@ -168,6 +233,7 @@ def project(
     recipe = brew["recipe"]["beerjson"]
     additions = addition_rows(brew, plan, stage.stage)
     program = stage_program(batch, brew, stage.stage, plan, context)
+    notes = _recipe_notes(batch, brew)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
     target = batch.get("clarifications", {}).get("mash_ph_target")
@@ -247,6 +313,7 @@ def project(
         "time_zone": zone.key,
         **({"mash_ph_target": target} if target is not None else {}),
         "commands": commands,
+        **({"recipe_notes": notes} if notes is not None else {}),
         **({"additions": additions} if additions else {}),
         **({"stage_program": program} if program is not None else {}),
         "sparge": None

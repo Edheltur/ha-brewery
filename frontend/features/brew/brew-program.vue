@@ -2,8 +2,11 @@
 import { additionAppearanceKind } from "../recipe/ingredient-appearance";
 import IngredientIcon from "../recipe/ingredient-icon.vue";
 import { instrumentType } from "../../shared/formatting/instrument-display";
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
+import BrewNoteBody from "./brew-note-body.vue";
+import BrewNoteTrigger from "./brew-note-trigger.vue";
+import { useBrewNoteReading } from "./brew-note-reading";
 import { brewDisplay } from "./brew-display";
 import GrainConditioning from "../planning/grain-conditioning.vue";
 import GrainSummary from "../planning/grain-summary.vue";
@@ -12,10 +15,28 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 const props = defineProps<{
   program: NonNullable<BrewState["stage_program"]>;
+  mashNotes?: BrewState["recipe_notes"];
   section?: "grain" | "water" | "brewery" | "instruments" | "heating";
   timeZone: string;
 }>();
 const { i18n, formatting } = useRecipeScreenUi();
+const id = useId();
+const reading = useBrewNoteReading();
+const stepNotes = computed(
+  () =>
+    new Map(
+      props.mashNotes?.groups
+        .find(({ key }) => key === "mash")
+        ?.notes.filter(({ kind, sparge }) => kind === "step" && !sparge)
+        .map((note) => [note.source_index, note]),
+    ),
+);
+const rests = computed(() =>
+  props.program.mash?.rests.map((rest) => ({
+    ...rest,
+    note: stepNotes.value.get(rest.source_index),
+  })),
+);
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.timeZone));
 </script>
 
@@ -118,11 +139,33 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </h4>
     <table :aria-label="i18n.t('brew.preparation.rests')">
       <tbody>
-        <tr v-for="(rest, index) in program.mash.rests" :key="index">
-          <td>{{ rest.name }}</td>
-          <td class="quantity">{{ display.quantity(rest.temperature, "measurement") }}</td>
-          <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
-        </tr>
+        <template v-for="(rest, index) in rests" :key="rest.source_index ?? index">
+          <tr>
+            <td>
+              <span :class="{ 'rest-with-note': rest.note }">
+                <span>{{ rest.name }}</span>
+                <BrewNoteTrigger
+                  v-if="rest.note"
+                  :area="`mash-${rest.source_index}`"
+                  :controls="`${id}-note-${rest.source_index}`"
+                  :label="i18n.t('ui.recipe_notes.step', { name: rest.name })"
+                />
+              </span>
+            </td>
+            <td class="quantity">{{ display.quantity(rest.temperature, "measurement") }}</td>
+            <td class="quantity">{{ display.programTime(rest.seconds).label }}</td>
+          </tr>
+          <tr v-if="rest.note" :hidden="reading?.opened.value !== `mash-${rest.source_index}`">
+            <td :id="`${id}-note-${rest.source_index}`" colspan="3">
+              <BrewNoteBody
+                v-if="mashNotes && reading && reading.opened.value === `mash-${rest.source_index}`"
+                :notes="[{ ...rest.note, title: undefined }]"
+                :scale="mashNotes.scale"
+                @finish="reading.finish()"
+              />
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
   </template>
@@ -222,6 +265,12 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 </template>
 
 <style scoped>
+.rest-with-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ha-space-1, 4px);
+}
 .hint {
   color: var(--secondary-text-color);
 }

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from "vue";
+import { computed, useId, useTemplateRef, watch } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { callBreweryWS } from "../../websocket/home-assistant";
 import { provideBrewClock } from "./brew-clock";
 import BrewControls from "./brew-controls.vue";
+import BrewNoteTrigger from "./brew-note-trigger.vue";
+import { provideBrewNoteReading, type createBrewNotePosition } from "./brew-note-reading";
 import BrewJournal from "./brew-journal.vue";
 import RecipeScreen from "../../shared/components/recipe-screen.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
@@ -13,6 +15,7 @@ const props = defineProps<{
   batchId: string;
   journal: boolean;
   initialState?: BrewState;
+  notePosition?: ReturnType<typeof createBrewNotePosition>;
   recipeName?: string;
   canBack: boolean;
 }>();
@@ -28,6 +31,8 @@ const { state, live, loading, failure, accept, refresh } = useBrewState(
   onlineContext,
   props.initialState,
 );
+const reading = provideBrewNoteReading(() => state.value, props.notePosition);
+const notesId = useId();
 const editor = useTemplateRef<{ blocked: boolean }>("editor");
 const pending = computed(() => Boolean(editor.value?.blocked));
 defineExpose({ pending, state });
@@ -85,6 +90,19 @@ async function mutate(request: BrewRequest) {
     :requires="journal ? ['expansion', 'dialog'] : ['expansion', 'dialog', 'dropdown']"
     @back="emit('back')"
   >
+    <template #navigation-action>
+      <BrewNoteTrigger
+        v-if="
+          !journal &&
+          state?.recipe_notes &&
+          state.stage !== 'completed' &&
+          state.stage !== 'cancelled'
+        "
+        area="reference"
+        :controls="notesId"
+        :label="i18n.t('ui.recipe_notes.title')"
+      />
+    </template>
     <template v-if="state">
       <BrewJournal
         v-if="journal"
@@ -101,6 +119,7 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :mutate="mutate"
         :refresh="refresh"
+        :notes-id="notesId"
         @open-report="emit('openReport', 'manual')"
         @open-journal="emit('openJournal', batchId)"
       />
