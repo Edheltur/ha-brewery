@@ -196,6 +196,14 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             read["result"]["style_ranges"],
         )
 
+        (bjcp,) = [
+            group for group in read["result"]["diagnostics"] if group["code"] == "bjcp"
+        ]
+        self.assertIn(
+            {"metric": "color", "min": 3.94, "max": 5.91, "value": 10, "unit": "EBC"},
+            bjcp["ranges"],
+        )
+
     async def test_recipe_diagnostics_belong_to_read_revision(self) -> None:
         recipe = {
             **self.original,
@@ -269,6 +277,17 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             diagnostics["grain_volume"]["extract_points"], ["mash", "boil", "transfer"]
         )
+        recipe["ingredients"] = {
+            **recipe["ingredients"],
+            "fermentable_additions": [
+                original_grain,
+                {
+                    **original_grain,
+                    "name": "Zero grain",
+                    "amount": {"value": 0, "unit": "l"},
+                },
+            ],
+        }
         reimported = await self._command(
             "reimport",
             recipe_id=recipe_id,
@@ -282,6 +301,26 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(current["revision"], reimported["result"]["revision"])
         self.assertEqual(current["recipe"]["beerjson"], recipe)
         self.assertEqual(current["diagnostics"], [])
+
+        invalid_targets = {
+            **recipe,
+            "efficiency": {"brewhouse": {"value": -1, "unit": "%"}},
+            "batch_size": {"value": -1, "unit": "l"},
+        }
+        changed = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            expected_revision=current["revision"],
+            document=self._document(invalid_targets),
+            position=0,
+        )
+        self.assertTrue(changed["success"], changed)
+        diagnostics = (await self._command("get", recipe_id=recipe_id))["result"][
+            "diagnostics"
+        ]
+        self.assertEqual(
+            {group["code"] for group in diagnostics}, {"efficiency", "batch_size"}
+        )
 
     async def test_recipe_diagnostics_distinguish_operations_timing_and_report_scope(
         self,

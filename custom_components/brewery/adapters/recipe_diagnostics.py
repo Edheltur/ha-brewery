@@ -186,7 +186,7 @@ def _extract_issues(beer: RecipeType) -> list[RecipeDiagnostic]:
             continue
         amount = ingredient["amount"]
         grain = ingredient["type"] == "grain"
-        volume_grain = grain and not is_mass(amount)
+        volume_grain = grain and not is_mass(amount) and amount["value"] != 0
         points: list[Literal["mash", "boil", "transfer"]] = []
         if amount["value"] > 0 and extract_potential_kg(ingredient) is None:
             if phase == "mashing" or (
