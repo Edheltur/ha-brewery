@@ -13379,8 +13379,8 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
   button.click();
   button.focus();
   expect(callWS.mock.calls).toHaveLength(count);
-  const overview = root.querySelector<HTMLElement>("#batch-panel-overview")!;
-  const restoreFocus = vi.spyOn(overview, "focus");
+  const heading = root.querySelector<HTMLElement>(".recipe-heading h2")!;
+  const restoreFocus = vi.spyOn(heading, "focus");
 
   function reconnect() {
     connection.connected = false;

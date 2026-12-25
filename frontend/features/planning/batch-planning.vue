@@ -1029,8 +1029,9 @@ const waterBlock = computed(() => {
     : undefined;
 });
 const overview = useTemplateRef<HTMLElement>("overview");
+const batchHeading = useTemplateRef<HTMLElement>("batchHeading");
 function restoreOverviewFocus() {
-  void nextTick(() => overview.value?.focus({ preventScroll: true }));
+  void nextTick(() => (batchHeading.value ?? overview.value)?.focus({ preventScroll: true }));
 }
 
 const startDiagnosticReasons = computed(() =>
@@ -2132,7 +2133,7 @@ watch(technologyEditable, (editable) => {
   >
     <template v-if="batch && recipeName" #heading>
       <RecipeHeading :glass="batch.glass" :color="savedRecipe?.beerjson.color_estimate"
-        ><h2>{{ recipeName }}</h2></RecipeHeading
+        ><h2 ref="batchHeading" tabindex="-1">{{ recipeName }}</h2></RecipeHeading
       >
     </template>
     <ha-alert v-if="uncertain" alert-type="error" role="alert">
