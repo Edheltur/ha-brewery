@@ -196,6 +196,268 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             read["result"]["style_ranges"],
         )
 
+        (bjcp,) = [
+            group for group in read["result"]["diagnostics"] if group["code"] == "bjcp"
+        ]
+        self.assertIn(
+            {"metric": "color", "min": 3.94, "max": 5.91, "value": 10, "unit": "EBC"},
+            bjcp["ranges"],
+        )
+
+    async def test_recipe_diagnostics_belong_to_read_revision(self) -> None:
+        recipe = {
+            **self.original,
+            "mash": {
+                "name": "Infusion and zero sparge",
+                "grain_temperature": {"value": 20, "unit": "C"},
+                "mash_steps": [
+                    {
+                        "name": name,
+                        "type": kind,
+                        "amount": {"value": value, "unit": "l"},
+                        "step_temperature": {"value": 67, "unit": "C"},
+                        "step_time": {"value": 60, "unit": "min"},
+                    }
+                    for name, kind, value in [
+                        ("Mash", "infusion", 20),
+                        ("Sparge", "sparge", 0),
+                    ]
+                ],
+            },
+            "boil": {"boil_time": {"value": 60, "unit": "min"}},
+            "original_gravity": {"value": 1.048, "unit": "sg"},
+        }
+        original_grain = self.original["ingredients"]["fermentable_additions"][0]
+        incompatible = {
+            **recipe,
+            "type": "partial mash",
+            "mash": {
+                **recipe["mash"],
+                "mash_steps": [
+                    {**recipe["mash"]["mash_steps"][0], "type": "decoction"}
+                ],
+            },
+            "ingredients": {
+                **recipe["ingredients"],
+                "fermentable_additions": [
+                    {**original_grain, "amount": {"value": 5, "unit": "kg"}},
+                    {
+                        **original_grain,
+                        "name": "Other grain",
+                        "amount": {"value": 1, "unit": "l"},
+                    },
+                ],
+            },
+        }
+        imported = await self._command(
+            "import", document=self._document(incompatible), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        write = imported["result"]
+        self.assertNotIn("diagnostics", write)
+        recipe_id = write["recipe"]["id"]
+        result = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(result["revision"], write["revision"])
+        diagnostics = {group["code"]: group for group in result["diagnostics"]}
+        self.assertEqual(
+            set(diagnostics), {"unsupported_mash", "grain_volume", "recipe_type"}
+        )
+        self.assertEqual(diagnostics["unsupported_mash"]["actions"], ["plan"])
+        self.assertEqual(
+            diagnostics["grain_volume"]["positions"],
+            [
+                {
+                    "array": "fermentable_additions",
+                    "index": 1,
+                    "name": "Other grain",
+                    "amount": {"value": 1, "unit": "l"},
+                }
+            ],
+        )
+        self.assertEqual(
+            diagnostics["grain_volume"]["extract_points"], ["mash", "boil", "transfer"]
+        )
+        recipe["ingredients"] = {
+            **recipe["ingredients"],
+            "fermentable_additions": [
+                original_grain,
+                {
+                    **original_grain,
+                    "name": "Zero grain",
+                    "amount": {"value": 0, "unit": "l"},
+                },
+            ],
+        }
+        reimported = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            expected_revision=write["revision"],
+            document=self._document(recipe),
+            position=0,
+        )
+        self.assertTrue(reimported["success"], reimported)
+        self.assertNotIn("diagnostics", reimported["result"])
+        current = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(current["revision"], reimported["result"]["revision"])
+        self.assertEqual(current["recipe"]["beerjson"], recipe)
+        self.assertEqual(current["diagnostics"], [])
+
+        invalid_targets = {
+            **recipe,
+            "efficiency": {"brewhouse": {"value": -1, "unit": "%"}},
+            "batch_size": {"value": -1, "unit": "l"},
+        }
+        changed = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            expected_revision=current["revision"],
+            document=self._document(invalid_targets),
+            position=0,
+        )
+        self.assertTrue(changed["success"], changed)
+        diagnostics = (await self._command("get", recipe_id=recipe_id))["result"][
+            "diagnostics"
+        ]
+        self.assertEqual(
+            {group["code"] for group in diagnostics}, {"efficiency", "batch_size"}
+        )
+
+    async def test_recipe_diagnostics_distinguish_operations_timing_and_report_scope(
+        self,
+    ) -> None:
+        timing = {"use": "add_to_boil", "time": {"value": 10, "unit": "min"}}
+        grain = self.original["ingredients"]["fermentable_additions"][0]
+        recipe = {
+            **self.original,
+            "ingredients": {
+                **self.original["ingredients"],
+                "fermentable_additions": [
+                    {
+                        "name": "Lactose",
+                        "type": "sugar",
+                        "color": {"value": 0, "unit": "EBC"},
+                        "amount": {"value": 700, "unit": "g"},
+                        "yield": {"fine_coarse_difference": {"value": 2, "unit": "%"}},
+                        "timing": timing,
+                    },
+                    {
+                        **self.original["ingredients"]["fermentable_additions"][0],
+                        "amount": {"value": -1, "unit": "kg"},
+                    },
+                    {
+                        **grain,
+                        "name": "Late grain",
+                        "amount": {"value": 1, "unit": "l"},
+                        "timing": timing,
+                    },
+                    {
+                        **grain,
+                        "name": "Untimed grain",
+                        "amount": {"value": 1, "unit": "l"},
+                        "timing": {"use": "add_to_mash"},
+                    },
+                    {
+                        "name": "Liquid extract",
+                        "type": "extract",
+                        "color": {"value": 0, "unit": "EBC"},
+                        "amount": {"value": 1, "unit": "l"},
+                        "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+                        "timing": timing,
+                    },
+                ],
+                "hop_additions": [
+                    {
+                        "name": "Cascade",
+                        "alpha_acid": {"value": 6, "unit": "%"},
+                        "amount": {"value": 10, "unit": "g"},
+                        "timing": step_timing,
+                    }
+                    for step_timing in (
+                        timing,
+                        {**timing, "specific_gravity": {"value": 1.05, "unit": "sg"}},
+                        {**timing, "use": "add_to_fermentation"},
+                    )
+                ],
+                "miscellaneous_additions": [
+                    {
+                        "name": "Cocoa",
+                        "type": "flavor",
+                        "amount": {"value": 30, "unit": "g"},
+                        "timing": timing,
+                    },
+                ],
+            },
+            "batch_size": {"value": 0, "unit": "l"},
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        recipe_id = imported["result"]["recipe"]["id"]
+        result = (await self._command("get", recipe_id=recipe_id))["result"]
+        groups = result["diagnostics"]
+        diagnostics = {group["code"]: group for group in groups}
+        positions = [
+            (position["array"], position["index"])
+            for group in groups
+            for position in group.get("positions", [])
+        ]
+        self.assertEqual(len(positions), len(set(positions)))
+        by_name = {
+            position["name"]: group
+            for group in groups
+            for position in group.get("positions", [])
+        }
+        for name, code, manual, points in (
+            ("Late grain", "grain_volume", "manual_operation", ["boil", "transfer"]),
+            (
+                "Untimed grain",
+                "grain_volume",
+                "manual_timing",
+                ["mash", "boil", "transfer"],
+            ),
+            ("Liquid extract", "manual_operation", None, ["boil", "transfer"]),
+        ):
+            group = by_name[name]
+            self.assertEqual(group["code"], code)
+            self.assertEqual(group["severity"], "warning")
+            self.assertEqual(group.get("manual_addition"), manual)
+            self.assertEqual(group["extract_points"], points)
+            self.assertNotIn("actions", group)
+        self.assertEqual(
+            set(diagnostics),
+            {
+                "invalid_grain",
+                "grain_volume",
+                "water_volumes",
+                "boil_time",
+                "original_gravity",
+                "extract_potential",
+                "manual_operation",
+                "manual_timing",
+            },
+        )
+        self.assertEqual(diagnostics["invalid_grain"]["actions"], ["start"])
+        self.assertTrue(diagnostics["invalid_grain"]["dose_scaling_limited"])
+        self.assertEqual(
+            diagnostics["water_volumes"]["missing_volumes"], ["mash", "sparge"]
+        )
+        self.assertTrue(diagnostics["water_volumes"]["scaling_unavailable"])
+        self.assertEqual([x["name"] for x in by_name["Cocoa"]["positions"]], ["Cocoa"])
+        self.assertEqual(
+            [x["index"] for x in diagnostics["manual_timing"]["positions"]], [1]
+        )
+        self.assertEqual(
+            diagnostics["extract_potential"]["extract_points"], ["boil", "transfer"]
+        )
+        self.assertTrue(
+            (
+                await self._command(
+                    "create_form", namespace="batches", recipe_id=recipe_id
+                )
+            )["success"]
+        )
+
     async def test_confirmed_style_does_not_depend_on_ranges(self) -> None:
         targets = {
             "original_gravity",

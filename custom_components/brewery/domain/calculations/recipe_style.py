@@ -34,6 +34,8 @@ class StyleRange:
     minimum: float
     maximum: float
     outside: bool
+    value: float
+    unit: str
 
 
 def resolve_bjcp_style(
@@ -132,6 +134,8 @@ def recipe_style_ranges(recipe: RecipeType, match: Style | None) -> list[StyleRa
                 minimum,
                 maximum,
                 outside and not bounds.get("varies_by_fruit", False),
+                value,
+                unit,
             )
         )
     return result

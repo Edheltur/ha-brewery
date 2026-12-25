@@ -83,7 +83,8 @@ def _density(sg: float | None) -> Density | None:
     return Density(sg, 0.0 if sg == 1 else extract_from_sg(sg))
 
 
-def _target_density(recipe: RecipeType) -> Density | None:
+def target_density(recipe: RecipeType) -> Density | None:
+    """Normalize the planned original gravity for comparison with observations."""
     target = recipe.get("original_gravity")
     if target is None:
         return None
@@ -101,7 +102,8 @@ def _cooling_target(recipe: RecipeType) -> float | None:
     return temperature_c(final_step["end_temperature"])
 
 
-def _planned_efficiency(recipe: RecipeType) -> float | None:
+def planned_efficiency(recipe: RecipeType) -> float | None:
+    """Return the usable planned brewhouse efficiency."""
     value = recipe["efficiency"]["brewhouse"]["value"]
     return value if isfinite(value) and value >= 0 else None
 
@@ -233,7 +235,8 @@ def cooling_rate(points: list[TemperaturePoint]) -> float | None:
     return _ratio(first.temperature_c - last.temperature_c, elapsed.total_seconds(), 60)
 
 
-def _planned_liters(amount: VolumeType | None) -> float | None:
+def planned_liters(amount: VolumeType | None) -> float | None:
+    """Return a planned volume suitable for comparison with observations."""
     if amount is None:
         return None
     liters = Volume(amount).magnitude_in("l")
@@ -263,14 +266,15 @@ def _extract_changes_volume(
             order, amount = facts[index]
             if start < order < end and amount > 0:
                 return True
-        elif (
-            supports_extract or ingredient["amount"]["value"] != 0
-        ) and _extract_phase(ingredient.get("timing", {})) in {"boil", None}:
+        elif (supports_extract or ingredient["amount"]["value"] != 0) and extract_phase(
+            ingredient.get("timing", {})
+        ) in {"boil", None}:
             return True
     return False
 
 
-def _extract_phase(timing: TimingType) -> str | None:
+def extract_phase(timing: TimingType) -> str | None:
+    """Resolve the report phase of a non-grain fermentable addition."""
     match timing.get("use"):
         case "add_to_mash":
             return "mashing"
@@ -339,10 +343,10 @@ def _volumes(
     transferred = transferred_volume_l(brew)
     residual = current_residual_l(brew)
     recipe = brew["recipe"]["beerjson"]
-    planned_transfer = _planned_liters(recipe["batch_size"])
+    planned_transfer = planned_liters(recipe["batch_size"])
     boil = recipe.get("boil")
     planned_boil_start = (
-        _planned_liters(boil.get("pre_boil_size")) if boil is not None else None
+        planned_liters(boil.get("pre_boil_size")) if boil is not None else None
     )
     evaporation = (
         start_l + fsum(interval_top_ups) - end_l
@@ -446,7 +450,7 @@ def _non_grain_extract(
         if ingredient["type"] == "grain":
             continue
         if index not in confirmed:
-            phase = _extract_phase(ingredient.get("timing", {}))
+            phase = extract_phase(ingredient.get("timing", {}))
             if (
                 supports_extract or ingredient["amount"]["value"] != 0
             ) and phase != "outside":
@@ -638,8 +642,8 @@ def _extract_balance(
     )
     boil_change = _difference(kettle_mass, early_mass)
     recipe = brew["recipe"]["beerjson"]
-    target = _target_density(recipe)
-    planned_efficiency = _planned_efficiency(recipe)
+    target = target_density(recipe)
+    efficiency_target = planned_efficiency(recipe)
     grain_kg = recipe_extract.grain_kg
     fermenters = _point(
         final_density, transfer_mass, recipe_extract.transferred_potential_kg, grain_kg
@@ -675,12 +679,12 @@ def _extract_balance(
         )
         if final_density is not None and target is not None
         else None,
-        planned_brewhouse_efficiency_pct=planned_efficiency,
+        planned_brewhouse_efficiency_pct=efficiency_target,
         brewhouse_efficiency_delta_pp=_difference(
             fermenters.efficiency_pct
             if not recipe_extract.final_scope_changed
             else None,
-            planned_efficiency,
+            efficiency_target,
         ),
     )
 

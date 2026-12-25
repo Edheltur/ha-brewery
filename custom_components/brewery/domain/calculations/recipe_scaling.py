@@ -8,11 +8,28 @@ from ..quantities import Mass, Volume  # noqa: TID252
 from .water_volumes import liters, water_volume_defaults
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
     from custom_components.brewery.models.generated.recipe import Recipe
+    from custom_components.brewery.models.generated.vendor.beerjson.culture import (
+        CultureAdditionType,
+    )
+    from custom_components.brewery.models.generated.vendor.beerjson.fermentable import (
+        FermentableAdditionType,
+    )
+    from custom_components.brewery.models.generated.vendor.beerjson.hop import (
+        HopAdditionType,
+    )
     from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
         MassType,
         UnitType,
         VolumeType,
+    )
+    from custom_components.brewery.models.generated.vendor.beerjson.misc import (
+        MiscellaneousAdditionType,
+    )
+    from custom_components.brewery.models.generated.vendor.beerjson.water import (
+        WaterAdditionType,
     )
 
 type WaterAnchor = Literal["mash", "sparge"]
@@ -38,8 +55,8 @@ class ScaledWaterVolumes(NamedTuple):
     scale: float
 
 
-def _basis(recipe: Recipe) -> tuple[float, float]:
-    mash, sparge, _ = water_volume_defaults(recipe)
+def scaling_basis(mash: float | None, sparge: float | None) -> tuple[float, float]:
+    """Validate the original water volumes for proportional scaling."""
     if mash is None or sparge is None:
         raise RecipeScalingError("Scaling requires both original water volumes")
     if min(mash, sparge) < 0 or max(mash, sparge) == 0:
@@ -64,7 +81,7 @@ def scale_water_volumes(
 ) -> ScaledWaterVolumes:
     """Scale both volumes using the edited field and preserve that field exactly."""
     liters(volume)
-    mash, sparge = _basis(recipe)
+    mash, sparge = scaling_basis(*water_volume_defaults(recipe)[:2])
     original = mash if anchor == "mash" else sparge
     if original == 0:
         raise RecipeScalingError("An original volume of zero cannot set the scale")
@@ -80,16 +97,17 @@ def validate_scaled_water_volumes(
 ) -> None:
     """Check that the saved volumes still match the current original recipe."""
     _validate_scale(scale)
-    originals = _basis(recipe)
+    originals = scaling_basis(*water_volume_defaults(recipe)[:2])
     for original, actual in zip(originals, (mash, sparge), strict=True):
         expected = _scaled_volume(original, scale)
         if not isclose(expected, actual, rel_tol=1e-14):
             raise RecipeScalingError("Water volumes no longer match the recipe scale")
 
 
-def _scale_amount(
+def scaled_amount(
     amount: MassType | UnitType | VolumeType, scale: float, description: str
-) -> None:
+) -> float:
+    """Scale an original dose in its own unit using the production rules."""
     try:
         value = amount["value"]
         if isinstance(value, bool) or not isfinite(value) or value < 0:
@@ -105,7 +123,7 @@ def _scale_amount(
             raise ValueError("Scaled amount is outside the numeric range")
     except (TypeError, ValueError, OverflowError) as error:
         raise UnscalableIngredientError(description) from error
-    amount["value"] = result
+    return result
 
 
 def scale_recipe(recipe: Recipe, scale: float) -> Recipe:
@@ -113,26 +131,65 @@ def scale_recipe(recipe: Recipe, scale: float) -> Recipe:
     _validate_scale(scale)
     result = deepcopy(recipe)
     beerjson = result["beerjson"]
-    _scale_amount(beerjson["batch_size"], scale, "batch_size")
+    beerjson["batch_size"]["value"] = scaled_amount(
+        beerjson["batch_size"], scale, "batch_size"
+    )
     if (boil := beerjson.get("boil")) is not None and "pre_boil_size" in boil:
-        _scale_amount(boil["pre_boil_size"], scale, "pre_boil_size")
+        boil["pre_boil_size"]["value"] = scaled_amount(
+            boil["pre_boil_size"], scale, "pre_boil_size"
+        )
     if (packaging := beerjson.get("packaging")) is not None:
         if "packaged_volume" in packaging:
-            _scale_amount(packaging["packaged_volume"], scale, "packaged_volume")
+            packaging["packaged_volume"]["value"] = scaled_amount(
+                packaging["packaged_volume"], scale, "packaged_volume"
+            )
     if (mash := beerjson.get("mash")) is not None:
         for step in mash["mash_steps"]:
             if "amount" in step:
-                _scale_amount(step["amount"], scale, step["name"])
-    ingredients = beerjson["ingredients"]
-    for addition in (
-        *ingredients["fermentable_additions"],
-        *ingredients.get("hop_additions", []),
-        *ingredients.get("culture_additions", []),
-        *ingredients.get("water_additions", []),
-    ):
-        if "amount" in addition:
-            _scale_amount(addition["amount"], scale, addition["name"])
-    for addition in ingredients.get("miscellaneous_additions", []):
-        if addition["type"] != "water agent":
-            _scale_amount(addition["amount"], scale, addition["name"])
+                step["amount"]["value"] = scaled_amount(
+                    step["amount"], scale, step["name"]
+                )
+    for _, _, addition in scalable_ingredients(result):
+        amount = addition.get("amount")
+        if amount is not None:
+            amount["value"] = scaled_amount(amount, scale, addition["name"])
     return result
+
+
+type IngredientArray = Literal[
+    "fermentable_additions",
+    "hop_additions",
+    "culture_additions",
+    "water_additions",
+    "miscellaneous_additions",
+]
+
+
+type ScalableIngredient = (
+    FermentableAdditionType
+    | HopAdditionType
+    | CultureAdditionType
+    | WaterAdditionType
+    | MiscellaneousAdditionType
+)
+
+
+def scalable_ingredients(
+    recipe: Recipe,
+) -> Iterator[tuple[IngredientArray, int, ScalableIngredient]]:
+    """Yield source identities and ingredients covered by proportional scaling."""
+    ingredients = recipe["beerjson"]["ingredients"]
+    arrays: tuple[tuple[IngredientArray, Sequence[ScalableIngredient]], ...] = (
+        ("fermentable_additions", ingredients["fermentable_additions"]),
+        ("hop_additions", ingredients.get("hop_additions", [])),
+        ("culture_additions", ingredients.get("culture_additions", [])),
+        ("water_additions", ingredients.get("water_additions", [])),
+        ("miscellaneous_additions", ingredients.get("miscellaneous_additions", [])),
+    )
+    for array, additions in arrays:
+        for index, addition in enumerate(additions):
+            if (
+                array != "miscellaneous_additions"
+                or addition.get("type") != "water agent"
+            ):
+                yield array, index, addition
