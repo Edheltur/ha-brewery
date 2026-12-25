@@ -15,6 +15,7 @@ export type HaSelectorConfig =
 
 const groups = {
   buttons: ["ha-button"],
+  buttonToggle: ["ha-button-toggle-group"],
   dialog: ["ha-dialog", "ha-dialog-footer"],
   expansion: ["ha-expansion-panel"],
   lists: ["ha-list-base", "ha-list-item-base", "ha-list-item-button"],
@@ -36,7 +37,9 @@ const definitions = new Map<HaComponentGroup, Promise<unknown>>();
 const registrationTimeout = 5_000;
 
 type ButtonCard = CustomElementConstructor & { getConfigElement: () => Promise<HTMLElement> };
-export type LoaderSelector = { select: { options: string[] } };
+export type LoaderSelector =
+  | { select: { options: string[] } }
+  | { button_toggle: { options: string[] } };
 
 declare global {
   interface Window {
@@ -88,7 +91,9 @@ async function load(
         ? loadSelector(lifetime.signal)
         : group === "radios"
           ? mountLoader(hass, { select: { options: [] } }, lifetime.signal, hosts)
-          : undefined;
+          : group === "buttonToggle"
+            ? mountLoader(hass, { button_toggle: { options: [] } }, lifetime.signal, hosts)
+            : undefined;
     const failure = new Promise<never>((_, reject) => {
       lifetime.signal.addEventListener(
         "abort",

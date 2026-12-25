@@ -53,6 +53,7 @@ from ..documents.recipe_water import (
     water_addition_mg_l,
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..domain.calculations.recipe_composition import recipe_composition
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
 from ..domain.calculations.salt_optimization import SaltOptimizationError
@@ -233,7 +234,17 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     process = _loader().process(
         (_SCHEMA.parent.parent / "data" / "process.json").read_text(encoding="utf-8")
     )
-    diagnostics = recipe_diagnostics(document.payload, process)
+    composition = recipe_composition(beerjson)
+    result["normalized_ingredients"] = [
+        {
+            "array": dose.array,
+            "index": dose.index,
+            "value": dose.value,
+            "unit": dose.unit,
+        }
+        for dose in composition.doses
+    ]
+    diagnostics = recipe_diagnostics(document.payload, process, composition)
     ranges = recipe_style_ranges(beerjson, match)
     if ranges:
         result["style_ranges"] = [

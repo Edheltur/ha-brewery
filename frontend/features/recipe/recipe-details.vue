@@ -208,6 +208,9 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
     <RecipeIngredients
       v-if="displayed"
       :recipe="displayed.recipe.beerjson"
+      :recipe-id="id"
+      :normalized-ingredients="displayed.normalized_ingredients"
+      :hass="hass"
       :bjcp-style="displayed.bjcp_style"
       :style-ranges="displayed.style_ranges"
       diagnostics-own-style-warnings

@@ -1805,6 +1805,7 @@
             "original_gravity",
             "efficiency",
             "batch_size",
+            "grain_total",
             "bjcp",
             "recipe_type"
           ]
@@ -1843,6 +1844,9 @@
         "scaling_unavailable": {
           "type": "boolean"
         },
+        "grain_shares_unavailable": { "type": "boolean" },
+        "per_liter_unavailable": { "type": "boolean" },
+        "planned_volume_unavailable": { "type": "boolean" },
         "dose_scaling_limited": { "type": "boolean" },
         "manual_addition": { "enum": ["manual_operation", "manual_timing"] },
         "extract_points": {
@@ -1883,6 +1887,18 @@
       ],
       "additionalProperties": false
     },
+    "NormalizedIngredient": {
+      "title": "NormalizedIngredient",
+      "type": "object",
+      "properties": {
+        "array": { "enum": ["fermentable_additions", "hop_additions", "culture_additions", "miscellaneous_additions"] },
+        "index": { "type": "integer", "minimum": 0 },
+        "value": { "type": "number", "minimum": 0 },
+        "unit": { "enum": ["%", "g/l", "ml/l", "each/l"] }
+      },
+      "required": ["array", "index", "value", "unit"],
+      "additionalProperties": false
+    },
     "RecipeResult": {
       "title": "RecipeResult",
       "type": "object",
@@ -1897,6 +1913,7 @@
         "water": { "$ref": "#/$defs/RecipeWaterOptions" },
         "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
+        "normalized_ingredients": { "type": "array", "items": { "$ref": "#/$defs/NormalizedIngredient" } },
         "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/RecipeDiagnostic" } },
         "style_ranges": {
           "type": "array",

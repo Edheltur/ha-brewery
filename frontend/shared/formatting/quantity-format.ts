@@ -38,6 +38,7 @@ const ingredientVolumeDigits: Readonly<Record<string, number>> = Object.fromEntr
 );
 
 const fractionDigits = {
+  normalizedIngredient: { "%": 1, "g/l": 2, "ml/l": 2, "each/l": 2 },
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
   grain: { mg: -3, g: 0, kg: 3 },
   fermentable: { mg: -2, g: 1, kg: 3 },
@@ -155,6 +156,15 @@ export function quantityUnitLabel(i18n: BreweryLocalization, unit?: string, labe
       return i18n.t(`brew.report.${unit}`);
     case "pp":
       return i18n.t("brew.report.pp");
+    case "min":
+    case "hr":
+    case "day":
+    case "week":
+      return i18n.t(`recipe.composition.${unit}`);
+    case "g/l":
+    case "ml/l":
+    case "each/l":
+      return i18n.t(`recipe.composition.${unit}`);
     case "l/kg":
       return i18n.t("brew.report.l_per_kg");
     case "l/l":

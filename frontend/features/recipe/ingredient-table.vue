@@ -12,6 +12,8 @@ import type { RecipeResult } from "../../websocket/models.jsonschema";
 type Recipe = RecipeResult["recipe"]["beerjson"];
 const props = defineProps<{
   recipe: Recipe;
+  normalizedIngredients?: RecipeResult["normalized_ingredients"];
+  showOriginal?: boolean;
   comparison?: Recipe;
   scaled?: boolean;
   language: string;
@@ -39,6 +41,84 @@ function amountText(
   );
 }
 
+const normalized = computed(
+  () => new Map(props.normalizedIngredients?.map((dose) => [`${dose.array}:${dose.index}`, dose])),
+);
+const alphaGroups = computed(() => {
+  const groups = new Map<string, Set<number>>();
+  for (const hop of props.recipe.ingredients.hop_additions ?? []) {
+    const value = hop.alpha_acid?.value;
+    if (value === undefined) continue;
+    const key = alphaKey(hop.name, value);
+    const values = groups.get(key) ?? new Set<number>();
+    values.add(value);
+    groups.set(key, values);
+  }
+  return groups;
+});
+function alphaKey(name: string, value: number) {
+  return JSON.stringify([name, format.value.number(value, "%", "recipeTarget")]);
+}
+function secondaryText(
+  kind: string,
+  item: NonNullable<Recipe["ingredients"][(typeof categories)[number][0]]>[number],
+) {
+  if (!props.normalizedIngredients) return undefined;
+  const { t } = props.i18n;
+  const alpha = "alpha_acid" in item ? item.alpha_acid?.value : undefined;
+  const timing = item.timing;
+  const grain = "type" in item && item.type === "grain";
+  const parts: (string | undefined)[] = [];
+  if (alpha !== undefined) {
+    const collision = (alphaGroups.value.get(alphaKey(item.name, alpha))?.size ?? 0) > 1;
+    parts.push(
+      t("recipe.composition.alpha", {
+        value:
+          format.value.quantity(
+            { value: alpha, unit: "%" },
+            collision ? "source" : "recipeTarget",
+          ) ?? "",
+      }),
+    );
+  }
+  if (
+    timing &&
+    kind !== "culture" &&
+    !(
+      grain &&
+      (!timing.use || timing.use === "add_to_mash") &&
+      !timing.time?.value &&
+      !timing.duration &&
+      !timing.step &&
+      !timing.continuous &&
+      !timing.specific_gravity &&
+      !timing.pH
+    )
+  ) {
+    if (timing.use) parts.push(t(`recipe.composition.${timing.use}`));
+    if (timing.step !== undefined) parts.push(t("recipe.composition.step", { value: timing.step }));
+    for (const key of ["time", "duration", "specific_gravity", "pH"] as const) {
+      const amount = timing[key];
+      if (!amount) continue;
+      const value = format.value.quantity(amount, "source") ?? "";
+      if (
+        key === "time" &&
+        timing.use &&
+        !timing.continuous &&
+        !timing.specific_gravity &&
+        !timing.pH
+      ) {
+        const relative = timing.use === "add_to_boil" ? "before_step_end" : "after_step_start";
+        parts.push(t(`recipe.composition.${relative}`, { value }));
+      } else {
+        parts.push(t(`recipe.composition.${key}`, { value }));
+      }
+    }
+    if (timing.continuous) parts.push(t("recipe.composition.continuous"));
+  }
+  return parts.filter(Boolean).join(" · ");
+}
+
 const rows = computed(() =>
   categories.flatMap(([field, label, kind, context]) => {
     const source = props.recipe.ingredients[field] ?? [];
@@ -49,9 +129,13 @@ const rows = computed(() =>
       const doseContext =
         context === "fermentable" && "type" in item && item.type === "grain" ? "grain" : context;
       const scaled = effective?.[index]?.amount;
+      const key = `${field}:${index}`;
+      const dose = normalized.value.get(key);
       return [
         {
-          key: `${field}:${index}`,
+          key,
+          secondary: secondaryText(kind, item),
+          normalized: dose && format.value.quantity(dose, "normalizedIngredient"),
           name: item.name,
           label: props.i18n.t(label),
           kind:
@@ -96,10 +180,16 @@ const authorWaterTreatment = computed(() =>
         <th scope="row">
           <span class="ingredient">
             <IngredientIcon :kind="row.kind" :color="row.color" :label="row.label" />
-            <span>{{ row.name }}</span>
+            <span>{{ row.name }}<small v-if="row.secondary">{{ row.secondary }}</small></span>
           </span>
         </th>
-        <td class="amount">{{ row.amount ?? "—" }}</td>
+        <td class="amount">
+          <div v-if="row.normalized" class="amount-variants">
+            <span :class="{ concealed: showOriginal }">{{ row.normalized }}</span>
+            <span :class="{ concealed: !showOriginal }">{{ row.amount ?? "—" }}</span>
+          </div>
+          <template v-else>{{ row.amount ?? "—" }}</template>
+        </td>
         <td v-if="comparison" class="amount">{{ row.effective ?? "—" }}</td>
       </tr>
     </tbody>
@@ -151,6 +241,21 @@ tbody th {
 }
 thead .amount {
   inline-size: 36%;
+}
+.amount-variants {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.amount-variants > span {
+  grid-area: 1 / 1;
+}
+.concealed {
+  visibility: hidden;
+}
+.ingredient small {
+  display: block;
+  color: var(--secondary-text-color, inherit);
+  font-size: var(--ha-font-size-s, 12px);
 }
 .comparison thead .amount {
   inline-size: 25%;

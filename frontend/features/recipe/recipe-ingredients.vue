@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
+import { useHaComponents } from "../../shared/ha/ha-components";
+import type { HomeAssistant } from "../../websocket/home-assistant";
 import { colorSwatch } from "./recipe-color";
 import IngredientTable from "./ingredient-table.vue";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
@@ -11,6 +13,9 @@ import {
 
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
+  recipeId?: string;
+  normalizedIngredients?: RecipeResult["normalized_ingredients"];
+  hass?: HomeAssistant;
   bjcpStyle?: RecipeResult["bjcp_style"];
   originalStyleName?: string | undefined;
   styleRanges?: RecipeResult["style_ranges"];
@@ -20,6 +25,27 @@ const props = defineProps<{
   diagnosticsOwnStyleWarnings?: boolean;
   part?: "style" | "targets";
 }>();
+const compositionHost = useTemplateRef<HTMLElement>("compositionHost");
+const mode = ref<"normalized" | "original">("normalized");
+watch(
+  () => props.recipeId,
+  () => {
+    mode.value = "normalized";
+  },
+);
+const toggle = useHaComponents(
+  () => (props.normalizedIngredients ? ["buttonToggle"] : []),
+  () => props.hass,
+  () => compositionHost.value,
+);
+const modeButtons = computed(() => [
+  { value: "normalized", label: props.i18n.t("recipe.composition.normalized") ?? "" },
+  { value: "original", label: props.i18n.t("recipe.composition.original") ?? "" },
+]);
+function changeMode(event: CustomEvent<{ value: string }>) {
+  const value = event.detail.value;
+  if (value === "normalized" || value === "original") mode.value = value;
+}
 const styleName = computed(() => {
   const style = props.bjcpStyle;
   return style
@@ -164,9 +190,40 @@ const format = computed(() =>
     </dl>
   </div>
   <slot name="after-targets" />
+  <div v-if="!part && normalizedIngredients" ref="compositionHost">
+    <div class="composition-heading">
+      <h3>{{ i18n.t("recipe.composition.title") }}</h3>
+      <ha-button-toggle-group
+        v-if="toggle.state.value === 'ready'"
+        :buttons.prop="modeButtons"
+        :active="mode"
+        size="s"
+        variant="neutral"
+        role="group"
+        :aria-label="i18n.t('recipe.composition.title')"
+        @value-changed="changeMode"
+      />
+    </div>
+    <p v-if="toggle.state.value === 'error'" role="status">
+      {{ i18n.t("ui.states.component_unavailable") }}
+    </p>
+    <p class="source-volume">
+      {{
+        i18n.t("recipe.composition.source_volume", {
+          value:
+            format.quantity(recipe.batch_size, "source") ??
+            i18n.t("recipe.composition.unknown") ??
+            "",
+        })
+      }}
+    </p>
+    <span class="mode-status" role="status">{{ i18n.t(`recipe.composition.${mode}`) }}</span>
+  </div>
   <IngredientTable
     v-if="!part"
     :recipe="recipe"
+    :normalized-ingredients="normalizedIngredients"
+    :show-original="mode === 'original' || toggle.state.value === 'error'"
     :language="language"
     :number-format="numberFormat"
     :i18n="i18n"
@@ -174,6 +231,27 @@ const format = computed(() =>
 </template>
 
 <style scoped>
+.composition-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ha-space-2, 8px);
+}
+.composition-heading h3,
+.source-volume {
+  margin-block: 0;
+}
+.source-volume {
+  color: var(--secondary-text-color, inherit);
+}
+.mode-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .recipe-style {
   margin-block-start: 0;
   display: flex;
