@@ -21,7 +21,7 @@ const rows = computed(() => {
   const v = props.report.volumes;
   return [
     [
-      v.evaporation_balance_l !== null && v.evaporation_balance_l < 0
+      v.evaporation_balance_l !== null && v.evaporation_l_per_hour === null
         ? "evaporation_mismatch"
         : "evaporation",
       v.evaporation_balance_l,

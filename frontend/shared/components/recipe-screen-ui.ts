@@ -67,6 +67,7 @@ function createScreenUi(getHass: () => HomeAssistant | undefined, attached: () =
     numberFormat,
     dark,
     admin,
+    canBrew: computed(() => Boolean(hass.value?.user)),
     i18n,
     formatting,
   };

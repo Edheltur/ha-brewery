@@ -36,7 +36,7 @@ const emit = defineEmits<{
   open: [id: string];
   openBatch: [recipeId: string, batchId: string];
 }>();
-const { opening, hass, i18n, admin, onlineContext } = useRecipeScreenUi();
+const { opening, hass, i18n, canBrew, onlineContext } = useRecipeScreenUi();
 
 const active = ref(false);
 onActivated(() => (active.value = true));
@@ -93,7 +93,7 @@ const sources = [
   subscriptionFailure,
   recipesEmpty,
   batchesEmpty,
-  admin,
+  canBrew,
 ] as const;
 
 let restoredImport = false;
@@ -357,9 +357,9 @@ function fermentationLine(batch: Batch) {
         icon="mdi:book-open-variant"
         class="catalog-empty"
         :heading="i18n.t('ui.catalog.recipes_empty')"
-        :description="admin ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
+        :description="canBrew ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
       >
-        <RecipeImportButton v-if="admin" primary @click="emit('import')" />
+        <RecipeImportButton v-if="canBrew" primary @click="emit('import')" />
       </BreweryEmptyState>
       <section
         v-else
@@ -369,7 +369,7 @@ function fermentationLine(batch: Batch) {
       >
         <header class="catalog-heading">
           <h2 ref="recipesHeading" tabindex="-1">{{ i18n.t("ui.catalog.recipes") }}</h2>
-          <RecipeImportButton v-if="admin && !recipesEmpty" @click="emit('import')" />
+          <RecipeImportButton v-if="canBrew && !recipesEmpty" @click="emit('import')" />
         </header>
         <CatalogReadError
           v-if="recipeFailure && !subscriptionFailure"
@@ -422,9 +422,9 @@ function fermentationLine(batch: Batch) {
           section
           icon="mdi:book-open-variant"
           :heading="i18n.t('ui.catalog.recipes_empty')"
-          :description="admin ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
+          :description="canBrew ? i18n.t('ui.catalog.recipes_empty_description') : undefined"
         >
-          <RecipeImportButton v-if="admin" primary @click="emit('import')" />
+          <RecipeImportButton v-if="canBrew" primary @click="emit('import')" />
         </BreweryEmptyState>
       </section>
       <section
@@ -481,7 +481,7 @@ function fermentationLine(batch: Batch) {
           section
           icon="mdi:pot-steam-outline"
           :heading="i18n.t('ui.catalog.batches_empty')"
-          :description="admin ? i18n.t('ui.catalog.batches_empty_description') : undefined"
+          :description="canBrew ? i18n.t('ui.catalog.batches_empty_description') : undefined"
         />
       </section>
     </RecipeScreen>

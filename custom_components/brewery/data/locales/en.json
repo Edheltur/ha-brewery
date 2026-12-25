@@ -110,6 +110,9 @@
       "mashing": {
         "title": "Mashing",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "measure_sample": {
             "title": "Measure sample"
           },
@@ -173,6 +176,9 @@
       "boil": {
         "title": "Boiling",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "observe_wort": {
             "title": "Measure wort"
           },
@@ -226,6 +232,9 @@
       "cooling": {
         "title": "Cooling",
         "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
           "observe_wort": {
             "title": "Measure wort"
           },
@@ -738,6 +747,9 @@
       }
     },
     "ingredient_kinds": {
+      "fermentable": {
+        "title": "Extract source"
+      },
       "hop": {
         "title": "Hops"
       },
@@ -1186,6 +1198,7 @@
     "results": {
       "sending": "Adding preparation tasks…",
       "added_count": "{count, plural, one {# item added} other {# items added}}",
+      "list_unavailable": "The brewing to-do list is unavailable. An administrator can create it by sending preparation tasks. Check that you have access to the list.",
       "partial_failure": "Some items could not be added.",
       "unconfirmed": "Outcome unconfirmed",
       "check_unconfirmed": "Check the preparation list for items with an unconfirmed outcome.",

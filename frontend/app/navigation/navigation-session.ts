@@ -10,12 +10,13 @@ import { batchTabs } from "../../features/planning/batch-creation";
 import { planningDrafts } from "../../features/planning/planning-draft";
 import { createShoppingDraft, type ShoppingSession } from "../../features/recipe/shopping-draft";
 import type { StartBrewDraft, StartBrewSession } from "../../features/planning/start-brew-draft";
+import type { PreparationSession } from "../../features/planning/preparation-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;
-// Only the latest saved batch in a navigation scope can resume shopping after
-// Lovelace replaces its element. No shopping data is written to browser storage.
-const shoppingSessions = new WeakMap<Window, Map<string, ShoppingSession>>();
+// To-do outcomes stay in memory, scoped to the open batch and navigation identity.
+type BatchSession = { shopping: ShoppingSession; preparation: PreparationSession };
+const batchSessions = new WeakMap<Window, Map<string, BatchSession>>();
 const owners = new WeakMap<Window, Map<string, { active: boolean; start: StartBrewSession }>>();
 
 export function sessionKey(user: string, path: string, type: string, explicit?: string) {
@@ -180,18 +181,25 @@ export function openNavigationSession(view: Window, key: string) {
     const replacingRetained = Boolean(previous);
     const lease = { active: true, start };
     active.set(key, lease);
-    let shoppingByKey = shoppingSessions.get(view);
-    if (!shoppingByKey) shoppingSessions.set(view, (shoppingByKey = new Map()));
-    let shopping = shoppingByKey.get(key);
-    if (!shopping || restored?.stack.entries[restored.stack.cursor]?.screen.name !== "planning") {
-      shopping = { draft: createShoppingDraft() };
-      shoppingByKey.set(key, shopping);
-    } else if (replacingRetained) {
+    let batches = batchSessions.get(view);
+    if (!batches) batchSessions.set(view, (batches = new Map()));
+    const savedBatch = plan?.name === "planning" ? batches.get(key) : undefined;
+    let shopping = savedBatch?.shopping ?? { draft: createShoppingDraft() };
+    if (replacingRetained && savedBatch) {
       const previous = shopping.draft.value;
       shopping = { draft: createShoppingDraft() };
       if (previous) shopping.draft.value = { ...structuredClone(toRaw(previous)), sending: false };
-      shoppingByKey.set(key, shopping);
     }
+    const savedPreparation = savedBatch?.preparation.draft;
+    // A replaced runtime must never update the new lease through a late reply.
+    const preparation: PreparationSession = {
+      draft:
+        savedPreparation && plan?.name === "planning" && savedPreparation.batchId === plan.batchId
+          ? { ...savedPreparation, outcomes: new Map(savedPreparation.outcomes) }
+          : undefined,
+    };
+    const batch = { shopping, preparation };
+    batches.set(key, batch);
     const owned = () => lease.active && active.get(key) === lease;
     return {
       restored,
@@ -205,6 +213,7 @@ export function openNavigationSession(view: Window, key: string) {
         },
       },
       shopping,
+      preparation,
       start,
       save(
         navigation: CardNavigation,
@@ -249,7 +258,7 @@ export function openNavigationSession(view: Window, key: string) {
       resume() {
         if (active.get(key) !== lease) return false;
         lease.active = true;
-        shoppingByKey.set(key, shopping);
+        batches.set(key, batch);
         return true;
       },
       release() {

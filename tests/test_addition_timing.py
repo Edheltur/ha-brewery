@@ -77,6 +77,133 @@ class AdditionTimingTest(unittest.TestCase):
             self.assertIsNone(rows[index]["to_end_seconds"])
         self.assertEqual(rows[5]["to_end_seconds"], 30)
 
+    def test_tied_fermentables_keep_full_array_order_and_hop_slot(self) -> None:
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        grain = {
+            **items[0],
+            "name": "Same",
+            "timing": {"use": "add_to_mash", "time": {"value": 10, "unit": "min"}},
+        }
+        sugar = {**grain, "type": "sugar"}
+        items[:] = [grain, sugar, grain, sugar]
+        self._hops(grain["timing"])
+        stage = next(
+            stage
+            for stage in self.brew["process"]["stages"]
+            if stage["name"] == "mashing"
+        )
+        commands = stage["commands"]
+        hops = next(command for command in commands if command["name"] == "add_hop")
+        commands.remove(hops)
+        commands.insert(1, hops)
+        brew = self._started()
+        rows = addition_rows(brew, build_action_time_plan(brew), "mashing")
+        self.assertEqual(
+            [(row["kind"], row["index"]) for row in rows],
+            [
+                ("malt", 0),
+                ("fermentable", 1),
+                ("hop", 0),
+                ("malt", 2),
+                ("fermentable", 3),
+            ],
+        )
+
+    def test_extract_uses_full_index_and_only_the_new_pinned_process(self) -> None:
+        self.recipe["boil"] = {"boil_time": {"unit": "min", "value": 60}}
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        for use, minutes, duration in [
+            ("add_to_boil", 10, 0),
+            ("add_to_mash", 0, 0),
+            ("add_to_boil", 0, 15),
+            ("add_to_fermentation", 0, 0),
+        ]:
+            items.append(
+                {
+                    "name": "Lactose",
+                    "type": "sugar",
+                    "yield": {"fine_grind": {"unit": "%", "value": 100}},
+                    "color": {"unit": "EBC", "value": 0},
+                    "amount": {"unit": "g", "value": 750},
+                    "timing": {
+                        "use": use,
+                        "time": {"unit": "min", "value": minutes},
+                        "duration": {"unit": "min", "value": duration},
+                    },
+                }
+            )
+        items.append(
+            {
+                **items[1],
+                "name": "Volume-only syrup",
+                "amount": {"unit": "ml", "value": 500},
+            }
+        )
+        items.append(
+            {
+                **items[1],
+                "name": "Invalid extract amount",
+                "amount": {"unit": "g", "value": -1},
+            }
+        )
+        brew = self._started()
+        plan = build_action_time_plan(brew)
+        for stage, index in (("boil", 1), ("mashing", 2), ("cooling", 3)):
+            row = next(
+                r
+                for r in addition_rows(brew, plan, stage)
+                if r["kind"] == "fermentable"
+            )
+            self.assertEqual(row["index"], index)
+            self.assertEqual(row["command"], "add_fermentable")
+            self.assertEqual(row["fermentable_type"], "sugar")
+            if stage == "boil":
+                self.assertEqual(
+                    (row["from_start_seconds"], row["to_end_seconds"]), (3000, 600)
+                )
+        self.assertEqual(
+            [
+                row.addition.index
+                for row in plan
+                if row.addition and row.addition.kind == "fermentable"
+            ],
+            [2, 1, 3, 5, 6],
+        )
+        for index in (5, 6):
+            unsupported = next(
+                row for row in plan if row.addition and row.addition.index == index
+            )
+            self.assertIsNone(unsupported.command)
+            self.assertIsNone(unsupported.stage)
+        fact = {
+            "id": "lactose",
+            "stage": "boil",
+            "type": "ingredient_added",
+            "occurred_at": brew["started_at"],
+            "ingredient_kind": "fermentable",
+            "recipe_addition_index": 1,
+            "amount": {"unit": "g", "value": 700},
+        }
+        self.brew["journal"] = [fact]
+        self.assertEqual(self._started()["journal"][0], fact)
+        with self.subTest("negative stored dose"), self.assertRaises(ValueError):
+            self.brew["journal"] = [{**fact, "amount": {"unit": "g", "value": -1}}]
+            self._started()
+        with (
+            self.subTest("grain index"),
+            self.assertRaisesRegex(ValueError, "pinned recipe"),
+        ):
+            self.brew["journal"] = [{**fact, "recipe_addition_index": 0}]
+            self._started()
+        self.brew["journal"] = []
+        self.brew["process"] = self.example["process"]
+        self.assertFalse(
+            any(
+                row.addition and row.addition.kind == "fermentable"
+                for row in build_action_time_plan(self._started())
+            )
+        )
+
     def test_planned_malt_color_uses_snapshot_index(self) -> None:
         ingredients = self.recipe["ingredients"]
         malt = ingredients["fermentable_additions"][0]

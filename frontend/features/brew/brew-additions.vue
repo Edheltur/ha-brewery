@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { grainAmount } from "../../shared/formatting/quantity-format";
+import { additionAppearanceKind } from "../recipe/ingredient-appearance";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { brewDisplay, BrewAction } from "./brew-display";
 import BrewAdditionRow from "./brew-addition-row.vue";
@@ -44,18 +44,11 @@ function condition(position: Position) {
       v-for="row in rows"
       :key="row.key"
       :label="`${row.position.number}. ${row.position.name}`"
-      :amount="
-        display.quantity(
-          row.position.phase === 'mash' && row.position.kind === 'malt'
-            ? grainAmount(row.position.amount)
-            : row.position.amount,
-          'ingredientDose',
-        )
-      "
+      :amount="display.additionAmount(row.position)"
       :pressed="Boolean(row.fact)"
       :pending="pending === row.key"
       :disabled="disabled || (row.fact ? !row.fact.can_delete : !row.command)"
-      :kind="row.position.kind"
+      :kind="additionAppearanceKind(row.position)"
       :color="row.position.color"
       :detail="condition(row.position)"
       @toggle="$emit('toggle', row)"

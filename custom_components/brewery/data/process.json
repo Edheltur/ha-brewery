@@ -53,6 +53,15 @@
       "name": "mashing",
       "commands": [
         {
+          "name": "add_fermentable",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "fermentable",
+            "phase": "mash"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
           "name": "add_malt",
           "type": "recipe_addition",
           "parameters": {
@@ -174,6 +183,15 @@
       "planned_duration": "recipe_boil_time",
       "commands": [
         {
+          "name": "add_fermentable",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "fermentable",
+            "phase": "boil"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
           "name": "add_hop",
           "type": "recipe_addition",
           "parameters": {
@@ -265,6 +283,15 @@
             "metric": "wort_observation"
           },
           "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_fermentable",
+          "type": "recipe_addition",
+          "parameters": {
+            "ingredient_kind": "fermentable",
+            "phase": "cooling"
+          },
+          "on_stage_exit": "warn"
         },
         {
           "name": "add_hop",

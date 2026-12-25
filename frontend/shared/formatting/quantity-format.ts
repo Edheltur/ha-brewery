@@ -29,9 +29,19 @@ const summaryDigits = {
   count: 0,
 };
 
+// Largest decimal step whose volume is at most 1 mL in the selected unit.
+const ingredientVolumeDigits: Readonly<Record<string, number>> = Object.fromEntries(
+  Object.entries(unitFactors[1]).map(([unit, milliliters]) => [
+    unit,
+    Math.ceil(Math.log10(milliliters)),
+  ]),
+);
+
 const fractionDigits = {
   recipeTarget: { ...summaryDigits, EBC: 1, SRM: 1, Lovi: 1 },
+  grain: { mg: -3, g: 0, kg: 3 },
   fermentable: { mg: -2, g: 1, kg: 3 },
+  calculatedIngredientVolume: ingredientVolumeDigits,
   conditioningWater: { ml: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   waterPlan: { l: 2, ml: -1 },
@@ -61,6 +71,13 @@ type Quantity = Readonly<{ value: number; unit: string }>;
 
 const massFactors: Readonly<Record<string, number | undefined>> = unitFactors[0]!;
 
+export function calculatedIngredientContext(
+  unit: string,
+  context: "grain" | "fermentable" | "ingredientDose",
+) {
+  return Object.hasOwn(ingredientVolumeDigits, unit) ? "calculatedIngredientVolume" : context;
+}
+
 export function massInGrams(amount: Quantity): number | undefined {
   const factor = massFactors[amount.unit];
   return typeof factor === "number" ? amount.value * factor : undefined;
@@ -76,8 +93,10 @@ export function grainAmount(amount: Quantity): Quantity {
 
 const fixedDigits = new Set(["sg", "ph", "wcf"]);
 const exactSmallDoses = new Set<QuantityContext>([
+  "grain",
   "fermentable",
   "ingredientDose",
+  "calculatedIngredientVolume",
   "saltDose",
   "liquidAcidDose",
 ]);
@@ -200,9 +219,11 @@ export function createQuantityFormatter(
   i18n: BreweryLocalization,
   language: string,
   regionalFormat?: string,
+  numberStyle?: Pick<Intl.NumberFormatOptions, "useGrouping" | "numberingSystem">,
 ) {
   const sourcePrecision = createRegionalNumberFormatter(language, regionalFormat, {
     maximumSignificantDigits: 21,
+    ...numberStyle,
   });
   const roundedFormatters = new Map<string, Intl.NumberFormat>();
 
@@ -218,7 +239,10 @@ export function createQuantityFormatter(
     const key = `${options.minimumFractionDigits}/${options.maximumFractionDigits}/${options.roundingIncrement}`;
     let rounded = roundedFormatters.get(key);
     if (!rounded) {
-      rounded = createRegionalNumberFormatter(language, regionalFormat, options);
+      rounded = createRegionalNumberFormatter(language, regionalFormat, {
+        ...options,
+        ...numberStyle,
+      });
       roundedFormatters.set(key, rounded);
     }
     const ion = context === "waterPlanConcentration" || context === "waterPlanDeviation";
@@ -245,7 +269,7 @@ export function createQuantityFormatter(
     },
     quantity(amount: Quantity | null | undefined, context: QuantityContext, signed = false) {
       if (amount == null) return undefined;
-      if (context === "fermentable") amount = grainAmount(amount);
+      if (context === "fermentable" || context === "grain") amount = grainAmount(amount);
       const text = number(amount.value, amount.unit, context, signed);
       return withUnit(
         text,

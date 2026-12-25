@@ -15,6 +15,7 @@ import {
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
 import type { StartBrewSession } from "../features/planning/start-brew-draft";
+import type { PreparationSession } from "../features/planning/preparation-draft";
 import type { ShoppingSession } from "../features/recipe/shopping-draft";
 import type { PlanningDrafts } from "../features/planning/planning-draft";
 import { useDelayedPending } from "../shared/components/use-delayed-pending";
@@ -52,6 +53,7 @@ const props = defineProps<{
   panelScroll?: boolean;
   planningDrafts?: PlanningDrafts;
   shoppingSession?: ShoppingSession;
+  preparationSession?: PreparationSession;
   startSession?: StartBrewSession;
 }>();
 const { navigation } = props;
@@ -464,7 +466,7 @@ provide(missingBatchRoute, leaveMissingBatch);
   <div :class="{ panel: panelScroll }">
     <ha-alert
       class="interrupted-write"
-      v-if="needsReview.length && hass?.user?.is_admin"
+      v-if="needsReview.length && hass?.user"
       alert-type="warning"
       role="alert"
     >
@@ -539,6 +541,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         @tab="navigation.setBatchTab"
         :drafts="planningDrafts"
         :shopping-session="shoppingSession"
+        :preparation-session="preparationSession"
         :start-session="startSession"
         :recipe-creation="
           screen.batchId

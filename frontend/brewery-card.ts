@@ -12,6 +12,7 @@ import { sameLovelaceView } from "./app/navigation/lovelace-view";
 import { watchFrontendUpdate } from "./app/frontend-update";
 import { stylesheetUrl } from "./app/stylesheet-url";
 
+import type { PreparationSession } from "./features/planning/preparation-draft";
 import type { HomeAssistant } from "./websocket/home-assistant";
 
 declare global {
@@ -97,6 +98,7 @@ class CardRuntime {
   #hass = shallowRef<HomeAssistant>();
   #navigation;
   #session;
+  #fallbackPreparation = shallowRef<PreparationSession>();
   #unsubscribe?: () => void;
   #historyBinding?: HistoryBinding;
   #history?: ReturnType<typeof connectNavigationHistory>;
@@ -177,7 +179,7 @@ class CardRuntime {
     }
   };
 
-  attach(host: HTMLElement, client: HomeAssistant | undefined) {
+  attach(host: HTMLElement, client: HomeAssistant | undefined, preparation: PreparationSession) {
     if (this.#disposed || this.#host) return false;
     if (this.#session && !this.#session.resume()) return false;
     this.#syncHistory();
@@ -191,6 +193,7 @@ class CardRuntime {
     const resuming = this.retained();
     this.#cancelRetention();
     this.#host = host;
+    this.#fallbackPreparation.value = preparation;
     host.shadowRoot!.append(this.mount);
     this.#listenToSession();
     this.updateClient(client);
@@ -221,7 +224,11 @@ class CardRuntime {
     this.#history ??= connectNavigationHistory(document, this.#navigation, this.#historyBinding);
   }
 
-  reconfigure(context: CardContext, client: HomeAssistant | undefined) {
+  reconfigure(
+    context: CardContext,
+    client: HomeAssistant | undefined,
+    preparation: PreparationSession,
+  ) {
     // HA can change permissions in place. Keep the screen so its permission
     // watchers can invalidate forms without restoring navigation from storage.
     if (
@@ -237,6 +244,7 @@ class CardRuntime {
     )
       return false;
     this.context = context;
+    this.#fallbackPreparation.value = preparation;
     this.#syncHistory();
     this.updateClient(client);
     return true;
@@ -332,6 +340,7 @@ class CardRuntime {
           panelScroll: panel && !preview,
           planningDrafts: this.#session?.drafts,
           shoppingSession: this.#session?.shopping,
+          preparationSession: this.#session?.preparation ?? this.#fallbackPreparation.value,
           startSession: this.#session?.start,
         }),
     });
@@ -411,6 +420,22 @@ class BreweryCard extends HTMLElement {
   #sessionOption?: string;
   #scheduled = false;
   #view?: Window;
+  // Memory-mode preparation belongs to this element, across its runtimes.
+  #preparation: PreparationSession = {};
+  #preparationScope?: Pick<CardContext, "document" | "path" | "user">;
+
+  #preparationFor(context: CardContext) {
+    const scope = this.#preparationScope;
+    if (
+      scope?.document !== context.document ||
+      scope.path !== context.path ||
+      scope.user !== context.user
+    ) {
+      this.#preparation = {};
+      this.#preparationScope = context;
+    }
+    return this.#preparation;
+  }
 
   #schedule = () => {
     if (this.#scheduled || !this.isConnected) return;
@@ -456,8 +481,9 @@ class BreweryCard extends HTMLElement {
     const ready = this.#configured && this.#layoutKnown && this.#preview !== undefined;
     if (this.#preview !== true && (!client || (client.user?.id && !ready))) return;
     const context = this.#context();
+    const preparation = this.#preparationFor(context);
     const previous = this.#runtime;
-    if (previous?.owns(this) && previous.reconfigure(context, client)) return;
+    if (previous?.owns(this) && previous.reconfigure(context, client, preparation)) return;
     if (previous?.owns(this)) previous.dispose();
 
     const group = context.key ? runtimes.get(context.document)?.get(context.key) : undefined;
@@ -468,7 +494,7 @@ class BreweryCard extends HTMLElement {
         ? group.values().next().value
         : undefined;
     if (candidate?.retained()) {
-      if (candidate.matches(context) && candidate.attach(this, client)) {
+      if (candidate.matches(context) && candidate.attach(this, client, preparation)) {
         this.#runtime = candidate;
         return;
       }
@@ -484,10 +510,11 @@ class BreweryCard extends HTMLElement {
     }
     const runtime = new CardRuntime(context, Boolean(group && group.size));
     this.#runtime = runtime;
-    runtime.attach(this, client);
+    runtime.attach(this, client, preparation);
   }
 
-  #invalidateRetained() {
+  #invalidateRetained(resetPreparation = true) {
+    if (resetPreparation) this.#preparationScope = undefined;
     // A previous shell can still hold a reference after a successful handoff.
     const runtime = this.#runtime;
     if (runtime?.retained() && runtime.mount.parentNode === this.#root) runtime.dispose();
@@ -496,13 +523,15 @@ class BreweryCard extends HTMLElement {
   set hass(client: HomeAssistant | undefined) {
     const previous = this.#client;
     this.#client = client;
+    if (client && client.user?.id !== this.#preparationScope?.user)
+      this.#preparationScope = undefined;
     if (!this.isConnected) {
       if (
         client &&
         (client.user?.id !== previous?.user?.id ||
           client.user?.is_admin !== previous?.user?.is_admin)
       )
-        this.#invalidateRetained();
+        this.#invalidateRetained(false);
       return;
     }
     const runtime = this.#runtime;
@@ -511,7 +540,8 @@ class BreweryCard extends HTMLElement {
         runtime.updateClient(undefined);
         return;
       }
-      if (runtime.reconfigure(this.#context(), client)) return;
+      const context = this.#context();
+      if (runtime.reconfigure(context, client, this.#preparationFor(context))) return;
     }
     this.#schedule();
   }

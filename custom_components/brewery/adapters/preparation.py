@@ -10,8 +10,9 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
@@ -25,6 +26,7 @@ from .planning import BatchNotFoundError
 if TYPE_CHECKING:
     from typing import Any
 
+    from homeassistant.auth.models import User
     from homeassistant.core import Context, HomeAssistant
 
     from ..documents.schema_loader import DocumentLoader
@@ -82,7 +84,7 @@ def _templates(locale: str) -> dict[str, str]:
     return cast("dict[str, str]", catalog["tasks"]["preparation"])
 
 
-async def _async_list_entity(hass: HomeAssistant) -> str | None:
+async def _async_list_entity(hass: HomeAssistant, user: User) -> str | None:
     async with hass.data.setdefault(_LOCK, asyncio.Lock()):
         entries = hass.config_entries
         # The Local to-do flow fixes the storage key at creation, independently of names
@@ -93,7 +95,7 @@ async def _async_list_entity(hass: HomeAssistant) -> str | None:
                     return er.async_get(hass).async_get_entity_id(
                         "todo", _DOMAIN, entry.entry_id
                     )
-            if create:
+            if create and user.is_admin:
                 await entries.flow.async_init(
                     _DOMAIN,
                     context={"source": SOURCE_USER},
@@ -103,7 +105,10 @@ async def _async_list_entity(hass: HomeAssistant) -> str | None:
 
 
 async def async_send_preparation(
-    hass: HomeAssistant, context: Context, tasks: list[PreparationSuggestion]
+    hass: HomeAssistant,
+    user: User,
+    context: Context,
+    tasks: list[PreparationSuggestion],
 ) -> PreparationSendResult:
     """Send each row separately and report its confirmed service outcome."""
     result: PreparationSendResult = {"added": [], "failed": [], "uncertain": []}
@@ -114,11 +119,13 @@ async def async_send_preparation(
     locale = "ru" if language == "ru" else "en"
     templates = await hass.async_add_executor_job(_templates, locale)
     try:
-        entity_id = await _async_list_entity(hass)
+        entity_id = await _async_list_entity(hass, user)
     except HomeAssistantError:
         _LOGGER.exception("Could not set up the brewery preparation list")
         entity_id = None
-    if entity_id is None:
+    if entity_id is None or not user.permissions.check_entity(
+        entity_id, POLICY_CONTROL
+    ):
         result["failed"] = [task.kind for task in tasks]
         return result
     result["entity_id"] = entity_id
@@ -146,6 +153,8 @@ async def async_send_preparation(
             await hass.services.async_call(
                 "todo", "add_item", service_data, blocking=True, context=context
             )
+        except Unauthorized:
+            result["failed"].append(task.kind)
         except Exception:
             # Local to-do may mutate its calendar before raising a save error.
             _LOGGER.warning(

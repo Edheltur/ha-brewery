@@ -193,6 +193,14 @@ def boil_checkpoint(
         if stage != "boil" and entry["type"] == "sparge_water_added":
             separated |= volume is not None or density_seen
             continue
+        if (
+            entry["type"] == "ingredient_added"
+            and entry["ingredient_kind"] == "fermentable"
+        ):
+            separated |= (volume is not None or density_seen) and entry["amount"][
+                "value"
+            ] != 0
+            continue
         if stage == "boil" and entry["type"] in {
             "top_up_water_added",
             "ingredient_added",
@@ -293,6 +301,15 @@ def transfer_observation(
         if result is None:
             continue
         if not isinstance(result, NormalizedDensity) or not transfer_indices:
+            return None
+        first = min(index, transfer_indices[0])
+        last = max(index, transfer_indices[-1])
+        if any(
+            event["type"] == "ingredient_added"
+            and event["ingredient_kind"] == "fermentable"
+            and event["amount"]["value"] > 0
+            for event in ordered[first + 1 : last + 1]
+        ):
             return None
         if len(transfer_indices) > 1:
             first = min(index, transfer_indices[0])

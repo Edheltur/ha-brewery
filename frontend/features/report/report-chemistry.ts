@@ -48,7 +48,9 @@ export function chemistryEvents(origin: string, journal: readonly JournalStage[]
           ? entry.type === "ingredient_added" && entry.ingredient_kind === "acid"
           : entry.type === "top_up_water_added" ||
             entry.type === "sparge_water_added" ||
-            (entry.type === "ingredient_added" && entry.ingredient_kind === "malt");
+            (entry.type === "ingredient_added" &&
+              (entry.ingredient_kind === "malt" ||
+                (entry.ingredient_kind === "fermentable" && entry.amount.value > 0)));
       return changes ? [{ x: relativeSeconds(origin, entry.occurred_at), row }] : [];
     }),
   );

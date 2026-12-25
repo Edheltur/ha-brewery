@@ -629,7 +629,7 @@ it("retries a batch catalog error without replacing the recipe catalog", async (
   await vi.waitFor(() => expect(root.textContent).toContain("Could not load the batch catalog"));
   expect(root.querySelector(".recipes")).toBeTruthy();
   expect(root.textContent).not.toContain("No batches");
-  root.querySelector("ha-button")!.click();
+  root.querySelector<HTMLElement>("ha-alert + ha-button")!.click();
   await vi.waitFor(() => expect(root.textContent).toContain("No batches"));
   expect(root.querySelector(".recipes")).toBeTruthy();
 });
@@ -654,8 +654,8 @@ it("retains independent retry actions through refusal and transfers focus only o
   await vi.waitFor(() => expect(root.querySelectorAll("ha-alert")).toHaveLength(2));
   const recipeSection = section("Recipes");
   const batchSection = section("Batches");
-  const recipeRetry = recipeSection.querySelector("ha-button")!;
-  const batchRetry = batchSection.querySelector("ha-button")!;
+  const recipeRetry = recipeSection.querySelector<HTMLElement>("ha-alert + ha-button")!;
+  const batchRetry = batchSection.querySelector<HTMLElement>("ha-alert + ha-button")!;
   expect(recipeRetry.textContent).toContain("Retry");
   recipeRetry.tabIndex = 0;
   recipeRetry.focus();
@@ -1231,7 +1231,7 @@ it.each(["panel", "masonry"])(
       language: "en",
       callWS: callWS as HomeAssistant["callWS"],
       connection: connection as HomeAssistant["connection"],
-      user: { is_admin: false },
+      user: undefined,
     };
     await vi.waitFor(() => expect(action()).toBeNull());
     expect(root.activeElement).toBe(root.querySelector('section[aria-label="Recipes"] h2'));
@@ -1352,7 +1352,7 @@ async function openImport(root: ShadowRoot) {
   return root.querySelector<HTMLInputElement>('input[type="file"]')!;
 }
 
-it("restores import focus to the heading if permission changes during button rendering", async ({
+it("restores import focus to the heading if the user becomes unavailable during button rendering", async ({
   onTestFinished,
 }) => {
   const gate = Promise.withResolvers<void>();
@@ -1376,7 +1376,7 @@ it("restores import focus to the heading if permission changes during button ren
   await vi.waitFor(() => expect(root.querySelector("input[type=file]")).toBeTruthy());
   root.querySelector<HTMLElement>("ha-button")!.click();
   await vi.waitFor(() => expect(awaitingButton).toBe(true));
-  card.hass = { language: "en", callWS, user: { is_admin: false } };
+  card.hass = { language: "en", callWS, user: undefined };
   await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeNull());
   gate.resolve();
   await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
@@ -1629,7 +1629,7 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
   }
 });
 
-it("shows the catalog to a non-admin without offering import", async () => {
+it("shows the catalog to a non-admin with brewing actions and without whole-recipe deletion", async () => {
   const callWS = vi.fn(async ({ type }: { type: string }) =>
     type === "brewery/recipes/get"
       ? stout
@@ -1643,18 +1643,20 @@ it("shows the catalog to a non-admin without offering import", async () => {
     expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
   );
   const empty = root.querySelector(".empty-state")!;
-  expect(empty.querySelector("p")).toBeNull();
-  expect(root.querySelector(".catalog-import-action")).toBeNull();
+  expect(empty.querySelector("p")).toBeTruthy();
+  expect(root.querySelector(".catalog-import-action")).toBeTruthy();
   expect(root.querySelectorAll("ha-card")).toHaveLength(1);
   const client = { language: "en", callWS: callWS as HomeAssistant["callWS"] };
   card.hass = { ...client, user: { is_admin: true } };
   await vi.waitFor(() => expect(empty.querySelector("p")).toBeTruthy());
   expect(root.querySelector(".catalog-import-action")).toBeTruthy();
   card.hass = { ...client, user: { is_admin: false } };
-  await vi.waitFor(() => expect(empty.querySelector("p")).toBeNull());
+  await vi.waitFor(() => expect(empty.querySelector("p")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipe-row")!.click();
   await vi.waitFor(() => expect(root.querySelector("ha-dropdown-item[value=export]")).toBeTruthy());
-  expect(root.querySelectorAll("ha-dropdown-item")).toHaveLength(1);
+  expect(
+    [...root.querySelectorAll("ha-dropdown-item")].map((item) => item.getAttribute("value")),
+  ).toEqual(["reimport", "export"]);
   expect(root.querySelector("ha-dropdown hr")).toBeNull();
 });
 
@@ -2132,6 +2134,7 @@ function mountShopping(
   };
   const planned = {
     id: "batch_1",
+    ...(effectiveExtras && { recipe_scale: 30 / 23 }),
     brew: { recipe_id: recipe.recipe.id, planned_at: "2026-12-07T10:00:00Z" },
   };
   let batchRevision = 1;
@@ -2176,10 +2179,15 @@ function mountShopping(
                       { name: "Pale ale", type: "grain", amount: { value: 1, unit: "kg" } },
                       { name: "Pale Ale ", type: "grain", amount: { value: 2, unit: "kg" } },
                     ],
+                    miscellaneous_additions: [
+                      { name: "Vanilla", type: "flavor", amount: { value: 30 / 23, unit: "tsp" } },
+                      { name: "Trace", type: "flavor", amount: { value: 0.024, unit: "tsp" } },
+                      { name: "Liquid", type: "flavor", amount: { value: 0.123456, unit: "l" } },
+                    ],
                     culture_additions: [
                       ...recipe.recipe.beerjson.ingredients.culture_additions,
                       { name: "US-05", type: "ale", amount: { value: 0.0015, unit: "kg" } },
-                      { name: "US-05", type: "ale", amount: { value: 20, unit: "ml" } },
+                      { name: "US-05", type: "ale", amount: { value: 20.123456, unit: "ml" } },
                       { name: "US-05", type: "ale", amount: { value: 1, unit: "gal" } },
                       { name: "US-05", type: "ale", amount: { value: 1, unit: "igal" } },
                       { name: "Pale Ale", type: "ale", amount: { value: 4, unit: "kg" } },
@@ -2444,7 +2452,7 @@ it("sends imperial malt in the metric units shown in the editable shopping list"
   const purchases = await openBatch();
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() =>
-    expect(addItem.mock.calls).toEqual([["Pale — 453,59237 г"], ["Munich — 1,0205828325 кг"]]),
+    expect(addItem.mock.calls).toEqual([["Pale — 454 г"], ["Munich — 1,021 кг"]]),
   );
 });
 
@@ -2479,6 +2487,69 @@ it("counts and sends only the four selected rows in the compact batch shopping e
     ["Хмель Northern Brewer (8,5 % AA) — 20 г"],
     ["Хмель Cascade (5,7 % AA) — 110,5 г"],
   ]);
+});
+
+it("rounds calculated purchases after combining units and preserves close AA through retry", async () => {
+  const scale = 30 / 23;
+  const { openBatch, addItem } = mountShopping("0", false, "ru", undefined, {
+    fermentable_additions: [
+      { name: "Base", type: "grain", amount: { value: 3.2 * scale, unit: "kg" } },
+      { name: "Crystal", type: "grain", amount: { value: 0.6 * scale, unit: "kg" } },
+      { name: "Mixed", type: "grain", amount: { value: 500.025, unit: "g" } },
+      { name: "Mixed", type: "grain", amount: { value: 0.500025, unit: "kg" } },
+      { name: "Below", type: "grain", amount: { value: 999.96, unit: "g" } },
+      { name: "Scaled", type: "grain", amount: { value: 600.0000000000001, unit: "g" } },
+    ],
+    hop_additions: [5.01, 5.04].map((value) => ({
+      name: "Cascade",
+      alpha_acid: { value, unit: "%" },
+      amount: { value: 8 * scale, unit: "g" },
+    })),
+    culture_additions: [
+      { name: "Small", type: "ale", amount: { value: 0.024, unit: "g" } },
+      { name: "Midpoint", type: "ale", amount: { value: 19.05, unit: "g" } },
+    ],
+  });
+  const panel = await openBatch();
+  const inputs = [...panel.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')];
+  expect(inputs.map(({ value }) => value)).toEqual([
+    "4,174",
+    "783",
+    "1",
+    "1000",
+    "600",
+    "10,4",
+    "10,4",
+    "0,024",
+    "19,1",
+  ]);
+  expect(inputs[5].getAttribute("aria-label")).toContain("Cascade (5,01 % AA)");
+  expect(inputs[6].getAttribute("aria-label")).toContain("Cascade (5,04 % AA)");
+  const boxes = panel.querySelectorAll<HaCheckbox>("ha-checkbox");
+  boxes[6].click();
+  boxes[6].click();
+  expect(inputs[6].value).toBe("10,4");
+  addItem.mockImplementation(async (item) => {
+    if (item.includes("5,04 % AA")) throw new Error("Unavailable");
+  });
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')).not.toBeNull());
+  expect(addItem.mock.calls).toEqual([
+    ["Base — 4,174 кг"],
+    ["Crystal — 783 г"],
+    ["Mixed — 1 кг"],
+    [`Below — ${new Intl.NumberFormat("ru").format(1000)} г`],
+    ["Scaled — 600 г"],
+    ["Хмель Cascade (5,01 % AA) — 10,4 г"],
+    ["Хмель Cascade (5,04 % AA) — 10,4 г"],
+    ["Дрожжи Small — 0,024 г"],
+    ["Дрожжи Midpoint — 19,1 г"],
+  ]);
+  expect(inputs[6].getAttribute("aria-label")).toContain("Cascade (5,04 % AA)");
+  addItem.mockResolvedValue(undefined);
+  panel.querySelector("ha-button")!.click();
+  await vi.waitFor(() => expect(boxes[6].checked).toBe(false));
+  expect(addItem.mock.calls.at(-1)).toEqual(["Хмель Cascade (5,04 % AA) — 10,4 г"]);
 });
 
 it("retains only the edited failed purchase through a batch refresh", async () => {
@@ -2529,8 +2600,8 @@ it("retains only the edited failed purchase through a batch refresh", async () =
   remounted.querySelector("ha-button")!.click();
   await vi.waitFor(() => expect(remaining[hop].checked).toBe(false));
   expect(addItem.mock.calls.slice(1)).toEqual([
-    ["Hops: Cascade (6.25 % AA) — 63.125 g"],
-    ["Hops: Cascade (6.25 % AA) — 63.125 g"],
+    ["Hops: Cascade (6.3 % AA) — 63.125 g"],
+    ["Hops: Cascade (6.3 % AA) — 63.125 g"],
   ]);
 
   changeIngredients();
@@ -2674,16 +2745,16 @@ it("updates the AA display and outgoing AA when locale changes without rewriting
   const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
   inputs[1].value = "63,125";
   inputs[1].dispatchEvent(new Event("input"));
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   setState("0", "en", "decimal_comma");
   await nextTick();
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   setState("0", "en", "comma_decimal");
-  await vi.waitFor(() => expect(purchases.textContent).toContain("Cascade (6.25 % AA)"));
+  await vi.waitFor(() => expect(purchases.textContent).toContain("Cascade (6.3 % AA)"));
   expect(inputs[1].value).toBe("63,125");
   purchases.querySelector("ha-button")!.click();
   await vi.waitFor(() =>
-    expect(addItem).toHaveBeenCalledWith("Hops: Cascade (6.25 % AA) — 63.125 g"),
+    expect(addItem).toHaveBeenCalledWith("Hops: Cascade (6.3 % AA) — 63.125 g"),
   );
 });
 
@@ -2745,7 +2816,7 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   const inputs = purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
   const choices = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
   expect([...inputs].map(({ value }) => value)).toEqual(["5", "62,5", "20", "10", "2", "11"]);
-  expect(purchases.textContent).toContain("Cascade (6,25 % AA)");
+  expect(purchases.textContent).toContain("Cascade (6,3 % AA)");
   expect(purchases.textContent).toContain("Cascade (7 % AA)");
   for (const index of [0, 2, 4, 5]) choices[index].click();
 
@@ -2785,7 +2856,7 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
   send.click();
   await vi.waitFor(() => expect(purchases.querySelector('[role="alert"]')).not.toBeNull());
   expect(addItem.mock.calls.map(([item]) => item)).toEqual([
-    expect.stringMatching(/Cascade \(6,25 % AA\).*63,125/),
+    expect.stringMatching(/Cascade \(6,3 % AA\).*63,125/),
     expect.stringMatching(/Cascade \(7 % AA\).*10/),
   ]);
   expect(choices[1].checked).toBe(false);
@@ -2799,22 +2870,45 @@ it("sends a combined hop once and retries only the unconfirmed AA variant", asyn
 });
 
 it("sends purchases from the effective recipe of a saved batch", async () => {
-  const { openBatch, addItem, callWS } = mountShopping("0", true, "en", undefined, undefined, true);
+  const { root, openBatch, addItem, callWS } = mountShopping(
+    "0",
+    true,
+    "en",
+    undefined,
+    undefined,
+    true,
+  );
   const purchases = await openBatch();
   expect(purchases.header).toBe("Shopping list");
+  const amounts = root.querySelector(".ingredient-table")?.textContent;
+  expect(amounts).toContain("20 mL");
+  expect(amounts).not.toContain("20.123456");
+  expect(amounts).toContain("1.3 US tsp");
+  expect(amounts).toContain("0.024 US tsp");
+  expect(amounts).toContain("0.123 L");
+  const volumes = [
+    ...purchases.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]'),
+  ].slice(-3);
+  expect(volumes.map(({ value }) => value)).toEqual(["1.3", "0.024", "0.123"]);
+  volumes[2].value = "0.1223456";
+  volumes[2].dispatchEvent(new Event("input"));
+  await nextTick();
   purchases.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(10));
+  await vi.waitFor(() => expect(addItem).toHaveBeenCalledTimes(13));
   expect(addItem.mock.calls).toEqual([
     ["Pale Ale — 5.25 kg"],
     ["Pale ale — 1 kg"],
     ["Pale Ale  — 2 kg"],
-    ["Hops: Cascade (6.25 % AA) — 62.5 g"],
+    ["Hops: Cascade (6.3 % AA) — 62.5 g"],
     ["Hops: Northern Brewer — 20 g"],
     ["Hops: Cascade (7 % AA) — 10 g"],
     ["Hops: Cascade — 2 g"],
     ["Yeast: US-05 — 12.5 g"],
-    ["Yeast: US-05 — 8,351.501784 mL"],
+    ["Yeast: US-05 — 8,352 mL"],
     ["Yeast: Pale Ale — 4 kg"],
+    ["Vanilla — 1.3 US tsp"],
+    ["Trace — 0.024 US tsp"],
+    ["Liquid — 0.1223456 L"],
   ]);
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
@@ -2887,6 +2981,8 @@ function expectDestination(panel: HTMLElement, path: string) {
 async function openPreparation(
   calls: (message: { type: string }) => Promise<unknown>,
   initiallyWaterOnly = false,
+  sessionUser?: string,
+  mode: "keyed" | "unkeyed" | "fallback" = "keyed",
 ) {
   const planned = {
     id: "batch_1",
@@ -2940,26 +3036,36 @@ async function openPreparation(
     }
     throw new Error(message.type);
   });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
-  card.hass = {
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  if (sessionUser)
+    card.setConfig({
+      navigation_session_key: mode === "unkeyed" ? undefined : sessionUser,
+      navigation_history: mode === "unkeyed" ? undefined : false,
+    });
+  const client: HomeAssistant = {
     language: "en",
-    user: { is_admin: true },
+    user: { id: sessionUser, is_admin: Boolean(sessionUser) },
     states: { "todo.brewery": { state: "0" }, "todo.renamed": { state: "1" } },
     connection,
     callWS: callWS as HomeAssistant["callWS"],
   };
+  card.hass = client;
   const root = card.shadowRoot!;
   await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-  const panel = await vi.waitFor(() => {
-    const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
-      (panel) => panel.header === "Preparation tasks",
-    );
-    expect(found).toBeTruthy();
-    return found!;
-  });
+  const findPanel = () =>
+    vi.waitFor(() => {
+      const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
+        (panel) => panel.header === "Preparation tasks",
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
   return {
-    panel,
+    panel: await findPanel(),
+    card,
+    client,
+    findPanel,
     root,
     request,
     ice,
@@ -2981,6 +3087,167 @@ async function openPreparation(
     },
   };
 }
+
+it.each([
+  ["keyed", "pending"],
+  ["keyed", "partial"],
+  ["keyed", "another user"],
+  ["unkeyed", "pending"],
+  ["unkeyed", "lost"],
+  ["unkeyed", "another user"],
+  ["unkeyed", "another configuration"],
+  ["fallback", "partial"],
+  ["fallback", "pending"],
+] as const)(
+  "restores preparation safely after a detached role change (%s, %s)",
+  async (mode, scenario) => {
+    const storage = vi.spyOn(window, "sessionStorage", "get");
+    onTestFinished(() => storage.mockRestore());
+    if (mode === "fallback")
+      storage.mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+    const pending = scenario === "pending" || scenario === "lost";
+    const isolated = scenario === "another user" || scenario === "another configuration";
+    const write = Promise.withResolvers<unknown>();
+    const items: string[] = [];
+    const calls = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        items.push("freeze_prechiller_ice");
+        return write.promise;
+      })
+      .mockImplementationOnce(() => {
+        items.push("collect_ro_water");
+        return Promise.resolve({ added: ["collect_ro_water"], failed: [], uncertain: [] });
+      });
+    const { card, client, root, panel, findPanel, request, refresh, ice, water } =
+      await openPreparation(calls, false, `preparation-role-${mode}-${scenario}`, mode);
+    panel.querySelector("ha-button")!.click();
+    expect(items).toEqual([ice]);
+    expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
+    if (scenario === "partial") {
+      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await vi.waitFor(() => expect(panel.textContent).toContain("Retry (1)"));
+    }
+    const mount = root.firstElementChild;
+    card.remove();
+    card.hass = {
+      ...client,
+      user: {
+        id: scenario === "another user" ? "preparation-other" : client.user?.id,
+        is_admin: false,
+      },
+    };
+    if (scenario === "another configuration") card.setConfig({ navigation_history: false });
+    document.body.append(card);
+    if (mode !== "keyed" || isolated) {
+      await vi.waitFor(() =>
+        expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy(),
+      );
+      root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
+    }
+    const restored = await findPanel();
+    expect(root.firstElementChild).not.toBe(mount);
+    expect(restored).not.toBe(panel);
+    const [iceRow, waterRow] = restored.querySelectorAll("li");
+    if (mode === "unkeyed" && scenario !== "another configuration")
+      expect(storage).not.toHaveBeenCalled();
+    if (isolated) {
+      expect(iceRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(waterRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(restored.textContent).not.toContain("Outcome unconfirmed");
+      write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await nextTick();
+      expect(iceRow.querySelector("ha-checkbox")).toBeTruthy();
+      expect(calls).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+    if (pending) {
+      expect(iceRow.textContent).toContain("Outcome unconfirmed");
+      expect(waterRow.textContent).toContain("Outcome unconfirmed");
+      expect(restored.textContent).toContain("Check the preparation list");
+      if (scenario === "lost") write.reject(new Error("Connection lost"));
+      else write.resolve({ added: [ice], failed: [water], uncertain: [] });
+      await nextTick();
+      expect(waterRow.textContent).toContain("Outcome unconfirmed");
+      expect(restored.textContent).not.toContain("Retry");
+      await refresh({ volume: 31 });
+      expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+      expect(restored.querySelectorAll("li")[1].querySelector("ha-checkbox")).toBeTruthy();
+    } else {
+      expect(iceRow.textContent).toContain("Added");
+      expect(waterRow.textContent).toContain("Could not add this item");
+    }
+    expect(calls).toHaveBeenCalledOnce();
+    const send = () => restored.querySelector<HTMLButtonElement>("ha-button:not(.ha-destination)");
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    send()!.click();
+    await vi.waitFor(() =>
+      expect(restored.querySelectorAll("li")[1].textContent).toContain("Added"),
+    );
+    expect(calls.mock.calls[1]).toEqual([
+      {
+        ...request,
+        expected_revision: pending ? 5 : 4,
+        selected: [water],
+      },
+    ]);
+    expect(items).toEqual([ice, water]);
+  },
+);
+
+it.each(["unkeyed", "fallback"] as const)(
+  "keeps preparation outcomes on the originating element (%s)",
+  async (mode) => {
+    const storage = vi.spyOn(window, "sessionStorage", "get");
+    onTestFinished(() => storage.mockRestore());
+    if (mode === "fallback")
+      storage.mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+    const write = Promise.withResolvers<unknown>();
+    const calls = vi.fn().mockReturnValueOnce(write.promise);
+    const user = "preparation-new-element-" + mode;
+    const { card, client, panel, ice } = await openPreparation(calls, false, user, mode);
+    panel.querySelector("ha-button")!.click();
+    expect(calls).toHaveBeenCalledOnce();
+    const mount = card.shadowRoot!.firstElementChild;
+    card.remove();
+
+    const next = document.createElement("brewery-card") as CardElement;
+    next.layout = undefined;
+    next.preview = false;
+    next.setConfig({
+      navigation_session_key: mode === "fallback" ? user : undefined,
+      navigation_history: mode === "fallback" ? false : undefined,
+    });
+    next.hass = client;
+    document.body.append(next);
+    const root = next.shadowRoot!;
+    if (mode === "unkeyed") {
+      const row = await vi.waitFor(() => {
+        const row = root.querySelector<HTMLElement>(".batches ha-list-item-button");
+        expect(row).toBeTruthy();
+        return row!;
+      });
+      expect(root.firstElementChild).not.toBe(mount);
+      expect(storage).not.toHaveBeenCalled();
+      row.click();
+    } else {
+      await vi.waitFor(() => expect(root.firstElementChild).toBe(mount));
+    }
+
+    const choices = () => root.querySelectorAll(".tasks ha-checkbox");
+    await vi.waitFor(() => expect(choices()).toHaveLength(2));
+    write.resolve({ added: [ice], failed: [], uncertain: [] });
+    await nextTick();
+    expect(choices()).toHaveLength(2);
+    expect(root.textContent).not.toContain("Outcome unconfirmed");
+    expect(calls).toHaveBeenCalledOnce();
+  },
+);
 
 it("sends selected preparation from a saved plan and retries only failed rows", async () => {
   const calls = vi
@@ -3050,6 +3317,7 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
     .mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce({
       added: ["freeze_prechiller_ice"],
+      entity_id: "todo.brewery",
       failed: ["collect_ro_water"],
       uncertain: [],
     });
@@ -3282,7 +3550,7 @@ async function mountWaterProfileEditor(
   options: {
     duplicateAuthor?: boolean;
     noTarget?: boolean;
-    readOnly?: boolean;
+    nonAdmin?: boolean;
     custom?: boolean;
     readBack?: () => Promise<void>;
     connection?: HomeAssistant["connection"];
@@ -3377,7 +3645,7 @@ async function mountWaterProfileEditor(
   });
   const card = mountCatalog(
     callWS as HomeAssistant["callWS"],
-    !options.readOnly,
+    !options.nonAdmin,
     undefined,
     options.connection,
   );
@@ -3652,16 +3920,19 @@ it("saves only the ions of the explicitly selected replacement water profile", a
 });
 
 it.each([
-  [{ readOnly: true }, "Pale hoppy", ["80.005", "—", "—", "50", "150", "—"]],
-  [{ readOnly: true, custom: true }, "Custom composition", ["—", "—", "0", "—", "40.5", "—"]],
-  [{ readOnly: true, noTarget: true }, "Not set", []],
-] as const)("shows saved goals to a read-only user", async (options, title, values) => {
-  const { overview, toggle, requests } = await mountWaterProfileEditor(undefined, options);
-  expect(overview()?.textContent).toContain(title);
-  expect([...overview()!.querySelectorAll("dd")].map((item) => item.textContent)).toEqual(values);
-  expect(toggle()).toBeNull();
-  expect(requests("/set_water_targets")).toHaveLength(0);
-});
+  [{ nonAdmin: true }, "Pale hoppy", ["80.005", "—", "—", "50", "150", "—"]],
+  [{ nonAdmin: true, custom: true }, "Custom composition", ["—", "—", "0", "—", "40.5", "—"]],
+  [{ nonAdmin: true, noTarget: true }, "Not set", []],
+] as const)(
+  "shows saved goals and editing actions to a non-admin",
+  async (options, title, values) => {
+    const { overview, toggle, requests } = await mountWaterProfileEditor(undefined, options);
+    expect(overview()?.textContent).toContain(title);
+    expect([...overview()!.querySelectorAll("dd")].map((item) => item.textContent)).toEqual(values);
+    expect(toggle()).toBeTruthy();
+    expect(requests("/set_water_targets")).toHaveLength(0);
+  },
+);
 
 it("retains a collapsed invalid water draft until explicit cancellation", async () => {
   const { card, callWS, editor, overview, toggle, expand, tab, input, requests } =
@@ -3836,7 +4107,7 @@ it("allows Back while retaining an unanswered water write across reopening the r
     expect(saveButton().disabled).toBe(true);
     await save();
     expect(back().disabled).toBe(false);
-    card.hass = { callWS, language: "en", user: { is_admin: false } };
+    card.hass = { callWS, language: "en", user: undefined };
     await nextTick();
     back().click();
     await vi.advanceTimersByTimeAsync(0);
@@ -3901,7 +4172,7 @@ it("reconciles an unanswered water write and ignores its late acknowledgement", 
 });
 
 it.each(["ack", "reconnect", "timeout", "refused"] as const)(
-  "reconciles an accepted water write after admin access is revoked (%s)",
+  "reconciles an accepted water write after the user becomes unavailable (%s)",
   async (scenario) => {
     const reply = Promise.withResolvers<void>();
     const readBack = Promise.withResolvers<void>();
@@ -3923,7 +4194,7 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
     try {
       await save();
       const reads = requests("/get").length;
-      card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+      card.hass = { callWS, language: "en", user: undefined, connection };
       await nextTick();
       expect(editor.querySelector("form")).toBeNull();
       expect(toggle()).toBeNull();
@@ -3951,7 +4222,7 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
         toggle().click();
         await nextTick();
         expect(editor.querySelector("form")).toBeNull();
-        card.hass = { callWS, language: "en", user: { is_admin: false }, connection };
+        card.hass = { callWS, language: "en", user: undefined, connection };
       }
       if (scenario === "refused") reply.reject({ code: "invalid_water_targets" });
       else reply.resolve();
@@ -3980,8 +4251,8 @@ it.each(["ack", "reconnect", "timeout", "refused"] as const)(
   },
 );
 
-it("keeps the water draft and its revision on a conflict, and discards it on loss of rights", async () => {
-  const { card, callWS, editor, overview, expand, tab, choose, save, saveButton, requests } =
+it("keeps the water draft and its revision on a conflict, through loss of admin rights", async () => {
+  const { card, callWS, editor, expand, tab, choose, save, saveButton, requests } =
     await mountWaterProfileEditor(async () => {
       throw { code: "revision_conflict" };
     });
@@ -3999,12 +4270,9 @@ it("keeps the water draft and its revision on a conflict, and discards it on los
   expect(requests("/set_water_targets")).toHaveLength(1);
   card.hass = { callWS, language: "en", user: { is_admin: false } };
   await nextTick();
-  expect(editor.querySelector("form")).toBeNull();
-  expect(overview()?.textContent).toContain("Pale hoppy");
-  card.hass = { callWS, language: "en", user: { is_admin: true } };
-  await nextTick();
-  await expand(true);
-  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pale hoppy");
+  expect(editor.querySelector("form")).toBeTruthy();
+  expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
+  expect(saveButton().disabled).toBe(true);
 });
 
 it("keeps the reopened water editor diagnosis when the closed editor responds late", async () => {
@@ -4162,7 +4430,7 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
-it.each(["start", "downgrade", "late rejection", "late success"] as const)(
+it.each(["start", "user unavailable", "late rejection", "late success"] as const)(
   "does not reuse the reschedule editor after %s",
   async (scenario) => {
     const batch_id = "batch-reschedule";
@@ -4223,7 +4491,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     };
     const card = mountCatalog(client.callWS, true);
     const setAdmin = (is_admin: boolean) => {
-      card.hass = { ...client, user: { is_admin } };
+      card.hass = { ...client, user: is_admin ? { is_admin } : undefined };
     };
     setAdmin(true);
     const root = card.shadowRoot!;
@@ -4254,7 +4522,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
     const form = root.querySelector("form")!;
     const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
     const expectedRequests =
-      scenario === "downgrade"
+      scenario === "user unavailable"
         ? []
         : [
             {
@@ -4264,7 +4532,7 @@ it.each(["start", "downgrade", "late rejection", "late success"] as const)(
               planned_at: changed,
             },
           ];
-    if (scenario !== "downgrade") {
+    if (scenario !== "user unavailable") {
       submit();
       await vi.waitFor(() => {
         expect(moves()).toEqual(expectedRequests);
@@ -7010,10 +7278,10 @@ it("keeps the active brew menu usable without a cancellation command", async () 
     language: "en",
     user: { is_admin: false },
   };
-  await vi.waitFor(() => expect(values()).toEqual(["report", "journal"]));
+  await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
   fixture.socket.connected = false;
   fixture.socket.dispatchEvent(new Event("disconnected"));
-  await vi.waitFor(() => expect(values()).toEqual(["journal"]));
+  await vi.waitFor(() => expect(values()).toEqual(["note", "journal"]));
   await fixture.click("Open log");
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
 });
@@ -9207,8 +9475,8 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   await vi.waitFor(() => expect(button()).toBeTruthy());
-  expect(root.querySelector(".planning-actions ha-button")).toBeNull();
-  expect([...root.querySelectorAll(".planning-actions ha-dropdown-item")]).toEqual([button()]);
+  expect(root.querySelector(".planning-actions ha-button")).toBeTruthy();
+  expect(root.querySelector(".planning-actions ha-dropdown-item[value=delete]")).toBeNull();
   const trigger = root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
   const focus = vi.spyOn(trigger, "focus");
   selectMenuItem(button());
@@ -12090,7 +12358,7 @@ it("keeps precise weighing and milling instructions beside the compact grain tot
   expect([...group.querySelectorAll("tbody .quantity")].map((cell) => cell.textContent)).toEqual([
     "1,235 kg",
     "3,665 kg",
-    "12,3 g",
+    "12 g",
   ]);
   expect(group.querySelector(".grain-summary")?.textContent).toContain("4,912 kg");
   expect(group.querySelector(".water-instruction")?.textContent?.trim()).toBe("Add 98 mL of water");
@@ -12486,6 +12754,76 @@ it("confirms identical boil additions independently from the active brew and rem
   ).toHaveLength(2);
 });
 
+const lactosePlan = 530.2226086956522;
+it.each([
+  ["fermentable", lactosePlan, lactosePlan, "530,2", undefined],
+  ["fermentable", lactosePlan, lactosePlan, "530,2", 500],
+  ["hop", 25.93456789, 25.93456789, "25,9", undefined],
+  ["malt", 757.5, 757.5, "758", undefined],
+  ["fermentable", lactosePlan, 500.12345, "500,12345", undefined],
+] as const)(
+  "saves %s plan %s and fact %s displayed as %s with edit %s",
+  async (kind, planned, initial, shown, edit) => {
+    const unit = "g";
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: initial },
+              },
+              can_delete: true,
+              ingredient: { name: "Lactose", amount: { unit, value: planned } },
+              form: {
+                schema: [
+                  localField,
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const fixture = brewFixture(
+      snapshot,
+      () => ({ outcome: "applied", state: { ...snapshot, revision: 2 } }),
+      "en",
+      "decimal_comma",
+    );
+    await fixture.open();
+    await fixture.click("Open log");
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
+    if (edit !== undefined) fixture.enter("amount", String(edit));
+    else fixture.enter("occurred_at", "2026-10-25T04:00:01");
+    await fixture.click("Save entry");
+    expect(
+      fixture.callWS.mock.calls.find(([r]) => r.type === "brewery/brews/correct_entry")?.[0],
+    ).toMatchObject({ values: { amount: edit ?? initial } });
+  },
+);
+
 it.each([
   ["hop", "g", "g"],
   ["miscellaneous", "unit", "pcs"],
@@ -12707,8 +13045,8 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       ).toEqual(labels),
     );
     if (stage === "mashing") {
-      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
-      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+      expect(normalized(rows()[0].textContent)).toContain("347 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.235 kg");
       fixture.push(
         brewSnapshot({
           stage,
@@ -12736,8 +13074,8 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
         }),
       );
       await vi.waitFor(() => expect(rows().map((row) => row.checked)).toEqual([true, true]));
-      expect(normalized(rows()[0].textContent)).toContain("347.4 g");
-      expect(normalized(rows()[1].textContent)).toContain("1.2345 kg");
+      expect(normalized(rows()[0].textContent)).toContain("347 g");
+      expect(normalized(rows()[1].textContent)).toContain("1.235 kg");
     }
   }
 });
@@ -13677,6 +14015,43 @@ function planningReviewFixture(
     },
   };
 }
+
+it("shows a scaled nonmetric ingredient beside the exact original in the comparison", async () => {
+  const scale = 30 / 23;
+  const plan = planningReviewFixture("precision-tsp", "precision-tsp");
+  await plan.open();
+  plan.scaling(true);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  const recipe = (value: number) => ({
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      ingredients: {
+        ...stout.recipe.beerjson.ingredients,
+        miscellaneous_additions: [
+          { name: "Vanilla", type: "flavor", amount: { value, unit: "tsp" } },
+          { name: "Other", type: "flavor", amount: { value: 1.234567 * value, unit: "tsp" } },
+        ],
+      },
+    },
+  });
+  plan.previews[0].resolve({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash: 30, sparge: 15 * scale },
+    original: recipe(1),
+    effective: recipe(scale),
+  });
+  const amounts = (name: string) => {
+    const row = [...plan.root().querySelectorAll(".ingredient-table.comparison tbody tr")].find(
+      (row) => row.querySelector("th")?.textContent?.trim() === name,
+    );
+    return [...(row?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent?.trim());
+  };
+  await vi.waitFor(() => expect(amounts("Vanilla")).toEqual(["1 US tsp", "1.3 US tsp"]));
+  expect(amounts("Other")).toEqual(["1.234567 US tsp", "1.6 US tsp"]);
+  expect(plan.writes()).toHaveLength(0);
+});
 
 it.each([
   [15.2, 12, "0.8"],
@@ -14709,7 +15084,7 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
     expect(second.shadowRoot!.firstElementChild).not.toBe(mount);
     if (change === "collision") {
       expect(first.shadowRoot!.firstElementChild).toBe(mount);
-      expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy();
+      await vi.waitFor(() => expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy());
       expect(sessionStorage.getItem(saved)).toBe(previous);
     }
     if (!first.isConnected) first.hass = { language: "en", callWS };

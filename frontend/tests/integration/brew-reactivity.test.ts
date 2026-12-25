@@ -326,7 +326,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(submit.disabled).toBe(false);
   view.latest.value = { ...view.latest.value, user: { is_admin: false } };
   await settle();
-  if (!baseline) expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
   view.latest.value = { ...view.latest.value, user: { is_admin: true } };
   await settle();
   expect(submit.disabled).toBe(false);
@@ -432,7 +432,7 @@ it.skipIf(baseline)(
 
     view.latest.value = { ...view.latest.value, user: { is_admin: false } };
     await nextTick();
-    expect(save().disabled).toBe(true);
+    expect(save().disabled).toBe(false);
     view.latest.value = { ...view.latest.value, user: { is_admin: true } };
     await nextTick();
     expect(save().disabled).toBe(false);

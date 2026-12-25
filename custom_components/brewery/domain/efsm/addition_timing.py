@@ -4,12 +4,15 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import groupby
 from typing import TYPE_CHECKING, Literal, cast
+
+from custom_components.brewery.domain.quantities import is_mass
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-    from ...models.generated.brew import StartedBrew  # noqa: TID252
+    from ...models.generated.brew import Brew, StartedBrew  # noqa: TID252
     from ...models.generated.process import (  # noqa: TID252
         Process,
         Timing,
@@ -30,7 +33,7 @@ if TYPE_CHECKING:
     from ...models.generated.vendor.beerjson.recipe import RecipeType  # noqa: TID252
     from ...models.generated.vendor.beerjson.timing import TimingType  # noqa: TID252
 
-type IngredientKind = Literal["malt", "hop", "miscellaneous"]
+type IngredientKind = Literal["malt", "fermentable", "hop", "miscellaneous"]
 type Phase = Literal["mash", "boil", "cooling"]
 
 _SECONDS = {"sec": 1, "min": 60, "hr": 3600, "day": 86400, "week": 604800}
@@ -72,6 +75,7 @@ class PlannedActionTime:
 
 _ARRAYS = {
     "malt": "fermentable_additions",
+    "fermentable": "fermentable_additions",
     "hop": "hop_additions",
     "miscellaneous": "miscellaneous_additions",
 }
@@ -84,7 +88,10 @@ def recipe_ingredient(
     ingredients: Mapping[str, object] = brew["recipe"]["beerjson"]["ingredients"]
     positions = ingredients.get(_ARRAYS[kind])
     if isinstance(positions, list) and 0 <= index < len(positions):
-        return cast("Mapping[str, object]", positions[index])
+        item = cast("Mapping[str, object]", positions[index])
+        if kind == "fermentable" and item["type"] == "grain":
+            return None
+        return item
     return None
 
 
@@ -128,17 +135,22 @@ def has_mash_water_heating(process: Process) -> bool:
 
 
 def _recipe_additions(
-    recipe: RecipeType, *, include_finings: bool
+    recipe: RecipeType, *, include_finings: bool, include_extract: bool
 ) -> Iterator[RecipeAddition]:
     ingredients = recipe["ingredients"]
-    for index, grain in enumerate(ingredients["fermentable_additions"]):
-        if grain["type"] == "grain":
+    for index, ingredient in enumerate(ingredients["fermentable_additions"]):
+        grain = ingredient["type"] == "grain"
+        if grain or include_extract:
             yield RecipeAddition(
-                "malt",
+                "malt" if grain else "fermentable",
                 index,
-                deepcopy(grain.get("timing", {})),
-                grain["name"],
-                grain["amount"].copy(),
+                deepcopy(ingredient.get("timing", {})),
+                ingredient["name"],
+                ingredient["amount"].copy(),
+                grain
+                or (
+                    is_mass(ingredient["amount"]) and ingredient["amount"]["value"] >= 0
+                ),
             )
     for index, hop in enumerate(ingredients.get("hop_additions", [])):
         yield RecipeAddition(
@@ -165,7 +177,11 @@ def _recipe_additions(
 
 def _initial_charge(addition: RecipeAddition, phase: Phase | None) -> bool:
     timing = addition.timing
-    if phase != "mash" or timing.keys() & {"step", "pH", "specific_gravity"}:
+    if (
+        addition.kind == "fermentable"
+        or phase != "mash"
+        or timing.keys() & {"step", "pH", "specific_gravity"}
+    ):
         return False
     if timing.get("continuous"):
         return False
@@ -182,15 +198,17 @@ def _phase(addition: RecipeAddition) -> Phase | None:
     if use == "add_to_mash" or (use is None and addition.kind == "malt"):
         return "mash"
     if use == "add_to_boil":
-        if (
-            "time" in timing
-            and timing["time"]["value"] == 0
-            and "duration" in timing
-            and timing["duration"]["value"] > 0
-        ):
-            return "cooling"
-        return "boil"
+        return "cooling" if is_cooling_addition(timing) else "boil"
     return None
+
+
+def is_cooling_addition(timing: TimingType) -> bool:
+    """Recognize BeerJSON's zero-time boil steep as a cooling addition."""
+    return (
+        timing.get("use") == "add_to_boil"
+        and timing.get("time", {}).get("value") == 0
+        and timing.get("duration", {}).get("value", 0) > 0
+    )
 
 
 def _steep_temperature(
@@ -324,6 +342,41 @@ def _time_order(row: PlannedActionTime, *, relative_boil: bool) -> tuple[int, in
     return 2, 0
 
 
+def _ordered_stage_plan(
+    rows: list[PlannedActionTime], *, relative_boil: bool
+) -> Iterator[PlannedActionTime]:
+    def time_key(row: PlannedActionTime) -> tuple[int, int]:
+        return _time_order(row, relative_boil=relative_boil)
+
+    for (kind, _), group in groupby(sorted(rows, key=time_key), key=time_key):
+        tied = list(group)
+        if kind != 2 and any(
+            row.addition is not None and row.addition.kind == "fermentable"
+            for row in tied
+        ):
+            # Reorder only the slots for positions in the shared recipe array.
+            slots = [
+                (index, row.addition.index, row)
+                for index, row in enumerate(tied)
+                if row.addition is not None
+                and row.addition.kind in {"malt", "fermentable"}
+            ]
+            ordered = sorted(slots, key=lambda slot: slot[1])
+            for (target, _, _), (_, _, row) in zip(slots, ordered, strict=True):
+                tied[target] = row
+        yield from tied
+
+
+def supports_fermentable_additions(process: Process) -> bool:
+    """Check whether the pinned process recognizes the new addition kind."""
+    return any(
+        command.get("type") == "recipe_addition"
+        and command.get("parameters", {}).get("ingredient_kind") == "fermentable"
+        for stage in process["stages"]
+        for command in stage.get("commands", [])
+    )
+
+
 def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     """Compute stage-ordered times, followed by additions without a command.
 
@@ -334,9 +387,12 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     process = brew["process"]
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     heating = has_mash_water_heating(process)
+    include_extract = supports_fermentable_additions(process)
     additions = [
         (addition, _phase(addition))
-        for addition in _recipe_additions(recipe, include_finings=heating)
+        for addition in _recipe_additions(
+            recipe, include_finings=heating, include_extract=include_extract
+        )
     ]
     placed: set[tuple[IngredientKind, int]] = set()
     plan: list[PlannedActionTime] = []
@@ -390,12 +446,8 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
                         _elapsed(timing, duration),
                     )
                 )
-        relative_boil = heating and duration is None
         plan.extend(
-            sorted(
-                stage_plan,
-                key=lambda row: _time_order(row, relative_boil=relative_boil),
-            )
+            _ordered_stage_plan(stage_plan, relative_boil=heating and duration is None)
         )
     plan.extend(
         PlannedActionTime(None, None, None, None, addition)
@@ -404,3 +456,28 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
         and addition.timing.get("use") not in {"add_to_fermentation", "add_to_package"}
     )
     return tuple(plan)
+
+
+def validate_extract_additions(brew: Brew) -> None:
+    """Check that new facts refer to unique positions in the pinned process."""
+    if "recipe_id" in brew:
+        return
+    facts = [
+        (entry["stage"], entry["recipe_addition_index"])
+        for entry in brew["journal"]
+        if entry["type"] == "ingredient_added"
+        and entry["ingredient_kind"] == "fermentable"
+    ]
+    if not facts:
+        return
+    allowed = {
+        (row.stage, row.addition.index)
+        for row in build_action_time_plan(brew)
+        if row.command is not None
+        and row.addition is not None
+        and row.addition.kind == "fermentable"
+    }
+    if len(set(facts)) != len(facts) or not set(facts) <= allowed:
+        raise ValueError(
+            "Extract addition does not match the pinned recipe and process"
+        )

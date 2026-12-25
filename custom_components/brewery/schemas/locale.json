@@ -558,8 +558,8 @@
         "ingredient_kinds": {
           "description": "Виды ингредиентов из журнала.",
           "$ref": "#/$defs/title_map",
-          "required": ["hop", "malt", "miscellaneous", "acid"],
-          "maxProperties": 4
+          "required": ["hop", "malt", "fermentable", "miscellaneous", "acid"],
+          "maxProperties": 5
         },
         "acids": {
           "description": "Формы кислоты из brew.json.",
@@ -1029,8 +1029,8 @@
               "description": "Параметр count — число добавленных строк; ICU plural, только карточка."
             }
           },
-          "required": ["added_count", "partial_failure", "failed", "added", "stale", "uncertain", "sending", "unconfirmed", "check_unconfirmed"],
-          "maxProperties": 9,
+          "required": ["added_count", "list_unavailable", "partial_failure", "failed", "added", "stale", "uncertain", "sending", "unconfirmed", "check_unconfirmed"],
+          "maxProperties": 10,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

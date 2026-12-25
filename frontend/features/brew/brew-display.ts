@@ -1,7 +1,9 @@
+import { fermentableAppearanceKind, ingredientAppearance } from "../recipe/ingredient-appearance";
 import { createEventTimeFormatter } from "../../shared/formatting/date-time-format";
 import { visibleFields } from "../../shared/forms/form-values";
 import type { BreweryLocalization } from "../../shared/localization/localization";
 import {
+  calculatedIngredientContext,
   createQuantityFormatter,
   createRegionalNumberFormatter,
   quantityUnitLabel,
@@ -314,6 +316,8 @@ export function brewDisplay(
     programTime,
     programMinuteUnit,
     additionCondition,
+    additionAmount: (addition: NonNullable<BrewState["additions"]>[number]) =>
+      quantity(addition.amount, addition.kind === "malt" ? "grain" : "ingredientDose"),
   };
 }
 
@@ -323,7 +327,30 @@ export function journalDisplay(
   zone: string,
 ) {
   const display = brewDisplay(i18n, preferences, zone);
-  function icon({ entry }: JournalEntry) {
+  // Only format the initial planned dose. BreweryForm keeps the exact number until edited.
+  function plannedDoseFormatter({ entry, ingredient }: JournalEntry) {
+    const plan = ingredient?.amount;
+    if (
+      entry.type !== "ingredient_added" ||
+      entry.ingredient_kind === "acid" ||
+      !isQuantity(plan) ||
+      entry.amount?.unit !== plan.unit ||
+      entry.amount.value !== plan.value
+    )
+      return undefined;
+    const { language, numberFormat } = preferences;
+    const format = createQuantityFormatter(i18n, language, numberFormat, {
+      useGrouping: false,
+      numberingSystem: "latn",
+    });
+    const context = calculatedIngredientContext(
+      plan.unit,
+      entry.ingredient_kind === "malt" ? "grain" : "ingredientDose",
+    );
+    return (value: number) => format.number(value, plan.unit, context);
+  }
+
+  function icon({ entry, ingredient }: JournalEntry) {
     switch (entry.type) {
       case "transition":
         return "mdi:arrow-right";
@@ -345,6 +372,13 @@ export function journalDisplay(
             return "mdi:hops";
           case "malt":
             return "mdi:barley";
+          case "fermentable":
+            return ingredientAppearance(
+              fermentableAppearanceKind(
+                typeof ingredient?.type === "string" ? ingredient.type : undefined,
+              ),
+              false,
+            ).icon;
           default:
             return "mdi:plus";
         }
@@ -593,6 +627,7 @@ export function journalDisplay(
 
   return {
     ...display,
+    plannedDoseFormatter,
     label,
     facts,
     sourceReading,

@@ -50,8 +50,8 @@ const savedProfile = computed(() => {
 const expanded = ref(false);
 const dirty = ref(false);
 const editor = shallowRef<{ water: Water; revision: number }>();
-const admin = computed<boolean>((previous) =>
-  hass.value ? Boolean(hass.value.user?.is_admin) : Boolean(previous),
+const canEdit = computed<boolean>((previous) =>
+  hass.value ? Boolean(hass.value.user) : Boolean(previous),
 );
 const stale = computed(
   () => !onlineContext.value || props.stale || hass.value?.connection?.connected === false,
@@ -84,7 +84,7 @@ function discardEditor() {
 }
 
 watch(
-  admin,
+  canEdit,
   (allowed) => {
     if (!allowed) discardEditor();
   },
@@ -97,7 +97,7 @@ async function focus(element: typeof action) {
 }
 
 function toggle() {
-  if (!admin.value || !onlineContext.value || props.blocked || write.value) return;
+  if (!canEdit.value || !onlineContext.value || props.blocked || write.value) return;
   if (expanded.value) {
     expanded.value = false;
     void focus(action);
@@ -200,14 +200,7 @@ function writePhase(request: WaterWriteRequest) {
 async function save(targets?: Targets) {
   const client = hass.value;
   const draft = editor.value;
-  if (
-    !client?.user?.is_admin ||
-    !draft ||
-    stale.value ||
-    props.blocked ||
-    write.value ||
-    conflicted.value
-  )
+  if (!client?.user || !draft || stale.value || props.blocked || write.value || conflicted.value)
     return;
   if (!targets) {
     finish();
@@ -257,7 +250,7 @@ async function save(targets?: Targets) {
         {{ i18n.t("water.fields.profile") }}
       </h3>
       <ha-icon-button
-        v-if="admin && hasTargets && !expanded"
+        v-if="canEdit && hasTargets && !expanded"
         ref="action"
         :label="i18n.t('water.profiles.edit')"
         :path="pencilIcon"
@@ -267,7 +260,7 @@ async function save(targets?: Targets) {
         @click="toggle"
       />
       <ha-button
-        v-else-if="admin"
+        v-else-if="canEdit"
         ref="action"
         class="brewery-button-wrap"
         appearance="plain"
