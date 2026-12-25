@@ -5,9 +5,9 @@ const { observeResponses } = require("./evidence.cjs");
 
 async function behavior(browser, { url, manifest }, inputs, names = []) {
   const http = [];
-  async function withPage(options, run) {
+  async function withPage(options, run, locale = "ru") {
     const page = await browser.newPage({ deviceScaleFactor: 2, ...options });
-    const received = observeResponses(page, url, manifest, inputs, "ru");
+    const received = observeResponses(page, url, manifest, inputs, locale);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     try {
@@ -35,6 +35,30 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         "kettle-volumes",
       ]) {
     console.log(manifest.sha, name);
+    if (name === "recipe-notes") {
+      const run = require("./recipe-notes.cjs");
+      for (const options of [
+        {},
+        { batch: "planned", scale: 1.5 },
+        { batch: "active", ordinary: true },
+        { batch: "planned", scale: 1, mode: "sparse", lang: "en", ordinary: true },
+        { mode: "sparse" },
+        { mode: "single" },
+        { mode: "empty" },
+        { batch: "cancelled", scale: 1.5 },
+        { batch: "cancelled", scale: 1, beforeStart: true, mode: "sparse", touch: true },
+        { batch: "cancelled", scale: 1, beforeStart: true, unavailable: true },
+      ]) {
+        const locale = options.lang ?? "ru";
+        const viewport = { width: options.lang === "en" ? 800 : 344, height: 600 };
+        await withPage(
+          { viewport, hasTouch: options.touch },
+          (page) => run(page, url, options),
+          locale,
+        );
+      }
+      continue;
+    }
     if (name === "buttons") {
       await require("./action-menus/button-styles.cjs")(
         url,

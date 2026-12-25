@@ -46,6 +46,8 @@ from custom_components.brewery.domain.storage.sqlite import (
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from scripts.catalog_validation.schemas import SCHEMAS, load_validators
 
+_RECIPE_NOTES = SCHEMAS.parents[2] / "frontend/tests/fixtures/recipe-notes.json"
+
 _START_MASH = (
     "prepare_grain",
     "prepare_brewery",
@@ -3006,6 +3008,89 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 self.assertEqual(
                     reply["error"]["translation_placeholders"]["path"], "$.brew"
                 )
+
+    async def test_recipe_notes_survive_scale_start_export_and_catalog_reimport(
+        self,
+    ) -> None:
+        source = json.loads(await asyncio.to_thread(_RECIPE_NOTES.read_text))
+        imported = await self._command(
+            "import", document=self._document(source), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        recipe_id = imported["result"]["recipe"]["id"]
+        fields = {
+            "recipe_id": recipe_id,
+            "planned_at": "2026-12-10T12:15:00Z",
+            "mash_water_volume": 30,
+            "sparge_water_volume": 15,
+            "sparge_water_reserve_volume": 2,
+            "expected_recipe_revision": 1,
+            "recipe_scale": 1.5,
+        }
+        created = await self._batch_command("create", **fields)
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+        current = (await self._batch_command("get", batch_id=batch_id))["result"]
+        effective = current["effective_recipe"]["beerjson"]
+        self.assertEqual(
+            effective["ingredients"]["fermentable_additions"][-1]["amount"],
+            {"value": 750, "unit": "g"},
+        )
+        self.assertEqual(effective["notes"], source["notes"])
+        self.assertEqual(effective["boil"]["boil_steps"], source["boil"]["boil_steps"])
+        self.assertEqual(effective["fermentation"], source["fermentation"])
+        self.assertEqual(effective["packaging"], source["packaging"])
+        self.assertEqual(effective["mash"]["notes"], source["mash"]["notes"])
+        self.assertEqual(
+            [step["description"] for step in effective["mash"]["mash_steps"]],
+            [step["description"] for step in source["mash"]["mash_steps"]],
+        )
+
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=current["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        exported = (await self._batch_command("export", batch_id=batch_id))["result"]
+        [exported_recipe] = json.loads(exported["document"])["beerjson"]["recipes"]
+        self.assertTrue(
+            exported_recipe["notes"].startswith(source["notes"] + "\n\nHA Brewery")
+        )
+        self.assertEqual(
+            exported_recipe["boil"]["boil_steps"], source["boil"]["boil_steps"]
+        )
+
+        # Keep the exported block while changing the catalog's author text.
+        revised = exported_recipe | {
+            "notes": exported_recipe["notes"].replace(
+                "Лактоза 500 г.", "Уточнённый рецепт.", 1
+            )
+        }
+        reimported = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(revised),
+            position=0,
+            expected_revision=1,
+        )
+        self.assertTrue(reimported["success"], reimported)
+        catalog = (await self._command("get", recipe_id=recipe_id))["result"]["recipe"][
+            "beerjson"
+        ]
+        self.assertEqual(catalog["notes"], revised["notes"])
+
+        cancelled = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="cancel_brew",
+            expected_revision=started["result"]["revision"],
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        historical = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(historical["batch"]["brew"]["recipe"]["beerjson"], effective)
 
     async def test_cancelled_batch_exports_plan_and_rejects_recipe_creation(
         self,

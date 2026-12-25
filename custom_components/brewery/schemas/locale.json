@@ -1041,6 +1041,11 @@
       "description": "Общие сообщения карточки. Штатные сообщения HA находятся в translations.",
       "type": "object",
       "properties": {
+        "recipe_notes": {
+          "$ref": "#/$defs/message_map",
+          "required": ["title", "general", "mash", "boil", "fermentation", "packaging", "close_all", "close_group", "original"],
+          "maxProperties": 9
+        },
         "density": {
           "$ref": "#/$defs/message_map",
           "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "no_density_instruments", "outside_recommended_temperature_short", "temperature_outside_correction_short", "reading_outside_table_short", "invalid_corrected_density_short", "no_density_instruments_short"],
@@ -1442,7 +1447,7 @@
           "maxProperties": 8
         }
       },
-      "required": ["density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export", "navigation"],
+      "required": ["recipe_notes", "density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export", "navigation"],
       "additionalProperties": false
     }
   },

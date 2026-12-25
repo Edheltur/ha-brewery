@@ -12,6 +12,7 @@ import type { CardDeletion, ReimportTarget } from "../catalog/write-operations";
 import { actionFocusAvailable, restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
 import { useDeletion } from "../catalog/use-deletion";
 import MoreActions from "../../shared/components/more-actions.vue";
+import RecipeNotes from "./recipe-notes.vue";
 import RecipeIngredients from "./recipe-ingredients.vue";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { waterWritesKey } from "../water/water-write";
@@ -168,7 +169,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
 
 <template>
   <RecipeScreen
-    :requires="['lists', 'dropdown']"
+    :requires="['lists', 'dropdown', 'expansion']"
     :title="displayed?.recipe.beerjson.name"
     :initial-pending="load.phase === 'loading' && !displayed"
     :scroll-ready="Boolean(displayed)"
@@ -208,6 +209,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :refresh="() => void loadRecipe(hass)"
       @sending="savingWater = $event"
     />
+    <RecipeNotes v-if="displayed" :key="id" :recipe="displayed.recipe.beerjson" :i18n="i18n" />
     <RecipeExportActions
       v-if="displayed"
       ref="exporter"

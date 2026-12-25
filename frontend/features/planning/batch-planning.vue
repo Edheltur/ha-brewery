@@ -59,6 +59,7 @@ import WaterSaltTable from "../water/water-salt-table.vue";
 import { hasFermentation } from "../fermentation/fermentation-data";
 import { useDeletion } from "../catalog/use-deletion";
 import IngredientTable from "../recipe/ingredient-table.vue";
+import RecipeNotes from "../recipe/recipe-notes.vue";
 import RecipeIngredients from "../recipe/recipe-ingredients.vue";
 import MashPhReference from "../water/mash-ph-reference.vue";
 import BatchPreparation from "./batch-preparation.vue";
@@ -2239,6 +2240,15 @@ watch(technologyEditable, (editable) => {
           :recipe="savedRecipe.beerjson"
           :language="hass.language"
           :number-format="hass.locale?.number_format"
+          :i18n="i18n"
+        />
+        <RecipeNotes
+          v-if="savedRecipe"
+          :key="batch.batch.id"
+          :recipe="savedRecipe.beerjson"
+          :original-text="
+            (batch.batch.recipe_scale ?? ('recipe' in batch.batch.brew ? undefined : 1)) !== 1
+          "
           :i18n="i18n"
         />
         <p v-for="{ label, date } in historicalDates" :key="label" class="historical-date">

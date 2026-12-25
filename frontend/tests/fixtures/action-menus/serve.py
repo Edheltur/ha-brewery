@@ -68,6 +68,7 @@ def main():
         root = Path(directory)
         for name, target in {
             "fixture.js": fixture / "fixture.js",
+            "recipe-notes.json": fixture.parent / "recipe-notes.json",
             "index.html": fixture / "index.html",
             "card": args.card.resolve(strict=True) if args.card else repo / "dist/card",
             "ha": assets,
