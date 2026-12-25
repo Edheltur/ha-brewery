@@ -19,10 +19,7 @@ declare global {
     "ha-button": HTMLElement & { disabled: boolean };
     "ha-selector": HTMLElement & {
       hass: HomeAssistant;
-      selector:
-        | HaSelectorConfig
-        | { file: Record<string, never> }
-        | { select: { options: string[] } };
+      selector: HaSelectorConfig | { file: Record<string, never> } | LoaderSelector;
       disabled: boolean;
     };
     "ha-radio-group": RadioGroup;
@@ -36,6 +33,13 @@ declare module "vue" {
 
   interface GlobalComponents {
     "ha-card": Element<unknown>;
+    "ha-button-toggle-group": Element<{
+      buttons: { label: string; value: string }[];
+      active: string;
+      size: "s" | "m";
+      variant: "neutral";
+      onValueChanged?: (event: CustomEvent<{ value: string }>) => void;
+    }>;
     "ha-icon": Element<{ icon: string }>;
     "ha-icon-button": Element<{
       label?: string;

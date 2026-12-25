@@ -783,9 +783,18 @@
           "required": ["title", "reference_only"],
           "maxProperties": 2
         },
+        "composition": {
+          "$ref": "#/$defs/message_map",
+          "required": ["title", "normalized", "original", "source_volume", "unknown", "alpha", "step", "time", "before_step_end", "after_step_start", "duration", "specific_gravity", "pH", "continuous", "add_to_mash", "add_to_boil", "add_to_fermentation", "add_to_package", "min", "hr", "day", "week", "g/l", "ml/l", "each/l"],
+          "maxProperties": 25
+        },
         "diagnostics": {
           "$ref": "#/$defs/message_map",
           "required": [
+            "grain_total",
+            "detail_grain_total",
+            "per_liter_unavailable",
+            "detail_per_liter",
             "title",
             "unavailable",
             "more",
@@ -836,7 +845,7 @@
             "type_wine",
             "type_other"
           ],
-          "maxProperties": 49
+          "maxProperties": 53
         },
         "messages": {
           "type": "object",
@@ -861,7 +870,7 @@
           "additionalProperties": false
         }
       },
-      "required": ["title", "targets", "fields", "actions", "author_water_treatment", "diagnostics", "messages"],
+      "required": ["title", "targets", "fields", "actions", "author_water_treatment", "composition", "diagnostics", "messages"],
       "additionalProperties": false
     },
     "batch": {

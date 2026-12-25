@@ -36,6 +36,9 @@ const summaryOrder: Diagnostic["code"][] = [
   "bjcp",
 ];
 function summaryKey(group: Diagnostic) {
+  if (group.code === "batch_size" && group.planned_volume_unavailable === false) {
+    return "per_liter_unavailable";
+  }
   if (group.code !== "water_volumes") return group.code;
   return group.missing_volumes?.length ? "water_volumes" : "scaling_unavailable";
 }
@@ -125,7 +128,8 @@ watch(
               v-else-if="
                 group.code !== 'bjcp' &&
                 group.code !== 'water_volumes' &&
-                group.code !== 'recipe_type'
+                group.code !== 'recipe_type' &&
+                (group.code !== 'batch_size' || group.planned_volume_unavailable !== false)
               "
             >
               {{ i18n.t(`recipe.diagnostics.detail_${group.code}`) }}
@@ -154,6 +158,12 @@ watch(
               {{ position.name }} · {{ format.quantity(position.amount, "source") }}
             </span>
 
+            <span class="diagnostic-line" v-if="group.grain_shares_unavailable">
+              {{ i18n.t("recipe.diagnostics.detail_grain_total") }}
+            </span>
+            <span class="diagnostic-line" v-if="group.per_liter_unavailable">
+              {{ i18n.t("recipe.diagnostics.detail_per_liter") }}
+            </span>
             <span class="diagnostic-line" v-if="group.dose_scaling_limited">
               {{ i18n.t("recipe.diagnostics.ingredient_scaling") }}
             </span>

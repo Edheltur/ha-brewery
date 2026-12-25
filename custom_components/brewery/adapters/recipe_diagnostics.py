@@ -31,6 +31,9 @@ from custom_components.brewery.domain.efsm.extract_yield import extract_potentia
 from custom_components.brewery.domain.quantities import is_mass
 
 if TYPE_CHECKING:
+    from custom_components.brewery.domain.calculations.recipe_composition import (
+        RecipeComposition,
+    )
     from custom_components.brewery.models.generated.process import Process
     from custom_components.brewery.models.generated.recipe import Recipe
     from custom_components.brewery.models.generated.vendor.beerjson.recipe import (
@@ -264,7 +267,9 @@ def _combine_ingredient_issues(
     return [group for group in issues if group["positions"]] + list(combined.values())
 
 
-def recipe_diagnostics(recipe: Recipe, process: Process) -> list[RecipeDiagnostic]:
+def recipe_diagnostics(
+    recipe: Recipe, process: Process, composition: RecipeComposition
+) -> list[RecipeDiagnostic]:
     """Describe limitations that can be determined before brewing."""
     beer = recipe["beerjson"]
     result = [
@@ -284,8 +289,53 @@ def recipe_diagnostics(recipe: Recipe, process: Process) -> list[RecipeDiagnosti
         result.append({"code": "original_gravity", "severity": "info"})
     if planned_efficiency(beer) is None:
         result.append({"code": "efficiency", "severity": "info"})
-    if planned_liters(beer["batch_size"]) is None:
-        result.append({"code": "batch_size", "severity": "info"})
+    try:
+        report_unavailable = planned_liters(beer.get("batch_size")) is None
+    except TypeError, ValueError:
+        report_unavailable = True
+    if report_unavailable or composition.invalid_batch_volume:
+        result.append(
+            {
+                "code": "batch_size",
+                "severity": "info",
+                "planned_volume_unavailable": report_unavailable,
+                "per_liter_unavailable": composition.invalid_batch_volume,
+            }
+        )
+    unmatched = composition.invalid_grain.copy()
+    for group in result:
+        if group["code"] not in {
+            "grain_volume",
+            "invalid_grain",
+            "manual_operation",
+            "manual_timing",
+        }:
+            continue
+        indices = {
+            position["index"]
+            for position in group["positions"]
+            if position["array"] == "fermentable_additions"
+        }
+        if indices & unmatched:
+            group["grain_shares_unavailable"] = True
+            unmatched -= indices
+    if unmatched or composition.invalid_grain_total:
+        positions: list[DiagnosticPosition] = [
+            {
+                "array": "fermentable_additions",
+                "index": index,
+                "name": item["name"],
+                "amount": {
+                    "unit": item["amount"]["unit"],
+                    "value": item["amount"]["value"],
+                },
+            }
+            for index, item in enumerate(beer["ingredients"]["fermentable_additions"])
+            if index in unmatched
+        ]
+        result.append(
+            {"code": "grain_total", "severity": "info", "positions": positions}
+        )
     recipe_type = beer.get("type")
     if recipe_type is not None and recipe_type != "all grain":
         result.append(

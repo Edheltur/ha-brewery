@@ -255,6 +255,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertTrue(imported["success"], imported)
         write = imported["result"]
         self.assertNotIn("diagnostics", write)
+        self.assertNotIn("normalized_ingredients", write)
         recipe_id = write["recipe"]["id"]
         result = (await self._command("get", recipe_id=recipe_id))["result"]
         self.assertEqual(result["revision"], write["revision"])
@@ -277,6 +278,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             diagnostics["grain_volume"]["extract_points"], ["mash", "boil", "transfer"]
         )
+        self.assertTrue(diagnostics["grain_volume"]["grain_shares_unavailable"])
         recipe["ingredients"] = {
             **recipe["ingredients"],
             "fermentable_additions": [
@@ -300,7 +302,12 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         current = (await self._command("get", recipe_id=recipe_id))["result"]
         self.assertEqual(current["revision"], reimported["result"]["revision"])
         self.assertEqual(current["recipe"]["beerjson"], recipe)
-        self.assertEqual(current["diagnostics"], [])
+        self.assertEqual(
+            [group["code"] for group in current["diagnostics"]], ["grain_total"]
+        )
+        self.assertFalse(
+            any(dose["unit"] == "%" for dose in current["normalized_ingredients"])
+        )
 
         invalid_targets = {
             **recipe,
@@ -319,7 +326,8 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "diagnostics"
         ]
         self.assertEqual(
-            {group["code"] for group in diagnostics}, {"efficiency", "batch_size"}
+            {group["code"] for group in diagnostics},
+            {"efficiency", "batch_size", "grain_total"},
         )
 
     async def test_recipe_diagnostics_distinguish_operations_timing_and_report_scope(
@@ -432,12 +440,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 "water_volumes",
                 "boil_time",
                 "original_gravity",
+                "batch_size",
                 "extract_potential",
                 "manual_operation",
                 "manual_timing",
             },
         )
         self.assertEqual(diagnostics["invalid_grain"]["actions"], ["start"])
+        self.assertTrue(diagnostics["batch_size"]["per_liter_unavailable"])
+        self.assertFalse(diagnostics["batch_size"]["planned_volume_unavailable"])
         self.assertTrue(diagnostics["invalid_grain"]["dose_scaling_limited"])
         self.assertEqual(
             diagnostics["water_volumes"]["missing_volumes"], ["mash", "sparge"]
