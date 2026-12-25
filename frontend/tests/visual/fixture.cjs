@@ -58,6 +58,7 @@ async function withCards(revisions, run) {
   try {
     const fixtureFiles = {
       "fixture.js": "../fixtures/action-menus/fixture.js",
+      "recipe-notes.json": "../fixtures/recipe-notes.json",
       "index.html": "../fixtures/action-menus/index.html",
       "process.json": "../../../custom_components/brewery/data/process.json",
       "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",

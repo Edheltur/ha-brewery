@@ -64,6 +64,30 @@ const recipe = {
     },
   },
 };
+const notesMode = params.get("recipeNotes");
+if (notesMode) {
+  recipe.beerjson = await fetch("./recipe-notes.json").then((response) => response.json());
+  if (notesMode === "sparse") {
+    recipe.beerjson.notes = " ";
+    delete recipe.beerjson.mash;
+    delete recipe.beerjson.boil.notes;
+    delete recipe.beerjson.fermentation.notes;
+    recipe.beerjson.fermentation.fermentation_steps = [];
+    delete recipe.beerjson.packaging.description;
+  }
+  if (notesMode === "single" || notesMode === "empty") {
+    for (const profile of ["mash", "boil", "fermentation", "packaging"]) {
+      delete recipe.beerjson[profile];
+    }
+    if (notesMode === "empty") recipe.beerjson.notes = " ";
+  }
+}
+const notesBeforeStart = params.has("notesBeforeStart");
+let catalogRecipe = recipe;
+const scaledNotesRecipe = notesMode ? structuredClone(recipe) : undefined;
+if (scaledNotesRecipe && params.get("scale") !== "1") {
+  scaledNotesRecipe.beerjson.ingredients.fermentable_additions.at(-1).amount.value = 750;
+}
 const process = await fetch("./process.json").then((response) => response.json());
 const locale = await fetch(`./locales/${language}.json`).then((response) => response.json());
 const activeStages = process.stages.filter(({ commands }) => commands?.some(({ to }) => to));
@@ -628,6 +652,32 @@ window.setWaterTargets = (targets) => {
   waterRevision++;
   connection.dispatchEvent(new Event("ready"));
 };
+const secondNotesRecipe =
+  notesMode === "single"
+    ? {
+        ...recipe,
+        id: "other-notes",
+        beerjson: { ...recipe.beerjson, name: "Other recipe", notes: "Текст второго рецепта." },
+      }
+    : undefined;
+if (notesMode) {
+  window.refreshRecipeNotes = (notes, packaging) => {
+    catalogRecipe = {
+      ...recipe,
+      beerjson: {
+        ...recipe.beerjson,
+        notes,
+        ...(packaging && { packaging: { name: "Packaging", notes: packaging } }),
+      },
+    };
+    recipeWater = { ...recipeWater, revision: recipeWater.revision + 1 };
+    connection.dispatchEvent(new Event("ready"));
+  };
+  window.setRecipeNotesConnected = (connected) => {
+    connection.connected = connected;
+    connection.dispatchEvent(new Event(connected ? "ready" : "disconnected"));
+  };
+}
 const callWS = async (msg) => {
   if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
@@ -635,7 +685,12 @@ const callWS = async (msg) => {
     case "brewery/recipes/list":
       return brew || (buttonStyles && params.has("empty"))
         ? []
-        : [{ id: "stout", name: "Dry stout", revision: 1, glass: "pint" }];
+        : [
+            { id: "stout", name: "Dry stout", revision: 1, glass: "pint" },
+            ...(secondNotesRecipe
+              ? [{ id: secondNotesRecipe.id, name: "Other recipe", revision: 1, glass: "pint" }]
+              : []),
+          ];
     case "brewery/batches/list":
       return brew || params.has("batch")
         ? [
@@ -731,11 +786,12 @@ const callWS = async (msg) => {
       return {
         batch: {
           id: "batch-1",
+          ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           brew:
-            batchStatus === "planned"
+            batchStatus === "planned" || notesBeforeStart
               ? { recipe_id: recipe.id, planned_at: date }
               : {
-                  recipe,
+                  recipe: scaledNotesRecipe ?? recipe,
                   planned_at: date,
                   ...(!params.has("missingExportStart") && { started_at: startedAt }),
                   journal:
@@ -754,8 +810,13 @@ const callWS = async (msg) => {
         revision: 5,
         recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
+        ...(notesBeforeStart &&
+          !params.has("notesUnavailable") && {
+            effective_recipe: scaledNotesRecipe,
+          }),
         ...(batchStatus === "planned" && {
-          ...(numericEditors && { effective_recipe: recipe }),
+          ...(notesMode && { effective_recipe: scaledNotesRecipe }),
+          ...(!notesMode && numericEditors && { effective_recipe: recipe }),
           ...(buttonStyles && {
             recipe_revision: 1,
             water_plan_status: "manual",
@@ -959,7 +1020,10 @@ const callWS = async (msg) => {
     case "brewery/recipes/get":
       if (failRecipeRead) throw { code: "unauthorized" };
       return {
-        recipe,
+        recipe:
+          secondNotesRecipe && msg.recipe_id === secondNotesRecipe.id
+            ? secondNotesRecipe
+            : catalogRecipe,
         revision: recipeWater.revision,
         water: {
           targets: recipeWater.targets,
@@ -1053,7 +1117,7 @@ const callWS = async (msg) => {
 };
 const el = document.createElement("brewery-card");
 el.setConfig({});
-el.layout = "panel";
+if (!params.has("ordinaryCard")) el.layout = "panel";
 if (blockerScenario) {
   el.style.fontSize = "28px";
   el.style.setProperty("--ha-font-size-m", "28px");
