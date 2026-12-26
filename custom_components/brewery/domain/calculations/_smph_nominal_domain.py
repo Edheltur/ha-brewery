@@ -1,6 +1,7 @@
 """Certify nominal applicability before using a mathematical IBU exclusion."""
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from itertools import groupby
 from math import nextafter
 
@@ -62,7 +63,27 @@ def _growth_and_fraction(
     growth_bounds = Binary64(
         min(branch.low for branch in branches), max(branch.high for branch in branches)
     )
+    if load.low == 0:
+        return growth_bounds, Binary64(0.0, _mixed_load_fraction_upper(previous))
     return growth_bounds, growth_bounds / load
+
+
+def _mixed_load_fraction_upper(previous: Binary64) -> float:
+    # For x >= 0, finite RN(x) <= 2*x: zero is itself a rounding
+    # candidate. This holds even when x is subnormal. Also,
+    # RN(1 - exp(-z)) <= z for machine z >= 0 by monotonic rounding.
+    # Thus the rounded exposure and capacity multiplications together
+    # give growth <= 4 * rate * capacity * load in the upper branch.
+    rate = Fraction(_SATURATION_RATE)
+    if previous.low >= SATURATION_LINEAR:
+        capacity = SATURATION_LIMIT - previous.low
+        return float(4 * rate * Fraction(capacity))
+
+    # Below the knee, the rounded tail is at most load and the linear
+    # term is at most load whenever saturation is taken. One more rounded
+    # addition gives this bound, which also covers q=1 and the upper branch.
+    capacity = SATURATION_LIMIT - SATURATION_LINEAR
+    return float(2 * (1 + 4 * rate * capacity))
 
 
 def _fraction_range(load: Binary64) -> Binary64:

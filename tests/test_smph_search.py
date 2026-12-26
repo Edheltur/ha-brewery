@@ -859,3 +859,71 @@ class SearchTest(unittest.TestCase):
             budget=3,
         )
         self.assertEqual(result, SearchUnavailable.UNREACHABLE)
+
+    def test_saturated_residual_accepts_mixed_zero_and_positive_later_load(self):
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            build_hot_profile,
+        )
+
+        profile = build_hot_profile(
+            boil_minutes=60,
+            boiling_c=100,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(1,),
+        )
+        fixed = replace(_HOPS, grams=60, alpha=0.125, retention=1)
+        later = replace(fixed, grams=20, minute=1)
+        for budget in (200, 3):
+            with self.subTest(budget=budget):
+                result = find_closest_hop_scale(
+                    profile,
+                    (fixed, later),
+                    (False, True),
+                    og=1.05,
+                    target=0,
+                    anchor=0,
+                    upper=2,
+                    budget=budget,
+                )
+                self.assertEqual(result, SearchUnavailable.UNREACHABLE)
+
+    def test_nominal_fraction_encloses_subnormal_rounding_and_the_knee(self):
+        from math import nextafter
+
+        from custom_components.brewery.domain.calculations._smph_binary64 import (
+            Binary64,
+        )
+        from custom_components.brewery.domain.calculations._smph_nominal_domain import (
+            _growth_and_fraction,
+        )
+        from custom_components.brewery.domain.calculations.smph_forecast import (
+            _dissolved_growth,
+        )
+
+        below = nextafter(200, 0)
+        subnormal = 237 * nextafter(0, 1)
+        self.assertGreater(_dissolved_growth(200, subnormal) / subnormal, 1)
+        for previous in (
+            Binary64(below, below),
+            Binary64(200, 200),
+            Binary64(below, 200),
+        ):
+            for load in (
+                Binary64(0, 0),
+                Binary64(0, subnormal),
+                Binary64(subnormal, 2 * subnormal),
+                Binary64(0, 300),
+                Binary64(100, 300),
+            ):
+                growth, fraction = _growth_and_fraction(previous, load)
+                for y in (previous.low, previous.high):
+                    for x in (load.low, load.high, subnormal):
+                        if load.low <= x <= load.high:
+                            actual_growth = _dissolved_growth(y, x)
+                            actual_fraction = actual_growth / x if x else 0
+                            self.assertLessEqual(growth.low, actual_growth)
+                            self.assertGreaterEqual(growth.high, actual_growth)
+                            self.assertLessEqual(fraction.low, actual_fraction)
+                            self.assertGreaterEqual(fraction.high, actual_fraction)
