@@ -250,7 +250,7 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
   },
 );
 
-it.each(["timeout", "frozen clock", "cancelled timeout"])(
+it.each(["timeout", "delayed timeout", "cancelled timeout"])(
   "uses the detach deadline safely with a %s",
   async (scenario) => {
     const call = vi.fn(async ({ type }: { type: string }) =>
@@ -275,11 +275,11 @@ it.each(["timeout", "frozen clock", "cancelled timeout"])(
     if (scenario === "timeout") {
       expire();
       expect(root.querySelector("section")).toBeNull();
-      expire();
     }
     document.body.append(card);
     await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
     if (scenario === "cancelled timeout") {
+      expect(root.querySelector(".recipe-row")).toBe(original);
       clock.mockReturnValue(now + 300_000);
       expire();
       expect(root.querySelector(".recipe-row")).toBe(original);

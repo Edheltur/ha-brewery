@@ -64,7 +64,6 @@ export function planningReviewFixture(
   user: string,
   batchId?: string,
   originalSparge = 15,
-  previewGrain?: (request: Record<string, unknown>) => unknown,
   saveVolumes?: (request: Record<string, unknown>) => unknown,
 ) {
   const planned_at = "2026-12-10T12:15:00";
@@ -178,7 +177,6 @@ export function planningReviewFixture(
         };
       }
       case "brewery/batches/preview_grain": {
-        if (previewGrain) return previewGrain(request);
         const mass = { value: 2, unit: "kg" };
         const labels = state.revision % 2 ? ["Pale", "Vienna"] : ["Vienna", "Pale"];
         return {

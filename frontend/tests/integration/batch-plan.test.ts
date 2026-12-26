@@ -1774,7 +1774,7 @@ it("shows a scaled nonmetric ingredient beside the exact original in the compari
 });
 
 it("explains an unavailable scale from the latest batch read and omits it from the write", async () => {
-  const plan = planningReviewFixture("water-basis", "water-basis", 0, undefined, () => ({}));
+  const plan = planningReviewFixture("water-basis", "water-basis", 0, () => ({}));
   plan.state.scaleAvailable = false;
   plan.state.basis = { mash: null, sparge: 15 };
   await plan.open();
@@ -1852,7 +1852,7 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     const save = Promise.withResolvers<never>();
     const get = Promise.withResolvers<void>();
     const id = `water-conflict-${code}`;
-    const plan = planningReviewFixture(id, id, 15, undefined, () => save.promise);
+    const plan = planningReviewFixture(id, id, 15, () => save.promise);
     plan.state.basis = { mash: null, sparge: null };
     plan.state.scaleAvailable = false;
     await plan.open();
@@ -1902,7 +1902,7 @@ it.each(["planning_conflict", "water_plan_outdated"])(
 it.each(["patch_cooling", "set_water_volumes"])(
   "refreshes an externally started batch after %s refuses the planned mutation",
   async (command) => {
-    const plan = planningReviewFixture(command, "saved-batch", 15, undefined, () => {
+    const plan = planningReviewFixture(command, "saved-batch", 15, () => {
       plan.state.externallyStarted = true;
       plan.state.readFails = true;
       throw { code: "batch_started" };
