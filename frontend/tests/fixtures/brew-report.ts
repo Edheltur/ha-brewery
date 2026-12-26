@@ -1,11 +1,12 @@
 import type { BrewReport } from "../../features/report/use-brew-report";
 import type { BrewState } from "../../websocket/models.jsonschema";
+import { reportVolumesAndExtract } from "./report-volumes-extract";
 
 const start = "2026-12-14T10:00:00Z";
 export const mashStart = "2026-12-14T08:30:00Z";
 const boilStart = "2026-12-14T09:00:00Z";
 export const observed = "2026-12-14T10:01:30Z";
-export const cooling = [
+const cooling = [
   { occurred_at: start, temperature_c: 95 },
   { occurred_at: "2026-12-14T10:01:00Z", temperature_c: 42.5 },
 ];
@@ -52,7 +53,7 @@ export function coolingState(): BrewState {
     transferred_l: null,
     residual_l: null,
     commands: [],
-    cooling,
+    cooling: cooling.map((point) => ({ ...point })),
     journal: [
       {
         stage: "cooling",
@@ -70,7 +71,7 @@ export function coolingState(): BrewState {
               temperature: { value: 20, unit: "C" },
               value: { value: 12.5, unit: "brix" },
             },
-            form: densityForm,
+            form: structuredClone(densityForm),
             can_delete: true,
           },
         ],
@@ -137,13 +138,13 @@ export function fullReportState(): BrewState {
         stage: "mashing",
         entered_at: mashStart,
         duration_seconds: 1800,
-        entries: [fact(phReading)],
+        entries: [fact(structuredClone(phReading))],
       },
       {
         stage: "boil",
         entered_at: boilStart,
         duration_seconds: 3600,
-        entries: boiled.map(fact),
+        entries: boiled.map((entry) => fact({ ...entry })),
       },
       coolingStage,
     ],
@@ -151,13 +152,6 @@ export function fullReportState(): BrewState {
 }
 
 export function fullReport(): BrewReport {
-  const unknown = {
-    density: null,
-    mass_kg: null,
-    potential_kg: null,
-    efficiency_pct: null,
-    extract_kg_per_kg: null,
-  };
   return {
     batch_id: "batch-1",
     revision: 1,
@@ -183,11 +177,11 @@ export function fullReport(): BrewReport {
     cooling_target_c: null,
     use_prechiller: null,
     cooling_c_per_minute: null,
-    cooling,
+    cooling: cooling.map((point) => ({ ...point })),
     ph: [{ stage: "mashing", occurred_at: phReading.occurred_at, ph: phReading.value.value }],
     density: [{ stage: "cooling", occurred_at: pairedAt, density: { plato: 12.4, sg: 1.05 } }],
     additions: [],
-    boil_conditions: boiled,
+    boil_conditions: boiled.map((entry) => ({ ...entry })),
     wcf: [
       {
         hydrometer: "hydrometer",
@@ -211,45 +205,6 @@ export function fullReport(): BrewReport {
       },
     ],
     conclusion_issues: [],
-    volumes: {
-      mash_water_l: null,
-      sparge_water_l: null,
-      boil_top_up_l: null,
-      total_water_l: null,
-      boil_start_l: 20,
-      planned_boil_start_l: 20,
-      boil_start_delta_l: 0,
-      boil_end_l: 21,
-      transferred_l: 0,
-      residual_l: null,
-      planned_transfer_l: 19,
-      transfer_delta_l: -19,
-      water_yield_pct: null,
-      mash_water_l_per_kg: null,
-      water_l_per_transferred_l: null,
-      pre_boil_volume_difference_l: null,
-      post_boil_volume_difference_l: 21,
-      transferred_wort_pct: 0,
-      evaporation_balance_l: -1,
-      evaporation_l_per_hour: -1,
-      evaporation_pct_per_hour: -5,
-    },
-    extract: {
-      planned_brewhouse_efficiency_pct: 75,
-      brewhouse_efficiency_delta_pp: null,
-      boil_start: { ...unknown, mass_kg: 2.4 },
-      boil_end: { ...unknown, mass_kg: 3, potential_kg: 2.5, efficiency_pct: 120 },
-      fermenters_estimate: unknown,
-      grain_kg: 5,
-      estimated_pre_boil_water_loss_kg: null,
-      estimated_pre_boil_water_loss_kg_per_kg: null,
-      unrecovered_mash_extract_kg: null,
-      pre_boil_extract_kg_per_kg: 0.48,
-      boil_added_extract_kg: 1.6,
-      boil_extract_balance_kg: -1,
-      extract_left_out_of_fermenters_kg: null,
-      target_density: { sg: 1.052, plato: 12.9 },
-      final_density_delta: null,
-    },
+    ...reportVolumesAndExtract(),
   };
 }

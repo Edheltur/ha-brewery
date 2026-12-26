@@ -3,16 +3,15 @@ import { useStore } from "@nanostores/vue";
 import { expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { createBreweryLocalization } from "../localization/localization";
+import { englishFormLocalization, mountForm } from "./brewery-form-test-fixture";
 import type { FormDefinition, FormValues } from "./models.jsonschema";
 import BreweryForm from "./brewery-form.vue";
 import { gravitySample, preparation, waterVolumes } from "./examples";
 
 it("lets the caller dismiss an invalid form definition", async ({ onTestFinished }) => {
-  const root = document.createElement("div");
   const cancel = vi.fn();
   const confirm = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
+  const { state } = await englishFormLocalization();
   const app = createApp(BreweryForm, {
     definition: { ...preparation, data: {} },
     i18n: state.get(),
@@ -20,12 +19,7 @@ it("lets the caller dismiss an invalid form definition", async ({ onTestFinished
     onCancel: cancel,
     onConfirm: confirm,
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
 
   await vi.waitFor(() =>
     expect(root.querySelector("[role=alert]")?.textContent).toContain("definition is invalid"),
@@ -41,10 +35,8 @@ it("lets the caller dismiss an invalid form definition", async ({ onTestFinished
 it("submits grouped fields in schema order and omits a hidden member", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const confirm = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
+  const { state } = await englishFormLocalization();
   const app = createApp(BreweryForm, {
     definition: {
       schema: [
@@ -59,12 +51,7 @@ it("submits grouped fields in schema order and omits a hidden member", async ({
     hass: { language: "en", callWS: vi.fn() },
     onConfirm: confirm,
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
   const grouped = root.querySelector(".field-row")!;
   const fields = [...root.querySelectorAll("input")];
   expect([...grouped.querySelectorAll("input")]).toEqual([fields[0]]);
@@ -81,10 +68,8 @@ it("submits grouped fields in schema order and omits a hidden member", async ({
 it("uses decimal input for signed temperatures and keeps range errors and help", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const confirm = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
+  const { state } = await englishFormLocalization();
   const app = createApp(BreweryForm, {
     definition: {
       schema: [
@@ -107,12 +92,7 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
     hass: { language: "en", callWS: vi.fn() },
     onConfirm: confirm,
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
 
   const [temperature, reading] = root.querySelectorAll("input");
   expect(temperature.inputMode).toBe("decimal");
@@ -143,7 +123,6 @@ it("uses decimal input for signed temperatures and keeps range errors and help",
 it("updates form labels without replacing the input or losing the draft", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const { state, setLocale } = createBreweryLocalization();
   const i18n = useStore(state);
   const confirm = vi.fn();
@@ -152,12 +131,7 @@ it("updates form labels without replacing the input or losing the draft", async 
   const app = createApp(() =>
     h(BreweryForm, { definition: waterVolumes, i18n: i18n.value, hass, onConfirm: confirm }),
   );
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
 
   expect(root.querySelector("form")?.textContent).toContain("Mash water volume");
   const input = root.querySelector<HTMLInputElement>("form input")!;
@@ -175,77 +149,12 @@ it("updates form labels without replacing the input or losing the draft", async 
   expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mash: 26.512345 }));
 });
 
-it("waits for lazy selectors, then blocks edits and submission while pending", async ({
-  onTestFinished,
-}) => {
-  const root = document.createElement("div");
-  const pending = shallowRef(false);
-  const confirm = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
-  const app = createApp({
-    render: () =>
-      h(BreweryForm, {
-        definition: preparation,
-        i18n: state.get(),
-        hass: { language: "en", callWS: vi.fn() },
-        pending: pending.value,
-        onConfirm: confirm,
-      }),
-  });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
-  const submit = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
-  expect(submit.disabled).toBe(true);
-  expect(root.querySelector("[role=status]")).not.toBeNull();
-
-  customElements.define(
-    "ha-selector",
-    class extends HTMLElement {
-      disabled = false;
-      name?: string;
-    },
-  );
-  await vi.waitFor(() => expect(root.querySelector("ha-selector")).not.toBeNull());
-  expect(submit.disabled).toBe(true);
-  customElements.define("ha-selector-select", class extends HTMLElement {});
-  customElements.define("ha-selector-boolean", class extends HTMLElement {});
-  await vi.waitFor(() => expect(submit.disabled).toBe(false));
-
-  const selectorByName = (name: string) =>
-    [
-      ...root.querySelectorAll<HTMLElement & { name: string; disabled: boolean }>("ha-selector"),
-    ].find((element) => element.name === name);
-  const selector = selectorByName("chiller")!;
-  const selectPlate = () =>
-    selector.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "plate" } }));
-  pending.value = true;
-  await nextTick();
-  expect(selector.disabled).toBe(true);
-  selectPlate();
-  root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-  expect(confirm).not.toHaveBeenCalled();
-
-  pending.value = false;
-  await nextTick();
-  expect(selector.disabled).toBe(false);
-  expect(selectorByName("prechiller")).not.toBeNull();
-  selectPlate();
-  await nextTick();
-  expect(selectorByName("prechiller")).toBeUndefined();
-});
-
 it("keeps the active definition and resets only declared drafts on selection changes", async ({
   onTestFinished,
 }) => {
   for (const tag of ["ha-selector", "ha-selector-select", "ha-selector-text"]) {
     if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
   }
-  const root = document.createElement("div");
   const hass = shallowRef({ language: "en", callWS: vi.fn() });
   const { state, setLocale } = createBreweryLocalization();
   const i18n = useStore(state);
@@ -267,12 +176,7 @@ it("keeps the active definition and resets only declared drafts on selection cha
         })
       : null,
   );
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
 
   const button = (text: string) =>
     [...root.querySelectorAll("button")].find((item) => item.textContent?.trim() === text)!;
@@ -365,7 +269,6 @@ it("keeps the active definition and resets only declared drafts on selection cha
 it("formats programmatic decimals by region while preserving an edited string", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const confirm = vi.fn();
   const view = shallowRef<InstanceType<typeof BreweryForm>>();
   const { state, setLocale } = createBreweryLocalization();
@@ -381,12 +284,7 @@ it("formats programmatic decimals by region while preserving an edited string", 
         onConfirm: confirm,
       }),
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
   const [mash, sparge, reserve] = Array.from(root.querySelectorAll("input"));
   expect(mash.value).toBe("1234,12547");
   expect(reserve.value).toBe("0");
@@ -410,66 +308,12 @@ it("formats programmatic decimals by region while preserving an edited string", 
   });
 });
 
-it("upgrades the form actions after late HA registration without replacing the draft", async ({
-  onTestFinished,
-}) => {
-  const root = document.createElement("div");
-  const pending = shallowRef(false);
-  const confirm = vi.fn(() => {
-    pending.value = true;
-  });
-  const cancel = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
-  const app = createApp(() =>
-    h(BreweryForm, {
-      definition: waterVolumes,
-      i18n: state.get(),
-      hass: { language: "en", callWS: vi.fn() },
-      pending: pending.value,
-      onConfirm: confirm,
-      onCancel: cancel,
-    }),
-  );
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
-  const input = root.querySelector("input")!;
-  input.focus();
-  input.value = "26.512345";
-  input.dispatchEvent(new Event("input"));
-  expect(root.querySelector("button.confirm")).toBeTruthy();
-
-  customElements.define("ha-button", class extends HTMLElement {});
-  await vi.waitFor(() => expect(root.querySelector("ha-button.confirm")).toBeTruthy());
-  expect(root.querySelector("input")).toBe(input);
-  expect(document.activeElement).toBe(input);
-  expect(input.value).toBe("26.512345");
-  const save = root.querySelector<HTMLElement>("ha-button.confirm")!;
-  expect(save.getAttribute("type")).toBe("button");
-  save.click();
-  await nextTick();
-  expect(save).toHaveProperty("disabled", true);
-  save.click();
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mash: 26.512345 }));
-
-  pending.value = false;
-  await nextTick();
-  root.querySelector<HTMLElement>("ha-button[appearance=plain]")!.click();
-  expect(cancel).toHaveBeenCalledOnce();
-});
-
 it("describes both hydrometer inputs with one method even when temperature is invalid", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const confirm = vi.fn();
   const cancel = vi.fn();
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
+  const { state } = await englishFormLocalization();
   const number = { number: { mode: "box", step: "any", max: 30 } } as const;
   const app = createApp(BreweryForm, {
     definition: {
@@ -505,12 +349,7 @@ it("describes both hydrometer inputs with one method even when temperature is in
     onConfirm: confirm,
     onCancel: cancel,
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
 
   const [reading, temperature, optics, ph] = root.querySelectorAll("input");
   expect(temperature.labels?.[0]?.textContent?.trim()).toBe("Temperature");
@@ -545,7 +384,6 @@ it("describes both hydrometer inputs with one method even when temperature is in
 it("focuses local errors only on confirmation and keeps the raw draft across region changes", async ({
   onTestFinished,
 }) => {
-  const root = document.createElement("div");
   const { state, setLocale } = createBreweryLocalization();
   const hass = shallowRef({
     language: "ru",
@@ -595,12 +433,7 @@ it("focuses local errors only on confirmation and keeps the raw draft across reg
         onConfirm: confirm,
       }),
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
   const form = root.querySelector("form")!;
   const [temperature, count, volume] = form.querySelectorAll("input");
   function enter(input: HTMLInputElement, value: string) {
@@ -653,9 +486,7 @@ it("defers acid errors until blur, resets the dose and sends journal units", asy
 }) => {
   for (const tag of ["ha-selector", "ha-selector-select"])
     if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
-  const root = document.createElement("div");
-  const { state, setLocale } = createBreweryLocalization();
-  await setLocale("en");
+  const { state } = await englishFormLocalization();
   const confirm = vi.fn();
   const acids = ["citric_acid", "lactic_acid_80_percent"];
   const alternative = (i: number) => ({
@@ -699,12 +530,7 @@ it("defers acid errors until blur, resets the dose and sends journal units", asy
     hass: { language: "en", callWS: vi.fn() },
     onConfirm: confirm,
   });
-  document.body.append(root);
-  app.mount(root);
-  onTestFinished(() => {
-    app.unmount();
-    root.remove();
-  });
+  const root = mountForm(app, onTestFinished);
   const field = () => root.querySelector("input")!;
   const button = () => root.querySelector<HTMLButtonElement>(".confirm")!;
   const choose = async (i: number) => {

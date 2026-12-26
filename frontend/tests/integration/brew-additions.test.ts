@@ -195,6 +195,60 @@ it("confirms identical boil additions independently from the active brew and rem
   ).toHaveLength(2);
 });
 
+type JournalRow = BrewState["journal"][number]["entries"][number];
+type BoilDose =
+  | { ingredient_kind: "fermentable"; amount: { unit: "g"; value: number } }
+  | {
+      ingredient_kind: "hop" | "malt" | "miscellaneous";
+      amount: {
+        unit: "g" | "unit" | "ml";
+        value: number;
+      };
+    };
+
+function editableBoilDose(
+  dose: BoilDose,
+  ingredient: NonNullable<JournalRow["ingredient"]>,
+): BrewState {
+  const { unit, value } = dose.amount;
+  return brewSnapshot({
+    stage: "boil",
+    journal: [
+      {
+        stage: "boil",
+        entered_at: brewStart,
+        duration_seconds: 30,
+        entries: [
+          {
+            entry: {
+              type: "ingredient_added",
+              ...structuredClone(dose),
+              recipe_addition_index: 0,
+              id: "ingredient-dose",
+              stage: "boil",
+              occurred_at: brewObserved,
+            },
+            can_delete: true,
+            ingredient: structuredClone(ingredient),
+            form: {
+              schema: [
+                structuredClone(localField),
+                {
+                  name: "amount",
+                  label_key: "brew.journal.fields.amount",
+                  required: true,
+                  selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                },
+              ],
+              data: { amount: value, occurred_at: "2026-10-25T04:00:00" },
+            },
+          },
+        ],
+      },
+    ],
+  });
+}
+
 const lactosePlan = 530.2226086956522;
 
 it.each([
@@ -206,44 +260,13 @@ it.each([
 ] as const)(
   "saves %s plan %s and fact %s displayed as %s with edit %s",
   async (kind, planned, initial, shown, edit) => {
-    const unit = "g";
-    const snapshot = brewSnapshot({
-      stage: "boil",
-      journal: [
-        {
-          stage: "boil",
-          entered_at: brewStart,
-          duration_seconds: 30,
-          entries: [
-            {
-              entry: {
-                type: "ingredient_added",
-                ingredient_kind: kind,
-                recipe_addition_index: 0,
-                id: "ingredient-dose",
-                stage: "boil",
-                occurred_at: brewObserved,
-                amount: { unit, value: initial },
-              },
-              can_delete: true,
-              ingredient: { name: "Lactose", amount: { unit, value: planned } },
-              form: {
-                schema: [
-                  localField,
-                  {
-                    name: "amount",
-                    label_key: "brew.journal.fields.amount",
-                    required: true,
-                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
-                  },
-                ],
-                data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
-              },
-            },
-          ],
-        },
-      ],
-    });
+    const snapshot = editableBoilDose(
+      { ingredient_kind: kind, amount: { unit: "g", value: initial } },
+      {
+        name: "Lactose",
+        amount: { unit: "g", value: planned },
+      },
+    );
 
     const fixture = brewFixture(
       snapshot,
@@ -273,43 +296,12 @@ it.each([
 ] as const)(
   "corrects the saved %s dose in %s after a delayed revision conflict",
   async (kind, unit, label) => {
-    const snapshot = brewSnapshot({
-      stage: "boil",
-      journal: [
-        {
-          stage: "boil",
-          entered_at: brewStart,
-          duration_seconds: 30,
-          entries: [
-            {
-              entry: {
-                type: "ingredient_added",
-                ingredient_kind: kind,
-                recipe_addition_index: 0,
-                id: "ingredient-dose",
-                stage: "boil",
-                occurred_at: brewObserved,
-                amount: { unit, value: 2 },
-              },
-              can_delete: true,
-              ingredient: { name: kind === "hop" ? "Cascade" : "Kettle finings" },
-              form: {
-                schema: [
-                  localField,
-                  {
-                    name: "amount",
-                    label_key: "brew.journal.fields.amount",
-                    required: true,
-                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
-                  },
-                ],
-                data: { amount: 2, occurred_at: "2026-10-25T04:00:00" },
-              },
-            },
-          ],
-        },
-      ],
-    });
+    const snapshot = editableBoilDose(
+      { ingredient_kind: kind, amount: { unit, value: 2 } },
+      {
+        name: kind === "hop" ? "Cascade" : "Kettle finings",
+      },
+    );
     const amount = unit === "unit" ? 4 : 4.5;
     const updated = structuredClone(snapshot);
     updated.revision = 2;
