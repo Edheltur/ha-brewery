@@ -149,12 +149,9 @@ class ForecastBounds:
     oaa: Interval
     ferment: Interval
     concentration: Interval
-    nominal_concentration: float
-    nominal_malt: float
 
-    def finite_loads(self, factor: float) -> tuple[float, ...] | None:
+    def finite_loads(self, factor: float) -> bool:
         """Check the same monotone binary64 inputs and sums as the direct forecast."""
-        weights = []
         available = []
         try:
             for group in self.groups:
@@ -163,40 +160,25 @@ class ForecastBounds:
                     grams = row.grams * factor if row.adjustable else row.grams
                     weight = grams * 1000
                     if not isfinite(weight):
-                        return None
+                        return False
                     aa = weight * float(row.aa.low) * float(row.retention.low)
                     available.append(aa)
                     loads.append(aa / group.nominal_volume)
-                    weights.append(weight)
                 if not isfinite(fsum(loads)):
-                    return None
+                    return False
             if not isfinite(fsum(available)):
-                return None
+                return False
         except OverflowError, ZeroDivisionError:
-            return None
-        return tuple(weights)
+            return False
+        return True
 
     def enclose(self, factor: Interval) -> Enclosure | EnclosureFailure | None:
-        weights = self.finite_loads(float(factor.high))
-        if weights is None:
+        if not self.finite_loads(float(factor.high)):
             return (
                 EnclosureFailure.OUTSIDE_MODEL
-                if self.finite_loads(float(factor.low)) is None
+                if not self.finite_loads(float(factor.low))
                 else None
             )
-        # Overflow in a contribution or in the absolute sum would make
-        # the nominal arithmetic inconclusive. Use a loose magnitude
-        # envelope for these downstream operations, separate from the
-        # actual signed IBU enclosure used for exclusion.
-        try:
-            nominal_mass = fsum(weights)
-        except OverflowError:
-            return None
-        if not isfinite(
-            nominal_mass * max(1.0, self.nominal_concentration) * 64
-            + abs(self.nominal_malt)
-        ):
-            return None
         total = self.malt
         dissolved = ZERO
         reverse = []
@@ -276,7 +258,7 @@ def _nominal_conditions(
     post_boil_ph: float | None,
     pre_boil_ph: float | None,
     volume_changes_l: tuple[float, ...],
-) -> tuple[float, float, float, float] | None:
+) -> tuple[float, float] | None:
     nominal_boil, nominal_volume = kettle_inputs(profile)
     nominal_ph, _ = _end_ph(nominal_boil, post_boil_ph, pre_boil_ph)
     try:
@@ -291,7 +273,7 @@ def _nominal_conditions(
         and isfinite(nominal_malt)
     ):
         return None
-    return nominal_boil, nominal_volume, nominal_concentration, nominal_malt
+    return nominal_boil, nominal_volume
 
 
 def _terminal_concentration(
@@ -338,7 +320,7 @@ def prepare_forecast_bounds(
     )
     if nominal is None:
         return None
-    nominal_boil, nominal_volume, nominal_concentration, nominal_malt = nominal
+    nominal_boil, nominal_volume = nominal
     boil = P(inputs.boil_minutes)
     ph = P("5.25")
     if post_boil_ph is not None:
@@ -437,6 +419,4 @@ def prepare_forecast_bounds(
         oaa,
         ferment,
         concentration,
-        nominal_concentration,
-        nominal_malt,
     )

@@ -692,3 +692,90 @@ class SearchTest(unittest.TestCase):
                     point.slope.high,
                     slope + common * (1 - survival) * dy2 * 25 * d(".25"),
                 )
+
+    def test_exact_residual_cannot_exclude_when_binary64_aa_is_saturated(self):
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            build_hot_profile,
+        )
+        from custom_components.brewery.domain.calculations.smph_forecast import (
+            ForecastUnavailable,
+            forecast_batch,
+        )
+        from custom_components.brewery.domain.calculations.smph_kinetics import (
+            prepare_hot_kinetics,
+        )
+
+        tiny = 1e-15
+        profile = build_hot_profile(
+            boil_minutes=60,
+            boiling_c=100,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(tiny,),
+        )
+        fixed = replace(_HOPS, grams=500, alpha=1, retention=1)
+        variable = replace(_HOPS, minute=tiny, alpha=0, beta=0)
+        rows = (fixed, variable)
+        kinetics = prepare_hot_kinetics(profile)
+        self.assertEqual(
+            forecast_batch(profile, kinetics, rows, og=1.05),
+            ForecastUnavailable.OUTSIDE_MODEL,
+        )
+        result = find_closest_hop_scale(
+            profile,
+            rows,
+            (False, True),
+            og=1.05,
+            target=0,
+            anchor=1,
+            upper=2,
+            budget=200,
+        )
+        self.assertEqual(result, SearchUnavailable.OUTSIDE_MODEL)
+
+    def test_zero_retention_accepts_finite_huge_root_with_mixed_upper_domain(self):
+        from custom_components.brewery.domain.calculations.smph_forecast import (
+            BatchForecast,
+            ForecastUnavailable,
+            forecast_batch,
+        )
+        from custom_components.brewery.domain.calculations.smph_kinetics import (
+            prepare_hot_kinetics,
+        )
+
+        profile = _kettle()
+        hop = replace(_HOPS, grams=1e305, alpha=0, beta=0)
+        changes = (-25, 25)
+        kinetics = prepare_hot_kinetics(profile)
+        direct = forecast_batch(
+            profile, kinetics, (hop,), og=1, volume_changes_l=changes
+        )
+        assert isinstance(direct, BatchForecast)
+        self.assertEqual(direct.ibu_42, 0)
+        self.assertEqual(
+            forecast_batch(
+                profile,
+                kinetics,
+                (replace(hop, grams=2e305),),
+                og=1,
+                volume_changes_l=changes,
+            ),
+            ForecastUnavailable.OUTSIDE_MODEL,
+        )
+        for upper in (1, 2):
+            with self.subTest(upper=upper):
+                result = find_closest_hop_scale(
+                    profile,
+                    (hop,),
+                    (True,),
+                    og=1,
+                    target=0,
+                    anchor=1,
+                    upper=upper,
+                    budget=200,
+                    volume_changes_l=changes,
+                )
+                assert isinstance(result, Root)
+                self.assertEqual(result.factor, 1)
+                self.assertEqual(result.residual, P(0))

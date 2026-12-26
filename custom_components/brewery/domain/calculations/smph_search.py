@@ -1,7 +1,7 @@
 """Budgeted closest-root search using outward SMPH forecast enclosures."""
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from enum import StrEnum
 from fractions import Fraction
@@ -11,6 +11,7 @@ from math import isfinite
 from ._smph_ibu_bounds import Enclosure, EnclosureFailure, prepare_forecast_bounds
 from ._smph_interval import Interval
 from ._smph_model import BudgetExhausted, WorkBudget
+from ._smph_nominal_domain import NominalDomain
 from .hot_wort_profile import HotProfile
 from .smph_forecast import Flocculation, ForecastUnavailable, HopPortion, forecast_batch
 from .smph_kinetic_bounds import BoundsFailure, prepare_hot_kinetic_bounds
@@ -76,6 +77,7 @@ def search_closest(
     scaled_grams: Interval,
     budget: int | WorkBudget,
     expand: bool = False,
+    applicable: Callable[[Interval], bool | EnclosureFailure] | None = None,
 ) -> Root | SearchUnavailable:
     """Search [0, upper], optionally expanding it in budgeted successive shells."""
     if not (
@@ -91,7 +93,13 @@ def search_closest(
 
     allowance = WorkBudget(budget) if isinstance(budget, int) else budget
     search = _Search(
-        enclose, nominal_residual, P(target), anchor, scaled_grams, allowance
+        enclose,
+        nominal_residual,
+        P(target),
+        anchor,
+        scaled_grams,
+        allowance,
+        applicable,
     )
     try:
         anchor_box = _Box(anchor, anchor)
@@ -128,6 +136,7 @@ class _Search:
         anchor: float,
         scaled_grams: Interval,
         budget: WorkBudget,
+        applicable: Callable[[Interval], bool | EnclosureFailure] | None,
     ) -> None:
         self.enclosure = enclosure
         self.nominal = nominal
@@ -135,6 +144,7 @@ class _Search:
         self.anchor = anchor
         self.scaled_grams = scaled_grams
         self.budget = budget
+        self.applicable = applicable
         self.points: dict[float, Enclosure | EnclosureFailure | None] = {}
         self.roots: dict[_Box, Root] = {}
         self.unresolved: list[_Box] = []
@@ -186,10 +196,18 @@ class _Search:
     def best_distance(self) -> Fraction | None:
         return min((box.distances(self.anchor)[1] for box in self.roots), default=None)
 
-    def resolve(self, box: _Box, mid: float, whole: Enclosure) -> bool | _Box:
+    def exclude(self, box: _Box) -> bool | EnclosureFailure:
+        if self.applicable is None:
+            return True
+        self.budget.spend()
+        return self.applicable(box.interval)
+
+    def resolve(
+        self, box: _Box, mid: float, whole: Enclosure
+    ) -> bool | _Box | EnclosureFailure:
         sign = _sign(whole.ibu)
         if sign in (-1, 1):
-            return True
+            return self.exclude(box)
         if sign == 0:
             self.point_root(min(box.high, max(box.low, self.anchor)), whole)
             return True
@@ -202,7 +220,7 @@ class _Search:
         forward = left.ibu + whole.slope * width
         backward = right.ibu - whole.slope * width
         if max(forward.low, backward.low) > 0 or min(forward.high, backward.high) < 0:
-            return True
+            return self.exclude(box)
         monotone = whole.slope.low >= 0 or whole.slope.high <= 0
         if monotone and a == b:
             if a == 0:
@@ -210,7 +228,7 @@ class _Search:
                 self.point_root(factor, Enclosure(P(0), P(0)))
                 return True
             if a in (-1, 1):
-                return True
+                return self.exclude(box)
         strict = whole.slope.low > 0 or whole.slope.high < 0
         if monotone and (a == 0 or b == 0):
             factor, exact = (box.low, left) if a == 0 else (box.high, right)
@@ -302,7 +320,11 @@ class _Search:
             resolved = (
                 self.resolve(box, mid, whole) if isinstance(whole, Enclosure) else False
             )
-            if isinstance(resolved, _Box):
+            if resolved == EnclosureFailure.OUTSIDE_MODEL:
+                self.unresolved.append(box)
+                if not expand and box == _Box(0, upper):
+                    return True
+            elif isinstance(resolved, _Box):
                 push(resolved)
             elif not resolved:
                 if mid in (low, high):
@@ -341,6 +363,47 @@ class _Search:
                 continue
             return SearchUnavailable.UNCONFIRMED
         return self.roots[chosen]
+
+
+def _nominal_callbacks(
+    domain: NominalDomain,
+    cells: WorkBudget,
+    target: float,
+) -> tuple[
+    Callable[[float], Fraction | None], Callable[[Interval], bool | EnclosureFailure]
+]:
+    kinetics: HotKinetics | None = None
+
+    def nominal_kinetics() -> HotKinetics:
+        nonlocal kinetics
+        if kinetics is None:
+            kinetics = prepare_hot_kinetics(domain.profile, budget=cells)
+        return kinetics
+
+    def nominal(factor: float) -> Fraction | None:
+        try:
+            result = forecast_batch(
+                domain.profile,
+                nominal_kinetics(),
+                domain.portions_at(factor),
+                og=domain.og,
+                post_boil_ph=domain.post_boil_ph,
+                pre_boil_ph=domain.pre_boil_ph,
+                flocculation=domain.flocculation,
+                volume_changes_l=domain.volume_changes_l,
+            )
+        except OverflowError, ValueError:
+            return None
+        return (
+            None
+            if isinstance(result, ForecastUnavailable)
+            else Fraction(result.ibu_42) - Fraction(target)
+        )
+
+    def applicable(factor: Interval) -> bool | EnclosureFailure:
+        return domain.enclose(factor, nominal_kinetics())
+
+    return nominal, applicable
 
 
 def find_closest_hop_scale(
@@ -389,36 +452,18 @@ def find_closest_hop_scale(
     evaluations = WorkBudget(budget)
     if evaluations.remaining == 0:
         return SearchUnavailable.BUDGET
-    kinetics: HotKinetics | None = None
+    domain = NominalDomain(
+        profile,
+        portions,
+        adjustable,
+        og,
+        post_boil_ph,
+        pre_boil_ph,
+        flocculation,
+        volume_changes_l,
+    )
 
-    def nominal(factor: float) -> Fraction | None:
-        nonlocal kinetics
-        if kinetics is None:
-            kinetics = prepare_hot_kinetics(profile, budget=cells)
-        rows = tuple(
-            replace(row, grams=row.grams * factor)
-            if selected and row.grams is not None
-            else row
-            for row, selected in zip(portions, adjustable, strict=True)
-        )
-        try:
-            result = forecast_batch(
-                profile,
-                kinetics,
-                rows,
-                og=og,
-                post_boil_ph=post_boil_ph,
-                pre_boil_ph=pre_boil_ph,
-                flocculation=flocculation,
-                volume_changes_l=volume_changes_l,
-            )
-        except OverflowError, ValueError:
-            return None
-        return (
-            None
-            if isinstance(result, ForecastUnavailable)
-            else Fraction(result.ibu_42) - Fraction(target)
-        )
+    nominal, applicable = _nominal_callbacks(domain, cells, target)
 
     scaled_grams = sum(
         (
@@ -461,6 +506,7 @@ def find_closest_hop_scale(
                 scaled_grams=scaled_grams,
                 budget=evaluations,
                 expand=expand,
+                applicable=applicable,
             )
             if result != SearchUnavailable.UNCONFIRMED:
                 return result
