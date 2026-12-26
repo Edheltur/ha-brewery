@@ -7,7 +7,9 @@ from math import exp, log
 from unittest import TestCase
 
 from custom_components.brewery.domain.calculations.hop_aging import (
+    AcidChoices,
     AgingEstimate,
+    Exposure,
     PackageDates,
     RetailDate,
     StorageConditions,
@@ -18,6 +20,7 @@ from custom_components.brewery.domain.calculations.hot_wort_profile import (
     CoolingSource,
     HotProfile,
     HotSpan,
+    TemperatureSample,
     TemperatureSpan,
     build_hot_profile,
 )
@@ -62,20 +65,30 @@ def _exhaustive(
     kinetics: HotKinetics,
     rows: tuple[FixedHopPortion, ...],
     packages: dict[str, AgingEstimate],
-) -> list[float]:
-    # Explicit acceptance axes and original Garetz power. No production
-    # range helpers, BA slope, factorized sums or saturation shortcut.
-    beta = (0.0475, 0.02, 0.09)
-    losses = (0.25, 0.35, 0.40)
+    *,
+    og: float = 1.05,
+    post_boil_ph: float | None = None,
+    as_labeled: bool = False,
+) -> list[float | ForecastUnavailable]:
+    # Explicit product of the original input axes and Garetz power. No
+    # production range helpers, BA slope, factorized sums or saturation shortcut.
+    def scenarios(estimate: AgingEstimate):
+        betas = (estimate.ba.base, *estimate.ba.alternatives)
+        losses = (estimate.loss.base, *estimate.loss.alternatives)
+        days = (
+            (0,)
+            if as_labeled
+            else tuple(exposure.days for exposure in estimate.exposures)
+        )
+        return tuple(product(betas, losses, days))
+
     ids = tuple(dict.fromkeys(row.package_id for row in rows))
     values = []
-    for scenarios in product(
-        *(tuple(product(beta, losses, packages[key].exposures)) for key in ids)
-    ):
+    for scenarios in product(*(scenarios(packages[key]) for key in ids)):
         selected = dict(zip(ids, scenarios, strict=True))
         portions = []
         for row in rows:
-            ba, loss, exposure = selected[row.package_id]
+            ba, loss, days = selected[row.package_id]
             portions.append(
                 HopPortion(
                     row.use,
@@ -83,14 +96,20 @@ def _exhaustive(
                     row.grams,
                     packages[row.package_id].aa0,
                     ba,
-                    (1 - loss) ** (exposure.days / 180),
+                    (1 - loss) ** (days / 180),
                     loss,
                     row.form,
                 )
             )
-        forecast = forecast_batch(profile, kinetics, portions, og=1.05)
-        assert isinstance(forecast, BatchForecast)
-        values.append(forecast.ibu_42)
+        try:
+            forecast = forecast_batch(
+                profile, kinetics, portions, og=og, post_boil_ph=post_boil_ph
+            )
+        except OverflowError:
+            forecast = ForecastUnavailable.OUTSIDE_MODEL
+        values.append(
+            forecast.ibu_42 if isinstance(forecast, BatchForecast) else forecast
+        )
     return values
 
 
@@ -203,6 +222,171 @@ class SmphRangeTest(TestCase):
         self.assertEqual(together.base, ForecastUnavailable.AMBIGUOUS_GRAVITY)
         self.assertLess(together.covered, 729)
         self.assertEqual(together.incomplete, ForecastUnavailable.AMBIGUOUS_GRAVITY)
+
+    def test_saturated_group_then_smaller_volume_and_late_threshold(self) -> None:
+        first = self.profile.spans[0]
+        estimate_a = self.packages["a"]
+        early = _hop("a", 0, 80)
+        initial = forecast_batch(
+            self.profile,
+            self.kinetics,
+            (
+                HopPortion(
+                    HopUse.BOIL,
+                    0,
+                    80,
+                    0.1,
+                    0.0475,
+                    estimate_a.factor,
+                    estimate_a.loss.base,
+                    HopForm.PELLET,
+                ),
+            ),
+            og=1.05,
+        )
+        assert isinstance(initial, BatchForecast)
+        dissolved = initial.portions[0].dissolved_aa_mg
+        self.assertLess(dissolved, 80 * 1000 * 0.1 * estimate_a.factor)
+        for interval in self.kinetics.intervals:
+            if interval.end <= 45:
+                dissolved *= interval.transition.a
+        late_volume = first.volume_l(45)
+        self.assertLess(late_volume, first.volume_l(0))
+        aa_per_gram = 1000 * 0.08 * self.packages["b"].factor
+        grams = (200 * late_volume - dissolved) / aa_per_gram
+        rows = (early, _hop("b", 45, grams))
+        partial = forecast_ibu_range(
+            self.profile,
+            self.kinetics,
+            rows,
+            self.packages,
+            og=1.05,
+            max_evaluations=18,
+        )
+        self.assertEqual(
+            (partial.covered, partial.total, partial.incomplete),
+            (162, 729, RangeIncomplete.BUDGET),
+        )
+        self.compare_with_product(rows, 729, budget=81)
+
+    def test_concentrated_residual_can_exclude_scenarios_at_580(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=10,
+            evaporation_l_hour=25,
+            method=CoolingMethod.IMMERSION,
+        )
+        kinetics = prepare_hot_kinetics(profile)
+        rows = (_hop("a", 0, 170), _hop("b", 60, 10))
+        oracle = _exhaustive(profile, kinetics, rows, self.packages)
+        valid = [item for item in oracle if isinstance(item, float)]
+        result = forecast_ibu_range(profile, kinetics, rows, self.packages, og=1.05)
+        self.assertEqual(len(valid), 648)
+        self.assertEqual(oracle[0], ForecastUnavailable.OUTSIDE_MODEL)
+        self.assertEqual(result.base, oracle[0])
+        self.assertEqual((result.covered, result.total), (648, 729))
+        self.assertEqual(result.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
+        self.assertAlmostEqual(result.minimum, min(valid), places=11)
+        self.assertAlmostEqual(result.maximum, max(valid), places=11)
+
+    def test_overflow_falls_back_to_available_whole_scenarios(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=1,
+            post_boil_l=1,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(1, 100), TemperatureSample(2, 50)),
+        )
+        kinetics = prepare_hot_kinetics(profile)
+        aged = replace(
+            _aging(aa0=0),
+            ba=AcidChoices(0.5, (0.0, 1.0), None),
+            loss=AcidChoices(0.25, (), None),
+            exposures=(Exposure(None, 4000),),
+        )
+        self.assertLess(aged.factor, 0.01)
+        packages = {"a": aged, "b": aged}
+        for rows, og, count in (
+            ((_hop("a", 0, 8e304),), 9.35e306, 2),
+            ((_hop("a", 0, 8e304), _hop("b", 1, 8e304)), 9.25e306, 8),
+        ):
+            with self.subTest(count=count):
+                oracle = _exhaustive(
+                    profile, kinetics, rows, packages, og=og, post_boil_ph=5.75
+                )
+                valid = [item for item in oracle if isinstance(item, float)]
+                self.assertEqual(len(valid), count)
+                self.assertIn(ForecastUnavailable.OUTSIDE_MODEL, oracle)
+                result = forecast_ibu_range(
+                    profile,
+                    kinetics,
+                    rows,
+                    packages,
+                    og=og,
+                    post_boil_ph=5.75,
+                )
+                assert isinstance(result.base, BatchForecast)
+                self.assertEqual(result.base.ibu_42, oracle[0])
+                self.assertEqual(
+                    (result.minimum, result.maximum), (min(valid), max(valid))
+                )
+                self.assertEqual((result.covered, result.total), (count, len(oracle)))
+                self.assertEqual(result.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
+
+        budgeted = forecast_ibu_range(
+            profile,
+            kinetics,
+            (_hop("a", 0, 8e304),),
+            packages,
+            og=9.35e306,
+            post_boil_ph=5.75,
+            max_evaluations=1,
+        )
+        self.assertEqual((budgeted.covered, budgeted.total), (2, 3))
+        self.assertEqual(budgeted.incomplete, RangeIncomplete.BUDGET)
+
+    def test_common_outside_model_precedes_zero_budget(self) -> None:
+        result = forecast_ibu_range(
+            self.profile,
+            self.kinetics,
+            (_hop("a", 0, 10),),
+            self.packages,
+            og=0,
+            max_evaluations=0,
+        )
+        self.assertEqual(result.base, ForecastUnavailable.OUTSIDE_MODEL)
+        self.assertEqual(result.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
+        self.assertEqual((result.covered, result.total), (0, 27))
+
+    def test_as_labeled_fixes_retention_and_still_varies_loss(self) -> None:
+        rows = (_hop("a", 60, 6000),)
+        oracle = _exhaustive(
+            self.profile, self.kinetics, rows, self.packages, as_labeled=True
+        )
+        result = forecast_ibu_range(
+            self.profile,
+            self.kinetics,
+            rows,
+            self.packages,
+            og=1.05,
+            as_labeled=True,
+        )
+        aged = forecast_ibu_range(
+            self.profile, self.kinetics, rows, self.packages, og=1.05
+        )
+        self.assertEqual(
+            (result.covered, result.total, result.incomplete), (9, 9, None)
+        )
+        assert isinstance(result.base, BatchForecast)
+        assert isinstance(aged.base, BatchForecast)
+        self.assertEqual(result.base.portions[0].oba_mg_l, 0)
+        self.assertGreater(aged.base.portions[0].oba_mg_l, 0)
+        self.assertAlmostEqual(result.base.ibu_42, oracle[0], places=11)
+        numeric = [item for item in oracle if isinstance(item, float)]
+        self.assertEqual(len(numeric), 9)
+        self.assertAlmostEqual(result.minimum, min(numeric), places=11)
+        self.assertAlmostEqual(result.maximum, max(numeric), places=11)
+        self.assertNotEqual(result.minimum, result.maximum)
 
     def test_partial_joint_product_reports_covered_ba_combinations(self) -> None:
         rows = (_hop("a", 0, 140), _hop("b", 10, 60), _hop("a", 60, 8))

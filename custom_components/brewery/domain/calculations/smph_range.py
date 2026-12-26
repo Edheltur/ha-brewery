@@ -3,15 +3,16 @@
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import product
-from math import fsum, inf, isfinite, nextafter, prod
-from sys import float_info
+from math import fsum, inf, nextafter, prod
 from typing import TYPE_CHECKING
 
 from .hop_aging import retention
+from .hot_wort_profile import apply_volume_changes
 from .smph_forecast import (
     BatchForecast,
     ForecastUnavailable,
     HopPortion,
+    _dissolved_growth,
     forecast_batch,
 )
 
@@ -78,7 +79,9 @@ class _Package:
         return cls(estimate, beta, aging)
 
 
-type _Forecast = Callable[[Sequence[HopPortion]], BatchForecast | ForecastUnavailable]
+type _Evaluation = Callable[
+    [Sequence[HopPortion]], BatchForecast | ForecastUnavailable | None
+]
 
 
 def _portion(
@@ -97,68 +100,121 @@ def _portion(
     )
 
 
+def _event_volumes(profile: HotProfile) -> tuple[float, Callable[[float], float]]:
+    first = profile.spans[0]
+    boil = first.temperature.end if first.boiling else 0.0
+    post_boil = (
+        profile.spans[1].start_volume_l
+        if first.boiling and len(profile.spans) > 1
+        else first.volume_l(boil)
+    )
+
+    def at_event(minute: float) -> float:
+        return post_boil if minute == boil else first.volume_l(minute)
+
+    return post_boil, at_event
+
+
 def _coupled_packages(
-    profile: HotProfile,
     kinetics: HotKinetics,
     rows: Sequence[HopPortion],
     ids: Sequence[str],
+    choices: Mapping[str, _Package],
+    volume_at: Callable[[float], float],
 ) -> set[str]:
-    """Bound the maximum-preservation trajectory above, using a saturation tangent.
-
-    Work in nominal coefficient and volume arithmetic. Round intermediate
-    upper bounds up to retain events close to the 200 mg/L threshold.
-    """
-    first = profile.spans[0]
-    boil = first.temperature.end if first.boiling else 0.0
-    events: dict[float, list[float]] = {}
-    for row in rows:
-        if (
-            row.minute is None
-            or row.grams is None
-            or row.alpha is None
-            or row.retention is None
-        ):
+    """Keep events joint unless the nominal operands prove linear dissolution."""
+    events: dict[float, list[tuple[str, float]]] = {}
+    for key, row in zip(ids, rows, strict=True):
+        if row.minute is None or row.grams is None or row.alpha is None:
             return set(ids)
-        events.setdefault(row.minute, []).append(
-            row.grams * 1000 * row.alpha * row.retention
-        )
+        events.setdefault(row.minute, []).append((key, row.grams * 1000 * row.alpha))
     intervals = iter(kinetics.intervals)
     interval = next(intervals, None)
     dissolved = 0.0
     cutoff = -inf
-    for minute, event in sorted(events.items()):
+    for index, (minute, event) in enumerate(sorted(events.items())):
         while interval is not None and interval.end <= minute:
-            dissolved = nextafter(dissolved * interval.transition.a, inf)
+            dissolved *= interval.transition.a
             interval = next(intervals, None)
-        volume = (
-            profile.spans[1].start_volume_l
-            if minute == boil and first.boiling and len(profile.spans) > 1
-            else first.volume_l(minute)
+        volume = volume_at(minute)
+        loads = (
+            aa * max(f for _, f in choices[key].aging) / volume for key, aa in event
         )
-        load = nextafter(fsum(mass / volume for mass in event), inf)
-        previous = nextafter(dissolved / volume, inf)
-        incoming = nextafter(previous + load, inf)
-        if incoming >= 200:
-            cutoff = minute
-            # The outgoing concentration is nondecreasing both in the
-            # incoming dissolved concentration and in the new load.
-            # Above 200 the slope is at most 380 * (-log(1 - 200/580))/200.
-            # Using -log(1-x) <= x + x²/(2*(1-x)) bounds that slope by 0.83.
-            # The 0.85 tangent leaves room for nominal floating-point evaluation.
-            excess = min(load, nextafter(incoming - 200, inf))
-            incoming = nextafter(
-                max(previous, 200) + nextafter(0.85 * excess, inf), inf
-            )
-            dissolved = nextafter(incoming * volume, inf)
-        else:
-            dissolved = nextafter(dissolved + nextafter(load * volume, inf), inf)
-        if not isfinite(dissolved):
+        load = nextafter(nextafter(fsum(loads), inf), inf)
+        # Each rounded division is monotone. Pad the sum on both sides
+        # of the comparison for fsum's possible last-bit double rounding.
+        # Multiplication and addition then bound the nominal mass update
+        # in the same order, including a change of volume at the next event.
+        previous = dissolved / volume
+        if load < nextafter(200 - previous, -inf):
+            dissolved += load * volume
+            continue
+        cutoff = minute
+        key = event[0][0]
+        if index or any(package != key for package, _ in event):
+            # A nonlinear step with an unknown incoming mass or interacting
+            # packages has no certified upper bound here. Keep the entire tail.
             return set(ids)
+        # At the first event the incoming mass is exactly zero. For one
+        # package, replay every possible nominal rounded step and bound their
+        # mass by the maximum. No monotonicity of the nonlinear kernel is needed.
+        dissolved = max(
+            _dissolved_growth(0.0, fsum(aa * factor / volume for _, aa in event))
+            * volume
+            for _, factor in choices[key].aging
+        )
     return {
         key
         for key, row in zip(ids, rows, strict=True)
         if row.minute is not None and row.minute <= cutoff
     }
+
+
+def _can_reduce(
+    profile: HotProfile,
+    kinetics: HotKinetics,
+    rows: Sequence[HopPortion],
+    ids: Sequence[str],
+    choices: Mapping[str, _Package],
+    og: float,
+    volume_changes_l: Sequence[float],
+) -> bool:
+    """Certify headroom for finite arithmetic across all BA and aging choices."""
+    # These are sufficient bounds for optimization only. Total mg, wort
+    # volumes, OG, and suffix yields have magnitude <= 10**30. Positive
+    # loads are >= 10**-30, so q <= 580 * 10**30 even above saturation.
+    # Including pH, gravity, and volume factors, sums of all acid terms
+    # then stay below 10**130, regardless of BA choice or grouping.
+    scale = 1e30
+    post_boil, volume_at = _event_volumes(profile)
+    final_volume = apply_volume_changes(post_boil, volume_changes_l).volume_l
+    if not (0 < og <= scale and 1 / scale <= final_volume <= scale):
+        return False
+    try:
+        if fsum(row.grams * 1000 for row in rows if row.grams is not None) > scale:
+            return False
+    except OverflowError:
+        return False
+    for key, row in zip(ids, rows, strict=True):
+        if row.minute is None or row.grams is None or row.alpha is None:
+            return False
+        volume = volume_at(row.minute)
+        if not 1 / scale <= volume <= scale:
+            return False
+        package = choices[key]
+        if not all(0 <= beta <= 1 for beta in package.beta):
+            return False
+        aa = row.grams * 1000 * row.alpha
+        for loss, factor in package.aging:
+            load = aa * factor / volume
+            if not (
+                0 <= loss < 1 and 0 <= factor <= 1 and (load == 0 or load >= 1 / scale)
+            ):
+                return False
+    return all(0 <= cell.transition.a <= 1 for cell in kinetics.intervals) and all(
+        0 <= boundary.to_end.b + boundary.to_end.withdrawn_from_aa <= scale
+        for boundary in kinetics.boundaries
+    )
 
 
 @dataclass(slots=True)
@@ -180,25 +236,31 @@ class _Bounds:
 def _evaluate_block(
     rows: Sequence[FixedHopPortion],
     packages: Mapping[str, _Package],
-    evaluate: Callable[
-        [Sequence[HopPortion]], BatchForecast | ForecastUnavailable | None
-    ],
+    evaluate: _Evaluation,
+    *,
+    reduce_beta: bool = True,
 ) -> _Bounds:
     keys = tuple(dict.fromkeys(row.package_id for row in rows))
     choices = tuple(packages[key] for key in keys)
-    beta_count = prod(len(package.beta) for package in choices)
-    high = {key: max(packages[key].beta) for key in keys}
-    low = {key: min(packages[key].beta) for key in keys}
+    beta_count = prod(len(package.beta) for package in choices) if reduce_beta else 1
+    lower_beta = {key: min(packages[key].beta) for key in keys}
+    axes = tuple(
+        tuple(
+            product(
+                package.aging, (max(package.beta),) if reduce_beta else package.beta
+            )
+        )
+        for package in choices
+    )
     bounds = _Bounds()
-    for index, scenario in enumerate(product(*(package.aging for package in choices))):
-        aging = dict(zip(keys, scenario, strict=True))
+    for index, scenario in enumerate(product(*axes)):
+        selected = dict(zip(keys, scenario, strict=True))
         result = evaluate(
             tuple(
                 _portion(
                     row,
                     packages[row.package_id],
-                    aging[row.package_id],
-                    high[row.package_id],
+                    *selected[row.package_id],
                 )
                 for row in rows
             )
@@ -209,10 +271,15 @@ def _evaluate_block(
         if isinstance(result, ForecastUnavailable):
             bounds.reason = result
             continue
+        if not reduce_beta:
+            bounds.add(result.ibu_42, result.ibu_42, 1, base=index == 0)
+            continue
         # BA appears only in the nonnegative linear oBA term. Evaluate the
         # trajectory at upper BA, then replace that term by its lower endpoint.
         lower = fsum(
-            _lower_contribution(part, low[row.package_id], high[row.package_id])
+            _lower_contribution(
+                part, lower_beta[row.package_id], selected[row.package_id][1]
+            )
             for row, part in zip(rows, result.portions, strict=True)
         )
         upper = fsum(part.ibu_42 for part in result.portions)
@@ -248,19 +315,8 @@ def _find_joint(
         if boundary.minute in minutes
     ):
         return joint
-    maximum_rows = tuple(
-        replace(row, retention=max(f for _, f in choices[key].aging))
-        for row, key in zip(base_rows, ids, strict=True)
-    )
-    try:
-        # The nominal forecast also sums total available AA in mg.
-        # Total hop mass bounds that sum for any scenario.
-        weights = (row.grams * 1000 for row in maximum_rows if row.grams is not None)
-        if fsum(weights) < float_info.max:
-            return _coupled_packages(profile, kinetics, maximum_rows, ids)
-    except OverflowError:
-        pass  # The upper trajectory did not certify an independent tail.
-    return joint
+    _, volume_at = _event_volumes(profile)
+    return _coupled_packages(kinetics, base_rows, ids, choices, volume_at)
 
 
 def forecast_ibu_range(
@@ -279,8 +335,8 @@ def forecast_ibu_range(
 ) -> IbuRange:
     """Forecast the base plus a bounded number of alternative block forecasts.
 
-    Package IDs refer to physical packages. The budget counts direct forecast
-    calls after the base. Missing aging inputs leave the product size unknown.
+    Package IDs refer to physical packages. The budget counts direct forecasts
+    of alternatives. Missing aging inputs leave the product size unknown.
     As-labeled comparison fixes F to one while still varying reference loss.
     """
     if max_evaluations < 0:
@@ -298,16 +354,19 @@ def forecast_ibu_range(
     total = prod(len(package.aging) * len(package.beta) for package in choices.values())
 
     def direct(rows: Sequence[HopPortion]) -> BatchForecast | ForecastUnavailable:
-        return forecast_batch(
-            profile,
-            kinetics,
-            rows,
-            og=og,
-            post_boil_ph=post_boil_ph,
-            pre_boil_ph=pre_boil_ph,
-            flocculation=flocculation,
-            volume_changes_l=volume_changes_l,
-        )
+        try:
+            return forecast_batch(
+                profile,
+                kinetics,
+                rows,
+                og=og,
+                post_boil_ph=post_boil_ph,
+                pre_boil_ph=pre_boil_ph,
+                flocculation=flocculation,
+                volume_changes_l=volume_changes_l,
+            )
+        except OverflowError:
+            return ForecastUnavailable.OUTSIDE_MODEL
 
     base_rows = tuple(
         _portion(
@@ -325,6 +384,9 @@ def forecast_ibu_range(
         or total == 1
     ):
         return IbuRange(base, None, None, 0, total, base)
+    if base == ForecastUnavailable.OUTSIDE_MODEL and direct(()) == base:
+        # The same failure with no hop inputs applies to the whole product.
+        return IbuRange(base, None, None, 0, total, base)
     if total == 1 and isinstance(base, BatchForecast):
         return IbuRange(base, base.ibu_42, base.ibu_42, 1, total, None)
 
@@ -339,14 +401,27 @@ def forecast_ibu_range(
         max_evaluations -= 1
         return direct(rows)
 
-    joint = set(ids)
     if (
-        isinstance(base, BatchForecast)
-        and profile is not None
-        and kinetics is not None
-        and og is not None
+        not isinstance(base, BatchForecast)
+        or profile is None
+        or kinetics is None
+        or og is None
+        or not _can_reduce(
+            profile,
+            kinetics,
+            base_rows,
+            tuple(row.package_id for row in portions),
+            choices,
+            og,
+            volume_changes_l,
+        )
     ):
-        joint = _find_joint(profile, kinetics, portions, base_rows, choices, og)
+        return _combine(
+            base,
+            [_evaluate_block(portions, choices, evaluate, reduce_beta=False)],
+            total,
+        )
+    joint = _find_joint(profile, kinetics, portions, base_rows, choices, og)
     blocks = ([joint] if joint else []) + [{key} for key in ids if key not in joint]
     bounds = [
         _evaluate_block(
@@ -357,7 +432,7 @@ def forecast_ibu_range(
     if len(bounds) > 1 and any(
         isinstance(item.reason, ForecastUnavailable) for item in bounds
     ):
-        bounds = [_evaluate_block(portions, choices, evaluate)]
+        bounds = [_evaluate_block(portions, choices, evaluate, reduce_beta=False)]
 
     return _combine(base, bounds, total)
 
