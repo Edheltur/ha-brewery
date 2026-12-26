@@ -177,7 +177,14 @@ const {
           <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
         </div>
       </dl>
-      <dl v-if="id && batch.fermenter_target_l !== undefined" class="water-metrics">
+      <dl
+        v-if="
+          id &&
+          (batch.fermenter_target_l !== undefined ||
+            batch.batch.clarifications?.expected_kettle_residual_volume)
+        "
+        class="water-metrics"
+      >
         <div v-if="entry !== 'volumes'">
           <dt>{{ i18n.t("ui.planning.expected_kettle_residual_volume") }}</dt>
           <dd>

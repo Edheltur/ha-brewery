@@ -425,12 +425,15 @@ def _project_kettle_volumes(
 ) -> None:
     target = recipe["beerjson"]["batch_size"]
     residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
-    fermenters = Volume(target).magnitude_in("l")
-    kettle = planned_post_boil_l(
-        target, residual["volume"]["value"] if residual is not None else None
-    )
-    if isfinite(fermenters) and isfinite(kettle):
-        result["fermenter_target_l"] = fermenters
+    try:
+        fermenters = Volume(target).magnitude_in("l")
+        kettle = planned_post_boil_l(
+            target, residual["volume"]["value"] if residual is not None else None
+        )
+    except ValueError, OverflowError:
+        return
+    result["fermenter_target_l"] = fermenters
+    if isfinite(kettle):
         result["planned_kettle_post_boil_l"] = kettle
 
 
