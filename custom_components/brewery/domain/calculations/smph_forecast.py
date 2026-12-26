@@ -6,6 +6,8 @@ from itertools import groupby
 from math import exp, expm1, fsum, isfinite, log1p
 from typing import TYPE_CHECKING
 
+from ._smph_binary64 import Binary64, saturation_fraction
+from ._smph_model import IBU_NORMALIZER, SATURATION_LIMIT, SATURATION_LINEAR
 from .hot_wort_profile import apply_volume_changes
 
 if TYPE_CHECKING:
@@ -15,8 +17,8 @@ if TYPE_CHECKING:
     from .smph_kinetics import HotKinetics
 
 
-_CONVERSION = 50 / 69.68
-_SATURATION_RATE = -log1p(-200 / 580) / 200
+_CONVERSION = 50 / float(IBU_NORMALIZER)
+_SATURATION_RATE = -log1p(-SATURATION_LINEAR / SATURATION_LIMIT) / SATURATION_LINEAR
 
 
 class HopUse(StrEnum):
@@ -128,12 +130,16 @@ def _age_factor(days: float) -> float:
 
 def _dissolved_growth(previous: float, load: float) -> float:
     """SMPH 03 in concentration units, evaluated without subtracting near equals."""
-    if previous >= 200:
-        return (580 - previous) * -expm1(-_SATURATION_RATE * load)
-    linear = 200 - previous
+    if previous >= SATURATION_LINEAR:
+        return (SATURATION_LIMIT - previous) * saturation_fraction(
+            _SATURATION_RATE * load
+        )
+    linear = SATURATION_LINEAR - previous
     if load <= linear:
         return load
-    return linear + 380 * -expm1(-_SATURATION_RATE * (load - linear))
+    return linear + (SATURATION_LIMIT - SATURATION_LINEAR) * saturation_fraction(
+        _SATURATION_RATE * (load - linear)
+    )
 
 
 _PortionInput = tuple[float, int, float, float, float, float, float, HopForm]
@@ -186,6 +192,57 @@ def _end_ph(
     return 5.25, PhSource.DEFAULT
 
 
+def kettle_inputs(profile: HotProfile) -> tuple[float, float]:
+    """Return the nominal boil duration and post-boil volume."""
+    first = profile.spans[0]
+    boil_minutes = first.temperature.end if first.boiling else 0.0
+    post_boil_l = (
+        profile.spans[1].start_volume_l
+        if first.boiling and len(profile.spans) > 1
+        else first.volume_l(boil_minutes)
+    )
+    return boil_minutes, post_boil_l
+
+
+def _forecast_factors(
+    ph: float, concentration: float, flocculation: Flocculation | None
+) -> tuple[float, float, float]:
+    ferment = 0.85 * {Flocculation.HIGH: 0.95, Flocculation.LOW: 1.05}.get(
+        flocculation or Flocculation.MEDIUM, 1.0
+    )
+    iaa_factor = 0.51 * max(0, 0.071 * ph + 0.592) * ferment * concentration
+    oaa_factor = 0.51 * max(0, 1.178506 * ph - 5.776411) * ferment * concentration
+    return ferment, iaa_factor, oaa_factor
+
+
+def _portion_terms[T: (float, Binary64)](
+    weight: T,
+    aa: T,
+    ba: T,
+    assigned: T,
+    retention: float,
+    loss: float,
+    form: HopForm,
+    iaa_yield: float,
+    iaa_factor: float,
+    oaa_factor: float,
+    ferment: float,
+    concentration: float,
+) -> tuple[T, T, T, T]:
+    storage = aa * (-expm1(log1p(-loss) * (3.5 / 182.5)) + 0.33 * (1 - retention))
+    kettle = 0.11 * assigned * (2 if form == HopForm.PELLET else 1)
+    maximum = (
+        storage.maximum(kettle)
+        if isinstance(storage, Binary64)
+        else max(storage, kettle)
+    )
+    iaa = assigned * iaa_yield * iaa_factor
+    oaa = maximum * oaa_factor
+    oba = ba * 0.07125 * (1 - retention) * ferment * concentration
+    pp = weight * 0.04 * 0.20 * 0.70 * concentration
+    return iaa, oaa, oba, pp
+
+
 def forecast_batch(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
@@ -209,13 +266,8 @@ def forecast_batch(
     if not profile.spans:
         return ForecastUnavailable.OUTSIDE_MODEL
 
+    boil_minutes, post_boil_l = kettle_inputs(profile)
     first = profile.spans[0]
-    boil_minutes = first.temperature.end if first.boiling else 0.0
-    post_boil_l = (
-        profile.spans[1].start_volume_l
-        if first.boiling and len(profile.spans) > 1
-        else first.volume_l(boil_minutes)
-    )
     ph, ph_source = _end_ph(boil_minutes, post_boil_ph, pre_boil_ph)
     if not isfinite(og) or og <= 0 or not 0 <= ph <= 14:
         return ForecastUnavailable.OUTSIDE_MODEL
@@ -232,11 +284,7 @@ def forecast_batch(
         return inputs
 
     concentration = volume.retained_fraction / volume.volume_l
-    ferment = 0.85 * {Flocculation.HIGH: 0.95, Flocculation.LOW: 1.05}.get(
-        flocculation or Flocculation.MEDIUM, 1.0
-    )
-    iaa_factor = 0.51 * max(0, 0.071 * ph + 0.592) * ferment * concentration
-    oaa_factor = 0.51 * max(0, 1.178506 * ph - 5.776411) * ferment * concentration
+    ferment, iaa_factor, oaa_factor = _forecast_factors(ph, concentration, flocculation)
     mature = _age_factor(42)
     ordered = []
     aging_terms = []
@@ -252,7 +300,7 @@ def forecast_batch(
             interval = next(intervals, None)
         current_l = post_boil_l if minute == boil_minutes else first.volume_l(minute)
         previous = dissolved / current_l
-        if not 0 <= previous < 580:
+        if not 0 <= previous < SATURATION_LIMIT:
             return ForecastUnavailable.OUTSIDE_MODEL
         group = tuple(rows)
         loads = [aa * f / current_l for _, _, _, aa, _, f, _, _ in group]
@@ -274,13 +322,20 @@ def forecast_batch(
         for _, index, weight, aa, ba, f, loss, form in group:
             available_loads.append(aa * f)
             assigned = aa * f * q
-            hop_form = 2 if form == HopForm.PELLET else 1
-            storage = aa * (-expm1(log1p(-loss) * (3.5 / 182.5)) + 0.33 * (1 - f))
-            kettle = 0.11 * assigned * hop_form
-            iaa = assigned * iaa_yield * iaa_factor
-            oaa = max(storage, kettle) * oaa_factor
-            oba = ba * 0.07125 * (1 - f) * ferment * concentration
-            pp = weight * 0.04 * 0.20 * 0.70 * concentration
+            iaa, oaa, oba, pp = _portion_terms(
+                weight,
+                aa,
+                ba,
+                assigned,
+                f,
+                loss,
+                form,
+                iaa_yield,
+                iaa_factor,
+                oaa_factor,
+                ferment,
+                concentration,
+            )
             gravity_weight = iaa + 0.9155 * oaa
             aging_terms.append(gravity_weight * gravity + 0.85 * oba)
             gravity_spreads.append(gravity_weight * (max(factors) - min(factors)))

@@ -1,0 +1,517 @@
+"""Budgeted closest-root search using outward SMPH forecast enclosures."""
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from decimal import Decimal, DecimalException
+from enum import StrEnum
+from fractions import Fraction
+from heapq import heappop, heappush
+from math import isfinite
+
+from ._smph_ibu_bounds import Enclosure, EnclosureFailure, prepare_forecast_bounds
+from ._smph_interval import Interval
+from ._smph_model import BudgetExhausted, WorkBudget
+from ._smph_nominal_domain import NominalDomain
+from .hot_wort_profile import HotProfile
+from .smph_forecast import Flocculation, ForecastUnavailable, HopPortion, forecast_batch
+from .smph_kinetic_bounds import BoundsFailure, prepare_hot_kinetic_bounds
+from .smph_kinetics import HotKinetics, prepare_hot_kinetics
+
+P = Interval.point
+_LIMIT = Decimal("0.001")
+
+
+class SearchUnavailable(StrEnum):
+    """Distinct reasons a scale could not be certified."""
+
+    MISSING_INPUT = "missing_input"
+    OUTSIDE_MODEL = "outside_model"
+    UNREACHABLE = "unreachable"
+    UNCONFIRMED = "unconfirmed"
+    BUDGET = "budget"
+
+
+@dataclass(frozen=True, slots=True)
+class Root:
+    """A certified localization and the unrounded representative factor."""
+
+    factor: float
+    bracket: Interval
+    residual: Interval
+
+
+@dataclass(frozen=True, slots=True)
+class _Box:
+    low: float
+    high: float
+
+    @property
+    def interval(self) -> Interval:
+        return Interval(Decimal(self.low), Decimal(self.high))
+
+    def distances(self, anchor: float) -> tuple[Fraction, Fraction]:
+        a, b = (
+            Fraction(self.low) - Fraction(anchor),
+            Fraction(self.high) - Fraction(anchor),
+        )
+        return (Fraction(0) if a <= 0 <= b else min(abs(a), abs(b))), max(
+            abs(a), abs(b)
+        )
+
+
+def _sign(bounds: Interval) -> int | None:
+    if bounds.low > 0:
+        return 1
+    if bounds.high < 0:
+        return -1
+    return 0 if bounds == P(0) else None
+
+
+def search_closest(
+    enclose: Callable[[Interval], Enclosure | EnclosureFailure | None],
+    nominal_residual: Callable[[float], float | Fraction | None],
+    *,
+    target: float,
+    anchor: float,
+    upper: float,
+    scaled_grams: Interval,
+    budget: int | WorkBudget,
+    expand: bool = False,
+    applicable: Callable[[Interval], bool | EnclosureFailure] | None = None,
+) -> Root | SearchUnavailable:
+    """Search [0, upper], optionally expanding it in budgeted successive shells."""
+    if not (
+        isfinite(upper)
+        and isfinite(anchor)
+        and isfinite(target)
+        and 0 <= anchor <= upper
+        and scaled_grams.low >= 0
+    ):
+        raise ValueError("Invalid root search inputs")
+    if scaled_grams.high == 0:
+        return SearchUnavailable.OUTSIDE_MODEL
+
+    allowance = WorkBudget(budget) if isinstance(budget, int) else budget
+    search = _Search(
+        enclose,
+        nominal_residual,
+        P(target),
+        anchor,
+        scaled_grams,
+        allowance,
+        applicable,
+    )
+    try:
+        anchor_box = _Box(anchor, anchor)
+        at_anchor = search.evaluate(anchor_box)
+        if isinstance(at_anchor, Enclosure) and _sign(at_anchor.ibu) == 0:
+            return (
+                search.verify(anchor, anchor_box, at_anchor)
+                or SearchUnavailable.UNCONFIRMED
+            )
+        if search.visit(upper, expand):
+            return SearchUnavailable.OUTSIDE_MODEL
+    except BudgetExhausted:
+        return SearchUnavailable.BUDGET
+    return search.finish(expand)
+
+
+def _shells(upper: float, expand: bool) -> Iterator[_Box]:
+    yield _Box(0, upper)
+    end = upper
+    while expand:
+        next_end = max(1.0, end * 2)
+        if not isfinite(next_end):
+            return
+        yield _Box(end, next_end)
+        end = next_end
+
+
+class _Search:
+    def __init__(
+        self,
+        enclosure: Callable[[Interval], Enclosure | EnclosureFailure | None],
+        nominal: Callable[[float], float | Fraction | None],
+        target: Interval,
+        anchor: float,
+        scaled_grams: Interval,
+        budget: WorkBudget,
+        applicable: Callable[[Interval], bool | EnclosureFailure] | None,
+    ) -> None:
+        self.enclosure = enclosure
+        self.nominal = nominal
+        self.target = target
+        self.anchor = anchor
+        self.scaled_grams = scaled_grams
+        self.budget = budget
+        self.applicable = applicable
+        self.points: dict[float, Enclosure | EnclosureFailure | None] = {}
+        self.roots: dict[_Box, Root] = {}
+        self.unresolved: list[_Box] = []
+
+    def evaluate(self, box: _Box) -> Enclosure | EnclosureFailure | None:
+        point = box.low == box.high
+        if point and box.low in self.points:
+            return self.points[box.low]
+        self.budget.spend()
+        found = self.enclosure(box.interval)
+        result = (
+            Enclosure(found.ibu - self.target, found.slope)
+            if isinstance(found, Enclosure)
+            else found
+        )
+        if point:
+            self.points[box.low] = result
+        return result
+
+    def verify(
+        self, factor: float, box: _Box, point: Enclosure | EnclosureFailure | None
+    ) -> Root | None:
+        if (
+            not isinstance(point, Enclosure)
+            or point.ibu.low < -_LIMIT
+            or point.ibu.high > _LIMIT
+        ):
+            return None
+        width = P(box.high) - P(box.low)
+        if (width * self.scaled_grams).high > _LIMIT:
+            return None
+        if box.low != box.high and self.certify_applicability(box) is not True:
+            return None
+        self.budget.spend()
+        nominal = self.nominal(factor)
+        if (
+            nominal is None
+            or not isfinite(nominal)
+            or abs(Fraction(nominal)) > Fraction(_LIMIT)
+        ):
+            return None
+        return Root(factor, box.interval, point.ibu)
+
+    def point_root(self, factor: float, exact: Enclosure) -> None:
+        point = _Box(factor, factor)
+        if root := self.verify(factor, point, exact):
+            self.roots[point] = root
+        else:
+            self.unresolved.append(point)
+
+    def best_distance(self) -> Fraction | None:
+        return min((box.distances(self.anchor)[1] for box in self.roots), default=None)
+
+    def certify_applicability(self, box: _Box) -> bool | EnclosureFailure:
+        if self.applicable is None:
+            return True
+        self.budget.spend()
+        return self.applicable(box.interval)
+
+    def resolve(
+        self, box: _Box, mid: float, whole: Enclosure
+    ) -> bool | _Box | EnclosureFailure:
+        sign = _sign(whole.ibu)
+        if sign in (-1, 1):
+            return self.certify_applicability(box)
+        if sign == 0:
+            self.point_root(min(box.high, max(box.low, self.anchor)), whole)
+            return True
+        left = self.evaluate(_Box(box.low, box.low))
+        right = self.evaluate(_Box(box.high, box.high))
+        if not isinstance(left, Enclosure) or not isinstance(right, Enclosure):
+            return False
+        a, b = _sign(left.ibu), _sign(right.ibu)
+        width = Interval(Decimal(0), (P(box.high) - P(box.low)).high)
+        forward = left.ibu + whole.slope * width
+        backward = right.ibu - whole.slope * width
+        if max(forward.low, backward.low) > 0 or min(forward.high, backward.high) < 0:
+            return self.certify_applicability(box)
+        monotone = whole.slope.low >= 0 or whole.slope.high <= 0
+        if monotone and a == b:
+            if a == 0:
+                factor = min(box.high, max(box.low, self.anchor))
+                self.point_root(factor, Enclosure(P(0), P(0)))
+                return True
+            if a in (-1, 1):
+                return self.certify_applicability(box)
+        strict = whole.slope.low > 0 or whole.slope.high < 0
+        if monotone and (a == 0 or b == 0):
+            factor, exact = (box.low, left) if a == 0 else (box.high, right)
+            if strict or factor == min(box.high, max(box.low, self.anchor)):
+                self.point_root(factor, exact)
+                return True
+            if root := self.verify(factor, box, exact):
+                self.roots[box] = root
+                return True
+        if a is not None and b is not None and a * b == -1:
+            if strict:
+                return self.bisect(box, mid, a)
+            if ((P(box.high) - P(box.low)) * self.scaled_grams).high <= _LIMIT:
+                if root := self.verify(mid, box, self.evaluate(_Box(mid, mid))):
+                    self.roots[box] = root
+                    return True
+        return False
+
+    def bisect(self, box: _Box, mid: float, left_sign: int) -> bool | _Box:
+        """Contract proven signs, then requeue at the contracted distance."""
+        point = self.evaluate(_Box(mid, mid))
+        if isinstance(point, Enclosure) and _sign(point.ibu) == 0:
+            self.point_root(mid, point)
+            return True
+        if root := self.verify(mid, box, point):
+            self.roots[box] = root
+            return True
+        narrower = self.contract(box, mid, point, left_sign)
+        if narrower == box:
+            self.unresolved.append(box)
+            return True
+        return narrower
+
+    def contract(
+        self,
+        box: _Box,
+        mid: float,
+        point: Enclosure | EnclosureFailure | None,
+        left_sign: int,
+    ) -> _Box:
+        sign = _sign(point.ibu) if isinstance(point, Enclosure) else None
+        if sign == left_sign:
+            return _Box(mid, box.high)
+        if sign == -left_sign:
+            return _Box(box.low, mid)
+        # When the midpoint sign is unknown, retain a sound bracket and
+        # try quarter points. Neither ambiguity nor a small residual is a sign.
+        low = box.low + (mid - box.low) / 2
+        high = mid + (box.high - mid) / 2
+        left = self.evaluate(_Box(low, low))
+        right = self.evaluate(_Box(high, high))
+        return _Box(
+            low
+            if isinstance(left, Enclosure) and _sign(left.ibu) == left_sign
+            else box.low,
+            high
+            if isinstance(right, Enclosure) and _sign(right.ibu) == -left_sign
+            else box.high,
+        )
+
+    def visit(self, upper: float, expand: bool) -> bool:
+        shells = _shells(upper, expand)
+        shell = next(shells, None)
+        queue: list[tuple[Fraction, float, float]] = []
+
+        def push(box: _Box) -> None:
+            heappush(queue, (box.distances(self.anchor)[0], box.low, box.high))
+
+        while queue or shell is not None:
+            best = self.best_distance()
+            if shell is not None:
+                distance = shell.distances(self.anchor)[0]
+                if not queue or distance <= queue[0][0]:
+                    if best is not None and distance > best:
+                        break
+                    push(shell)
+                    shell = next(shells, None)
+            distance, low, high = heappop(queue)
+            if best is not None and distance > best:
+                break
+            box = _Box(low, high)
+            whole = self.evaluate(box)
+            mid = low + (high - low) / 2
+            if whole == EnclosureFailure.OUTSIDE_MODEL:
+                self.unresolved.append(box)
+                if not expand and box == _Box(0, upper):
+                    return True
+                continue
+            resolved = (
+                self.resolve(box, mid, whole) if isinstance(whole, Enclosure) else False
+            )
+            if resolved == EnclosureFailure.OUTSIDE_MODEL:
+                self.unresolved.append(box)
+                if not expand and box == _Box(0, upper):
+                    return True
+            elif isinstance(resolved, _Box):
+                push(resolved)
+            elif not resolved:
+                if mid in (low, high):
+                    self.unresolved.append(box)
+                else:
+                    push(_Box(low, mid))
+                    push(_Box(mid, high))
+        return False
+
+    def finish(self, expand: bool) -> Root | SearchUnavailable:
+        if not self.roots:
+            return (
+                SearchUnavailable.UNCONFIRMED
+                if self.unresolved or expand
+                else SearchUnavailable.UNREACHABLE
+            )
+        boundary_witnesses = {
+            root.factor for box, root in self.roots.items() if box.low != box.high
+        }
+        candidates = {
+            box: root
+            for box, root in self.roots.items()
+            if box.low != box.high or root.factor not in boundary_witnesses
+        }
+        chosen = min(
+            candidates, key=lambda box: (box.distances(self.anchor)[1], box.low)
+        )
+        _, far = chosen.distances(self.anchor)
+        if any(box.distances(self.anchor)[0] <= far for box in self.unresolved):
+            return SearchUnavailable.UNCONFIRMED
+        for other in candidates:
+            if other == chosen:
+                continue
+            near, other_far = other.distances(self.anchor)
+            if near > far or (near == other_far == far and chosen.high <= other.low):
+                continue
+            return SearchUnavailable.UNCONFIRMED
+        return self.roots[chosen]
+
+
+def _nominal_callbacks(
+    domain: NominalDomain,
+    cells: WorkBudget,
+    target: float,
+) -> tuple[
+    Callable[[float], Fraction | None], Callable[[Interval], bool | EnclosureFailure]
+]:
+    kinetics: HotKinetics | None = None
+
+    def nominal_kinetics() -> HotKinetics:
+        nonlocal kinetics
+        if kinetics is None:
+            kinetics = prepare_hot_kinetics(domain.profile, budget=cells)
+        return kinetics
+
+    def nominal(factor: float) -> Fraction | None:
+        try:
+            result = forecast_batch(
+                domain.profile,
+                nominal_kinetics(),
+                domain.portions_at(factor),
+                og=domain.og,
+                post_boil_ph=domain.post_boil_ph,
+                pre_boil_ph=domain.pre_boil_ph,
+                flocculation=domain.flocculation,
+                volume_changes_l=domain.volume_changes_l,
+            )
+        except OverflowError, ValueError:
+            return None
+        return (
+            None
+            if isinstance(result, ForecastUnavailable)
+            else Fraction(result.ibu_42) - Fraction(target)
+        )
+
+    def applicable(factor: Interval) -> bool | EnclosureFailure:
+        return domain.enclose(factor, nominal_kinetics())
+
+    return nominal, applicable
+
+
+def find_closest_hop_scale(
+    profile: HotProfile | None,
+    portions: tuple[HopPortion, ...],
+    adjustable: tuple[bool, ...],
+    *,
+    og: float | None,
+    target: float,
+    anchor: float,
+    upper: float,
+    budget: int,
+    expand: bool = False,
+    cells_per_minute: int = 32,
+    cell_budget: int = 100_000,
+    refine_cells_per_minute: tuple[int, ...] = (),
+    post_boil_ph: float | None = None,
+    pre_boil_ph: float | None = None,
+    flocculation: Flocculation | None = None,
+    volume_changes_l: tuple[float, ...] = (),
+) -> Root | SearchUnavailable:
+    """Find a common scale for selected portions using one prepared hot profile."""
+    if len(portions) != len(adjustable):
+        raise ValueError("Adjustability must be specified for every portion")
+    if (
+        profile is None
+        or og is None
+        or any(
+            None
+            in (
+                row.grams,
+                row.minute,
+                row.alpha,
+                row.beta,
+                row.retention,
+                row.reference_loss,
+                row.form,
+            )
+            for row in portions
+        )
+    ):
+        return SearchUnavailable.MISSING_INPUT
+    if not profile.spans:
+        return SearchUnavailable.OUTSIDE_MODEL
+    cells = WorkBudget(cell_budget)
+    evaluations = WorkBudget(budget)
+    if evaluations.remaining == 0:
+        return SearchUnavailable.BUDGET
+    domain = NominalDomain(
+        profile,
+        portions,
+        adjustable,
+        og,
+        post_boil_ph,
+        pre_boil_ph,
+        flocculation,
+        volume_changes_l,
+    )
+
+    nominal, applicable = _nominal_callbacks(domain, cells, target)
+
+    scaled_grams = sum(
+        (
+            P(row.grams)
+            for row, selected in zip(portions, adjustable, strict=True)
+            if selected and row.grams is not None
+        ),
+        P(0),
+    )
+    try:
+        for density in (cells_per_minute, *refine_cells_per_minute):
+            if evaluations.remaining == 0:
+                return SearchUnavailable.BUDGET
+            bounded = prepare_hot_kinetic_bounds(
+                profile, cells_per_minute=density, cell_budget=cells
+            )
+            if bounded == BoundsFailure.BUDGET:
+                return SearchUnavailable.BUDGET
+            if isinstance(bounded, BoundsFailure):
+                continue
+            model = prepare_forecast_bounds(
+                profile,
+                bounded,
+                portions,
+                adjustable,
+                og=og,
+                post_boil_ph=post_boil_ph,
+                pre_boil_ph=pre_boil_ph,
+                flocculation=flocculation,
+                volume_changes_l=volume_changes_l,
+            )
+            if model is None:
+                return SearchUnavailable.OUTSIDE_MODEL
+            result = search_closest(
+                model.enclose,
+                nominal,
+                target=target,
+                anchor=anchor,
+                upper=upper,
+                scaled_grams=scaled_grams,
+                budget=evaluations,
+                expand=expand,
+                applicable=applicable,
+            )
+            if result != SearchUnavailable.UNCONFIRMED:
+                return result
+    except DecimalException, ZeroDivisionError, OverflowError:
+        return SearchUnavailable.UNCONFIRMED
+    return SearchUnavailable.UNCONFIRMED
