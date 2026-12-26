@@ -73,20 +73,23 @@ class HotSpan:
         start = self.temperature.start
         if not start <= minute <= self.temperature.end:
             raise ValueError("Time is outside the hot span")
-        elapsed = minute - start
-        equivalent_minutes = 0.0
-        if self.evaporation_l_min:
-            equivalent_minutes = (
-                elapsed
-                if self.boiling
-                else _evaporation_minutes(self.temperature.celsius, start, minute)
-            )
         return max(
             0.0,
             self.start_volume_l
-            - self.flow_l_min * elapsed
-            - self.evaporation_l_min * equivalent_minutes,
+            - self.flow_l_min * (minute - start)
+            - self._evaporated_l(minute),
         )
+
+    def _evaporated_l(self, minute: float) -> float:
+        if not self.evaporation_l_min:
+            return 0.0
+        start = self.temperature.start
+        equivalent_minutes = (
+            minute - start
+            if self.boiling
+            else _evaporation_minutes(self.temperature.celsius, start, minute)
+        )
+        return self.evaporation_l_min * equivalent_minutes
 
 
 @dataclass(frozen=True)
@@ -274,7 +277,11 @@ def _usable_samples(
             indices[time] = len(points)
             points.append((time, value))
         if points[-1][1] <= _CUTOFF_C:
-            if index + 1 < len(samples) and samples[index + 1].minute == time:
+            # Only records at the candidate timestamp can invalidate this cutoff.
+            if any(
+                samples[later].minute == time
+                for later in range(index + 1, len(samples))
+            ):
                 return points[:-1] or [anchor]
             break
     return points
@@ -363,6 +370,7 @@ def build_hot_profile(
     volume = post_boil_l
     end = boil_minutes
     depleted = False
+    transfer_limit_l = post_boil_l
     for curve in cooling:
         span = HotSpan(curve, volume, evaporation, flow)
         end = curve.end
@@ -376,6 +384,7 @@ def build_hot_profile(
             curve = TemperatureSpan(curve.start, end, curve.celsius)
             span = HotSpan(curve, span.start_volume_l, evaporation, flow)
             depleted = True
+            transfer_limit_l = max(0.0, span.start_volume_l - span._evaporated_l(end))
         spans.append(span)
         if depleted:
             break
@@ -388,6 +397,6 @@ def build_hot_profile(
         tuple(sorted(boundaries)),
         source,
         volume,
-        flow * (end - boil_minutes),
+        min(flow * (end - boil_minutes), transfer_limit_l),
         depleted,
     )

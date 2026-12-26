@@ -1,6 +1,7 @@
 """Analytical and boundary cases for the pure SMPH hot wort profile."""
 
 import unittest
+from dataclasses import replace
 from math import exp, expm1, log, pi
 
 from custom_components.brewery.domain.calculations.hot_wort_profile import (
@@ -61,6 +62,27 @@ class HotWortProfileTest(unittest.TestCase):
                 self.assertEqual(profile.end_hot_volume_l, 0)
                 self.assertTrue(profile.depleted)
                 self.assertAlmostEqual(profile.transferred_l, 25)
+
+    def test_depletion_caps_transfer_at_wort_available_after_evaporation(self) -> None:
+        for evaporation in (0, 6):
+            with self.subTest(evaporation=evaporation):
+                profile = build_hot_profile(
+                    boil_minutes=64,
+                    post_boil_l=25.678,
+                    evaporation_l_hour=evaporation,
+                    method=CoolingMethod.COUNTERFLOW,
+                )
+                hot = profile.spans[-1]
+                end = profile.boundaries[-1]
+                available = replace(hot, flow_l_min=0).volume_l(end)
+                self.assertTrue(profile.depleted)
+                self.assertEqual(profile.end_hot_volume_l, 0)
+                self.assertLessEqual(profile.transferred_l, available)
+                self.assertAlmostEqual(profile.transferred_l, available, places=12)
+                if evaporation:
+                    self.assertLess(available, 25.678)
+                else:
+                    self.assertEqual(profile.transferred_l, 25.678)
 
     def test_one_pass_counts_evaporation_separately_and_can_end_at_cutoff(self) -> None:
         for volume in (25, 1100):
@@ -170,6 +192,16 @@ class HotWortProfileTest(unittest.TestCase):
             (TemperatureSample(8, 70), TemperatureSample(8, 65)),
             (TemperatureSample(8, 70), TemperatureSample(7, 65)),
             (TemperatureSample(8, 49.9), TemperatureSample(8, 65)),
+            (
+                TemperatureSample(8, 70),
+                TemperatureSample(10, 95),
+                TemperatureSample(8, 65),
+            ),
+            (
+                TemperatureSample(8, 49.9),
+                TemperatureSample(10, 95),
+                TemperatureSample(8, 65),
+            ),
         ):
             with self.subTest(break_points=break_points):
                 samples = (
@@ -200,6 +232,9 @@ class HotWortProfileTest(unittest.TestCase):
                     immersion.spans[-1].temperature.start,
                     8 if break_points[-1].minute == 7 else 4,
                 )
+                if immersion.spans[-1].temperature.start == 4:
+                    rate = log(80 / 60) / 4
+                    self.assertAlmostEqual(immersion.boundaries[-1], 4 + log(2) / rate)
 
     def test_immersion_continuation_rates(self) -> None:
         for sample_c in (80, 102):
