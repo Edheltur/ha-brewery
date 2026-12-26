@@ -5,10 +5,22 @@ from itertools import pairwise
 from math import ceil, exp, expm1, fsum, log, log1p, ulp
 from typing import TYPE_CHECKING
 
+from ._smph_model import (
+    AA_ARRHENIUS,
+    CONTACT_ARRHENIUS,
+    IAA_ARRHENIUS,
+    Coefficients,
+    compose,
+)
+from .hot_wort_profile import span_times
+
 if TYPE_CHECKING:
     from .hot_wort_profile import HotProfile, HotSpan, TemperatureSpan
 
-_WEIGHT_CAP_C = 9773 / log(2.39e11) - 273.15
+_WEIGHT_SCALE, _WEIGHT_ENERGY = CONTACT_ARRHENIUS
+_WEIGHT_CAP_C = _WEIGHT_ENERGY / log(_WEIGHT_SCALE) - 273.15
+_AA_SCALE, _AA_ENERGY = AA_ARRHENIUS
+_IAA_SCALE, _IAA_ENERGY = IAA_ARRHENIUS
 _STEP_MIN = 0.02
 
 
@@ -24,15 +36,10 @@ class Transition:
 
     def then(self, following: Transition) -> Transition:
         """Compose consecutive transitions, retaining previously withdrawn IAA."""
-        return Transition(
-            following.a * self.a,
-            following.b * self.a + following.d * self.b,
-            following.d * self.d,
-            self.withdrawn_from_aa
-            + following.withdrawn_from_aa * self.a
-            + following.withdrawn_from_iaa * self.b,
-            self.withdrawn_from_iaa + following.withdrawn_from_iaa * self.d,
-        )
+        return Transition(*compose(self._coefficients(), following._coefficients()))
+
+    def _coefficients(self) -> Coefficients[float]:
+        return self.a, self.b, self.d, self.withdrawn_from_aa, self.withdrawn_from_iaa
 
 
 @dataclass(frozen=True)
@@ -97,13 +104,15 @@ def gravity_factor(effective_minutes: float, og: float) -> float:
 
 def _rates(celsius: float) -> tuple[float, float]:
     kelvin = celsius + 273.15
-    return 7.9e11 * exp(-11858 / kelvin), 4.1e12 * exp(-12994 / kelvin)
+    return _AA_SCALE * exp(-_AA_ENERGY / kelvin), _IAA_SCALE * exp(
+        -_IAA_ENERGY / kelvin
+    )
 
 
 def _weight(celsius: float) -> float:
     if celsius >= _WEIGHT_CAP_C:
         return 1.0
-    return min(1.0, 2.39e11 * exp(-9773 / (celsius + 273.15)))
+    return min(1.0, _WEIGHT_SCALE * exp(-_WEIGHT_ENERGY / (celsius + 273.15)))
 
 
 def _weight_crossing(curve: TemperatureSpan, start: float, end: float) -> float | None:
@@ -211,12 +220,7 @@ def prepare_hot_kinetics(profile: HotProfile) -> HotKinetics:
     intervals = []
     for span in profile.spans:
         curve = span.temperature
-        times = (
-            curve.start,
-            *(t for t in profile.boundaries if curve.start < t < curve.end),
-            curve.end,
-        )
-        for start, end in pairwise(times):
+        for start, end in pairwise(span_times(profile, span)):
             crossing = _weight_crossing(curve, start, end)
             if crossing is not None:
                 intervals.append(_integrate(span, start, crossing))

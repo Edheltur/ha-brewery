@@ -1,7 +1,8 @@
 """Pure SMPH hot wort profile, in minutes from boil start and liters at 20 °C."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+from fractions import Fraction
 from itertools import pairwise
 from math import exp, isfinite, log, pi
 from typing import TYPE_CHECKING
@@ -93,6 +94,19 @@ class HotSpan:
 
 
 @dataclass(frozen=True)
+class HotProfileInputs:
+    """Normalized inputs retained to bound the exact laws behind the profile."""
+
+    boil_minutes: float
+    post_boil_l: float
+    evaporation_l_hour: float
+    method: CoolingMethod
+    boiling_c: float
+    samples: tuple[TemperatureSample, ...]
+    event_minutes: tuple[float, ...]
+
+
+@dataclass(frozen=True)
 class HotProfile:
     """Hot spans and ordered boundaries for downstream calculations."""
 
@@ -102,6 +116,17 @@ class HotProfile:
     end_hot_volume_l: float
     transferred_l: float
     depleted: bool
+    inputs: HotProfileInputs | None = field(default=None, compare=False, repr=False)
+
+
+def span_times(profile: HotProfile, span: HotSpan) -> tuple[float, ...]:
+    """Partition a thermal span at original profile boundaries."""
+    curve = span.temperature
+    return (
+        curve.start,
+        *(t for t in profile.boundaries if curve.start < t < curve.end),
+        curve.end,
+    )
 
 
 @dataclass(frozen=True)
@@ -178,23 +203,41 @@ def _crossing(start: float, end: float, residual: Callable[[float], float]) -> f
             end = middle
 
 
-def _endpoint(h: float, next_h: float, slope: float, next_slope: float) -> float:
+def _endpoint[T: (float, Fraction)](h: T, next_h: T, slope: T, next_slope: T) -> T:
     estimate = ((2 * h + next_h) * slope - h * next_slope) / (h + next_h)
     if estimate * slope <= 0:
-        return 0.0
+        return type(slope)(0)
     if slope * next_slope <= 0 and abs(estimate) > 3 * abs(slope):
         return 3 * slope
     return estimate
 
 
-def _interpolated_spans(points: Sequence[tuple[float, float]]) -> list[TemperatureSpan]:
+def _pchip_slopes[T: (float, Fraction)](
+    points: Sequence[tuple[T, T]],
+) -> list[T]:
     widths = [b[0] - a[0] for a, b in pairwise(points)]
     slopes = [
         (b[1] - a[1]) / h for (a, b), h in zip(pairwise(points), widths, strict=True)
     ]
-    if not slopes:
+    if len(slopes) < 2:
+        return slopes * 2
+    derivatives = [_endpoint(widths[0], widths[1], slopes[0], slopes[1])]
+    for index, (before, after) in enumerate(pairwise(slopes)):
+        left, right = widths[index : index + 2]
+        w1, w2 = left + 2 * right, 2 * left + right
+        derivatives.append(
+            (w1 + w2) / (w1 / before + w2 / after)
+            if before * after > 0
+            else type(before)(0)
+        )
+    derivatives.append(_endpoint(widths[-1], widths[-2], slopes[-1], slopes[-2]))
+    return derivatives
+
+
+def _interpolated_spans(points: Sequence[tuple[float, float]]) -> list[TemperatureSpan]:
+    if len(points) < 2:
         return []
-    if len(slopes) == 1:
+    if len(points) == 2:
         (start, first), (end, last) = points
         return [
             TemperatureSpan(
@@ -203,15 +246,7 @@ def _interpolated_spans(points: Sequence[tuple[float, float]]) -> list[Temperatu
                 lambda t: first + (last - first) * ((t - start) / (end - start)),
             )
         ]
-
-    derivatives = [_endpoint(widths[0], widths[1], slopes[0], slopes[1])]
-    for index, (before, after) in enumerate(pairwise(slopes)):
-        left, right = widths[index : index + 2]
-        w1, w2 = left + 2 * right, 2 * left + right
-        derivatives.append(
-            (w1 + w2) / (w1 / before + w2 / after) if before * after > 0 else 0.0
-        )
-    derivatives.append(_endpoint(widths[-1], widths[-2], slopes[-1], slopes[-2]))
+    derivatives = _pchip_slopes(points)
     return [
         _hermite_span(a, b, da, db)
         for (a, b), (da, db) in zip(
@@ -399,4 +434,13 @@ def build_hot_profile(
         volume,
         min(flow * (end - boil_minutes), transfer_limit_l),
         depleted,
+        HotProfileInputs(
+            boil_minutes,
+            post_boil_l,
+            evaporation_l_hour,
+            method,
+            boiling_c,
+            tuple(samples),
+            tuple(event_minutes),
+        ),
     )

@@ -1,0 +1,24 @@
+"""Model constants and triangular composition shared by both SMPH solvers."""
+
+from ._smph_interval import Interval
+
+AA_ARRHENIUS = (790_000_000_000, 11858)
+IAA_ARRHENIUS = (4_100_000_000_000, 12994)
+CONTACT_ARRHENIUS = (239_000_000_000, 9773)
+
+type Coefficients[T] = tuple[T, T, T, T, T]
+
+
+def compose[T: (float, Interval)](
+    first: Coefficients[T], second: Coefficients[T]
+) -> Coefficients[T]:
+    """Compose the two-state chemical map with its frozen withdrawn output."""
+    a1, b1, d1, withdrawn_a1, withdrawn_i1 = first
+    a2, b2, d2, withdrawn_a2, withdrawn_i2 = second
+    return (
+        a2 * a1,
+        b2 * a1 + d2 * b1,
+        d2 * d1,
+        withdrawn_a1 + withdrawn_a2 * a1 + withdrawn_i2 * b1,
+        withdrawn_i1 + withdrawn_i2 * d1,
+    )
