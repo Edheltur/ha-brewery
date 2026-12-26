@@ -269,6 +269,38 @@ if (params.has("spacingJournal")) {
 }
 
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
+const hopReport = params.has("hopReport");
+const reportHopName = "Northern Brewer Cascade with a long cultivar designation";
+const reportHopAdditions = [
+  {
+    id: "hop-zero",
+    type: "ingredient_added",
+    stage: "boil",
+    occurred_at: date,
+    ingredient_kind: "hop",
+    recipe_addition_index: 0,
+    amount: { value: 0, unit: "g" },
+  },
+];
+let reportHopCalculated = false;
+
+if (hopReport) {
+  recipe.beerjson.ingredients.hop_additions = [
+    {
+      name: reportHopName,
+      alpha_acid: { value: 9.1, unit: "%" },
+      amount: { value: 31.5, unit: "g" },
+      timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
+    },
+    {
+      name: "Saaz",
+      alpha_acid: { value: 4, unit: "%" },
+      amount: { value: 12, unit: "g" },
+      timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
+    },
+  ];
+}
+
 let publish;
 let startProjection = {};
 let failBatchRead = false;
@@ -865,6 +897,17 @@ const callWS = async (msg) => {
       };
     case "brewery/brews/get":
       return state;
+    case "brewery/brews/calculate_factual_ibu":
+      if (!hopReport || reportHopCalculated || msg.expected_revision !== state.revision) {
+        throw Error(msg.type);
+      }
+      return new Promise((resolve) => {
+        window.fixture.finishFactualIbu = () => {
+          reportHopCalculated = true;
+          state = { ...state, revision: state.revision + 1 };
+          resolve({ outcome: "applied", state });
+        };
+      });
     case "brewery/brews/report": {
       const unknownExtract = {
         density: null,
@@ -881,7 +924,26 @@ const callWS = async (msg) => {
         cooling: [],
         ph: [],
         density: [],
-        additions: [],
+        additions: hopReport ? reportHopAdditions : [],
+        ...(hopReport && {
+          factual_ibu: {
+            accepted: null,
+            comparison_reason: "no_accepted_forecast",
+            calculation: { action: reportHopCalculated ? null : "first" },
+            actual: reportHopCalculated
+              ? {
+                  basis_version: 1,
+                  input_basis: "a".repeat(64),
+                  model_version: "smph-1",
+                  age_days: 42,
+                  status: "partial",
+                  ibu_42: 0,
+                  malt_ibu: 0,
+                  issues: ["hop_fact"],
+                }
+              : null,
+          },
+        }),
         boil_conditions: [],
         wcf: [],
         conclusion_issues: [],
@@ -1139,7 +1201,10 @@ const client = {
   callWS,
   connection,
   language,
-  user: { ...(waterPlanning && { id: "fixture-user" }), is_admin: !params.has("viewer") },
+  user: {
+    ...(waterPlanning && { id: "fixture-user" }),
+    is_admin: !hopReport && !params.has("viewer"),
+  },
   config: { time_zone: timeZone },
   themes: { darkMode: params.has("dark") },
 };

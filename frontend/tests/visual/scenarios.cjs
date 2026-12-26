@@ -187,6 +187,7 @@ async function recipe(page, url, language, dark) {
 }
 
 module.exports = {
+  "report-hops": require("./report-hops.cjs"),
   ...require("./spacing-scenarios.cjs"),
   empty: {
     async open(page, url, language, dark) {

@@ -1,0 +1,321 @@
+<script setup lang="ts">
+import { computed, useTemplateRef, watch } from "vue";
+import {
+  createRegionalNumberFormatter,
+  formatCompactNumber,
+  massInGrams,
+  quantityUnitLabel,
+} from "../../shared/formatting/quantity-format";
+import { journalDisplay } from "../brew/brew-display";
+import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import type { Commands } from "../../websocket/models.jsonschema";
+import { useReportFormat } from "./report-format";
+import type { ReportSnapshot } from "./use-brew-report";
+
+const props = defineProps<{
+  snapshot: ReportSnapshot;
+  batchReading?: Commands["brewery/batches/get"]["result"];
+  action?: "first" | "retry";
+  calculation?: "pending" | "checking";
+  notice?: string;
+  stale: boolean;
+}>();
+const emit = defineEmits<{ calculate: [] }>();
+const { i18n, formatting, language, numberFormat } = useRecipeScreenUi();
+const { value } = useReportFormat();
+const ibuFormatter = computed(() =>
+  createRegionalNumberFormatter(language.value, numberFormat.value, { maximumFractionDigits: 1 }),
+);
+function ibu(estimate?: number) {
+  if (estimate === undefined) return "—";
+  return `${formatCompactNumber(estimate, ibuFormatter.value, 0.1)} ${quantityUnitLabel(i18n.value, "IBUs")}`;
+}
+const t = (key: string) => i18n.value.translateDynamic(`brew.report.hops.${key}`);
+const label = (code: string) => t(code) ?? t("unavailable");
+const issueLabel = (code: string) =>
+  label(code === "gravity" || code === "evaporation" ? code + "_issue" : code);
+
+const display = computed(() =>
+  journalDisplay(i18n.value, formatting.value, props.snapshot.state.time_zone),
+);
+const projection = computed(() => props.snapshot.report.factual_ibu);
+const actual = computed(() => projection.value?.actual);
+const accepted = computed(() => projection.value?.accepted);
+// These inputs are pinned at brew start. Keep a previously joined reading during refresh.
+const batch = computed(() => props.batchReading?.batch);
+const plan = computed(() =>
+  batch.value?.hop_plan_at_start === "plan" ? batch.value.hop_plan : undefined,
+);
+const recipe = computed(() => {
+  const brew = batch.value?.brew;
+  return brew && "recipe" in brew ? brew.recipe.beerjson : undefined;
+});
+
+function grams(amount?: { value: number; unit: string }) {
+  const mass = amount && massInGrams(amount);
+  return mass !== undefined && Number.isFinite(mass) && mass >= 0 ? mass : null;
+}
+
+const rows = computed(() => {
+  const sources = recipe.value?.ingredients.hop_additions ?? [];
+  const original = new Map(
+    (props.snapshot.report.planned_hops ?? []).map((row) => [row.index, row]),
+  );
+  const effective = props.batchReading?.effective_recipe?.beerjson.ingredients.hop_additions;
+  const effectiveByIndex = new Map(
+    plan.value?.additions.map((row, i) => [row.recipe_addition_index, effective?.[i]]),
+  );
+  const unknownAA = new Set(props.batchReading?.unknown_hop_aa_indices);
+  const planned = new Map(plan.value?.additions.map((row) => [row.recipe_addition_index, row]));
+  const facts = new Map<number, typeof props.snapshot.report.additions>();
+  for (const entry of props.snapshot.report.additions) {
+    if (entry.ingredient_kind !== "hop") continue;
+    const index = entry.recipe_addition_index;
+    const group = facts.get(index) ?? [];
+    group.push(entry);
+    facts.set(index, group);
+  }
+  const portions = new Map(actual.value?.contributions?.map((row) => [row.index, row]));
+  const indices = new Set([
+    ...sources.keys(),
+    ...original.keys(),
+    ...planned.keys(),
+    ...facts.keys(),
+    ...portions.keys(),
+  ]);
+  return [...indices]
+    .sort((a, b) => a - b)
+    .map((index) => {
+      const source = sources[index];
+      const dose = planned.get(index);
+      const pin = dose?.package_id ? plan.value?.packages[dose.package_id] : undefined;
+      const factGroup = facts.get(index);
+      const fact = factGroup?.length === 1 ? factGroup[0] : undefined;
+      const replacement = fact && "actual_hop" in fact ? fact.actual_hop : undefined;
+      const portion = portions.get(index);
+      const reference = original.get(index);
+      const planAA = dose
+        ? unknownAA.has(index)
+          ? undefined
+          : effectiveByIndex.get(index)?.alpha_acid?.value
+        : source?.alpha_acid?.value;
+      const timing = source?.timing;
+      const use = timing?.use && i18n.value.translateDynamic(`recipe.composition.${timing.use}`);
+      const time = timing?.time && display.value.quantity(timing.time);
+      return {
+        index,
+        name: dose?.variety ?? source?.name ?? reference?.name ?? replacement?.variety,
+        factName: replacement?.variety,
+        timing: [use, time].filter(Boolean).join(" · "),
+        original: grams(reference?.amount ?? source?.amount),
+        planned: dose
+          ? (dose.grams ?? null)
+          : batch.value?.hop_plan_at_start === "plan" || !batch.value
+            ? null
+            : grams(source?.amount),
+        actual: portion?.grams ?? grams(fact?.amount),
+        planAA,
+        factAA: replacement
+          ? replacement.declared_aa_pct
+          : (portion?.aa_pct ?? (fact ? pin?.passport.facts.declared_aa_pct : undefined)),
+        portion,
+        pin,
+      };
+    });
+});
+const limitations = computed(() => [
+  ...new Set(
+    [
+      ...(actual.value?.issues ?? []),
+      actual.value?.reason,
+      projection.value?.calculation?.reason === "already_calculated"
+        ? undefined
+        : projection.value?.calculation?.reason,
+    ].filter((code): code is string => Boolean(code)),
+  ),
+]);
+const button = useTemplateRef<HTMLElement>("button");
+const status = useTemplateRef<HTMLElement>("status");
+watch(
+  () => props.action,
+  (action) => {
+    const control = button.value;
+    if (
+      !action &&
+      control &&
+      (control.getRootNode() as Document | ShadowRoot).activeElement === control
+    ) {
+      status.value?.focus({ preventScroll: true });
+    }
+  },
+);
+function calculate() {
+  status.value?.focus({ preventScroll: true });
+  emit("calculate");
+}
+</script>
+
+<template>
+  <section class="report-hops" aria-labelledby="report-hops-heading">
+    <h3 id="report-hops-heading">{{ t("title") }}</h3>
+    <dl>
+      <dt>{{ t("accepted") }}</dt>
+      <dd>{{ ibu(accepted?.baseline_ibu) }}</dd>
+      <dt>{{ t("actual") }}</dt>
+      <dd>{{ ibu(actual?.ibu_42) }}</dd>
+    </dl>
+    <p v-if="stale" class="hint">{{ i18n.t("brew.report.snapshot_stale") }}</p>
+    <p v-if="actual?.status === 'partial'">{{ t("partial") }}</p>
+    <p
+      v-if="
+        actual?.model_version &&
+        accepted?.model_version &&
+        actual.model_version !== accepted.model_version
+      "
+    >
+      {{ t("incompatible_model_versions_without_pinned_forecast_inputs") }}
+    </p>
+    <p v-else-if="!accepted">{{ t("no_accepted_forecast") }}</p>
+    <p class="hint">{{ t("estimate") }}</p>
+    <table v-if="rows.length">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("addition") }}</th>
+          <th scope="col">{{ t("plan") }}</th>
+          <th scope="col">{{ t("fact") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in rows" :key="row.index">
+          <th scope="row">
+            {{ row.name ?? `#${row.index + 1}` }}
+            <small v-if="row.factName && row.factName !== row.name">{{ row.factName }}</small>
+            <small v-if="row.timing">{{ row.timing }}</small>
+          </th>
+          <td>
+            {{ value(row.planned, "g")
+            }}<small v-if="row.planAA !== undefined">{{ value(row.planAA, "%") }} AA</small>
+          </td>
+          <td>
+            {{ value(row.actual, "g")
+            }}<small v-if="row.factAA !== undefined">{{ value(row.factAA, "%") }} AA</small>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <ha-expansion-panel :header="t('basis') ?? ''">
+      <dl>
+        <dt>{{ t("author") }}</dt>
+        <dd>
+          {{ ibu((plan?.author_ibu ?? recipe?.ibu_estimate)?.value?.value) }}
+        </dd>
+        <template v-if="plan?.target_ibu !== undefined">
+          <dt>{{ t("original_target") }}</dt>
+          <dd>{{ ibu(plan.target_ibu) }}</dd>
+        </template>
+        <dt>{{ t("planned_version") }}</dt>
+        <dd>{{ accepted?.model_version ?? "—" }}</dd>
+        <dt>{{ t("actual_version") }}</dt>
+        <dd>{{ actual?.model_version ?? "—" }}</dd>
+        <dt>{{ t("malt") }}</dt>
+        <dd>{{ ibu(actual?.malt_ibu) }}</dd>
+      </dl>
+      <dl v-if="accepted?.range">
+        <dt>{{ t("plan_range") }}</dt>
+        <dd>
+          {{ ibu(accepted.range.lower_ibu) }} – {{ ibu(accepted.range.upper_ibu) }} ·
+          {{ accepted.range.coverage }}
+        </dd>
+      </dl>
+      <dl v-if="actual?.inputs">
+        <template v-for="(input, key) in actual.inputs" :key="key">
+          <dt>
+            {{ t(key) }}<small v-if="input.source">{{ label(input.source) }}</small>
+            <small v-if="input.issue">{{ issueLabel(input.issue) }}</small>
+          </dt>
+          <dd>{{ value(input.value, key === "gravity" ? "sg" : key === "ph" ? "ph" : "l") }}</dd>
+        </template>
+      </dl>
+      <div v-for="row in rows" :key="row.index" class="portion">
+        <strong>{{ row.name ?? `#${row.index + 1}` }}</strong>
+        <dl>
+          <dt>{{ t("recipe_dose") }}</dt>
+          <dd>{{ value(row.original, "g") }}</dd>
+          <template v-if="row.pin">
+            <dt>{{ t("package_date") }}</dt>
+            <dd>{{ row.pin.evaluated_on }}</dd>
+            <dt>{{ t("aging_version") }}</dt>
+            <dd>{{ row.pin.aging_version }}</dd>
+            <dt>F</dt>
+            <dd>{{ value(row.pin.aging?.factor ?? null, "1") }}</dd>
+          </template>
+          <template v-if="row.portion">
+            <dt>{{ t("package_date_fact") }}</dt>
+            <dd>{{ row.portion.evaluated_on }}</dd>
+            <dt>{{ t("boil_minute") }}</dt>
+            <dd>{{ value(row.portion.minute, "min") }}</dd>
+            <dt>{{ t("remaining_aa") }}</dt>
+            <dd>{{ value(row.portion.remaining_aa_pct, "%") }}</dd>
+            <dt>{{ t("contribution") }}</dt>
+            <dd>{{ ibu(row.portion.ibu) }}</dd>
+          </template>
+        </dl>
+      </div>
+    </ha-expansion-panel>
+    <ul v-if="limitations.length" class="hint">
+      <li v-for="code in limitations" :key="code">
+        {{ issueLabel(code) }}
+      </li>
+    </ul>
+    <p ref="status" role="status" tabindex="-1" class="status">
+      {{ calculation ? t(calculation) : notice ? label(notice) : "" }}
+    </p>
+    <ha-button
+      v-if="action || calculation === 'pending'"
+      ref="button"
+      :disabled="!action"
+      :loading.prop="calculation === 'pending'"
+      @click="calculate"
+    >
+      {{ t(action ?? "pending") }}
+    </ha-button>
+  </section>
+</template>
+
+<style scoped>
+.report-hops {
+  overflow-wrap: anywhere;
+}
+table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  inline-size: 100%;
+  margin-block: var(--ha-space-2, 8px);
+}
+th,
+td {
+  border-block-end: 1px solid var(--divider-color);
+  padding-block: var(--ha-space-2, 8px);
+  padding-inline-end: var(--ha-space-1, 4px);
+  text-align: start;
+  vertical-align: top;
+}
+th:first-child {
+  inline-size: 46%;
+}
+td {
+  font-variant-numeric: tabular-nums;
+}
+small {
+  display: block;
+  font-size: inherit;
+  color: var(--secondary-text-color);
+}
+.portion {
+  border-block-start: 1px solid var(--divider-color);
+  padding-block-start: var(--ha-space-2, 8px);
+}
+.status:empty {
+  margin: 0;
+}
+</style>

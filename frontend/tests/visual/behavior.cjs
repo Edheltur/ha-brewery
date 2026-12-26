@@ -59,6 +59,31 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       }
       continue;
     }
+    if (name === "report-hops") {
+      const scenario = scenarios[name];
+      for (const [width, language, dark, fontSize] of [
+        [320, "ru", true, 28],
+        [360, "en", false, 14],
+        [768, "ru", false, 14],
+      ]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 1100 } },
+          async (page) => {
+            const state = await scenario.open(page, url, language, dark);
+            const actual = await state.card.evaluate((node, size) => {
+              document.documentElement.style.fontSize = node.style.fontSize = size;
+              node.style.setProperty("--ha-font-size-m", size);
+              return node.getBoundingClientRect().width;
+            }, fontSize + "px");
+            assert.equal(actual, width);
+            await scenario.behavior(page, state);
+            console.log(name, width, language, fontSize, "passed");
+          },
+          language,
+        );
+      }
+      continue;
+    }
     if (name === "buttons") {
       await require("./action-menus/button-styles.cjs")(
         url,
