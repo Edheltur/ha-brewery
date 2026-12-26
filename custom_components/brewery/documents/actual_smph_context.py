@@ -2,6 +2,7 @@
 
 # ruff: noqa: TID252
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from enum import StrEnum
 from math import isfinite
@@ -15,6 +16,11 @@ from ..domain.calculations.hot_wort_profile import (
 )
 from ..domain.calculations.smph_forecast import HopForm, HopPortion, HopUse
 from ..domain.density import NormalizedDensity, density_profiles
+from ..domain.efsm.addition_timing import (
+    is_cooling_addition,
+    supports_fermentable_additions,
+)
+from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.pre_boil_context import (
     KettlePlan,
     _confirmed_extract,
@@ -288,15 +294,36 @@ def _end_controls(
     return gravity, ph
 
 
+def _unconfirmed_boil_extract(brew: StartedBrew, entries: Sequence[Entry]) -> bool:
+    confirmed = {
+        entry["recipe_addition_index"]
+        for entry in entries
+        if entry["type"] == "ingredient_added"
+        and entry["ingredient_kind"] == "fermentable"
+    }
+    ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    supports_extract = supports_fermentable_additions(brew["process"])
+    return any(
+        index not in confirmed
+        and ingredient["type"] != "grain"
+        and (supports_extract or ingredient["amount"]["value"] != 0)
+        and extract_phase(ingredient.get("timing", {})) in {"boil", None}
+        for index, ingredient in enumerate(ingredients)
+    )
+
+
 def _evaporation(
     pre_volume: tuple[int, str, float] | None,
     post_volume: ActualInput,
     changes: Sequence[_WortChange],
     cooling: int,
     planned: float | None,
+    *,
+    unconfirmed_extract: bool,
 ) -> ActualInput:
     if (
-        pre_volume is not None
+        not unconfirmed_extract
+        and pre_volume is not None
         and post_volume.value is not None
         and post_volume.source != Source.TRANSFERS_ONLY
     ):
@@ -401,6 +428,14 @@ def _hops(
             records.setdefault(entry["recipe_addition_index"], []).append(
                 (position, entry)
             )
+    cooling_end = next(
+        (
+            i
+            for i in range(cooling + 1, len(entries))
+            if entries[i]["stage"] == "cooling" and entries[i]["type"] == "transition"
+        ),
+        len(entries),
+    )
     result = []
     for index in sorted(set(range(len(ingredients))) | records.keys()):
         facts = records.get(index, [])
@@ -414,19 +449,25 @@ def _hops(
             if plan and row and "package_id" in row
             else None
         )
-        minute = (
-            _minutes(times[boil], times[position])
-            if 0 <= boil < position < cooling
-            else None
+        in_boil = entry["stage"] == "boil" and 0 <= boil < position < cooling
+        in_cooling = (
+            entry["stage"] == "cooling" and 0 <= boil < cooling < position < cooling_end
         )
-        use = ingredients[index].get("timing", {}).get("use")
+        minute = (
+            _minutes(times[boil], times[position]) if in_boil or in_cooling else None
+        )
+        timing = ingredients[index].get("timing", {})
         result.append(
             _hop_portion(
                 index,
                 entry,
                 minute,
                 package,
-                boil_use=entry["stage"] == "boil" and use == "add_to_boil",
+                boil_use=(
+                    entry["stage"] == "boil"
+                    and timing.get("use") == "add_to_boil"
+                    and not is_cooling_addition(timing)
+                ),
             )
         )
     return tuple(result)
@@ -443,9 +484,12 @@ def _cooling_samples(
     cooling: int,
 ) -> tuple[TemperatureSample, ...]:
     samples = []
-    for position in range(cooling + 1, len(entries)):
+    boundary = times[cooling]
+    for position in range(bisect_left(times, boundary, lo=boil), len(entries)):
         entry = entries[position]
-        if entry["stage"] != "cooling" or entry["type"] != "measurement":
+        at_flameout = entry["stage"] == "boil" and times[position] == boundary
+        in_cooling = entry["stage"] == "cooling" and position > cooling
+        if entry["type"] != "measurement" or not (at_flameout or in_cooling):
             continue
         if entry["metric"] == "temperature":
             if entry.get("automatic"):
@@ -515,7 +559,11 @@ def _profile(
             method=method,
             boiling_c=plan.boiling_c if plan.boiling_c is not None else 100,
             samples=samples,
-            event_minutes=tuple(hop.minute for hop in hops if hop.minute is not None),
+            event_minutes=tuple(
+                hop.minute
+                for hop in hops
+                if hop.minute is not None and hop.minute <= minutes
+            ),
         )
     except ValueError:
         return None, Issue.PROFILE, ()
@@ -580,11 +628,9 @@ def build_actual_smph_context(
             hops,
         )
 
-    controls = _controls(brew, entries[:cooling])
-    # Legacy flows record their start checkpoint in the boil stage itself.
-    # A reading there represents the starting volume only at the boundary.
-    if controls.volume and times[controls.volume[0]] > times[boil]:
-        controls = _controls(brew, entries[: boil + 1])
+    # A legacy start checkpoint can follow the transition at the same timestamp.
+    control_end = bisect_right(times, times[boil], hi=cooling)
+    controls = _controls(brew, entries[:control_end])
     before = None
     if controls.volume:
         position, reading = controls.volume
@@ -618,7 +664,14 @@ def build_actual_smph_context(
             if pre_ph and estimate.value is not None and estimate.source == "sample"
             else ActualInput(5.25, Source.DEFAULT_PH)
         )
-    evaporation = _evaporation(before, volume, changes, cooling, kettle.evaporation_l)
+    evaporation = _evaporation(
+        before,
+        volume,
+        changes,
+        cooling,
+        kettle.evaporation_l,
+        unconfirmed_extract=_unconfirmed_boil_extract(brew, entries),
+    )
     samples = _cooling_samples(entries, times, boil, cooling)
     profile, profile_issue, terminal = _profile(
         kettle,

@@ -108,6 +108,21 @@ class ActualSmphContextTest(TestCase):
         self.assertAlmostEqual(result.post_boil_volume.value, 28)
         self.assertEqual(result.post_boil_volume.issue, Issue.MISSING_RESIDUAL)
 
+        direct = _volume(131, "boil", 30)
+        water["volume"] = tempered_volume_at(1, 20)
+        loss = _entry(145, "cooling", "note", "lost", text="sample")
+        transfers = (_transfer(155), _transfer(156), _volume(157, "transfer", 1.5))
+        kettle = KettlePlan(post_boil_l=25)
+        current = build_actual_smph_context(_brew(water, direct, *transfers), kettle)
+        stale = build_actual_smph_context(_brew(direct, water, *transfers), kettle)
+        unavailable = build_actual_smph_context(
+            _brew(direct, water, loss, *transfers), kettle, losses_l={"lost": 0.1}
+        )
+        self.assertAlmostEqual(current.post_boil_volume.value, 30)
+        self.assertAlmostEqual(stale.post_boil_volume.value, 29.5)
+        self.assertIsNone(unavailable.post_boil_volume.value)
+        self.assertEqual(unavailable.post_boil_volume.issue, Issue.CHANGED_WORT)
+
     def test_partial_transfer_and_changed_post_boil_make_sum_unusable(self):
         first = _transfer(155)
         second = _transfer(156)
@@ -323,3 +338,168 @@ class ActualSmphContextTest(TestCase):
         dose["actual_hop"] = {"variety": "Other", "declared_aa_pct": 6}
         changed = build_actual_smph_context(brew, KettlePlan(), pinned_plan=pinned)
         self.assertEqual(changed.hops[0].issue, Issue.HOP_PACKAGE)
+
+    def test_unconfirmed_late_extract_qualifies_evaporation_only(self):
+        brew = _brew(
+            _volume(72, "boil", 32, checkpoint="start"),
+            _volume(131, "boil", 30),
+            _entry(
+                131,
+                "boil",
+                "sample",
+                "end-sg",
+                checkpoint="end",
+                hydrometer={
+                    "instrument": "hydrometer_sg_20c",
+                    "value": quantity(1.054, "sg"),
+                    "temperature": quantity(20, "C"),
+                },
+            ),
+        )
+        ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        ingredients.extend(
+            {
+                "name": name,
+                "type": "sugar",
+                "amount": quantity(1, "kg"),
+                "timing": timing,
+                "yield": {"fine_grind": quantity(80, "%")},
+            }
+            for name, timing in (
+                ("Lactose", {"use": "add_to_boil", "time": quantity(10, "min")}),
+                (
+                    "Cooling sugar",
+                    {
+                        "use": "add_to_boil",
+                        "time": quantity(0, "min"),
+                        "duration": quantity(3, "min"),
+                    },
+                ),
+            )
+        )
+        unknown = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        fallback = build_actual_smph_context(
+            brew, KettlePlan(chiller="plate", evaporation_l=3)
+        )
+        self.assertAlmostEqual(unknown.post_boil_volume.value, 30)
+        self.assertAlmostEqual(unknown.gravity.value, 1.054)
+        self.assertEqual(fallback.post_boil_volume, unknown.post_boil_volume)
+        self.assertEqual(fallback.gravity, unknown.gravity)
+        self.assertIsNone(unknown.evaporation.value)
+        self.assertIsNone(unknown.profile)
+        self.assertEqual(fallback.evaporation.value, 3)
+        self.assertEqual(fallback.evaporation.issue, Issue.PLANNED_EVAPORATION)
+
+        confirmation = _entry(
+            122,
+            "boil",
+            "ingredient_added",
+            "dose",
+            ingredient_kind="fermentable",
+            recipe_addition_index=len(ingredients) - 2,
+            amount=quantity(0, "g"),
+        )
+        brew["journal"].append(confirmation)
+        zero = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        self.assertEqual(zero.evaporation.source, Source.BALANCE)
+        self.assertAlmostEqual(zero.evaporation.value, 2)
+        self.assertIsNotNone(zero.profile)
+        confirmation["recipe_addition_index"] += 1
+        wrong_position = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        self.assertIsNone(wrong_position.evaporation.value)
+
+    def test_legacy_same_time_start_survives_later_start_reading(self):
+        brew = _brew(
+            _volume(72, "boil", 32, checkpoint="start"),
+            _volume(73, "boil", 34, checkpoint="start"),
+            _volume(131, "boil", 30),
+        )
+        context = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        self.assertEqual(context.evaporation.source, Source.BALANCE)
+        self.assertAlmostEqual(context.evaporation.value, 2)
+        self.assertIn("boil-72", context.evaporation.fact_ids)
+        self.assertIsNotNone(context.profile)
+
+    def test_manual_boil_temperature_at_flameout_anchors_cooling(self):
+        brew = _brew(
+            _volume(131, "boil", 30),
+            _temperature(132, 100, automatic=True),
+            _temperature(142, 45),
+        )
+        manual = _entry(
+            132,
+            "boil",
+            "measurement",
+            "flameout-temp",
+            metric="temperature",
+            value=quantity(94, "C"),
+        )
+        brew["journal"].insert(1, manual)
+        kettle = KettlePlan(chiller="none", evaporation_l=0)
+        observed = build_actual_smph_context(brew, kettle)
+        self.assertEqual(
+            [point.celsius for point in observed.cooling_samples], [94, 45]
+        )
+        self.assertEqual(observed.profile.spans[0].temperature.celsius(1), 100)
+        self.assertEqual(observed.profile.spans[1].temperature.celsius(60), 94)
+        self.assertAlmostEqual(observed.profile.spans[1].temperature.celsius(65), 69.5)
+
+        duplicate = _temperature(132, 93)
+        brew["journal"].append(duplicate)
+        ambiguous = build_actual_smph_context(brew, kettle)
+        self.assertIsNone(ambiguous.profile)
+        brew["journal"].remove(duplicate)
+        brew["journal"].remove(manual)
+        modeled = build_actual_smph_context(brew, kettle)
+        self.assertEqual([point.celsius for point in modeled.cooling_samples], [45])
+        self.assertEqual(modeled.profile.spans[1].temperature.celsius(60), 100)
+
+    def test_cooling_hop_retains_fact_time_without_modeled_contribution(self):
+        brew = _brew(
+            _volume(131, "boil", 30),
+            _entry(
+                131,
+                "boil",
+                "sample",
+                "end-sg",
+                checkpoint="end",
+                hydrometer={
+                    "instrument": "hydrometer_sg_20c",
+                    "value": quantity(1.054, "sg"),
+                    "temperature": quantity(20, "C"),
+                },
+            ),
+            _entry(
+                135,
+                "cooling",
+                "ingredient_added",
+                "steep",
+                ingredient_kind="hop",
+                recipe_addition_index=0,
+                amount=quantity(12, "g"),
+            ),
+        )
+        brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = [
+            {
+                "name": "Saaz",
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": quantity(0, "min"),
+                    "duration": quantity(10, "min"),
+                },
+                "amount": quantity(12, "g"),
+            }
+        ]
+        context = build_actual_smph_context(
+            brew, KettlePlan(chiller="plate", evaporation_l=0)
+        )
+        (hop,) = context.hops
+        self.assertEqual(
+            (hop.fact_id, hop.grams, hop.minute, hop.issue),
+            ("steep", 12, 63, Issue.HOP_USE),
+        )
+        self.assertIsNotNone(context.profile)
+        self.assertIsNotNone(context.gravity.value)
+        self.assertNotIn(63, context.profile.inputs.event_minutes)
+        self.assertEqual(context.modeled_portions, ())
+        self.assertFalse(context.complete)
