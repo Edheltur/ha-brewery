@@ -88,8 +88,17 @@ class SearchTest(unittest.TestCase):
             self.assertEqual(result.factor, root)
 
     def test_tangency_without_sign_evidence_remains_unconfirmed(self):
+        def enclosure(k):
+            return Enclosure((k - P(".75")) * (k - P(".75")), P(2) * k - P("1.5"))
+
+        result = self.search(enclosure, lambda k: (k - 0.75) ** 2)
+        assert isinstance(result, Root)
+        self.assertEqual(result.factor, 0.75)
+        # Exact zero now proves the sampled tangency. With even a small
+        # outward uncertainty at the same point there is no such witness.
+        spread = Interval(Decimal("-.000000000001"), Decimal(".000000000001"))
         result = self.search(
-            lambda k: Enclosure((k - P(".75")) * (k - P(".75")), P(2) * k - P("1.5")),
+            lambda k: Enclosure(enclosure(k).ibu + spread, enclosure(k).slope),
             lambda k: (k - 0.75) ** 2,
         )
         self.assertIn(result, (SearchUnavailable.UNCONFIRMED, SearchUnavailable.BUDGET))
@@ -149,6 +158,12 @@ class SearchTest(unittest.TestCase):
         )
         result = find_closest_hop_scale(
             profile, (_HOPS,), (True,), cells_per_minute=512, **args
+        )
+        self.assertEqual(
+            find_closest_hop_scale(
+                profile, (_HOPS,), (True,), refine_cells_per_minute=(512,), **args
+            ),
+            result,
         )
         assert isinstance(result, Root)
         self.assertLessEqual(
@@ -382,3 +397,298 @@ class SearchTest(unittest.TestCase):
         result = self.search(enclose, lambda k: max(0, 0.75 - k, k - 1.25), anchor=1.5)
         assert isinstance(result, Root)
         self.assertEqual(result.factor, 1.25)
+
+    def test_nominal_overflow_never_proves_the_target_unreachable(self):
+        profile = _kettle()
+        hop = replace(_HOPS, alpha=0, beta=0)
+        arguments = {"og": 1.05, "target": 0, "anchor": 1, "upper": 2, "budget": 100}
+        cases = (
+            ((hop,), (True,), (1e308, 1e308), SearchUnavailable.OUTSIDE_MODEL),
+            (
+                (replace(hop, grams=1e306),),
+                (False,),
+                (),
+                SearchUnavailable.OUTSIDE_MODEL,
+            ),
+            ((replace(hop, grams=1e305),), (True,), (), SearchUnavailable.UNCONFIRMED),
+            (
+                (replace(_HOPS, grams=1.5e305, alpha=1),) * 31,
+                (False,) * 31,
+                (),
+                SearchUnavailable.OUTSIDE_MODEL,
+            ),
+            (
+                tuple(replace(_HOPS, grams=1e305, alpha=1, minute=t) for t in (0, 10)),
+                (False, False),
+                (),
+                SearchUnavailable.OUTSIDE_MODEL,
+            ),
+        )
+        for rows, selected, changes, expected in cases:
+            # Add a scalable row to keep k meaningful even when the offending
+            # load is fixed and hence outside at every k.
+            with self.subTest(expected=expected, changes=changes, count=len(rows)):
+                result = find_closest_hop_scale(
+                    profile,
+                    (*rows, hop),
+                    (*selected, True),
+                    volume_changes_l=changes,
+                    **arguments,
+                )
+                if expected == SearchUnavailable.UNCONFIRMED:
+                    self.assertIn(result, (expected, SearchUnavailable.BUDGET))
+                else:
+                    self.assertEqual(result, expected)
+
+    def test_expansion_interleaves_nearer_shell_with_unresolved_boxes(self):
+        def enclose(k):
+            if k.low < Decimal(".5"):
+                return None
+            return Enclosure(k - P("1.25"), P(1))
+
+        result = self.search(enclose, lambda k: k - 1.25, upper=1, expand=True)
+        assert isinstance(result, Root)
+        self.assertEqual(result.factor, 1.25)
+
+    def test_nearest_edge_with_zero_one_sided_derivative(self):
+        def enclose(k):
+            low = max(Decimal(0), k.low - Decimal("1.25"))
+            high = max(Decimal(0), k.high - Decimal("1.25"))
+            return Enclosure(Interval(low**2, high**2), Interval(2 * low, 2 * high))
+
+        result = self.search(
+            enclose, lambda k: max(0, k - 1.25) ** 2, anchor=1.5, budget=200
+        )
+        assert isinstance(result, Root)
+        self.assertEqual(result.factor, 1.25)
+        self.assertLessEqual(result.bracket.high - result.bracket.low, Decimal(".001"))
+        self.assertEqual(result.residual, P(0))
+
+    def test_cell_budget_reserves_nominal_grid_only_for_a_candidate(self):
+        from unittest.mock import patch
+
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            TemperatureSample,
+            build_hot_profile,
+        )
+
+        profile = build_hot_profile(
+            boil_minutes=0,
+            boiling_c=90,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(10, 50),),
+        )
+        hop = replace(_HOPS, alpha=0, beta=0)
+        with (
+            patch(
+                "custom_components.brewery.domain.calculations.smph_kinetics._midpoint_grid"
+            ) as grid,
+            patch(
+                "custom_components.brewery.domain.calculations.smph_search.prepare_hot_kinetic_bounds",
+                wraps=prepare_hot_kinetic_bounds,
+            ) as prepare,
+        ):
+            for budget in (0, 20):
+                result = find_closest_hop_scale(
+                    profile,
+                    (hop,),
+                    (True,),
+                    og=1,
+                    target=0,
+                    anchor=0,
+                    upper=2,
+                    cells_per_minute=1,
+                    cell_budget=10,
+                    budget=budget,
+                )
+                self.assertEqual(result, SearchUnavailable.BUDGET)
+                grid.assert_not_called()
+                self.assertEqual(prepare.call_count, int(budget > 0))
+
+            with patch(
+                "custom_components.brewery.domain.calculations.smph_search.search_closest",
+                return_value=SearchUnavailable.UNCONFIRMED,
+            ) as search:
+                self.assertEqual(
+                    find_closest_hop_scale(
+                        profile,
+                        (hop,),
+                        (True,),
+                        og=1,
+                        target=0,
+                        anchor=0,
+                        upper=2,
+                        cells_per_minute=1,
+                        refine_cells_per_minute=(2,),
+                        cell_budget=20,
+                        budget=20,
+                    ),
+                    SearchUnavailable.BUDGET,
+                )
+                search.assert_called_once()
+                self.assertEqual(prepare.call_args.kwargs["cell_budget"].remaining, 0)
+                grid.assert_not_called()
+
+    def test_refinement_shares_cells_evaluations_and_nominal_kinetics(self):
+        from unittest.mock import patch
+
+        from custom_components.brewery.domain.calculations import smph_search
+        from custom_components.brewery.domain.calculations.smph_forecast import (
+            ForecastUnavailable,
+        )
+
+        profile = _kettle()
+        hop = replace(_HOPS, alpha=0, beta=0)
+        arguments = {
+            "og": 1,
+            "target": 0,
+            "anchor": 0,
+            "upper": 2,
+            "cells_per_minute": 1,
+            "refine_cells_per_minute": (2,),
+        }
+        original = smph_search.forecast_batch
+        with (
+            patch.object(
+                smph_search,
+                "prepare_hot_kinetics",
+                wraps=smph_search.prepare_hot_kinetics,
+            ) as nominal,
+            patch.object(
+                smph_search,
+                "prepare_hot_kinetic_bounds",
+                wraps=prepare_hot_kinetic_bounds,
+            ) as bounds,
+            patch.object(smph_search, "forecast_batch") as forecast,
+        ):
+            forecast.side_effect = (
+                ForecastUnavailable.AMBIGUOUS_GRAVITY,
+                original(
+                    profile,
+                    smph_search.prepare_hot_kinetics(profile),
+                    (replace(hop, grams=0),),
+                    og=1,
+                ),
+            )
+            nominal.reset_mock()
+            result = find_closest_hop_scale(
+                profile, (hop,), (True,), budget=4, **arguments
+            )
+            assert isinstance(result, Root)
+            self.assertEqual(nominal.call_count, 1)
+            self.assertEqual(bounds.call_count, 2)
+            cells = bounds.call_args_list[0].kwargs["cell_budget"]
+            self.assertIs(cells, bounds.call_args_list[1].kwargs["cell_budget"])
+            self.assertLess(cells.remaining, 100000)
+
+            forecast.side_effect = (ForecastUnavailable.AMBIGUOUS_GRAVITY,)
+            self.assertEqual(
+                find_closest_hop_scale(profile, (hop,), (True,), budget=2, **arguments),
+                SearchUnavailable.BUDGET,
+            )
+
+    def test_gravity_preserves_decimal_resolution_at_the_jump(self):
+        from decimal import localcontext
+
+        u = Decimal("30.0000000000000001")
+        og = P(1.116)
+        with localcontext() as context:
+            context.prec = 70
+            scale = 1 + Decimal(".391") * (u - 30)
+            jump = 200 * (-1 / (scale * (og.low - 1))).exp()
+        exact = gravity_bounds(P(30), og)
+        both = gravity_bounds(Interval(Decimal(30), u), og)
+        right = gravity_bounds(P(u), og)
+        self.assertEqual(exact, P(1))
+        self.assertEqual(both.high, 1)
+        self.assertLessEqual(both.low, right.low)
+        self.assertLess(right.high, 1)
+        difference = P(100) * (P(1) - right)
+        self.assertLessEqual(difference.low, jump)
+        self.assertGreaterEqual(difference.high, jump)
+        self.assertAlmostEqual(float(jump), 0.036067, places=6)
+
+    def test_two_events_with_concentration_change_and_reverse_sensitivity(self):
+        from decimal import localcontext
+
+        from custom_components.brewery.domain.calculations._smph_cell_bounds import (
+            TransitionBounds,
+        )
+        from custom_components.brewery.domain.calculations.smph_kinetic_bounds import (
+            KineticBounds,
+        )
+
+        profile = _kettle(evaporation=10, method=CoolingMethod.PLATE)
+        # 35 L initially, 25 L at flameout. Known transitions isolate the
+        # IBU recurrence from uncertainty inside the kinetic integrator.
+        early = KineticBounds(
+            0, 60, TransitionBounds(a=P(".75"), b=P(".125"), d=P(".625")), P(20)
+        )
+        late = KineticBounds(
+            60,
+            None,
+            TransitionBounds(
+                a=P(".5"),
+                b=P(".125"),
+                d=P(".5"),
+                withdrawn_from_aa=P(".125"),
+                withdrawn_from_iaa=P(".25"),
+            ),
+            P(5),
+        )
+        kinetics = HotKineticBounds((early, late), (early.then(late), late), P(70))
+        first = replace(_HOPS, grams=100, alpha=0.125, beta=0, reference_loss=0)
+        second = replace(first, grams=40, minute=60)
+        model = prepare_forecast_bounds(
+            profile,
+            kinetics,
+            (first, second),
+            (True, True),
+            og=1,
+            post_boil_ph=4,
+        )
+        assert model is not None
+        box = model.enclose(Interval(Decimal(".95"), Decimal("1.05")))
+        assert isinstance(box, Enclosure)
+
+        with localcontext() as context:
+            context.prec = 70
+            d = Decimal
+            c = -(1 - d(200) / 580).ln() / 200
+            iaa_factor = d(".51") * (d(".071") * 4 + d(".592")) * d(".85")
+            mature = d(".65") + d(".35") * d("-.438").exp()
+            conversion = d(50) / d("69.68")
+            for k in (d(".95"), d(1), d("1.05")):
+                x1 = d(12500) / 35 * k
+                h1 = 580 * (1 - (-c * x1).exp())
+                dh1 = c * (580 - h1) * d(12500) / 35
+                y2 = h1 * d(".75") * 35 / 25
+                dy2 = dh1 * d(".75") * 35 / 25
+                self.assertGreater(y2, 200)
+                survival = (-c * 200 * k).exp()
+                gain2 = (580 - y2) * (1 - survival)
+                dgain2 = c * 200 * (580 - y2) * survival - (1 - survival) * dy2
+                self.assertNotEqual(dgain2, c * 200 * (580 - y2) * survival)
+                common = conversion * mature * iaa_factor / 25
+                polys = conversion * d(".03066") * d(".0056") * 140000 / 25
+                ibu = (
+                    common * (h1 * 35 * d(".28125") + gain2 * 25 * d(".25")) + polys * k
+                )
+                slope = (
+                    common * (dh1 * 35 * d(".28125") + dgain2 * 25 * d(".25")) + polys
+                )
+                point = model.enclose(P(k))
+                assert isinstance(point, Enclosure)
+                for enclosure in (box, point):
+                    self.assertLessEqual(enclosure.ibu.low, ibu)
+                    self.assertGreaterEqual(enclosure.ibu.high, ibu)
+                    self.assertLessEqual(enclosure.slope.low, slope)
+                    self.assertGreaterEqual(enclosure.slope.high, slope)
+                # The point enclosure must reject omission of the later
+                # contribution's dependence on AA from the first event.
+                self.assertLess(
+                    point.slope.high,
+                    slope + common * (1 - survival) * dy2 * 25 * d(".25"),
+                )

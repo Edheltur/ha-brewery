@@ -15,6 +15,7 @@ from ._smph_cell_bounds import (
     survival_bounds,
 )
 from ._smph_interval import Interval
+from ._smph_model import BudgetExhausted, WorkBudget
 from ._smph_profile_bounds import (
     FLOW,
     ONE,
@@ -139,7 +140,7 @@ def _integrate_piece(
     end_of_profile: bool,
     depletion: Interval | None,
     grid: int,
-    budget: list[int],
+    budget: WorkBudget,
 ) -> _Piece:
     transition = TransitionBounds()
     elapsed = ZERO
@@ -153,9 +154,7 @@ def _integrate_piece(
         step = duration / P(cells)
         left = first
         for index in range(cells):
-            if budget[0] == 0:
-                raise _CannotEnclose(BoundsFailure.BUDGET)
-            budget[0] -= 1
+            budget.spend()
             right = last if index + 1 == cells else first + step * P(index + 1)
             temperature = law.range(left, right)
             loss = flow
@@ -198,15 +197,21 @@ def _integrate_piece(
 
 
 def prepare_hot_kinetic_bounds(
-    profile: HotProfile, *, cells_per_minute: int = 32, cell_budget: int = 100_000
+    profile: HotProfile,
+    *,
+    cells_per_minute: int = 32,
+    cell_budget: int | WorkBudget = 100_000,
 ) -> HotKineticBounds | BoundsFailure:
     """Prepare enclosures once for reusable arbitrary AA and IAA inputs."""
-    if cells_per_minute <= 0 or cell_budget < 0:
+    budget = WorkBudget(cell_budget) if isinstance(cell_budget, int) else cell_budget
+    if cells_per_minute <= 0:
         raise ValueError("Invalid kinetic enclosure budget")
     if profile.inputs is None:
         return BoundsFailure.UNCONFIRMED
     try:
-        return _prepare(profile, profile.inputs, cells_per_minute, [cell_budget])
+        return _prepare(profile, profile.inputs, cells_per_minute, budget)
+    except BudgetExhausted:
+        return BoundsFailure.BUDGET
     except _CannotEnclose as error:
         return error.reason
     except DecimalException, ZeroDivisionError, OverflowError:
@@ -214,7 +219,7 @@ def prepare_hot_kinetic_bounds(
 
 
 def _prepare(
-    profile: HotProfile, inputs: HotProfileInputs, grid: int, budget: list[int]
+    profile: HotProfile, inputs: HotProfileInputs, grid: int, budget: WorkBudget
 ) -> HotKineticBounds:
     laws = exact_temperatures(inputs)
     evaporation = P(inputs.evaporation_l_hour) / P(60)

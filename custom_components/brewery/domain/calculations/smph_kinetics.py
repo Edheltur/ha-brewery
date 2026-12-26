@@ -13,6 +13,7 @@ from ._smph_model import (
     GRAVITY_START,
     IAA_ARRHENIUS,
     Coefficients,
+    WorkBudget,
     compose,
 )
 from .hot_wort_profile import span_times
@@ -188,11 +189,15 @@ def _richardson(coarse: float, fine: float) -> float:
     return fine + (fine - coarse) / 3
 
 
-def _integrate(span: HotSpan, start: float, end: float) -> KineticInterval:
+def _integrate(
+    span: HotSpan, start: float, end: float, budget: WorkBudget | None
+) -> KineticInterval:
     curve = span.temperature
     duration = end - start
     first, last = curve.celsius(start), curve.celsius(end)
     if first == last and not span.flow_l_min:
+        if budget is not None:
+            budget.spend()
         transition = isothermal_transition(*_rates(first), duration)
         time = duration * _weight(first)
         return KineticInterval(
@@ -203,6 +208,8 @@ def _integrate(span: HotSpan, start: float, end: float) -> KineticInterval:
             8 * ulp(time) if first < _WEIGHT_CAP_C else 0.0,
         )
     cells = ceil(duration / _STEP_MIN)
+    if budget is not None:
+        budget.spend(3 * cells)
     coarse, time_coarse = _midpoint_grid(span, start, end, cells)
     fine, time_fine = _midpoint_grid(span, start, end, 2 * cells)
     transition = Transition(
@@ -221,7 +228,9 @@ def _integrate(span: HotSpan, start: float, end: float) -> KineticInterval:
     )
 
 
-def prepare_hot_kinetics(profile: HotProfile) -> HotKinetics:
+def prepare_hot_kinetics(
+    profile: HotProfile, *, budget: WorkBudget | None = None
+) -> HotKinetics:
     """Integrate once for all AA/IAA inputs at the supplied profile boundaries."""
     intervals = []
     for span in profile.spans:
@@ -229,9 +238,9 @@ def prepare_hot_kinetics(profile: HotProfile) -> HotKinetics:
         for start, end in pairwise(span_times(profile, span)):
             crossing = _weight_crossing(curve, start, end)
             if crossing is not None:
-                intervals.append(_integrate(span, start, crossing))
+                intervals.append(_integrate(span, start, crossing, budget))
                 start = crossing
-            intervals.append(_integrate(span, start, end))
+            intervals.append(_integrate(span, start, end, budget))
 
     suffix = Transition()
     times_to_end: list[float] = []

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import groupby
-from math import isfinite
+from math import fsum, isfinite
 
 from ._smph_interval import Interval
 from ._smph_model import (
@@ -14,8 +14,15 @@ from ._smph_model import (
     SATURATION_LIMIT,
     SATURATION_LINEAR,
 )
-from .hot_wort_profile import HotProfile
-from .smph_forecast import Flocculation, HopForm, HopPortion, HopUse
+from .hot_wort_profile import HotProfile, apply_volume_changes
+from .smph_forecast import (
+    Flocculation,
+    HopForm,
+    HopPortion,
+    HopUse,
+    _end_ph,
+    kettle_inputs,
+)
 from .smph_kinetic_bounds import HotKineticBounds
 
 P = Interval.point
@@ -110,6 +117,7 @@ class Enclosure:
 @dataclass(frozen=True, slots=True)
 class Row:
     minute: float
+    grams: float
     amount: Interval
     adjustable: bool
     aa: Interval
@@ -127,6 +135,7 @@ class Row:
 class Group:
     rows: tuple[Row, ...]
     volume: Interval
+    nominal_volume: float
     incoming_survival: Interval
     yield_: Interval
     gravity: Interval
@@ -140,8 +149,54 @@ class ForecastBounds:
     oaa: Interval
     ferment: Interval
     concentration: Interval
+    nominal_concentration: float
+    nominal_malt: float
+
+    def finite_loads(self, factor: float) -> tuple[float, ...] | None:
+        """Check the same monotone binary64 inputs and sums as the direct forecast."""
+        weights = []
+        available = []
+        try:
+            for group in self.groups:
+                loads = []
+                for row in group.rows:
+                    grams = row.grams * factor if row.adjustable else row.grams
+                    weight = grams * 1000
+                    if not isfinite(weight):
+                        return None
+                    aa = weight * float(row.aa.low) * float(row.retention.low)
+                    available.append(aa)
+                    loads.append(aa / group.nominal_volume)
+                    weights.append(weight)
+                if not isfinite(fsum(loads)):
+                    return None
+            if not isfinite(fsum(available)):
+                return None
+        except OverflowError, ZeroDivisionError:
+            return None
+        return tuple(weights)
 
     def enclose(self, factor: Interval) -> Enclosure | EnclosureFailure | None:
+        weights = self.finite_loads(float(factor.high))
+        if weights is None:
+            return (
+                EnclosureFailure.OUTSIDE_MODEL
+                if self.finite_loads(float(factor.low)) is None
+                else None
+            )
+        # Overflow in a contribution or in the absolute sum would make
+        # the nominal arithmetic inconclusive. Use a loose magnitude
+        # envelope for these downstream operations, separate from the
+        # actual signed IBU enclosure used for exclusion.
+        try:
+            nominal_mass = fsum(weights)
+        except OverflowError:
+            return None
+        if not isfinite(
+            nominal_mass * max(1.0, self.nominal_concentration) * 64
+            + abs(self.nominal_malt)
+        ):
+            return None
         total = self.malt
         dissolved = ZERO
         reverse = []
@@ -215,6 +270,49 @@ class ForecastBounds:
         return Enclosure(total, slope)
 
 
+def _nominal_conditions(
+    profile: HotProfile,
+    og: float,
+    post_boil_ph: float | None,
+    pre_boil_ph: float | None,
+    volume_changes_l: tuple[float, ...],
+) -> tuple[float, float, float, float] | None:
+    nominal_boil, nominal_volume = kettle_inputs(profile)
+    nominal_ph, _ = _end_ph(nominal_boil, post_boil_ph, pre_boil_ph)
+    try:
+        nominal = apply_volume_changes(nominal_volume, volume_changes_l)
+    except ValueError:
+        return None
+    nominal_concentration = nominal.retained_fraction / nominal.volume_l
+    nominal_malt = 19 * (og - 1) * (1 + 1.7348 * (5.75 - nominal_ph) / 0.70)
+    if not (
+        0 <= nominal_ph <= 14
+        and isfinite(nominal_concentration)
+        and isfinite(nominal_malt)
+    ):
+        return None
+    return nominal_boil, nominal_volume, nominal_concentration, nominal_malt
+
+
+def _terminal_concentration(
+    post_boil_l: float, volume_changes_l: tuple[float, ...]
+) -> Interval | None:
+    terminal = P(post_boil_l)
+    retained = ONE
+    for change in volume_changes_l:
+        if not isfinite(change):
+            return None
+        before = terminal
+        terminal += P(change)
+        if terminal.low < 0:
+            return None
+        if change < 0:
+            retained *= terminal / before
+    if terminal.low <= 0:
+        return None
+    return retained / terminal
+
+
 def prepare_forecast_bounds(
     profile: HotProfile,
     kinetics: HotKineticBounds,
@@ -235,6 +333,12 @@ def prepare_forecast_bounds(
         or len(portions) != len(adjustable)
     ):
         return None
+    nominal = _nominal_conditions(
+        profile, og, post_boil_ph, pre_boil_ph, volume_changes_l
+    )
+    if nominal is None:
+        return None
+    nominal_boil, nominal_volume, nominal_concentration, nominal_malt = nominal
     boil = P(inputs.boil_minutes)
     ph = P("5.25")
     if post_boil_ph is not None:
@@ -243,20 +347,9 @@ def prepare_forecast_bounds(
         ph = P(pre_boil_ph) - P("0.10") * boil / P(60)
     if not ph.low.is_finite() or not (0 <= ph.low <= ph.high <= 14):
         return None
-    terminal = P(inputs.post_boil_l)
-    retained = ONE
-    for change in volume_changes_l:
-        if not isfinite(change):
-            return None
-        before = terminal
-        terminal += P(change)
-        if terminal.low < 0:
-            return None
-        if change < 0:
-            retained *= terminal / before
-    if terminal.low <= 0:
+    concentration = _terminal_concentration(inputs.post_boil_l, volume_changes_l)
+    if concentration is None:
         return None
-    concentration = retained / terminal
     ferment = P("0.85") * {
         Flocculation.HIGH: P("0.95"),
         Flocculation.LOW: P("1.05"),
@@ -289,7 +382,7 @@ def prepare_forecast_bounds(
             or loss is None
             or not 0 <= t <= inputs.boil_minutes
             or grams < 0
-            or not isfinite(grams * 1000)
+            or not isfinite(grams)
             or not (0 <= aa <= 1 and 0 <= ba <= 1 and 0 <= f <= 1 and 0 <= loss < 1)
             or portion.form not in (HopForm.PELLET, HopForm.CONE)
         ):
@@ -300,6 +393,7 @@ def prepare_forecast_bounds(
         rows.append(
             Row(
                 t,
+                grams,
                 P(grams) * P(1000),
                 scales,
                 P(aa),
@@ -328,9 +422,21 @@ def prepare_forecast_bounds(
                 tuple(members),
                 P(inputs.post_boil_l)
                 + P(inputs.evaporation_l_hour) / P(60) * (boil - P(minute)),
+                nominal_volume
+                if minute == nominal_boil
+                else profile.spans[0].volume_l(minute),
                 survival,
                 suffix.transition.b + suffix.transition.withdrawn_from_aa,
                 gravity_bounds(suffix.effective_minutes, gravity),
             )
         )
-    return ForecastBounds(tuple(groups), malt, iaa, oaa, ferment, concentration)
+    return ForecastBounds(
+        tuple(groups),
+        malt,
+        iaa,
+        oaa,
+        ferment,
+        concentration,
+        nominal_concentration,
+        nominal_malt,
+    )

@@ -29,3 +29,22 @@ def compose[T: (float, Interval)](
         withdrawn_a1 + withdrawn_a2 * a1 + withdrawn_i2 * b1,
         withdrawn_i1 + withdrawn_i2 * d1,
     )
+
+
+class BudgetExhausted(Exception):
+    """The next operation would exceed the shared budget."""
+
+
+class WorkBudget:
+    """A remaining allowance shared by successive passes."""
+
+    def __init__(self, remaining: int) -> None:
+        if remaining < 0:
+            raise ValueError("Negative SMPH budget")
+        self.remaining = remaining
+
+    def spend(self, count: int = 1) -> None:
+        """Reserve work before performing it."""
+        if count > self.remaining:
+            raise BudgetExhausted
+        self.remaining -= count

@@ -189,6 +189,18 @@ def _end_ph(
     return 5.25, PhSource.DEFAULT
 
 
+def kettle_inputs(profile: HotProfile) -> tuple[float, float]:
+    """Return the nominal boil duration and post-boil volume."""
+    first = profile.spans[0]
+    boil_minutes = first.temperature.end if first.boiling else 0.0
+    post_boil_l = (
+        profile.spans[1].start_volume_l
+        if first.boiling and len(profile.spans) > 1
+        else first.volume_l(boil_minutes)
+    )
+    return boil_minutes, post_boil_l
+
+
 def forecast_batch(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
@@ -212,13 +224,8 @@ def forecast_batch(
     if not profile.spans:
         return ForecastUnavailable.OUTSIDE_MODEL
 
+    boil_minutes, post_boil_l = kettle_inputs(profile)
     first = profile.spans[0]
-    boil_minutes = first.temperature.end if first.boiling else 0.0
-    post_boil_l = (
-        profile.spans[1].start_volume_l
-        if first.boiling and len(profile.spans) > 1
-        else first.volume_l(boil_minutes)
-    )
     ph, ph_source = _end_ph(boil_minutes, post_boil_ph, pre_boil_ph)
     if not isfinite(og) or og <= 0 or not 0 <= ph <= 14:
         return ForecastUnavailable.OUTSIDE_MODEL
