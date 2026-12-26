@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/hops.json",
+  "title": "Hops",
+  "type": "object",
+  "properties": {
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "ihgc": {
+      "$ref": "#/$defs/ihgc"
+    },
+    "storage_conditions": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/card"
+      }
+    }
+  },
+  "required": [
+    "source",
+    "ihgc",
+    "storage_conditions",
+    "cards"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "measurement": {
+      "title": "HopMeasurement",
+      "oneOf": [
+        {
+          "title": "UnknownHopMeasurement",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "title": "PointHopMeasurement",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "title": "RangeHopMeasurement",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "range"
+            },
+            "min": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "storage": {
+      "title": "HopStorage",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "loss_pct": {
+          "$ref": "#/$defs/measurement"
+        },
+        "applicability": {
+          "type": "string",
+          "enum": [
+            "approximate",
+            "unknown",
+            "outside_model"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "loss_pct",
+        "applicability"
+      ],
+      "additionalProperties": false
+    },
+    "identity": {
+      "title": "HopIdentity",
+      "type": "object",
+      "properties": {
+        "source_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "ihgc_2026_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "check": {
+          "type": "string",
+          "enum": [
+            "listed_code",
+            "verified_alias",
+            "unlisted_code",
+            "no_code"
+          ]
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "source_code",
+        "ihgc_2026_code",
+        "check",
+        "aliases",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "card": {
+      "title": "HopCard",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "countries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "usage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "source_reference": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "source_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "source_warning": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "aa_pct": {
+          "$ref": "#/$defs/measurement"
+        },
+        "ba_pct": {
+          "$ref": "#/$defs/measurement"
+        },
+        "storage": {
+          "$ref": "#/$defs/storage"
+        }
+      },
+      "required": [
+        "slug",
+        "name",
+        "url",
+        "countries",
+        "usage",
+        "source_reference",
+        "source_status",
+        "source_warning",
+        "identity",
+        "aa_pct",
+        "ba_pct",
+        "storage"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "title": "HopCatalogSource",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "const": "listehoublon"
+        },
+        "attribution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "resource_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "retrieved_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "license": {
+          "type": "string",
+          "const": "CC BY 4.0"
+        },
+        "license_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "produced_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "content_updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "ihgc_code_edition": {
+          "type": "string",
+          "const": "2025"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "transformations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "key",
+        "attribution",
+        "url",
+        "resource_url",
+        "retrieved_url",
+        "license",
+        "license_url",
+        "produced_at",
+        "content_updated_at",
+        "sha256",
+        "ihgc_code_edition",
+        "notes",
+        "transformations"
+      ],
+      "additionalProperties": false
+    },
+    "ihgc": {
+      "title": "HopIdentitySource",
+      "type": "object",
+      "properties": {
+        "edition": {
+          "type": "string",
+          "const": "2026"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "retrieved_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "edition",
+        "url",
+        "retrieved_url",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

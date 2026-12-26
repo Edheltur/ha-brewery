@@ -1,5 +1,6 @@
 """Smoke-test the HACS ZIP in a temporary installation directory."""
 
+import json
 import subprocess
 import sys
 from argparse import ArgumentParser
@@ -68,6 +69,23 @@ def check_package(archive: Path) -> None:
             if unexpected := sorted(paths - expected):
                 details.append(f"unexpected: {', '.join(map(str, unexpected))}")
             raise SystemExit(f"Invalid ZIP contents ({'; '.join(details)}).")
+
+        catalog = bundle.read("data/hops.json")
+        notice = bundle.read("THIRD_PARTY.md").decode("utf-8")
+        if catalog != (COMPONENT / "data/hops.json").read_bytes():
+            raise SystemExit(
+                "Packaged hop catalog differs from the validated snapshot."
+            )
+        source = json.loads(catalog)["source"]
+        for field in (
+            "attribution",
+            "resource_url",
+            "license",
+            "license_url",
+            "produced_at",
+        ):
+            if source[field] not in notice:
+                raise SystemExit(f"Packaged hop data attribution missing {field}.")
 
         bundle.extractall(package)
         modules = []
