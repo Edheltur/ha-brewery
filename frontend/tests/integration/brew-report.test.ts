@@ -1156,7 +1156,7 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
   expect(diagnostics()).toBeNull();
 });
 
-it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
+it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as const)(
   "reconciles an explicit factual IBU write through fresh reads (%s)",
   async (scenario) => {
     const state = completedBrewWithNote("batch-1", "Journal retained");
@@ -1168,22 +1168,33 @@ it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
       model_version: "smph-1",
       age_days: 42,
     } as const;
+    const retry = scenario === "retry" || scenario === "retry-fails";
     const initial = brewReport(state.revision, {
-      factual_ibu:
-        scenario === "retry"
-          ? {
-              accepted: null,
-              actual: { ...base, status: "retryable", reason: "budget" },
-              calculation: { action: "retry" },
-            }
-          : { accepted: null, actual: null, calculation: { action: "first" } },
+      factual_ibu: retry
+        ? {
+            accepted: null,
+            actual: { ...base, status: "retryable", reason: "budget" },
+            calculation: { action: "retry" },
+          }
+        : { accepted: null, actual: null, calculation: { action: "first" } },
     });
     const final = brewReport(state.revision + 1, {
-      factual_ibu: {
-        accepted: { baseline_ibu: 21, model_version: "smph-0", input_basis: "b".repeat(64) },
-        actual: { ...base, status: "partial", ibu_42: 0, malt_ibu: 0, issues: ["hop_fact"] },
-        calculation: { action: null, reason: "already_calculated" },
-      },
+      factual_ibu:
+        scenario === "retry-fails"
+          ? {
+              accepted: null,
+              actual: { ...base, status: "unavailable", reason: "outside_model" },
+              calculation: { action: null, reason: "outside_model" },
+            }
+          : {
+              accepted: {
+                baseline_ibu: 21.3,
+                model_version: "smph-0",
+                input_basis: "b".repeat(64),
+              },
+              actual: { ...base, status: "partial", ibu_42: 0, malt_ibu: 0, issues: ["hop_fact"] },
+              calculation: { action: null, reason: "already_calculated" },
+            },
     });
     let sent = false;
     const fixture = brewFixture(state, ({ type }) => {
@@ -1198,7 +1209,7 @@ it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
     fixture.card.hass = brewer;
     await fixture.openBatch();
     await fixture.click("Brew report");
-    const label = scenario === "retry" ? "Retry IBU calculation" : "Calculate IBU";
+    const label = retry ? "Retry IBU calculation" : "Calculate IBU";
     await vi.waitFor(() => expect(fixture.button(label)).toBeTruthy());
     const section = fixture.root.querySelector(".report-hops")!;
     expect(section.previousElementSibling?.querySelector("h3")?.textContent).toBe("Cooling");
@@ -1225,9 +1236,8 @@ it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
       await fixture.readyWithoutSnapshot();
     }
     const savedState = { ...state, revision: final.revision };
-    fixture.push(savedState, scenario !== "first" && scenario !== "retry");
-    if (scenario === "retry" || scenario === "first")
-      result.resolve({ outcome: "applied", state: savedState });
+    fixture.push(savedState, scenario !== "first" && !retry);
+    if (retry || scenario === "first") result.resolve({ outcome: "applied", state: savedState });
     if (scenario === "concurrent")
       result.resolve({ outcome: "revision_conflict", state: savedState });
     await vi.waitFor(() =>
@@ -1241,9 +1251,14 @@ it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
       "Journal retained",
     );
     reread.resolve(final);
-    await vi.waitFor(() => expect(section.textContent).toContain("Partial estimate"));
-    expect(section.textContent).toContain("0");
-    expect(section.textContent).toContain("different model versions");
+    if (scenario === "retry-fails") {
+      await vi.waitFor(() => expect(section.textContent).toContain("outside the model’s range"));
+    } else {
+      await vi.waitFor(() => expect(section.textContent).toContain("Partial estimate"));
+      expect(section.textContent).toContain("0");
+      expect(section.textContent).toContain("21.3");
+      expect(section.textContent).toContain("different model versions");
+    }
     expect(panel.expanded).toBe(true);
     expect(fixture.root.querySelector(".report-hops")).toBe(section);
     if (scenario === "lost" || scenario === "rights") {

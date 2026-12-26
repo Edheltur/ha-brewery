@@ -32,6 +32,9 @@ function ibu(estimate?: number) {
 }
 const t = (key: string) => i18n.value.translateDynamic(`brew.report.hops.${key}`);
 const label = (code: string) => t(code) ?? t("unavailable");
+const issueLabel = (code: string) =>
+  label(code === "gravity" || code === "evaporation" ? code + "_issue" : code);
+
 const display = computed(() =>
   journalDisplay(i18n.value, formatting.value, props.snapshot.state.time_zone),
 );
@@ -220,7 +223,10 @@ function calculate() {
       </dl>
       <dl v-if="actual?.inputs">
         <template v-for="(input, key) in actual.inputs" :key="key">
-          <dt>{{ t(key) }}<small v-if="input.source">{{ label(input.source) }}</small></dt>
+          <dt>
+            {{ t(key) }}<small v-if="input.source">{{ label(input.source) }}</small>
+            <small v-if="input.issue">{{ issueLabel(input.issue) }}</small>
+          </dt>
           <dd>{{ value(input.value, key === "gravity" ? "sg" : key === "ph" ? "ph" : "l") }}</dd>
         </template>
       </dl>
@@ -252,7 +258,7 @@ function calculate() {
     </ha-expansion-panel>
     <ul v-if="limitations.length" class="hint">
       <li v-for="code in limitations" :key="code">
-        {{ label(code === "gravity" || code === "evaporation" ? code + "_issue" : code) }}
+        {{ issueLabel(code) }}
       </li>
     </ul>
     <p ref="status" role="status" tabindex="-1" class="status">
