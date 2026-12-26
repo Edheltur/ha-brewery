@@ -301,6 +301,29 @@ class HopRecommendationTest(unittest.TestCase):
         self.assertEqual(result.aged.reason, SearchUnavailable.UNCONFIRMED)
         self.assertEqual(result.suggested, result.label.dose)
 
+    def test_label_interval_uses_exact_neutral_edges(self):
+        for low, high, representative, aged, fallback in (
+            ("0.99998", "1", 0.99999, 0.995, 20),
+            ("1.25", "1.25002", 1.25001, 1.25625, 25),
+        ):
+            with (
+                self.subTest(low=low, high=high, aged=aged),
+                patch(
+                    f"{_MODULE}.find_closest_hop_scale",
+                    side_effect=[
+                        _root(representative, (Decimal(low), Decimal(high))),
+                        _root(aged),
+                    ],
+                ),
+            ):
+                result = self.recommend(
+                    (_HOPS,), (replace(_PACKAGE, alpha=0.09, retention=0.8),)
+                )
+                self.assertIsNone(result.label.reason)
+                self.assertIsNone(result.direction)
+                self.assertEqual(result.aged.reason, SearchUnavailable.UNCONFIRMED)
+                self.assertEqual(result.suggested.grams, (fallback,))
+
     def test_rounding_at_cap_preserves_earlier_then_first(self):
         for minutes in ((10, 10, 10), (0, 10, 10), (10, 0, 10)):
             with self.subTest(minutes=minutes):

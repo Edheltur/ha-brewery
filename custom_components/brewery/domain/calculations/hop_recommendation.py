@@ -268,17 +268,22 @@ class _Scale:
 
 
 def _direction(label: _Scale, aged: _Scale) -> AgingDirection | None:
+    both_points = label.low == label.high and aged.low == aged.high
+
     def neutral_edge(factor: Fraction, ratio: Fraction) -> Fraction:
-        # Classify the representable boundary itself as neutral.
         exact = factor * ratio
+        # A representable edge is inclusive for point comparisons only.
+        # Interval comparisons must prove the direction at the exact edges.
+        if not both_points:
+            return exact
         try:
             rounded = Fraction(float(exact))
         except OverflowError:
             return exact
         return min(exact, rounded) if ratio < 1 else max(exact, rounded)
 
-    low = Fraction(995, 1000)
-    high = Fraction(1005, 1000)
+    low = Fraction(199, 200)
+    high = Fraction(201, 200)
     if aged is label:
         return AgingDirection.NEUTRAL
     if aged.low > neutral_edge(label.high, high):
