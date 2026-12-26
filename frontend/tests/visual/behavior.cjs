@@ -102,6 +102,7 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
                 width,
               );
               await state.check();
+              await state.checkWrites();
               console.log(name, width, language, "passed");
             },
             language,

@@ -14,8 +14,8 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   disabled: boolean;
-  mutate: (request: BrewRequest) => Promise<BrewMutation>;
-  readSnapshot: () => Promise<BrewState>;
+  mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
+  readSnapshot: (isCurrent?: () => boolean) => Promise<BrewState>;
 }>();
 const { hass, i18n, formatting, language, numberFormat, canBrew } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
@@ -44,6 +44,9 @@ const result = shallowRef<Result>();
 const action = shallowRef<"calculate" | "save">();
 const notice = shallowRef<string>();
 const uncertain = shallowRef<Attempt>();
+const checked = shallowRef<Attempt>();
+const checking = shallowRef<symbol>();
+const abandoned = shallowRef(false);
 const heading = useTemplateRef<HTMLElement>("heading");
 const search = useTemplateRef<HTMLElement>("search");
 const apply = useTemplateRef<HTMLElement>("apply");
@@ -61,6 +64,8 @@ function invalidate() {
   clearResult();
   if (action.value === "calculate") action.value = undefined;
   notice.value = undefined;
+  checked.value = undefined;
+  checking.value = undefined;
 }
 
 watch(
@@ -77,7 +82,10 @@ watch(
   invalidate,
   { flush: "sync" },
 );
-onScopeDispose(invalidate);
+onScopeDispose(() => {
+  invalidate();
+  uncertain.value = undefined;
+});
 
 function confirm(snapshot: BrewState) {
   const attempt = uncertain.value;
@@ -86,6 +94,7 @@ function confirm(snapshot: BrewState) {
   const matches = attempt.proposal
     ? snapshot.hop_correction?.proposal_id === attempt.proposal
     : !snapshot.hop_correction;
+  restoreFocus();
   uncertain.value = undefined;
   if (!matches) notice.value = "revision_conflict";
   if (writing === attempt) {
@@ -95,9 +104,12 @@ function confirm(snapshot: BrewState) {
 }
 watch(() => props.state, confirm, { flush: "sync" });
 watch(
-  () => props.state.batch_id,
+  [() => props.state.batch_id, () => props.state.stage, () => hass.value?.user?.id],
   () => {
     uncertain.value = undefined;
+    abandoned.value = false;
+    writing = undefined;
+    if (action.value === "save") action.value = undefined;
   },
   { flush: "sync" },
 );
@@ -168,12 +180,55 @@ async function calculate() {
 }
 
 async function readBack() {
-  if (!props.live || !uncertain.value) return;
+  const attempt = uncertain.value;
+  if (!props.live || !attempt || checking.value) return;
+  const check = Symbol();
+  checking.value = check;
+  const isCurrent = () => uncertain.value === attempt && checking.value === check;
   try {
-    confirm(await props.readSnapshot());
+    const snapshot = await props.readSnapshot(isCurrent);
+    if (!isCurrent()) return;
+    confirm(snapshot);
+    if (
+      uncertain.value === attempt &&
+      snapshot.batch_id === attempt.batch &&
+      snapshot.revision === attempt.revision
+    )
+      checked.value = attempt;
   } catch {
     // The next live snapshot or explicit check can still confirm the write.
+  } finally {
+    if (checking.value === check) checking.value = undefined;
   }
+}
+
+function stopWaiting() {
+  const attempt = uncertain.value;
+  if (
+    !enabled.value ||
+    !attempt ||
+    checked.value !== attempt ||
+    props.state.batch_id !== attempt.batch ||
+    props.state.revision !== attempt.revision
+  )
+    return;
+  uncertain.value = undefined;
+  checked.value = undefined;
+  abandoned.value = true;
+  if (writing === attempt) {
+    writing = undefined;
+    action.value = undefined;
+  }
+  restoreFocus();
+}
+
+function restoreFocus() {
+  const root = heading.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const focused = root?.activeElement;
+  void nextTick(() => {
+    if (focused && !focused.isConnected && !root?.activeElement)
+      heading.value?.focus({ preventScroll: true });
+  });
 }
 
 async function save(reset: boolean) {
@@ -186,16 +241,21 @@ async function save(reset: boolean) {
   const request = { batch_id, expected_revision: revision };
   writing = attempt;
   uncertain.value = attempt;
+  abandoned.value = false;
   action.value = "save";
   notice.value = undefined;
   clearResult();
-  const focusInside = heading.value?.getRootNode() as Document | ShadowRoot | undefined;
-  const focused = focusInside?.activeElement;
+  const target = heading.value;
+  const root = target?.getRootNode() as Document | ShadowRoot | undefined;
+  if (target?.parentElement?.contains(root?.activeElement ?? null)) {
+    target.focus({ preventScroll: true });
+  }
   try {
     const reply = await props.mutate(
       proposal
         ? { type: "brewery/brews/apply_hop_refinement", ...request, proposal_id: proposal }
         : { type: "brewery/brews/reset_hop_refinement", ...request },
+      () => uncertain.value === attempt,
     );
     if (uncertain.value === attempt) {
       if (reply.outcome === "revision_conflict") {
@@ -224,9 +284,6 @@ async function save(reset: boolean) {
       writing = undefined;
       action.value = undefined;
     }
-    await nextTick();
-    if (focused && !focused.isConnected && !focusInside?.activeElement)
-      heading.value?.focus({ preventScroll: true });
   }
 }
 
@@ -282,7 +339,7 @@ async function leave() {
             <div class="timing">{{ display.authorCondition(row.timing) }}</div>
           </th>
           <td>{{ number(row.grams) }}</td>
-          <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index], 1) }}</td>
+          <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index]) }}</td>
         </tr>
       </tbody>
     </table>
@@ -310,6 +367,7 @@ async function leave() {
         <dd>{{ number(result.proposed_ibu_42, 1) }}</dd>
       </template>
     </dl>
+    <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>
     <p v-if="action || uncertain || notice || result?.reason || context.reason" role="status">
       {{
         action
@@ -347,8 +405,15 @@ async function leave() {
       >
         {{ i18n.t("brew.hop_refinement.reset") }}
       </ha-button>
-      <ha-button v-if="uncertain && !action" :disabled="!live" @click="readBack">
+      <ha-button v-if="uncertain" :disabled="!live || Boolean(checking)" @click="readBack">
         {{ i18n.t("brew.hop_refinement.check") }}
+      </ha-button>
+      <ha-button
+        v-if="uncertain && checked === uncertain"
+        :disabled="!enabled"
+        @click="stopWaiting"
+      >
+        {{ i18n.t("brew.hop_refinement.stop_waiting") }}
       </ha-button>
     </div>
   </section>

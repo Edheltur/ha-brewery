@@ -38,6 +38,32 @@ module.exports = {
     await apply.waitFor();
     return {
       card,
+      async checkWrites() {
+        const heading = panel.locator("h3");
+        const reset = await button("brew.hop_refinement.reset");
+        async function write(control, conflict = false) {
+          await control.focus();
+          const before = await page.evaluate(() => window.scrollY);
+          await control.press("Enter");
+          await page.waitForFunction(() => typeof fixture.finishHopWrite === "function");
+          assert.equal(await active(heading), true);
+          assert.equal(await transition.isEnabled(), true);
+          await page.evaluate((conflict) => fixture.finishHopWrite(conflict), conflict);
+          const after = await page.evaluate(() => ({
+            top: window.scrollY,
+            max: document.scrollingElement.scrollHeight - window.innerHeight,
+          }));
+          assert.ok(Math.abs(after.top - Math.min(before, after.max)) <= 35);
+          assert.equal(await active(heading), true);
+        }
+        await write(apply);
+        await reset.waitFor();
+        await write(reset, true);
+        assert.equal(await panel.locator("tbody td").first().innerText(), "35");
+        await write(reset);
+        await reset.waitFor({ state: "detached" });
+        assert.match(await panel.locator("tbody td").first().innerText(), /^31[,.]5$/);
+      },
       async check() {
         assert.equal(await panel.count(), 1);
         assert.equal(await transition.count(), 1);
@@ -46,7 +72,7 @@ module.exports = {
           (await panel.locator("tbody td").allTextContents()).map((value) =>
             value.replace(",", "."),
           ),
-          ["31.5", "35", "12", "12"],
+          ["31.5", "35", "12.34", "12.34"],
         );
         assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
       },

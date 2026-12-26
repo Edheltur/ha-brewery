@@ -58,18 +58,19 @@ watch([live, () => hass.value?.connection, () => hass.value?.user?.id], () => se
 });
 onScopeDispose(() => session++);
 
-async function readSnapshot() {
+async function readSnapshot(isCurrent?: () => boolean) {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
   const epoch = session;
   const snapshot = await callBreweryWS(hass.value, {
     type: "brewery/brews/get",
     batch_id: props.batchId,
   });
-  if (epoch !== session || !accept(snapshot)) throw new Error("Brew snapshot superseded");
+  if (epoch !== session || isCurrent?.() === false || !accept(snapshot))
+    throw new Error("Brew snapshot superseded");
   return snapshot;
 }
 
-async function mutate(request: BrewRequest) {
+async function mutate(request: BrewRequest, isCurrent?: () => boolean) {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
   const epoch = session;
   const result = await callBreweryWS(hass.value, request);
@@ -77,7 +78,7 @@ async function mutate(request: BrewRequest) {
     request.type === "brewery/brews/apply_hop_refinement" ||
     request.type === "brewery/brews/reset_hop_refinement"
   ) {
-    if (epoch !== session) throw new Error("Brew session changed");
+    if (epoch !== session || isCurrent?.() === false) throw new Error("Brew request superseded");
   }
   accept(result.state);
   return result;

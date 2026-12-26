@@ -52,8 +52,8 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   refresh: () => void;
-  readSnapshot: () => Promise<BrewState>;
-  mutate: (request: BrewRequest) => Promise<BrewMutation>;
+  readSnapshot: (isCurrent?: () => boolean) => Promise<BrewState>;
+  mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
 }>();
 const { opening, hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
