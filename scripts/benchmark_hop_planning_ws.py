@@ -1,0 +1,99 @@
+"""Measure request-to-result latency for read-only planning commands on live HA."""
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+
+from aiohttp import ClientSession, ClientWebSocketResponse
+
+
+async def _authenticate(socket: ClientWebSocketResponse, token: str) -> None:
+    greeting = await socket.receive_json()
+    if greeting.get("type") != "auth_required":
+        raise RuntimeError("Expected Home Assistant authentication challenge")
+    await socket.send_json({"type": "auth", "access_token": token})
+    if (await socket.receive_json()).get("type") != "auth_ok":
+        raise RuntimeError("Home Assistant authentication failed")
+
+
+async def _request(
+    socket: ClientWebSocketResponse, msg_id: int, command: dict[str, object]
+) -> tuple[float, dict]:
+    start = perf_counter()
+    await socket.send_json({**command, "id": msg_id})
+    result = await socket.receive_json()
+    if result.get("id") != msg_id:
+        raise RuntimeError(f"Unexpected WS reply for command {msg_id}")
+    return (perf_counter() - start) * 1000, result
+
+
+async def _measure(url: str, cases: list[dict], repeats: int) -> None:
+    token = os.environ["BREW_BENCH_HA_TOKEN"]
+    async with (
+        ClientSession() as session,
+        session.ws_connect(url) as socket,
+        session.ws_connect(url) as probe,
+    ):
+        await _authenticate(socket, token)
+        await _authenticate(probe, token)
+        msg_id = 1
+        for case in cases:
+            for operation in ("preview", "search"):
+                samples = []
+                probes = []
+                outcomes = []
+                for _ in range(repeats):
+                    async with asyncio.TaskGroup() as tasks:
+                        request = tasks.create_task(
+                            _request(socket, msg_id, case[operation])
+                        )
+                        await asyncio.sleep(0.02)
+                        if not request.done():
+                            ping, _ = await _request(probe, msg_id, {"type": "ping"})
+                            probes.append(ping)
+                        elapsed, response = await request
+                    samples.append(elapsed)
+                    outcomes.append(
+                        "ok"
+                        if response.get("success")
+                        else response.get("error", {}).get("code")
+                    )
+                    msg_id += 1
+                print(
+                    json.dumps(
+                        {
+                            "case": case["name"],
+                            "operation": operation,
+                            "wall_ms_median": round(median(samples), 2),
+                            "wall_ms_max": round(max(samples), 2),
+                            "during_request_ping_ms_max": round(max(probes), 2)
+                            if probes
+                            else None,
+                            "outcomes": outcomes,
+                        }
+                    )
+                )
+
+
+def main() -> None:
+    """Load live HA commands and print one timing record per case and operation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url", help="Full HA WebSocket URL ending in /api/websocket")
+    parser.add_argument(
+        "fixture", type=Path, help="JSON array with name, preview and search"
+    )
+    parser.add_argument("--repeats", type=int, default=5)
+    options = parser.parse_args()
+    if options.repeats < 1:
+        parser.error("repeats must be positive")
+    asyncio.run(
+        _measure(options.url, json.loads(options.fixture.read_text()), options.repeats)
+    )
+
+
+if __name__ == "__main__":
+    main()
