@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    HopPlanPassportConflictError,
     MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -736,6 +737,15 @@ async def _async_planning(
     except MissingYeastError as error:
         _invalid_document(connection, msg["id"], error)
         return
+    except HopPlanPassportConflictError as error:
+        _send_error(
+            connection,
+            msg["id"],
+            "hop_plan_passport_conflict",
+            "The selected passport has changed. Read it again before confirming.",
+            {"package_id": error.package_id},
+        )
+        return
     except tuple(_PLANNING_ERRORS) as error:
         _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
         return
@@ -1234,6 +1244,11 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("$ref", "hop-package.json#/$defs/HopPackageSelection"): probatio.Any(
             dict, None
         ),
+        ("$ref", "#/$defs/ManualHopAdditions"): [dict],
+        ("$ref", "#/$defs/HopPlanPackageRevisions"): definition_validator(
+            "HopPlanPackageRevisions",
+            "Expected positive revisions for selected hop packages",
+        ),
         ("$ref", "#/$defs/CoolingChanges"): changes_validator("CoolingChanges"),
         ("$ref", "#/$defs/GrainChanges"): changes_validator("GrainChanges"),
         ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(
@@ -1328,6 +1343,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/create": _async_planning,
         "brewery/batches/delete": _admin_delete_batch,
         "brewery/batches/reschedule": _async_planning,
+        "brewery/batches/save_hop_plan": _async_planning,
+        "brewery/batches/preview_hop_aging": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,

@@ -67,19 +67,26 @@ export function useBatchSession({
 
   let initialRead = seededRead;
 
-  async function read(client: HomeAssistant, preserveForm = false) {
+  async function read(
+    client: HomeAssistant,
+    preserveForm = false,
+    limitBatchRead = (request: Promise<Batch>) => request,
+  ) {
     if (!onlineContext.value || disposed) return;
     client = hass.value ?? client;
     const epoch = connectionEpoch;
     if (!preserveForm) reloadRequired.value = true;
+    const user = client.user?.id;
     const seed = initialRead;
     initialRead = undefined;
     if (id) {
       const result =
         seed?.kind === "batch"
           ? seed.result
-          : await callBreweryWS(client, { type: "brewery/batches/get", batch_id: id });
-      if (disposed || epoch !== connectionEpoch) return;
+          : await limitBatchRead(
+              callBreweryWS(client, { type: "brewery/batches/get", batch_id: id }),
+            );
+      if (disposed || epoch !== connectionEpoch || user !== hass.value?.user?.id) return;
       batchTimeZone.value = client.config?.time_zone ?? "UTC";
       batch.value = result;
       afterBatchRead(result);

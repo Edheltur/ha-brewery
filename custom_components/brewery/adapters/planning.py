@@ -34,6 +34,8 @@ from ..domain.calculations.water_volumes import (
     liters,
     water_volume_defaults,
 )
+from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
+from ..domain.quantities import Mass, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog, Style
     from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
+    from ..models.generated.hop_plan import HopPlan, HopPlanAddition
     from ..models.generated.recipe import Recipe
     from ..models.generated.websocket import (
         ActiveBrewEntry,
@@ -67,6 +70,7 @@ if TYPE_CHECKING:
         BatchPlanningResult,
         BatchResult,
         GrainPreview,
+        HopEditorRow,
         Option,
         PreparationTask,
         RecipeListEntry,
@@ -340,11 +344,13 @@ def _get(
         }
         result["scaling_outdated"] = planning.scaling_outdated(batch, recipe.payload)
         if not result["scaling_outdated"]:
-            _project_hops(
-                result,
-                batch,
+            scaled = planning.effective_recipe(batch, recipe.payload)
+            _project_hops(result, batch, recipe.payload, scaled)
+            result["hop_editor_rows"] = _hop_editor_rows(
                 recipe.payload,
-                planning.effective_recipe(batch, recipe.payload),
+                scaled,
+                hop_plan_status(batch, recipe.payload),
+                batch.get("hop_plan"),
             )
         _add_plan_diagnostics(loader, result, recipe.payload, match)
         result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
@@ -387,6 +393,56 @@ def _get(
             clarifications=batch.get("clarifications"),
         )
     return result
+
+
+def _hop_editor_rows(
+    original: Recipe, scaled: Recipe, status: HopPlanStatus, saved: HopPlan | None
+) -> list[HopEditorRow]:
+    """Describe recipe rows and seed the manual draft from a compatible plan."""
+    sources = original["beerjson"]["ingredients"].get("hop_additions", [])
+    scaled_hops = scaled["beerjson"]["ingredients"].get("hop_additions", [])
+    rows: list[HopEditorRow] = []
+    remaining: dict[int, int] = {}
+    pinned = (
+        saved if status in {HopPlanStatus.CURRENT, HopPlanStatus.RECONFIRM} else None
+    )
+    for index, (source, addition) in enumerate(zip(sources, scaled_hops, strict=True)):
+        timing = source["timing"]
+        amount = addition["amount"]
+        correctable = (
+            is_mass(amount)
+            and timing.get("use") == "add_to_boil"
+            and not is_cooling_addition(timing)
+        )
+        previous = pinned["additions"][index] if pinned is not None else None
+        dose: HopPlanAddition = {
+            "recipe_addition_index": index,
+            "variety": previous["variety"] if previous is not None else source["name"],
+            "in_correction_group": correctable
+            and previous is not None
+            and previous["in_correction_group"],
+        }
+        if previous is not None and "package_id" in previous:
+            dose["package_id"] = previous["package_id"]
+        original_amount = source["amount"]
+        if is_mass(amount):
+            dose["grams"] = (
+                previous["grams"]
+                if previous is not None and "grams" in previous
+                else Mass(amount).magnitude_in("g")
+            )
+            if correctable and dose["grams"] > 0:
+                position = boil_addition_remaining(original["beerjson"], timing)
+                if position is not None:
+                    remaining[index] = position
+        elif not is_mass(original_amount):
+            dose["unsupported_amount"] = original_amount
+        rows.append({"original": addition, "dose": dose, "correctable": correctable})
+    if pinned is None and remaining:
+        first = max(remaining.values())
+        for index, time in remaining.items():
+            rows[index]["dose"]["in_correction_group"] = time == first
+    return rows
 
 
 def _project_hops(
@@ -644,6 +700,18 @@ def run_planning_command(
                     expected_revision=msg.get("expected_revision"),
                 )
             )
+        case "brewery/batches/save_hop_plan" | "brewery/batches/preview_hop_aging":
+            preview = msg["type"] == "brewery/batches/preview_hop_aging"
+            draft = planning.draft_hop_plan(
+                msg["batch_id"],
+                loader.manual_hop_additions(msg["additions"]),
+                expected_revision=msg["expected_revision"],
+                expected_recipe_revision=msg["expected_recipe_revision"],
+                refresh_aging=preview or msg["refresh_aging"],
+                package_revisions=msg["package_revisions"],
+                time_zone=ZoneInfo(time_zone),
+            )
+            return draft.plan if preview else _result(planning.accept_hop_plan(draft))
         case "brewery/batches/create":
             return _create(planning, msg)
 

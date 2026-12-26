@@ -18,6 +18,7 @@ import PassportDate from "./passport-date.vue";
 import PassportSelect from "./passport-select.vue";
 import {
   passportDateToday,
+  hopAgingReason,
   readPassportDeadline,
   validCalendar,
   type HopCandidate,
@@ -171,21 +172,7 @@ const checkedFacts = computed(() => {
 type Preview = Commands["brewery/hop_packages/preview"]["result"];
 const preview = ref<Preview>();
 const previewFailed = ref(false);
-const reasons = {
-  brew_before_purchase: "purchase_after_observation",
-  retail_after_purchase_or_observation: "retail_after_limit",
-  industrial_after_retail_purchase_or_observation: "industrial_after_limit",
-  date_before_harvest_year: "before_harvest",
-  day_required_for_purchase_or_industrial: "day_required",
-  missing_purchase: "missing_purchase",
-  missing_start: "missing_start",
-} as const;
-const issue = computed(() => {
-  const reason = preview.value?.unavailable_reason;
-  return reason && Object.hasOwn(reasons, reason)
-    ? reasons[reason as keyof typeof reasons]
-    : undefined;
-});
+const issue = computed(() => hopAgingReason(preview.value?.unavailable_reason));
 watch(
   [checkedFacts, selection, () => props.disabled],
   ([data, key, disabled], _, cleanup) => {

@@ -38,7 +38,7 @@ from ..domain.tempered_volumes import (
 )
 from .beerjson_import import require_yeast
 from .catalog_projection import batch_summary
-from .hop_packages import HopPackages
+from .hop_packages import HopPackageNotFoundError, HopPackages
 from .hop_plan import (
     HopPlanOutdatedError,
     HopPlanStatus,
@@ -53,6 +53,7 @@ from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import tzinfo
 
     from ..domain.calculations.recipe_scaling import WaterAnchor
     from ..domain.calculations.water_volumes import WaterVolumeDefaults
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
         WaterPlan,
     )
     from ..models.generated.brew import PlannedBrew, StartedBrew
+    from ..models.generated.hop_package import HopPackage
     from ..models.generated.hop_plan import HopPlan, HopPlanAddition
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
@@ -153,12 +155,22 @@ class WaterPlanAcceptance(NamedTuple):
     confirmation: str
 
 
+class HopPlanPassportConflictError(ValueError):
+    """The selected live passport changed before the plan could be saved."""
+
+    def __init__(self, package_id: str) -> None:
+        self.package_id = package_id
+        super().__init__(package_id)
+
+
 class HopPlanDraft(NamedTuple):
     """An internal candidate tied to the batch revision that produced it."""
 
     batch_id: str
     revision: int
     plan: HopPlan
+    recipe_revision: int | None = None
+    package_revisions: Mapping[str, int] | None = None
 
 
 class ScalingPreview(NamedTuple):
@@ -473,36 +485,90 @@ class BatchPlanning:
         additions: Sequence[HopPlanAddition],
         *,
         expected_revision: int,
+        expected_recipe_revision: int | None = None,
+        refresh_aging: bool = False,
+        package_revisions: Mapping[str, int] | None = None,
+        time_zone: tzinfo | None = None,
     ) -> HopPlanDraft:
         """Prepare explicitly assigned doses, preserving any already pinned package."""
         with self._store.read_transaction():
             batch, brew = self._planned(batch_id, expected_revision)
-            recipe = self._recipe(brew["recipe_id"])
+            recipe = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
             plan: HopPlan = {
                 "basis": hop_plan_basis(batch, recipe),
                 "packages": {},
                 "additions": list(additions),
-                "unavailable_reason": "manual_plan",
+                "unavailable_reason": "aging_refreshed"
+                if refresh_aging
+                else "manual_plan",
             }
             if "ibu_estimate" in recipe["beerjson"]:
                 plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
             saved = batch.get("hop_plan")
             pinned = saved["packages"] if saved is not None else {}
-            evaluated_on = datetime.fromisoformat(brew["planned_at"]).date()
+            planned_at = datetime.fromisoformat(
+                brew["planned_at"].removesuffix("z") + "Z"
+                if brew["planned_at"].endswith("z")
+                else brew["planned_at"]
+            )
+            evaluated_on = (
+                planned_at.astimezone(time_zone)
+                if time_zone is not None
+                else planned_at
+            ).date()
             packages = HopPackages(self._store, self._loader)
+            checked_revisions: dict[str, int] = {}
             for package_id in dict.fromkeys(
                 item["package_id"] for item in additions if "package_id" in item
             ):
                 if package_id in pinned:
+                    if (
+                        package_revisions is not None
+                        and package_id in package_revisions
+                    ):
+                        raise HopPlanPassportConflictError(package_id)
                     snapshot = pinned[package_id]
+                    if refresh_aging:
+                        snapshot = snapshot_package(snapshot["passport"], evaluated_on)
                 else:
-                    snapshot = snapshot_package(
-                        packages.get(package_id).payload, evaluated_on
+                    package = self._hop_plan_passport(
+                        packages,
+                        package_id,
+                        package_revisions.get(package_id, 0)
+                        if package_revisions is not None
+                        else None,
                     )
+                    checked_revisions[package_id] = package.revision
+                    snapshot = snapshot_package(package.payload, evaluated_on)
                 plan["packages"][package_id] = snapshot
+            if package_revisions is not None:
+                for item in additions:
+                    if "package_id" in item:
+                        package_id = item["package_id"]
+                        name = plan["packages"][package_id]["passport"]["facts"]["name"]
+                        if item["variety"] != name.strip():
+                            raise HopPlanPassportConflictError(package_id)
             batch["hop_plan"] = plan
             validated = self._loader.batch_payload(batch)["hop_plan"]
-            return HopPlanDraft(batch_id, expected_revision, validated)
+            return HopPlanDraft(
+                batch_id,
+                expected_revision,
+                validated,
+                expected_recipe_revision,
+                checked_revisions,
+            )
+
+    @staticmethod
+    def _hop_plan_passport(
+        packages: HopPackages, package_id: str, expected_revision: int | None
+    ) -> StoredDocument[HopPackage]:
+        try:
+            passport = packages.get(package_id)
+        except HopPackageNotFoundError as error:
+            raise HopPlanPassportConflictError(package_id) from error
+        if expected_revision is not None and passport.revision != expected_revision:
+            raise HopPlanPassportConflictError(package_id)
+        return passport
 
     def refresh_hop_plan_aging(
         self, batch_id: str, *, expected_revision: int
@@ -536,7 +602,10 @@ class BatchPlanning:
         """Store an internal draft using CAS and the reviewed recipe basis."""
         with self._store.transaction():
             batch, brew = self._planned(draft.batch_id, draft.revision)
-            recipe = self._recipe(brew["recipe_id"])
+            recipe = self._current_recipe(brew["recipe_id"], draft.recipe_revision)
+            packages = HopPackages(self._store, self._loader)
+            for package_id, revision in (draft.package_revisions or {}).items():
+                self._hop_plan_passport(packages, package_id, revision)
             if calculation_basis(draft.plan["basis"]) != hop_plan_basis(batch, recipe):
                 raise HopPlanOutdatedError(draft.batch_id)
             if (

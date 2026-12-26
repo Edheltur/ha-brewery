@@ -317,6 +317,18 @@ def _boil_times(
     return start, end
 
 
+def boil_addition_remaining(recipe: RecipeType, timing: TimingType) -> int | None:
+    """Resolve a timed hop to seconds before the end of the entire boil."""
+    normalized = _normalize(recipe, timing, "boil")
+    if normalized is None:
+        return None
+    boil = recipe.get("boil")
+    _, remaining = _boil_times(
+        normalized, boil["boil_time"] if boil is not None else None
+    )
+    return remaining
+
+
 def boil_times(
     row: PlannedActionTime, boil_time: TimeType | None
 ) -> tuple[int | None, int | None]:
