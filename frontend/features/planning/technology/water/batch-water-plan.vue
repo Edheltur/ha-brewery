@@ -294,6 +294,15 @@ const {
             <p v-if="form.schema.some(({ name }) => name === 'expected_kettle_residual_volume')">
               {{ i18n.t("ui.planning.kettle_residual_hint") }}
             </p>
+            <ha-button
+              v-if="batch.scaling_outdated && !scaleRequired"
+              type="button"
+              appearance="plain"
+              :disabled="pending || reloadRequired"
+              @click="previewScale()"
+            >
+              {{ i18n.t("ui.planning.reconfirm_scale") }}
+            </ha-button>
             <p v-if="scaleError && !scaleWaiting" role="alert">
               {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
             </p>

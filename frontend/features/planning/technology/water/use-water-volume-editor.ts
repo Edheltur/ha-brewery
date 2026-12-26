@@ -285,19 +285,22 @@ export function useWaterVolumeEditor({
       initialMineralization.value = mineralizationDraft(previous);
       if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
       else selectedRemovalContext.value = undefined;
+      const editResidualIndependently =
+        batch.value?.scaling_outdated &&
+        form.value?.schema.some(({ name }) => name === "expected_kettle_residual_volume");
       mineralization.value =
         formView.value &&
         planningVolumes.value &&
         hasTargets.value &&
         restored.value?.mineralization !== null
           ? (restored.value?.mineralization ??
-            (batch.value?.scaling_outdated ? undefined : initialMineralization.value))
+            (editResidualIndependently ? undefined : initialMineralization.value))
           : undefined;
       const savedPreview = restored.value?.scalePreview;
       scaleRequired.value = Boolean(
         savedPreview ||
         restored.value?.restoreVolumes ||
-        (scaledDraft.value.scale_recipe && !batch.value?.scaling_outdated),
+        (scaledDraft.value.scale_recipe && !editResidualIndependently),
       );
       anchor.value = restored.value?.anchor ?? defaultAnchor();
       if (formView.value) {

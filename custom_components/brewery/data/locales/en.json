@@ -1637,6 +1637,7 @@
       "unsaved_water_changes": "There are unsaved changes",
       "restore_original_volumes": "Restore original water volumes",
       "scaling_error": "This recipe or water input cannot be scaled",
+      "reconfirm_scale": "Recalculate scale",
       "scaling_outdated": "Confirm the water volumes against the current recipe before starting",
       "scale_factor": "Recipe scale ×{scale}",
       "preparation_volume": "Water to prepare: {volume}",
