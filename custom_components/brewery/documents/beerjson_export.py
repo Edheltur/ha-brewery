@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from math import floor
 from sys import float_info
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from ..domain.efsm.addition_timing import is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
 from .export_water import ingredient_key, is_preparation_salt, project_water
+from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .recipe_water import recipe_targets_mg_l
 
@@ -129,8 +130,7 @@ def _export(
         _apply_report(recipe, report, notes)
     if batch is not None:
         _apply_hops(recipe, source, planned_hops, report, notes)
-        if "ibu_estimate" in recipe:
-            notes.append("IBU estimate retained from the recipe author.")
+        _apply_ibu(recipe, batch, planned_hops, notes, completed=report is not None)
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
         ingredients["miscellaneous_additions"] = [
@@ -154,6 +154,107 @@ def _export(
         {"unit": "mg/l", "values": targets} if targets else None,
         report is not None,
     )
+
+
+def _apply_ibu(
+    recipe: RecipeType,
+    batch: Batch,
+    plan: HopPlan | None,
+    notes: list[str],
+    *,
+    completed: bool,
+) -> None:
+    brew = batch["brew"]
+    if completed and "recipe" in brew:
+        stored = batch.get("factual_ibu")
+        reason = "no saved factual forecast"
+        if stored is not None:
+            notes.append(
+                f"SMPH from recorded brew facts ({stored['model_version']}, "
+                f"day {stored['age_days']}): {stored['status']}."
+            )
+            if stored["input_basis"] != factual_input_basis(batch, brew):
+                reason = "saved factual forecast is stale"
+            else:
+                value = stored.get("ibu_42")
+                if stored["status"] == "complete" and _exportable_ibu(value):
+                    _set_smph_ibu(recipe, value, notes)
+                    for name in ("volume", "gravity", "ph", "evaporation"):
+                        reading = stored["inputs"][name]
+                        source = reading["source"] or "unavailable"
+                        issue = f" ({reading['issue']})" if reading["issue"] else ""
+                        notes.append(f"SMPH {name} input: {source}{issue}.")
+                    for hop in stored["contributions"]:
+                        notes.append(
+                            f"Hop #{hop['index'] + 1} aging as of {hop['evaluated_on']}: "
+                            f"declared AA {hop['aa_pct']:g}%, estimated remaining AA "
+                            f"{hop['remaining_aa_pct']:g}%."
+                        )
+                    _note_plan_aging(plan, notes)
+                    return
+                reason = stored.get("reason", stored["status"])
+                if stored["status"] == "complete":
+                    reason = "invalid saved IBU"
+                if issues := stored.get("issues"):
+                    reason += f" ({', '.join(issues)})"
+    elif plan is not None:
+        forecast = plan.get("forecast")
+        if forecast is not None and _exportable_ibu(value := forecast["baseline_ibu"]):
+            notes.append(
+                f"SMPH from the accepted hop plan ({forecast['model_version']}, day 42)."
+            )
+            _set_smph_ibu(recipe, value, notes)
+            _note_plan_aging(plan, notes)
+            return
+        reason = plan.get("unavailable_reason", "invalid accepted IBU")
+    else:
+        reason = (
+            "saved hop plan is not current or was not pinned"
+            if "hop_plan" in batch
+            else "no accepted hop plan"
+        )
+
+    fallback = (
+        "IBU estimate retained from the recipe author."
+        if "ibu_estimate" in recipe
+        else "The source recipe has no IBU estimate."
+    )
+    notes.append(f"SMPH export unavailable: {reason}. {fallback}")
+
+
+def _exportable_ibu(value: float | None) -> TypeGuard[float]:
+    return value is not None and 0 <= value <= float_info.max
+
+
+def _set_smph_ibu(recipe: RecipeType, value: float, notes: list[str]) -> None:
+    recipe["ibu_estimate"] = {
+        "method": "Other",
+        "value": {"value": value, "unit": "IBUs"},
+    }
+    notes.append(
+        "Baseline model estimate of bitterness. Hop aging depends on the pinned storage assumptions."
+    )
+
+
+def _note_plan_aging(plan: HopPlan | None, notes: list[str]) -> None:
+    if plan is None:
+        return
+    for item in plan["additions"]:
+        if (package_id := item.get("package_id")) is None:
+            continue
+        package = plan["packages"][package_id]
+        label = (
+            f"Hop #{item['recipe_addition_index'] + 1} {item['variety']}, pinned "
+            f"package {package_id}, aging {package['aging_version']} "
+            f"as of {package['evaluated_on']}"
+        )
+        if (aging := package.get("aging")) is None:
+            notes.append(f"{label}: unavailable ({package['unavailable_reason']}).")
+        else:
+            notes.append(
+                f"{label}: AA retention factor {aging['factor']:g}, "
+                f"date basis {aging['start_source']}."
+            )
 
 
 def _boil_remaining(boil: StageDuration, instant: str) -> int | None:

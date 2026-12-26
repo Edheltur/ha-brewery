@@ -2,7 +2,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from brew_fixtures import completed_brew_batch
 from homeassistant.components.websocket_api.auth import AuthPhase
@@ -12,9 +12,11 @@ from ws_support import _RECIPE_NOTES, _START_MASH, WebSocketTestCase
 
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.beerjson_import import import_recipe
 from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
 )
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
 )
@@ -741,6 +743,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             if entry["type"] != "top_up_water_added"
         ]
 
+        author = {"method": "Tinseth", "value": {"unit": "IBUs", "value": 27}}
+        batch["brew"]["recipe"]["beerjson"]["ibu_estimate"] = author
+
         def insert(store: DocumentStore) -> None:
             with store.transaction():
                 store.insert("batch", batch["id"], batch, summary=batch_summary(batch))
@@ -770,6 +775,16 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             ).validate(report)
             return report
 
+        async def export():
+            response = await self._batch_command("export", batch_id=batch["id"])
+            document = response["result"]["document"]
+            recipe = import_recipe(document, 0, loader=DocumentLoader())
+            return document, recipe
+
+        _, legacy = await export()
+        self.assertEqual(legacy["ibu_estimate"], author)
+        self.assertIn("no saved factual forecast", legacy["notes"])
+
         before = await report()
         self.assertEqual(before["revision"], 1)
         self.assertEqual(before["factual_ibu"]["calculation"], {"action": "first"})
@@ -791,3 +806,31 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                 "reason": "already_calculated",
             },
         )
+
+        with patch(
+            "custom_components.brewery.documents.factual_ibu.prepare_hot_kinetics",
+            side_effect=AssertionError("export must use the archive"),
+        ) as kinetics:
+            document, recipe = await export()
+            self.assertEqual((await export())[0], document)
+            result = await self._batch_command(
+                "create_recipe", batch_id=batch["id"], name="Factual IBU"
+            )
+            kinetics.assert_not_called()
+        self.assertEqual(
+            result["result"]["recipe"]["beerjson"], {**recipe, "name": "Factual IBU"}
+        )
+        self.assertEqual(
+            recipe["ibu_estimate"],
+            {
+                "method": "Other",
+                "value": {
+                    "unit": "IBUs",
+                    "value": after["factual_ibu"]["actual"]["ibu_42"],
+                },
+            },
+        )
+        self.assertIn("from recorded brew facts (smph-1, day 42)", recipe["notes"])
+        final = await report()
+        self.assertEqual(final["revision"], after["revision"])
+        self.assertEqual(final["factual_ibu"], after["factual_ibu"])

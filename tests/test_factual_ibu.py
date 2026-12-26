@@ -17,6 +17,7 @@ from brew_fixtures import (
 )
 
 from custom_components.brewery.adapters.brew_report import report_result
+from custom_components.brewery.documents.beerjson_export import export_batch
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import batch_summary
 from custom_components.brewery.documents.factual_ibu import (
@@ -236,6 +237,54 @@ class FactualIbuTest(TestCase):
             ).read_text(encoding="utf-8")
         )
         return transfer, second
+
+    def test_export_distinguishes_historical_complete_partial_stale_and_unknown(self):
+        self._prepare_calendar_batch()
+        self._insert()
+        batch = self.journal.read(self.batch_id).payload
+
+        def export(current):
+            return export_batch(
+                current, None, profiles=None, observed_at=self.now, loader=self.loader
+            ).document["beerjson"]["recipes"][0]
+
+        with (
+            patch(_MODEL_VERSION, "next"),
+            patch(_KINETICS, side_effect=AssertionError("archive read only")),
+        ):
+            complete = export(batch)
+            self.assertEqual(
+                complete["ibu_estimate"],
+                {
+                    "method": "Other",
+                    "value": {"unit": "IBUs", "value": batch["factual_ibu"]["ibu_42"]},
+                },
+            )
+            self.assertIn("estimated remaining AA", complete["notes"])
+
+            author = batch["brew"]["recipe"]["beerjson"].get("ibu_estimate")
+            partial = deepcopy(batch)
+            partial["factual_ibu"]["status"] = "partial"
+            partial["factual_ibu"]["issues"] = ["unsupported_hop_use"]
+            output = export(partial)
+            self.assertEqual(output.get("ibu_estimate"), author)
+            self.assertIn("partial (unsupported_hop_use)", output["notes"])
+
+            stale = deepcopy(batch)
+            stale["factual_ibu"]["input_basis"] = "0" * 64
+            output = export(stale)
+            self.assertEqual(output.get("ibu_estimate"), author)
+            self.assertIn("saved factual forecast is stale", output["notes"])
+
+            unknown = deepcopy(batch)
+            archived = unknown["factual_ibu"]
+            for field in ("ibu_42", "age_a", "age_b", "malt_ibu", "contributions"):
+                del archived[field]
+            archived.update(status="unavailable", reason="outside_model")
+            output = export(self.loader.batch_payload(unknown))
+            self.assertEqual(output.get("ibu_estimate"), author)
+            self.assertIn("outside_model", output["notes"])
+        self.assertEqual(self.journal.read(self.batch_id).payload, batch)
 
     def test_correcting_only_pitch_time_keeps_the_archived_calculation(self):
         transfer, second = self._prepare_calendar_batch()

@@ -447,6 +447,65 @@ class HopPlanTest(unittest.TestCase):
                     self.planning.accept_hop_plan(draft._replace(plan=plan))
                 self.assertEqual(self.planning.read(self.batch_id), saved)
 
+    def test_export_uses_only_the_current_or_pinned_accepted_forecast(self):
+        self._prepare_export_plan("Saaz")
+        manual = self._export_hops()
+        self.assertEqual(manual["ibu_estimate"], self.beer["ibu_estimate"])
+        self.assertIn("manual_plan", manual["notes"])
+
+        # Represent a future accepted direct forecast without opening acceptance here.
+        updated = deepcopy(self.batch.payload)
+        plan = updated["hop_plan"]
+        del plan["unavailable_reason"]
+        plan["forecast"] = {
+            "baseline_ibu": 0,
+            "model_version": "smph-1",
+            "input_basis": "0" * 64,
+        }
+        validated = self.loader.batch_payload(updated)
+        with self.store.transaction():
+            revision = self.store.replace(
+                "batch",
+                self.batch_id,
+                validated,
+                expected_revision=self.batch.revision,
+                summary=batch_summary(validated),
+            )
+
+        expected = {"method": "Other", "value": {"unit": "IBUs", "value": 0}}
+        current = self._export_hops()
+        self.assertEqual(current["ibu_estimate"], expected)
+        self.assertIn("accepted hop plan (smph-1, day 42)", current["notes"])
+        self.assertIn("pinned package", current["notes"])
+        self.assertEqual(current["ingredients"], manual["ingredients"])
+
+        original_gravity = self.beer.get("original_gravity")
+        self.beer["original_gravity"] = {"unit": "sg", "value": 1.075}
+        self.reimport()
+        stale = self._export_hops()
+        self.assertEqual(stale["ibu_estimate"], self.beer["ibu_estimate"])
+        self.assertIn("saved hop plan is not current", stale["notes"])
+        if original_gravity is None:
+            self.beer.pop("original_gravity")
+        else:
+            self.beer["original_gravity"] = original_gravity
+        self.reimport()
+
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        self.assertEqual(self._export_hops()["ibu_estimate"], expected)
+        BrewJournal(self.store, self.loader, {}).execute(
+            self.batch_id,
+            "cancel_brew",
+            {},
+            expected_revision=started.revision,
+            occurred_at=BREW_START + timedelta(hours=1),
+        )
+        self.assertEqual(self._export_hops()["ibu_estimate"], expected)
+
     def test_partial_dates_distinguish_conflicts_and_keep_original_precision(self):
         month = {"precision": "month", "value": "2026-01", "source": "label"}
         facts = {"name": "Cascade", "observed_on": "2026-03-01", "purchased": month}
