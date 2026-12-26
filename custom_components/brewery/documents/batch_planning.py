@@ -53,7 +53,7 @@ from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from datetime import tzinfo
 
     from ..domain.calculations.recipe_scaling import WaterAnchor
@@ -617,7 +617,13 @@ class BatchPlanning:
         with self._store.read_transaction():
             self._checked_hop_plan_batch(draft)
 
-    def accept_hop_plan(self, draft: HopPlanDraft) -> StoredDocument[Batch]:
+    def accept_hop_plan(
+        self,
+        draft: HopPlanDraft,
+        *,
+        confirm: Callable[[HopPlanDraft], tuple[float, str, float | None]]
+        | None = None,
+    ) -> StoredDocument[Batch]:
         """Store an internal draft using CAS and the reviewed recipe basis."""
         with self._store.transaction():
             batch = self._checked_hop_plan_batch(draft)
@@ -630,7 +636,18 @@ class BatchPlanning:
                 raise ValueError(
                     "Only manual hop plans with an explicit reason can be accepted"
                 )
-            batch["hop_plan"] = draft.plan
+            plan = draft.plan.copy()
+            if confirm is not None:
+                ibu, model, target = confirm(draft)
+                plan.pop("unavailable_reason", None)
+                plan["forecast"] = {
+                    "baseline_ibu": ibu,
+                    "model_version": model,
+                    "input_basis": _fingerprint(draft.plan),
+                }
+                if target is not None:
+                    plan["target_ibu"] = target
+            batch["hop_plan"] = plan
             return self._update(batch, draft.revision)
 
     def recipe(self, batch: Batch) -> Recipe:

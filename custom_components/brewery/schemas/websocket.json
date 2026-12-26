@@ -80,11 +80,17 @@
         "budget"
       ]
     },
+    "HopCalculationMissingInput": {
+      "title": "HopCalculationMissingInput",
+      "type": "string",
+      "enum": ["original_gravity", "boil", "pre_boil_volume", "chiller", "extract_contribution"]
+    },
     "HopCalculationColumn": {
       "title": "HopCalculationColumn",
       "type": "object",
       "properties": {
         "status": {"$ref": "#/$defs/HopCalculationColumnStatus"},
+        "improved_at_limit": {"type": "boolean"},
         "factor": {
           "type": [
             "number",
@@ -132,6 +138,13 @@
         },
         "model": {
           "const": "smph-1"
+        },
+        "confirmation_id": {"type": "string"},
+        "missing_inputs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/HopCalculationMissingInput"},
+          "uniqueItems": true,
+          "minItems": 1
         },
         "post_boil_l": {"type": "number", "exclusiveMinimum": 0},
         "evaporation_l": {"type": "number", "minimum": 0},
@@ -1954,6 +1967,7 @@
                 "additions": {
                   "$ref": "#/$defs/ManualHopAdditions"
                 },
+                "confirmation_id": {"type": "string"},
                 "refresh_aging": {
                   "type": "boolean"
                 }
@@ -2788,6 +2802,7 @@
         "unknown_hop_aa_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
         "hop_editor_rows": {"type": "array", "items": {"$ref": "#/$defs/HopEditorRow"}},
         "hop_plan_outdated": {"type": "boolean"},
+        "effective_hop_ibu": {"type": "number", "minimum": 0},
         "grain_snapshot": {"$ref": "#/$defs/GrainPreview"},
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "water_plan_status": {

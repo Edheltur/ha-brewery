@@ -13,6 +13,7 @@ from pathlib import Path
 from sys import float_info
 from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import probatio
@@ -80,7 +81,11 @@ from .brew_commands import run_brew_command
 from .brew_state import started
 from .catalog_events import CATALOG_SIGNAL
 from .fermentation import async_transfer_flow
-from .hop_calculation import calculate_hop_draft
+from .hop_calculation import (
+    HopConfirmation,
+    HopConfirmationStaleError,
+    calculate_hop_draft,
+)
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
@@ -710,6 +715,7 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
 
 _HOP_SEARCH = HassKey["asyncio.Future[Any]"]("brewery_hop_search")
 _HOP_CALCULATION_SESSION = object()
+_HOP_CONFIRMATION_SESSION = object()
 _HOP_CALCULATION_TTL = 15.0
 _HOP_CALCULATION_COMMANDS = {
     "brewery/batches/preview_hop_calculation",
@@ -831,7 +837,64 @@ async def _async_hop_calculation(
                 )
             )
             require_current_session()
+            _cache_hop_confirmation(hass, connection, storage, time_zone, draft, result)
             return result
+
+
+def _cache_hop_confirmation(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    storage: BreweryStorage,
+    time_zone: str,
+    draft: HopPlanDraft,
+    result: HopCalculation,
+) -> None:
+    if result["current"]["status"] != "available":
+        return
+    user = connection.user
+    refresh_token_id = connection.refresh_token_id
+
+    def session_current() -> bool:
+        # This predicate also runs in the storage worker, immediately before CAS.
+        return (
+            connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket
+            and connection.user is user
+            and user.is_active
+            and connection.refresh_token_id == refresh_token_id
+            and hass.config.time_zone == time_zone
+            and hass.data.get(STORAGE) is storage
+        )
+
+    ticket = HopConfirmation(
+        str(uuid4()), monotonic() + _HOP_CALCULATION_TTL, draft, result, session_current
+    )
+    connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
+    result["confirmation_id"] = ticket.id
+
+    def expire_ticket() -> None:
+        if connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket:
+            del connection.subscriptions[_HOP_CONFIRMATION_SESSION]
+
+    asyncio.get_running_loop().call_later(_HOP_CALCULATION_TTL, expire_ticket)
+
+
+def _hop_save_confirmation(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> HopConfirmation | None:
+    if msg["type"] != "brewery/batches/save_hop_plan":
+        return None
+    confirmation_id = msg.get("confirmation_id")
+    if confirmation_id is None:
+        return None
+    ticket = connection.subscriptions.get(_HOP_CONFIRMATION_SESSION)
+    if (
+        not isinstance(ticket, HopConfirmation)
+        or ticket.id != confirmation_id
+        or not ticket.is_current()
+    ):
+        raise HopConfirmationStaleError
+    return ticket
 
 
 @websocket_api.async_response
@@ -853,6 +916,7 @@ async def _async_planning(
                 hass, storage, connection, msg, time_zone
             )
         else:
+            confirmation = _hop_save_confirmation(connection, msg)
             result = await storage.async_run(
                 lambda store: run_planning_command(
                     store,
@@ -862,8 +926,16 @@ async def _async_planning(
                     _bjcp_catalog,
                     _glassware,
                     _create_recipe_heading,
+                    confirmation,
                 )
             )
+    except HopConfirmationStaleError:
+        connection.send_error(
+            msg["id"],
+            "hop_confirmation_stale",
+            "The exact hop preview has expired or changed",
+        )
+        return
     except HopCalculationBusyError:
         connection.send_error(
             msg["id"], "hop_calculation_busy", "Hop calculation is busy"

@@ -80,6 +80,7 @@ class Column:
     dose: Dose
     scenario_forecast: Forecast
     reason: SearchUnavailable | ForecastUnavailable | None = None
+    improved_at_limit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,7 +378,9 @@ class _Comparison:
                 if rows is self.actual
                 else self.context._dose(self.actual, grams)
             )
-            return Column(float(scale.anchor), dose, capped, found), scale
+            return Column(
+                float(scale.anchor), dose, capped, found, improved_at_limit=True
+            ), scale
         return Column(float(anchor.anchor), fallback, baseline, found), anchor
 
 
