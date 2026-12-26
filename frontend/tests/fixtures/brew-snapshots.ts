@@ -122,3 +122,30 @@ export function brewReport(revision: number, overrides: Partial<BrewReport> = {}
     ...overrides,
   };
 }
+
+export function completedBrewWithNote(batch_id: string, note: string): BrewState {
+  return brewSnapshot({
+    batch_id,
+    stage: "completed",
+    journal: [
+      {
+        stage: "boil",
+        entered_at: brewStart,
+        duration_seconds: 3600,
+        entries: [
+          {
+            entry: {
+              id: batch_id,
+              type: "note",
+              stage: "boil",
+              occurred_at: brewStart,
+              text: note,
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          },
+        ],
+      },
+    ],
+  });
+}
