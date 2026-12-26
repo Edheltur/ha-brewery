@@ -270,6 +270,7 @@ if (params.has("spacingJournal")) {
 
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 const hopReport = params.has("hopReport");
+const hopRefinementReport = hopReport && params.has("hopRefinementReport");
 const reportHopName = "Northern Brewer Cascade with a long cultivar designation";
 const reportHopAdditions = [
   {
@@ -892,6 +893,16 @@ const callWS = async (msg) => {
         batch: {
           id: hopReport ? msg.batch_id : "batch-1",
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
+          ...(hopRefinementReport && {
+            hop_plan_at_start: "plan",
+            hop_plan: {
+              additions: [
+                { recipe_addition_index: 0, variety: reportHopName, grams: 31.5 },
+                { recipe_addition_index: 1, variety: "Saaz", grams: 12 },
+              ],
+              packages: {},
+            },
+          }),
           brew:
             batchStatus === "planned" || notesBeforeStart
               ? { recipe_id: recipe.id, planned_at: date }
@@ -998,10 +1009,25 @@ const callWS = async (msg) => {
         cooling: [],
         ph: [],
         density: [],
+        ...(hopRefinementReport && {
+          planned_hops: [
+            { index: 0, name: reportHopName, amount: { value: 35, unit: "g" } },
+            { index: 1, name: "Saaz", amount: { value: 12, unit: "g" } },
+          ],
+        }),
         additions: hopReport ? reportHopAdditions : [],
         ...(hopReport && {
           factual_ibu: {
-            accepted: null,
+            accepted: hopRefinementReport
+              ? { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) }
+              : null,
+            ...(hopRefinementReport && {
+              at_start: {
+                baseline_ibu: 26.1,
+                model_version: "smph-1",
+                input_basis: "b".repeat(64),
+              },
+            }),
             ...(reportHopCalculated && {
               fermenters:
                 msg.batch_id === "batch-2"

@@ -1,9 +1,10 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark, calendar = false) {
+async function open(page, url, language, dark, calendar = false, refinement = false) {
   const params = new URLSearchParams({ batch: "completed", hopReport: "", lang: language });
   if (dark) params.set("dark", "");
   if (calendar) params.set("hopCalendar", "");
+  if (refinement) params.set("hopRefinementReport", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").first().click();
@@ -16,6 +17,25 @@ async function open(page, url, language, dark, calendar = false) {
   const section = card.locator(".report-hops");
   const button = section.locator("ha-button").getByRole("button");
   const details = section.locator("ha-expansion-panel #summary");
+  if (refinement) {
+    await details.click();
+    async function check() {
+      const expected = language === "ru" ? ["35 г", "12 г"] : ["35 g", "12 g"];
+      const planned = section.locator("tbody tr td:first-of-type");
+      assert.deepEqual(await planned.allTextContents(), expected);
+      assert.match(await section.locator(":scope > dl dd").first().innerText(), /25[,.]3/);
+      const startLabel = await page.evaluate(() => fixture.message("brew.report.hops.at_start"));
+      assert.match(
+        await section
+          .getByText(startLabel, { exact: true })
+          .evaluate((node) => node.nextElementSibling.textContent),
+        /26[,.]1/,
+      );
+      assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    }
+    await section.locator("tbody tr").first().waitFor();
+    return { card, check };
+  }
   if (calendar) {
     await details.click();
     const forecasts = section.locator(".fermenter-forecast");
@@ -196,4 +216,9 @@ module.exports.calendar = {
     section: { selector: ".report-hops", properties: ["width", "font-size"] },
     first: { selector: ".fermenter-forecast:first-of-type", properties: ["width", "font-size"] },
   },
+};
+
+module.exports.refinement = {
+  open: (page, url, language, dark) => open(page, url, language, dark, false, true),
+  targets: module.exports.targets,
 };

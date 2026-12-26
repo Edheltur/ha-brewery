@@ -5,11 +5,13 @@
 import asyncio
 import json
 import logging
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from sys import float_info
+from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
@@ -39,7 +41,7 @@ from ..documents.beerjson_export import (
     is_completed_brew,
 )
 from ..documents.beerjson_import import MissingYeastError, load_recipes
-from ..documents.brew_journal import BrewNotStartedError
+from ..documents.brew_journal import BrewJournal, BrewNotStartedError
 from ..documents.catalog_projection import (
     recipe_summaries,
     recipe_summary,
@@ -73,7 +75,9 @@ from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.efsm import CommandUnavailable
 from ..domain.storage.sqlite import RevisionConflictError, StorageFormatError
 from ..serialization.strict_json import dumps
+from . import hop_refinement
 from .brew_commands import run_brew_command
+from .brew_state import started
 from .catalog_events import CATALOG_SIGNAL
 from .fermentation import async_transfer_flow
 from .hop_calculation import calculate_hop_draft
@@ -83,12 +87,12 @@ from .preparation import async_send_preparation, selected_preparation
 from .recipe_diagnostics import recipe_diagnostics, style_diagnostics
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.batch import Batch
+    from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.hop_package import HopPackage
@@ -111,6 +115,7 @@ if TYPE_CHECKING:
         RecipeResult,
         RecipeWaterOptions,
     )
+    from .hop_refinement import HopRefinementSnapshot
     from .storage import BreweryStorage
 
 STORAGE = HassKey["BreweryStorage"]("brewery_storage")
@@ -703,7 +708,7 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
 }
 
 
-_HOP_SEARCH = HassKey["asyncio.Future[HopCalculation]"]("brewery_hop_search")
+_HOP_SEARCH = HassKey["asyncio.Future[Any]"]("brewery_hop_search")
 _HOP_CALCULATION_SESSION = object()
 _HOP_CALCULATION_TTL = 15.0
 _HOP_CALCULATION_COMMANDS = {
@@ -720,30 +725,18 @@ class HopCalculationStaleError(ValueError):
     """The calculation can no longer be delivered to the originating session."""
 
 
-async def _async_hop_calculation(
+@contextmanager
+def _hop_calculation_session(
     hass: HomeAssistant,
     storage: BreweryStorage,
     connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
     time_zone: str,
-) -> HopCalculation:
-    search = msg["type"] == "brewery/batches/search_hop_calculation"
+    search: bool,
+) -> Iterator[tuple[Callable[[], None], asyncio.Timeout]]:
     if (search and _HOP_SEARCH in hass.data) or (
         _HOP_CALCULATION_SESSION in connection.subscriptions
     ):
         raise HopCalculationBusyError
-
-    def snapshot(store: DocumentStore) -> HopPlanDraft:
-        loader = _loader()
-        return BatchPlanning(store, loader).draft_hop_plan(
-            msg["batch_id"],
-            loader.manual_hop_additions(msg["additions"]),
-            expected_revision=msg["expected_revision"],
-            expected_recipe_revision=msg["expected_recipe_revision"],
-            refresh_aging=msg["refresh_aging"],
-            package_revisions=msg["package_revisions"],
-            time_zone=ZoneInfo(time_zone),
-        )
 
     active = True
     user = connection.user
@@ -768,26 +761,69 @@ async def _async_hop_calculation(
         ):
             raise HopCalculationStaleError
 
-    def release(job: asyncio.Future[HopCalculation]) -> None:
+    connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
+    deadline = asyncio.timeout_at(expires)
+    try:
+        yield require_current_session, deadline
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise HopCalculationStaleError from error
+    finally:
+        connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
+
+
+async def _async_hop_worker[Result](
+    hass: HomeAssistant, search: bool, calculate: Callable[[], Result]
+) -> Result:
+    if search and _HOP_SEARCH in hass.data:
+        raise HopCalculationBusyError
+
+    def release(job: asyncio.Future[Result]) -> None:
         if hass.data.get(_HOP_SEARCH) is job:
             del hass.data[_HOP_SEARCH]
         if not job.cancelled():
             job.exception()
 
-    connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
-    deadline = asyncio.timeout_at(expires)
-    try:
+    job = hass.async_add_executor_job(calculate)
+    if search:
+        hass.data[_HOP_SEARCH] = job
+    job.add_done_callback(release)
+    return await asyncio.shield(job)
+
+
+async def _async_hop_calculation(
+    hass: HomeAssistant,
+    storage: BreweryStorage,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    time_zone: str,
+) -> HopCalculation:
+    search = msg["type"] == "brewery/batches/search_hop_calculation"
+
+    def snapshot(store: DocumentStore) -> HopPlanDraft:
+        loader = _loader()
+        return BatchPlanning(store, loader).draft_hop_plan(
+            msg["batch_id"],
+            loader.manual_hop_additions(msg["additions"]),
+            expected_revision=msg["expected_revision"],
+            expected_recipe_revision=msg["expected_recipe_revision"],
+            refresh_aging=msg["refresh_aging"],
+            package_revisions=msg["package_revisions"],
+            time_zone=ZoneInfo(time_zone),
+        )
+
+    with _hop_calculation_session(hass, storage, connection, time_zone, search) as (
+        require_current_session,
+        deadline,
+    ):
         async with deadline:
             require_current_session()
             draft = await storage.async_run(snapshot)
             require_current_session()
-            if search and _HOP_SEARCH in hass.data:
-                raise HopCalculationBusyError
-            job = hass.async_add_executor_job(calculate_hop_draft, draft, search)
-            if search:
-                hass.data[_HOP_SEARCH] = job
-            job.add_done_callback(release)
-            result = await asyncio.shield(job)
+            result = await _async_hop_worker(
+                hass, search, partial(calculate_hop_draft, draft, search)
+            )
             require_current_session()
             await storage.async_run(
                 lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(
@@ -796,12 +832,6 @@ async def _async_hop_calculation(
             )
             require_current_session()
             return result
-    except TimeoutError as error:
-        if not deadline.expired():
-            raise
-        raise HopCalculationStaleError from error
-    finally:
-        connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
 
 
 @websocket_api.async_response
@@ -1029,6 +1059,207 @@ def _brew_input_placeholders(
     if isinstance(error, SampleFormError):
         return {"path": error.field, "field_message_key": error.message_key}
     return None
+
+
+_HOP_PROPOSAL = object()
+
+
+@dataclass(slots=True)
+class _HopProposal:
+    batch_id: str
+    revision: int
+    proposal_id: str
+    correction: HopCorrection
+    expires: float
+    user: object
+    token: str | None
+    storage: BreweryStorage
+    time_zone: str
+    active: bool = True
+
+    def __call__(self) -> None:
+        self.active = False
+
+
+@websocket_api.async_response
+async def _async_calculate_hop_refinement(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+
+    def snapshot(store: DocumentStore) -> HopRefinementSnapshot:
+        document = BrewJournal(store, _loader(), {}).read(msg["batch_id"])
+        if document.revision != msg["expected_revision"]:
+            raise HopCalculationStaleError
+        return hop_refinement.refinement_snapshot(
+            document, started(document.payload), datetime.now(UTC)
+        )
+
+    time_zone = hass.config.time_zone
+    try:
+        with _hop_calculation_session(hass, storage, connection, time_zone, True) as (
+            check,
+            deadline,
+        ):
+            async with deadline:
+                check()
+                original = await storage.async_run(snapshot)
+                check()
+                response, correction = await _async_hop_worker(
+                    hass, True, partial(hop_refinement.calculate_refinement, original)
+                )
+                check()
+                current = await storage.async_run(snapshot)
+                check()
+                if current.document != original.document:
+                    raise HopCalculationStaleError
+    except HopCalculationBusyError:
+        connection.send_error(
+            msg["id"], "hop_calculation_busy", "Hop calculation is busy"
+        )
+        return
+    except HopCalculationStaleError:
+        connection.send_error(
+            msg["id"],
+            "hop_calculation_stale",
+            "Refresh the batch before calculating again",
+        )
+        return
+    except (CommandUnavailable, BrewNotStartedError) as error:
+        connection.send_error(msg["id"], "brew_action_unavailable", str(error))
+        return
+
+    if previous := connection.subscriptions.pop(_HOP_PROPOSAL, None):
+        previous()
+    if correction is not None:
+        proposal = _HopProposal(
+            response["batch_id"],
+            response["revision"],
+            response["proposal_id"],
+            correction,
+            monotonic() + _HOP_CALCULATION_TTL,
+            connection.user,
+            connection.refresh_token_id,
+            storage,
+            time_zone,
+        )
+        connection.subscriptions[_HOP_PROPOSAL] = proposal
+
+        def expire() -> None:
+            if connection.subscriptions.get(_HOP_PROPOSAL) is proposal:
+                connection.subscriptions.pop(_HOP_PROPOSAL)()
+
+        asyncio.get_running_loop().call_later(_HOP_CALCULATION_TTL, expire)
+    connection.send_result(msg["id"], response)
+
+
+@websocket_api.async_response
+async def _async_mutate_hop_refinement(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
+    proposal = connection.subscriptions.get(_HOP_PROPOSAL)
+    applying = msg["type"] == "brewery/brews/apply_hop_refinement"
+    if applying and (
+        not isinstance(proposal, _HopProposal)
+        or (proposal.batch_id, proposal.revision, proposal.proposal_id)
+        != (msg["batch_id"], msg["expected_revision"], msg["proposal_id"])
+    ):
+        connection.send_error(
+            msg["id"], "hop_calculation_stale", "Calculate a new proposal"
+        )
+        return
+
+    active = True
+    user = connection.user
+    token = connection.refresh_token_id
+    zone = hass.config.time_zone
+    key = object()
+
+    def disconnect() -> None:
+        nonlocal active
+        active = False
+
+    def check() -> None:
+        if (
+            not active
+            or connection.user is not user
+            or not user.is_active
+            or connection.refresh_token_id != token
+            or hass.data.get(STORAGE) is not storage
+            or hass.config.time_zone != zone
+            or (
+                applying
+                and (
+                    not isinstance(proposal, _HopProposal)
+                    or not proposal.active
+                    or zone != proposal.time_zone
+                    or monotonic() >= proposal.expires
+                    or user is not proposal.user
+                    or token != proposal.token
+                    or storage is not proposal.storage
+                    or connection.subscriptions.get(_HOP_PROPOSAL) is not proposal
+                )
+            )
+        ):
+            raise HopCalculationStaleError
+
+    def run(store: DocumentStore) -> dict[str, object]:
+        check()
+        correction = (
+            proposal.correction
+            if applying and isinstance(proposal, _HopProposal)
+            else None
+        )
+        return run_brew_command(
+            store,
+            _loader(),
+            msg,
+            ZoneInfo(zone),
+            correction=correction,
+            verify_correction=check,
+        )
+
+    connection.subscriptions[key] = disconnect
+    try:
+        result = await storage.async_run(run)
+    except HopCalculationStaleError:
+        if active:
+            connection.send_error(
+                msg["id"],
+                "hop_calculation_stale",
+                "Refresh the batch before continuing",
+            )
+        return
+    except (CommandUnavailable, BrewNotStartedError) as error:
+        if active:
+            connection.send_error(msg["id"], "brew_action_unavailable", str(error))
+        return
+    finally:
+        connection.subscriptions.pop(key, None)
+
+    if result.get("outcome") == "applied":
+        if (
+            isinstance(proposal, _HopProposal)
+            and proposal.batch_id == msg["batch_id"]
+            and connection.subscriptions.get(_HOP_PROPOSAL) is proposal
+        ):
+            connection.subscriptions.pop(_HOP_PROPOSAL)()
+        _notify_brew_commit(
+            hass,
+            _brew_signal(msg["batch_id"]),
+            msg["type"],
+            cast("dict[str, Any]", result["state"]),
+        )
+    if (
+        active
+        and connection.user is user
+        and connection.refresh_token_id == token
+        and user.is_active
+    ):
+        connection.send_result(msg["id"], result)
 
 
 @websocket_api.async_response
@@ -1486,6 +1717,9 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/start": _async_planning,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
+        "brewery/brews/calculate_hop_refinement": _async_calculate_hop_refinement,
+        "brewery/brews/apply_hop_refinement": _async_mutate_hop_refinement,
+        "brewery/brews/reset_hop_refinement": _async_mutate_hop_refinement,
         "brewery/brews/calculate_factual_ibu": _async_brew,
         "brewery/brews/fermentation": _async_fermentation,
         "brewery/brews/subscribe": _async_brew,

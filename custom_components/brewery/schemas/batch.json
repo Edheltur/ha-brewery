@@ -332,6 +332,24 @@
       },
       "description": "Versioned SMPH basis and estimate at 42 days, or the reason it is unavailable."
     },
+    "hop_correction": {
+      "type": "object",
+      "description": "Last accepted brew-day correction. The start plan remains pinned separately.",
+      "properties": {
+        "proposal_id": {"type": "string", "minLength": 1},
+        "grams": {
+          "type": "object",
+          "propertyNames": {"pattern": "^(0|[1-9][0-9]*)$"},
+          "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1.7976931348623157e+308},
+          "minProperties": 1
+        },
+        "forecast": {"$ref": "hop-plan.json#/$defs/HopPlanForecast"},
+        "calculated_at": {"type": "string", "format": "date-time"},
+        "basis": {"$ref": "#/$defs/HopRefinementBasis"}
+      },
+      "required": ["proposal_id", "grams", "forecast", "calculated_at", "basis"],
+      "additionalProperties": false
+    },
     "hop_plan_at_start": {"enum": ["plan", "recipe"]},
     "hop_plan": {
       "$ref": "hop-plan.json"
@@ -414,6 +432,28 @@
     "brew"
   ],
   "$defs": {
+    "HopRefinementBasis": {
+      "type": "object",
+      "properties": {
+        "volume_id": {"type": "string"},
+        "density_id": {"type": "string"},
+        "ph_id": {"type": "string"},
+        "post_boil_l": {"type": "number"},
+        "post_boil_sg": {"type": "number"},
+        "post_boil_ph": {"type": "number"},
+        "volume_source": {"type": "string"},
+        "density_source": {"type": "string"},
+        "ph_source": {"type": "string"},
+        "volume_issue": {"type": "string"},
+        "density_issue": {"type": "string"},
+        "ph_issue": {"type": "string"},
+        "evaporation_l": {"type": "number"},
+        "boil_minutes": {"type": "number"},
+        "boiling_c": {"type": "number"},
+        "chiller": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
     "FactualIbuReading": {
       "type": "object",
       "properties": {
@@ -427,6 +467,10 @@
     }
   },
   "allOf": [
+    {
+      "if": {"required": ["hop_correction"]},
+      "then": {"required": ["hop_plan_at_start"], "properties": {"hop_plan_at_start": {"const": "plan"}}}
+    },
     {
       "if": {"required": ["factual_ibu"]},
       "then": {

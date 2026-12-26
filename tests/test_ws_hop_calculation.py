@@ -1,8 +1,14 @@
 """Read-only hop calculation and cancellation at the HA WS boundary."""
 
 import asyncio
+import json
+from copy import deepcopy
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event
 from unittest.mock import patch
+from uuid import uuid4
 
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
@@ -12,6 +18,8 @@ from ws_support import WebSocketTestCase, receive
 from custom_components.brewery.adapters import websocket
 from custom_components.brewery.adapters.hop_calculation import calculate_hop_draft
 from custom_components.brewery.adapters.storage import storage_access
+from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.hop_projection import effective_plan
 from custom_components.brewery.domain.calculations.hot_wort_profile import (
     CoolingMethod,
     build_hot_profile,
@@ -28,7 +36,7 @@ from custom_components.brewery.domain.calculations.smph_kinetics import (
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
-    async def _draft(self, *, scaled=False, pre_boil_l=28):
+    async def _draft(self, *, scaled=False, pre_boil_l=28, hop_minutes=60):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
@@ -41,7 +49,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "name": "A",
                 "alpha_acid": {"unit": "%", "value": 6},
                 "amount": {"unit": "g", "value": 20 / scale},
-                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 60}},
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": {"unit": "min", "value": hop_minutes},
+                },
             }
         ]
         if scaled:
@@ -125,6 +136,740 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 }
             ],
         }, recipe_id
+
+    async def _started_refinement(self, *, hop_minutes=60):
+        request, _ = await self._draft(pre_boil_l=31.5, hop_minutes=hop_minutes)
+        batch_id = request["batch_id"]
+        saved = await self._batch_command("save_hop_plan", **request)
+        self.assertTrue(saved["success"], saved)
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=saved["result"]["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        storage = self.hass.data[websocket.STORAGE]
+
+        def arrange(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            plan = batch["hop_plan"]
+            del plan["unavailable_reason"]
+            plan["forecast"] = {
+                "baseline_ibu": 12,
+                "model_version": "smph-1",
+                "input_basis": "0" * 64,
+            }
+            brew = batch["brew"]
+            at = datetime.now(UTC).isoformat()
+            plan["basis"]["conditions"]["expected_kettle_residual_volume"] = 3
+            batch["clarifications"]["expected_kettle_residual_volume"] = {
+                "volume": {"unit": "l", "value": 3},
+                "temperature": {"unit": "C", "value": 20},
+            }
+            brew["process"]["initial_stage"] = "pre_boil"
+            brew["started_at"] = at
+            brew["journal"] = []
+            brew["instruments"] = self._ph_instrument()
+            return self._write_refinement_fixture(store, before, batch)
+
+        revision = await storage.async_run(arrange)
+        self.client = self._connect(admin=False)
+        return storage, batch_id, revision
+
+    @staticmethod
+    def _ph_instrument():
+        data = (
+            Path(websocket.__file__).resolve().parents[1] / "data" / "instruments.json"
+        )
+        return [
+            row
+            for row in json.loads(data.read_text())["profiles"]
+            if row["name"] == "ph818"
+        ]
+
+    @staticmethod
+    def _write_refinement_fixture(store, before, batch):
+        with store.transaction():
+            return store.replace(
+                "batch",
+                batch["id"],
+                batch,
+                summary=batch_summary(batch),
+                expected_revision=before.revision,
+            )
+
+    # The numerical search has its own directed tests. Here the worker is
+    # controlled independently of the session, SQLite and projection.
+    @staticmethod
+    def _refinement_proposal(snapshot):
+        batch_id = snapshot.document.payload["id"]
+        return (
+            {
+                "batch_id": batch_id,
+                "revision": snapshot.document.revision,
+                "basis": {},
+                "target_ibu_42": 12,
+                "current_grams": [31.5],
+                "current": {"status": "available", "ibu_42": 11},
+                "proposal_id": "explicit-result",
+                "proposed_grams": [35],
+                "proposed_ibu_42": 12.0005,
+            },
+            {
+                "proposal_id": "explicit-result",
+                "grams": {"0": 35},
+                "forecast": {
+                    "baseline_ibu": 12.0005,
+                    "model_version": "smph-1",
+                    "input_basis": "1" * 64,
+                },
+                "calculated_at": snapshot.observed_at.isoformat(),
+                "basis": {},
+            },
+        )
+
+    async def test_poststart_proposal_uses_one_revision_and_reset_preserves_start(self):
+        storage, batch_id, revision = await self._started_refinement()
+
+        async def read():
+            return await storage.async_run(lambda store: store.read("batch", batch_id))
+
+        async def command(name, rev, **fields):
+            return await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+
+        before = await read()
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ) as worker:
+            response = await command("calculate_hop_refinement", revision)
+            self.assertTrue(response["success"], response)
+            self.assertEqual(await read(), before)
+            applied = await command(
+                "apply_hop_refinement", revision, proposal_id="explicit-result"
+            )
+            self.assertTrue(applied["success"], applied)
+            self.assertEqual(applied["result"]["outcome"], "applied")
+            self.assertEqual(
+                applied["result"]["state"]["hop_correction"]["grams"], {"0": 35}
+            )
+            corrected = await read()
+            self.assertEqual(corrected.revision, revision + 1)
+            self.assertEqual(corrected.payload["brew"], before.payload["brew"])
+            self.assertEqual(corrected.payload["hop_plan"], before.payload["hop_plan"])
+            plan = effective_plan(
+                corrected.payload, corrected.payload["brew"]["recipe"]
+            )
+            self.assertEqual(plan["additions"][0]["grams"], 35)
+            report = await self._command("report", namespace="brews", batch_id=batch_id)
+            self.assertTrue(report["success"], report)
+            self.assertEqual(report["result"]["planned_hops"][0]["amount"]["value"], 35)
+            forecast = report["result"]["factual_ibu"]
+            self.assertEqual(forecast["accepted"]["baseline_ibu"], 12.0005)
+            self.assertEqual(forecast["at_start"]["baseline_ibu"], 12)
+            exported = await self._batch_command("export", batch_id=batch_id)
+            self.assertTrue(exported["success"], exported)
+            beer = json.loads(exported["result"]["document"])["beerjson"]["recipes"][0]
+            self.assertEqual(
+                beer["ingredients"]["hop_additions"][0]["amount"]["value"], 35
+            )
+            self.assertEqual(beer["ibu_estimate"]["value"]["value"], 12.0005)
+            replay = await command(
+                "apply_hop_refinement", revision, proposal_id="explicit-result"
+            )
+            self.assertEqual(replay["error"]["code"], "hop_calculation_stale")
+            self.assertEqual(await read(), corrected)
+
+            await command("calculate_hop_refinement", corrected.revision)
+            reset = await command("reset_hop_refinement", corrected.revision)
+            self.assertTrue(reset["success"], reset)
+            self.assertEqual(reset["result"]["outcome"], "applied")
+            self.assertNotIn("hop_correction", reset["result"]["state"])
+            self.assertEqual((await read()).payload, before.payload)
+            stale = await command(
+                "apply_hop_refinement",
+                corrected.revision,
+                proposal_id="explicit-result",
+            )
+            self.assertEqual(stale["error"]["code"], "hop_calculation_stale")
+            self.assertEqual((await read()).revision, corrected.revision + 1)
+            self.assertEqual(worker.call_count, 2)
+
+    async def test_poststart_context_keeps_pinned_target_and_uses_new_ph(self):
+        storage, batch_id, revision = await self._started_refinement()
+
+        async def calculate(rev):
+            response = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        original = await calculate(revision)
+        self.assertEqual(original["basis"]["post_boil_l"], 28)
+        self.assertEqual(original["basis"]["evaporation_l"], 3.5)
+        self.assertEqual(original["basis"]["post_boil_ph"], 5.25)
+        self.assertEqual(original["target_ibu_42"], 12)
+        self.assertEqual(original["current"]["status"], "available")
+        self.assertNotIn("proposal_id", original)
+        sample = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=False,
+            values={"ph": 5.5},
+        )
+        self.assertTrue(sample["success"], sample)
+        after = await calculate(revision + 1)
+        self.assertEqual(after["basis"]["post_boil_ph"], 5.4)
+        self.assertIn("ph_id", after["basis"])
+        self.assertEqual(after["current_grams"], [31.5])
+        self.assertNotEqual(after["current"], original["current"])
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision + 1)
+        self.assertNotIn("hop_correction", current.payload)
+
+    async def test_poststart_recalculates_from_start_with_latest_current_doses(self):
+        storage, batch_id, revision = await self._started_refinement()
+        from tests.test_hop_refinement import _direct
+
+        def configure(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            beer = batch["brew"]["recipe"]["beerjson"]
+            plan = batch["hop_plan"]
+            conditions = plan["basis"]["conditions"]
+            conditions.pop("expected_kettle_residual_volume")
+            batch["clarifications"].pop("expected_kettle_residual_volume")
+            conditions["chiller_type"] = "immersion"
+            batch["clarifications"]["chiller_type"] = "immersion"
+            beer["original_gravity"]["value"] = 1.06
+            beer["boil"]["pre_boil_size"]["value"] = 29
+            beer["batch_size"]["value"] = 25
+            row = plan["additions"][0]
+            row["grams"] = 4
+            pack = plan["packages"][row["package_id"]]
+            pack["passport"]["facts"]["declared_aa_pct"] = 0.01
+            pack["aging"]["factor"] = 0.8
+            pack["aging"]["ba"]["base"] = 0
+            pack["aging"]["loss"]["base"] = 0.35
+            fixed_id = str(uuid4())
+            fixed = deepcopy(pack)
+            fixed["passport"]["id"] = fixed_id
+            fixed["aging"]["factor"] = 0.75
+            plan["packages"][fixed_id] = fixed
+            plan["additions"].append(
+                {
+                    **row,
+                    "recipe_addition_index": 1,
+                    "in_correction_group": False,
+                    "grams": 2,
+                    "package_id": fixed_id,
+                }
+            )
+            hops = beer["ingredients"]["hop_additions"]
+            late = deepcopy(hops[0])
+            late["timing"]["time"]["value"] = 30
+            hops.append(late)
+            plan["basis"]["additions"] = deepcopy(hops)
+            plan["forecast"]["baseline_ibu"] = _direct(4, 25, 1.06, 5.25).ibu_42
+            return self._write_refinement_fixture(store, before, batch)
+
+        revision = await storage.async_run(configure)
+        sample = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=False,
+            values={"ph": 5.36},
+        )
+        self.assertTrue(sample["success"], sample)
+
+        async def command(name, rev, **fields):
+            response = await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        from custom_components.brewery.domain.calculations import hop_recommendation
+
+        with patch.object(
+            hop_recommendation,
+            "find_closest_hop_scale",
+            wraps=hop_recommendation.find_closest_hop_scale,
+        ) as search:
+            first = await command("calculate_hop_refinement", revision + 1)
+            applied = await command(
+                "apply_hop_refinement", revision + 1, proposal_id=first["proposal_id"]
+            )
+            self.assertEqual(applied["outcome"], "applied")
+            second = await command("calculate_hop_refinement", revision + 2)
+        self.assertNotEqual(first["proposed_grams"], first["current_grams"])
+        self.assertEqual(second["current_grams"], first["proposed_grams"])
+        self.assertEqual(second["proposed_grams"], first["proposed_grams"])
+        self.assertEqual(second["target_ibu_42"], first["target_ibu_42"])
+        self.assertEqual(second["current_grams"][1], 2)
+        self.assertEqual(search.call_count, 2)
+        for call in search.call_args_list:
+            self.assertEqual(call.kwargs["anchor"], 1)
+            self.assertEqual(tuple(row.grams for row in call.args[1]), (4, 2))
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision + 2)
+
+    async def test_poststart_proposal_rejects_late_fact_and_previous_session(self):
+        storage, batch_id, revision = await self._started_refinement()
+
+        async def command(name, rev, **fields):
+            return await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ):
+            proposal = await command("calculate_hop_refinement", revision)
+            self.assertTrue(proposal["success"], proposal)
+            sample = await self._execute_brew(
+                batch_id,
+                "measure_sample",
+                expected_revision=revision,
+                confirm_skips=False,
+                values={"ph": 5.5},
+            )
+            self.assertTrue(sample["success"], sample)
+            stale = await command(
+                "apply_hop_refinement", revision, proposal_id="explicit-result"
+            )
+            self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+            self.assertEqual(stale["result"]["state"]["revision"], revision + 1)
+            latest = await command("calculate_hop_refinement", revision + 1)
+            self.assertTrue(latest["success"], latest)
+            self.client = self._connect(admin=False)
+            outside_session = await command(
+                "apply_hop_refinement", revision + 1, proposal_id="explicit-result"
+            )
+            self.assertEqual(outside_session["error"]["code"], "hop_calculation_stale")
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision + 1)
+        self.assertNotIn("hop_correction", current.payload)
+
+    async def test_poststart_correction_dose_is_confirmed_and_then_locked(self):
+        storage, batch_id, revision = await self._started_refinement(hop_minutes=30)
+
+        async def command(name, rev, **fields):
+            return await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ):
+            proposal = await command("calculate_hop_refinement", revision)
+            self.assertTrue(proposal["success"], proposal)
+            applied = await command(
+                "apply_hop_refinement", revision, proposal_id="explicit-result"
+            )
+            self.assertEqual(applied["result"]["outcome"], "applied")
+            started = await self._execute_brew(
+                batch_id,
+                "start_boil",
+                expected_revision=revision + 1,
+                confirm_skips=True,
+                values={},
+            )
+            self.assertEqual(started["result"]["outcome"], "applied")
+            pending = await command("calculate_hop_refinement", revision + 2)
+            self.assertTrue(pending["success"], pending)
+            with patch(
+                "custom_components.brewery.documents.brew_journal.datetime"
+            ) as clock:
+                clock.now.return_value = datetime.now(UTC) + timedelta(minutes=31)
+                missed = await command(
+                    "apply_hop_refinement", revision + 2, proposal_id="explicit-result"
+                )
+            self.assertEqual(missed["error"]["message"], "hop_refinement_closed")
+            confirmed = await self._execute_brew(
+                batch_id,
+                "add_hop",
+                expected_revision=revision + 2,
+                confirm_skips=False,
+                values={"recipe_addition_index": "0"},
+            )
+            self.assertEqual(confirmed["result"]["outcome"], "applied")
+            stale = await command(
+                "apply_hop_refinement", revision + 2, proposal_id="explicit-result"
+            )
+            self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+            refused = await command("reset_hop_refinement", revision + 3)
+            self.assertEqual(refused["error"]["message"], "hop_refinement_closed")
+
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision + 3)
+        fact = current.payload["brew"]["journal"][-1]
+        self.assertEqual(fact["type"], "ingredient_added")
+        self.assertEqual(fact["amount"], {"unit": "g", "value": 35})
+        self.assertEqual(current.payload["hop_plan"]["additions"][0]["grams"], 31.5)
+
+    async def test_poststart_reset_and_calculation_recheck_known_missed_moment(self):
+        storage, batch_id, revision = await self._started_refinement()
+
+        async def command(name, rev, **fields):
+            return await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+
+        def pass_moment(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            brew = batch["brew"]
+            at = datetime.now(UTC).isoformat()
+            brew["journal"].append(
+                {
+                    "type": "transition",
+                    "id": "boil-start",
+                    "stage": "pre_boil",
+                    "to": "boil",
+                    "occurred_at": at,
+                }
+            )
+            return self._write_refinement_fixture(store, before, batch)
+
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ):
+            proposal = await command("calculate_hop_refinement", revision)
+            self.assertTrue(proposal["success"], proposal)
+            applied = await command(
+                "apply_hop_refinement", revision, proposal_id="explicit-result"
+            )
+            self.assertEqual(applied["result"]["outcome"], "applied")
+            newer = await storage.async_run(pass_moment)
+            refused = await command("reset_hop_refinement", newer)
+            self.assertEqual(refused["error"]["message"], "hop_refinement_closed")
+            refused_read = await command("calculate_hop_refinement", newer)
+            self.assertEqual(refused_read["error"]["message"], "hop_refinement_closed")
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, newer)
+        self.assertEqual(current.payload["hop_correction"]["grams"], {"0": 35})
+
+    async def test_poststart_reset_after_deleting_the_last_control(self):
+        storage, batch_id, revision = await self._started_refinement()
+        sample = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=False,
+            values={"ph": 5.5},
+        )
+        self.assertTrue(sample["success"], sample)
+        current = sample["result"]["state"]
+        entry_id = current["journal"][0]["entries"][0]["entry"]["id"]
+
+        async def command(name, rev, **fields):
+            return await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ) as worker:
+            proposal = await command("calculate_hop_refinement", revision + 1)
+            self.assertTrue(proposal["success"], proposal)
+            applied = await command(
+                "apply_hop_refinement", revision + 1, proposal_id="explicit-result"
+            )
+            self.assertEqual(applied["result"]["outcome"], "applied")
+            deleted = await command("delete_entry", revision + 2, entry_id=entry_id)
+            self.assertEqual(deleted["result"]["outcome"], "applied")
+            self.assertEqual(
+                deleted["result"]["state"]["hop_correction"]["grams"], {"0": 35}
+            )
+            before = await storage.async_run(
+                lambda store: store.read("batch", batch_id)
+            )
+            reset = await command("reset_hop_refinement", revision + 3)
+            self.assertEqual(reset["result"]["outcome"], "applied")
+            worker.assert_called_once()
+        after = await storage.async_run(lambda store: store.read("batch", batch_id))
+        expected = deepcopy(before.payload)
+        del expected["hop_correction"]
+        self.assertEqual(after.payload, expected)
+        self.assertEqual(after.revision, before.revision + 1)
+
+    async def test_poststart_apply_rechecks_credentials_and_proposal_at_write(self):
+        storage, batch_id, revision = await self._started_refinement()
+        from custom_components.brewery.documents import brew_journal
+
+        require_window = brew_journal.require_refinement_window
+        loop = asyncio.get_running_loop()
+        client = self.client
+        user, token, zone = (
+            client.user,
+            client.refresh_token_id,
+            self.hass.config.time_zone,
+        )
+
+        async def calculate():
+            response = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+            )
+            self.assertTrue(response["success"], response)
+
+        with patch.object(
+            websocket.hop_refinement, "calculate_refinement", self._refinement_proposal
+        ):
+            for changed in ("user", "token", "zone", "superseded", "expired"):
+                with self.subTest(changed=changed):
+                    await calculate()
+                    proposal = client.subscriptions[websocket._HOP_PROPOSAL]
+                    entered, release = asyncio.Event(), Event()
+
+                    def pause(brew, observed_at, entered=entered, release=release):
+                        loop.call_soon_threadsafe(entered.set)
+                        if not release.wait(5):
+                            raise AssertionError("Write was not released")
+                        return require_window(brew, observed_at)
+
+                    with patch.object(brew_journal, "require_refinement_window", pause):
+                        pending = asyncio.create_task(
+                            self._command(
+                                "apply_hop_refinement",
+                                namespace="brews",
+                                batch_id=batch_id,
+                                expected_revision=revision,
+                                proposal_id=proposal.proposal_id,
+                            )
+                        )
+                        try:
+                            await asyncio.wait_for(entered.wait(), 5)
+                            if changed == "user":
+                                client.user = User(
+                                    name="Another brewer",
+                                    perm_lookup=None,
+                                    is_active=True,
+                                )
+                            elif changed == "token":
+                                client.refresh_token_id = str(uuid4())
+                            elif changed == "zone":
+                                self.hass.config.time_zone = (
+                                    "Europe/Riga" if zone != "Europe/Riga" else "UTC"
+                                )
+                            elif changed == "superseded":
+                                client.subscriptions[websocket._HOP_PROPOSAL] = replace(
+                                    proposal
+                                )
+                            else:
+                                proposal.expires = 0
+                        finally:
+                            release.set()
+                        response = await pending
+                    client.user, client.refresh_token_id, self.hass.config.time_zone = (
+                        user,
+                        token,
+                        zone,
+                    )
+                    self.assertEqual(response["error"]["code"], "hop_calculation_stale")
+                    current = await storage.async_run(
+                        lambda store: store.read("batch", batch_id)
+                    )
+                    self.assertEqual(current.revision, revision)
+                    self.assertNotIn("hop_correction", current.payload)
+
+            await calculate()
+            proposal = client.subscriptions[websocket._HOP_PROPOSAL]
+            self.hass.config.time_zone = (
+                "Europe/Riga" if zone != "Europe/Riga" else "UTC"
+            )
+            try:
+                stale = await self._command(
+                    "apply_hop_refinement",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    expected_revision=revision,
+                    proposal_id=proposal.proposal_id,
+                )
+            finally:
+                self.hass.config.time_zone = zone
+            self.assertEqual(stale["error"]["code"], "hop_calculation_stale")
+            unchanged = await self._command(
+                "apply_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+                proposal_id=proposal.proposal_id,
+            )
+            self.assertEqual(unchanged["result"]["outcome"], "applied")
+            self.assertEqual(unchanged["result"]["state"]["revision"], revision + 1)
+
+    async def test_prestart_and_poststart_share_worker_after_timeout(self):
+        prestart, _ = await self._draft()
+        storage, batch_id, revision = await self._started_refinement()
+        loop = asyncio.get_running_loop()
+        timeout_at = asyncio.timeout_at
+
+        def poststart():
+            return self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+            )
+
+        def search():
+            return self._batch_command("search_hop_calculation", **prestart)
+
+        for poststart_first in (True, False):
+            with self.subTest(poststart_first=poststart_first):
+                first, second = (
+                    (poststart, search) if poststart_first else (search, poststart)
+                )
+                entered, release = asyncio.Event(), Event()
+                deadlines = []
+
+                def capture(when, deadlines=deadlines):
+                    deadline = timeout_at(when)
+                    deadlines.append(deadline)
+                    return deadline
+
+                def worker(*args, entered=entered, release=release):
+                    loop.call_soon_threadsafe(entered.set)
+                    if not release.wait(5):
+                        raise AssertionError("Search was not released")
+                    return (
+                        self._refinement_proposal(args[0])
+                        if len(args) == 1
+                        else calculate_hop_draft(*args)
+                    )
+
+                with (
+                    patch.object(websocket.asyncio, "timeout_at", capture),
+                    patch.object(
+                        websocket, "calculate_hop_draft", side_effect=worker
+                    ) as pre,
+                    patch.object(
+                        websocket.hop_refinement,
+                        "calculate_refinement",
+                        side_effect=worker,
+                    ) as post,
+                ):
+                    pending = asyncio.create_task(first())
+                    try:
+                        await asyncio.wait_for(entered.wait(), 5)
+                        live = self.hass.data[websocket._HOP_SEARCH]
+                        deadlines[0].reschedule(loop.time() - 1)
+                        self.assertEqual(
+                            (await pending)["error"]["code"], "hop_calculation_stale"
+                        )
+                        self.assertFalse(live.done())
+                        self.assertEqual(
+                            (await second())["error"]["code"], "hop_calculation_busy"
+                        )
+                        self.assertEqual(pre.call_count + post.call_count, 1)
+                    finally:
+                        release.set()
+                    await live
+                self.assertNotIn(websocket._HOP_SEARCH, self.hass.data)
+                self.assertNotIn(websocket._HOP_PROPOSAL, self.client.subscriptions)
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision)
+
+    async def test_poststart_lost_ack_is_resolved_by_readback_without_a_write(self):
+        storage, batch_id, revision = await self._started_refinement()
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ):
+            calculated = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+            )
+        self.assertTrue(calculated["success"], calculated)
+        original_client = self.client
+        original_replies = self.replies
+        original_run = storage.async_run
+        committed = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold_response(operation):
+            result = await original_run(operation)
+            if result.get("outcome") == "applied":
+                committed.set()
+                await release.wait()
+            return result
+
+        with patch.object(storage, "async_run", hold_response):
+            original_client.async_handle(
+                {
+                    "id": original_client.last_id + 1,
+                    "type": "brewery/brews/apply_hop_refinement",
+                    "batch_id": batch_id,
+                    "expected_revision": revision,
+                    "proposal_id": "explicit-result",
+                }
+            )
+            try:
+                await asyncio.wait_for(committed.wait(), 3)
+                original_client.async_handle_close()
+                self.client = self._connect(admin=False)
+                current = await self._command(
+                    "get", namespace="brews", batch_id=batch_id
+                )
+                self.assertEqual(current["result"]["revision"], revision + 1)
+                self.assertEqual(
+                    current["result"]["hop_correction"]["proposal_id"],
+                    "explicit-result",
+                )
+            finally:
+                release.set()
+            await self.hass.async_block_till_done()
+        self.assertTrue(original_replies.empty())
 
     async def test_preview_and_search_are_read_only_and_save_never_searches(self):
         request, _ = await self._draft(scaled=True)
@@ -427,13 +1172,32 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(current["result"]["revision"], request["expected_revision"])
 
     async def test_absolute_deadline_covers_each_backup_paused_read(self):
-        for blocked_read in (1, 2):
-            with self.subTest(blocked_read=blocked_read):
-                await self._check_backup_paused_read(blocked_read)
+        for poststart in (False, True):
+            for blocked_read in (1, 2):
+                with self.subTest(blocked_read=blocked_read, poststart=poststart):
+                    await self._check_backup_paused_read(blocked_read, poststart)
 
-    async def _check_backup_paused_read(self, blocked_read):
-        request, _ = await self._draft()
-        storage = self.hass.data[websocket.STORAGE]
+    async def _check_backup_paused_read(self, blocked_read, poststart):
+        if poststart:
+            storage, batch_id, revision = await self._started_refinement()
+            request = {"batch_id": batch_id, "expected_revision": revision}
+            command = self._command(
+                "calculate_hop_refinement", namespace="brews", **request
+            )
+            worker_module, worker_name, calculation = (
+                websocket.hop_refinement,
+                "calculate_refinement",
+                self._refinement_proposal,
+            )
+        else:
+            request, _ = await self._draft()
+            storage = self.hass.data[websocket.STORAGE]
+            command = self._batch_command("search_hop_calculation", **request)
+            worker_module, worker_name, calculation = (
+                websocket,
+                "calculate_hop_draft",
+                calculate_hop_draft,
+            )
         access = storage_access(self.hass)
         run = storage.async_run
         timeout_at = asyncio.timeout_at
@@ -463,17 +1227,13 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             patch.object(storage, "async_run", pause_read),
             patch.object(access.ready, "wait", wait_until_ready),
             patch.object(websocket.asyncio, "timeout_at", capture_deadline),
-            patch.object(
-                websocket, "calculate_hop_draft", wraps=calculate_hop_draft
-            ) as worker,
+            patch.object(worker_module, worker_name, wraps=calculation) as worker,
             patch(
                 "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS",
                 0,
             ),
         ):
-            pending = asyncio.create_task(
-                self._batch_command("search_hop_calculation", **request)
-            )
+            pending = asyncio.create_task(command)
             try:
                 await asyncio.wait_for(waiting.wait(), 5)
                 self.assertEqual(len(deadlines), 1)

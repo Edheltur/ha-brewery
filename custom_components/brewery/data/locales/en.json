@@ -513,6 +513,7 @@
       "hops": {
         "title": "Hopping",
         "accepted": "Accepted plan · day 42",
+        "at_start": "Start plan · day 42",
         "actual": "Based on brew facts · day 42",
         "estimate": "Model estimate of bitterness. Laboratory IBU requires a measurement.",
         "addition": "Addition",
