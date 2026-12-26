@@ -44,4 +44,10 @@ async function open(page, url, language, dark) {
   return { card, check: () => result.waitFor(), save };
 }
 
-module.exports = { open };
+module.exports = {
+  open,
+  targets: {
+    calculation: { selector: ".calculation", properties: ["width", "font-size"] },
+    forecasts: { selector: ".forecasts", properties: ["width", "grid-template-columns"] },
+  },
+};

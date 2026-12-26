@@ -446,13 +446,18 @@ function ibuText(ibu: number) {
 
 function rangeText(range: ScenarioRange) {
   const { bounds, coverage, reason } = range;
-  const value = bounds
-    ? bounds.lower_ibu === bounds.upper_ibu
-      ? ibuText(bounds.lower_ibu)
-      : `${ibuText(bounds.lower_ibu)} – ${ibuText(bounds.upper_ibu)}`
-    : (t("hop_plan.range_unavailable") ?? "");
+  const lower = bounds && ibuText(bounds.lower_ibu);
+  const upper = bounds && ibuText(bounds.upper_ibu);
+  const value =
+    lower && upper
+      ? lower === upper
+        ? lower
+        : `${lower} – ${upper}`
+      : (t("hop_plan.range_unavailable") ?? "");
   const label = t("hop_plan.range_result", { value, coverage: coverage ?? "0/?" });
-  return reason ? `${label} · ${t(`hop_plan.${reason}`)}` : label;
+  const [covered, total] = coverage?.split("/") ?? [];
+  if (reason) return `${label} · ${t(`hop_plan.${reason}`)}`;
+  return covered !== total ? `${label} · ${t("hop_plan.range_partial")}` : label;
 }
 
 function reconcile(snapshot: Batch, before: typeof attempted.value) {

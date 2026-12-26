@@ -76,7 +76,15 @@ const historicalDates = computed(() => {
     <p v-if="acceptedIbu !== undefined">
       {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }} IBU
     </p>
-    <p v-if="acceptedRange">{{ i18n.t("hop_plan.range_result", acceptedRange) }}</p>
+    <p v-if="acceptedRange">
+      {{
+        i18n.t("hop_plan.range_result", {
+          value: acceptedRange.value,
+          coverage: acceptedRange.coverage,
+        })
+      }}
+      <template v-if="acceptedRange.partial"> · {{ i18n.t("hop_plan.range_partial") }} </template>
+    </p>
     <RecipeDiagnostics
       v-if="hass"
       :key="batch.batch.id"
