@@ -95,15 +95,13 @@ export function useBrewReport(
           const next = { state: current, report: result };
           snapshot.value = next;
           fresh.value = next;
-          if (calculation.value === "checking") {
-            calculation.value = undefined;
-            const status = result.factual_ibu?.actual?.status;
-            if (
-              calculationNotice.value === "outcome_unknown" &&
-              (status === "complete" || status === "partial")
-            ) {
-              calculationNotice.value = undefined;
-            }
+          if (calculation.value === "checking") calculation.value = undefined;
+          const status = result.factual_ibu?.actual?.status;
+          if (
+            calculationNotice.value === "outcome_unknown" &&
+            (status === "complete" || status === "partial")
+          ) {
+            calculationNotice.value = undefined;
           }
         }
       } catch (error) {

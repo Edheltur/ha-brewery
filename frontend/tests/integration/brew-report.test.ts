@@ -1504,3 +1504,78 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
     ],
   ]);
 }, 22_000);
+
+it.each(["complete", "partial"] as const)(
+  "clears an unknown IBU outcome when a later subscription revision brings %s",
+  async (status) => {
+    const state = completedBrewWithNote("batch-1", "Journal retained");
+    const saved = { ...state, revision: state.revision + 1 };
+    const ack = Promise.withResolvers<unknown>();
+    const initial = brewReport(state.revision, {
+      factual_ibu: { accepted: null, actual: null, calculation: { action: "first" } },
+    });
+    let report = initial;
+    const fixture = brewFixture(state, ({ type }) => {
+      if (type === "brewery/brews/report") return report;
+      if (type === "brewery/brews/calculate_factual_ibu") return ack.promise;
+      throw new Error(String(type));
+    });
+    await fixture.openBatch();
+    await fixture.click("Brew report");
+    await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+    const section = fixture.root.querySelector(".report-hops")!;
+    const reads = () =>
+      fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report").length;
+    const before = reads();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fixture.button("Calculate IBU")!.click();
+      await vi.advanceTimersByTimeAsync(15_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+    expect(reads()).toBe(before + 1);
+    expect(fixture.socket.connected).toBe(true);
+    expect(section.textContent).toContain("The calculation response was lost");
+    expect(section.textContent).not.toContain("Reading the current report");
+
+    report = brewReport(saved.revision, {
+      factual_ibu: {
+        accepted: null,
+        actual: {
+          basis_version: 1,
+          input_basis: "a".repeat(64),
+          model_version: "smph-1",
+          age_days: 42,
+          status,
+          ibu_42: 12.5,
+        },
+        calculation: { action: null, reason: "already_calculated" },
+      },
+    });
+    fixture.push(saved);
+    await vi.waitFor(() =>
+      expect(section.querySelector("dl dd:last-child")?.textContent).toContain("12.5"),
+    );
+    expect(section.textContent).not.toContain("The calculation response was lost");
+    expect(fixture.button("Calculate IBU")).toBeUndefined();
+
+    ack.resolve({ outcome: "unavailable", reason: "outside_model" });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(section.querySelector("dl dd:last-child")?.textContent).toContain("12.5");
+    expect(section.textContent).not.toContain("outside the model’s range");
+    expect(reads()).toBe(before + 2);
+    expect(
+      fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/calculate_factual_ibu"),
+    ).toEqual([
+      [
+        {
+          type: "brewery/brews/calculate_factual_ibu",
+          batch_id: "batch-1",
+          expected_revision: state.revision,
+        },
+      ],
+    ]);
+  },
+);
