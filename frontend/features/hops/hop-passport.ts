@@ -1,0 +1,53 @@
+import type { Commands } from "../../websocket/models.jsonschema";
+
+type PackageCommand = Commands["brewery/hop_packages/create"];
+export type HopPassport = PackageCommand["result"];
+export type HopFacts = PackageCommand["request"]["facts"];
+export type HopSelection = PackageCommand["request"]["selection"];
+export type HopCandidate = Commands["brewery/hop_packages/search"]["result"][number];
+export type HopDate = NonNullable<HopFacts["retail_repacked"]>;
+
+export function samePassportValue(first: unknown, second: unknown): boolean {
+  if (first === second) return true;
+  if (!first || !second || typeof first !== "object" || typeof second !== "object") return false;
+  const entries = Object.entries(first);
+  return (
+    entries.length === Object.keys(second).length &&
+    entries.every(
+      ([key, value]) =>
+        Object.hasOwn(second, key) &&
+        samePassportValue(value, (second as Record<string, unknown>)[key]),
+    )
+  );
+}
+
+export function validCalendar(value: string) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])(?:-(\d{2}))?$/.exec(value);
+  if (!match || match[1] === "0000") return false;
+  if (!match[3]) return true;
+  const day = Number(match[3]);
+  const date = new Date(value + "T00:00:00Z");
+  return day > 0 && date.getUTCDate() === day;
+}
+
+export function passportDateToday(timeZone?: string) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  return ["year", "month", "day"]
+    .map((type) => parts.find((part) => part.type === type)?.value)
+    .join("-");
+}
+
+export const passportTimeoutMs = 15_000;
+
+export function readPassportDeadline<T>(request: Promise<T>) {
+  let timeout: ReturnType<typeof setTimeout>;
+  const timed = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => reject(new Error("Passport read timed out")), passportTimeoutMs);
+  });
+  return Promise.race([request, timed]).finally(() => clearTimeout(timeout));
+}

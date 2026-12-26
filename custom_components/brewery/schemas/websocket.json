@@ -14,6 +14,19 @@
       "required": ["home_temperature_c", "retail_packaging", "home_packaging"],
       "additionalProperties": false
     },
+    "HopPackageCandidate": {
+      "title": "HopPackageCandidate",
+      "type": "object",
+      "properties": {
+        "key": {"$ref": "hop-package.json#/$defs/HopPackageCardKey"},
+        "name": {"type": "string"},
+        "countries": {"type": "array", "items": {"type": "string"}},
+        "warning": {"type": ["string", "null"]},
+        "aa_pct": {"$ref": "hop-package.json#/$defs/HopSnapshotMeasurement"}
+      },
+      "required": ["key", "name", "countries", "warning", "aa_pct"],
+      "additionalProperties": false
+    },
     "HopPackageResult": {
       "title": "HopPackageResult",
       "type": "object",
@@ -1127,6 +1140,39 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/hop_packages/preview": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "package_id": {"$ref": "hop-package.json#/$defs/HopPackageId"},
+                "expected_revision": {"$ref": "#/$defs/HopPackageRevision"},
+                "facts": {"$ref": "hop-package.json#/$defs/HopPackageFacts"},
+                "selection": {"$ref": "hop-package.json#/$defs/HopPackageSelection"}
+              },
+              "required": ["facts"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "hop-plan.json#/$defs/HopPlanPackage"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/hop_packages/search": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"name": {"type": "string"}},
+              "required": ["name"],
+              "additionalProperties": false
+            },
+            "result": {"type": "array", "items": {"$ref": "#/$defs/HopPackageCandidate"}}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/hop_packages/list": {
           "type": "object",
           "properties": {
@@ -1691,6 +1737,8 @@
         "brewery/recipes/reimport",
         "brewery/recipes/set_water_targets",
         "brewery/recipes/diagnose_water_targets",
+        "brewery/hop_packages/preview",
+        "brewery/hop_packages/search",
         "brewery/hop_packages/list",
         "brewery/hop_packages/get",
         "brewery/hop_packages/create",
