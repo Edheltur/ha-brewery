@@ -8,6 +8,9 @@ from typing import TYPE_CHECKING
 from ._smph_model import (
     AA_ARRHENIUS,
     CONTACT_ARRHENIUS,
+    GRAVITY_MAX_SCALE,
+    GRAVITY_SCALE_RATE,
+    GRAVITY_START,
     IAA_ARRHENIUS,
     Coefficients,
     compose,
@@ -96,9 +99,12 @@ def isothermal_transition(k1: float, k2: float, minutes: float) -> Transition:
 
 def gravity_factor(effective_minutes: float, og: float) -> float:
     """Evaluate G without rounding the effective time at either branch point."""
-    if effective_minutes <= 30 or og <= 1:
+    if effective_minutes <= GRAVITY_START or og <= 1:
         return 1.0
-    scale = min(4.91, 1 + 0.391 * (effective_minutes - 30))
+    scale = min(
+        float(GRAVITY_MAX_SCALE),
+        1 + float(GRAVITY_SCALE_RATE) * (effective_minutes - GRAVITY_START),
+    )
     return 1 - 2 * exp(-1 / (scale * (og - 1)))
 
 

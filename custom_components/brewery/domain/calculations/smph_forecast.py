@@ -6,6 +6,7 @@ from itertools import groupby
 from math import exp, expm1, fsum, isfinite, log1p
 from typing import TYPE_CHECKING
 
+from ._smph_model import IBU_NORMALIZER, SATURATION_LIMIT, SATURATION_LINEAR
 from .hot_wort_profile import apply_volume_changes
 
 if TYPE_CHECKING:
@@ -15,8 +16,8 @@ if TYPE_CHECKING:
     from .smph_kinetics import HotKinetics
 
 
-_CONVERSION = 50 / 69.68
-_SATURATION_RATE = -log1p(-200 / 580) / 200
+_CONVERSION = 50 / float(IBU_NORMALIZER)
+_SATURATION_RATE = -log1p(-SATURATION_LINEAR / SATURATION_LIMIT) / SATURATION_LINEAR
 
 
 class HopUse(StrEnum):
@@ -128,12 +129,14 @@ def _age_factor(days: float) -> float:
 
 def _dissolved_growth(previous: float, load: float) -> float:
     """SMPH 03 in concentration units, evaluated without subtracting near equals."""
-    if previous >= 200:
-        return (580 - previous) * -expm1(-_SATURATION_RATE * load)
-    linear = 200 - previous
+    if previous >= SATURATION_LINEAR:
+        return (SATURATION_LIMIT - previous) * -expm1(-_SATURATION_RATE * load)
+    linear = SATURATION_LINEAR - previous
     if load <= linear:
         return load
-    return linear + 380 * -expm1(-_SATURATION_RATE * (load - linear))
+    return linear + (SATURATION_LIMIT - SATURATION_LINEAR) * -expm1(
+        -_SATURATION_RATE * (load - linear)
+    )
 
 
 _PortionInput = tuple[float, int, float, float, float, float, float, HopForm]
@@ -252,7 +255,7 @@ def forecast_batch(
             interval = next(intervals, None)
         current_l = post_boil_l if minute == boil_minutes else first.volume_l(minute)
         previous = dissolved / current_l
-        if not 0 <= previous < 580:
+        if not 0 <= previous < SATURATION_LIMIT:
             return ForecastUnavailable.OUTSIDE_MODEL
         group = tuple(rows)
         loads = [aa * f / current_l for _, _, _, aa, _, f, _, _ in group]
