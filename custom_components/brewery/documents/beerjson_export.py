@@ -444,7 +444,26 @@ def _apply_hops(
         fact = facts.get(index)
         if planned_hop is None and fact is None:
             continue
+        if report is not None and fact is None and planned_hop is not None:
+            skipped = planned_hop.addition
+            skipped_dose = skipped["amount"]
+            notes.append(
+                f"{skipped['name']} (hop #{index + 1}): no recorded addition; "
+                f"planned {skipped_dose['value']:g} {skipped_dose['unit']}. Original recipe position retained."
+            )
+            continue
         addition = deepcopy(planned_hop.addition) if planned_hop else original
+        actual_amount = fact.get("amount") if fact is not None else None
+        actual_mass = (
+            actual_amount
+            if actual_amount is not None and is_mass(actual_amount)
+            else None
+        )
+        remaining = (
+            _boil_remaining(boil, fact["occurred_at"])
+            if boil is not None and fact is not None and fact["stage"] == "boil"
+            else None
+        )
         aa_known = planned_hop.aa_known if planned_hop else True
         if fact is not None:
             if (actual := fact.get("actual_hop")) is not None:
@@ -461,31 +480,26 @@ def _apply_hops(
                         "unit": "%",
                         "value": actual["declared_aa_pct"],
                     }
-            if (amount := fact.get("amount")) is not None and is_mass(amount):
-                addition["amount"] = amount
-        elif report is not None:
-            notes.append(
-                f"{addition['name']} (hop #{index + 1}): no recorded addition; planned dose retained."
+            addition["amount"] = (
+                actual_mass if actual_mass is not None else original["amount"]
             )
 
         if not aa_known:
-            name, dose = addition["name"], addition["amount"]
+            name = addition["name"]
             if not same_variety(original["name"], name):
-                notes.append(
-                    f"{name} (hop #{index + 1}), {dose['value']:g} {dose['unit']}: "
-                    "AA unknown. Original recipe position retained."
-                )
+                dose = addition["amount"] if fact is None else actual_mass
+                _note_unknown_hop(notes, index, name, dose, remaining)
                 continue
             notes.append(
                 f"{name} (hop #{index + 1}): package AA unknown; recipe AA retained."
             )
+        if fact is not None and actual_mass is None:
+            notes.append(
+                f"{addition['name']} (hop #{index + 1}): actual mass unavailable; recipe dose retained."
+            )
         if fact is not None and fact["stage"] == "boil":
             recorded: TimingType = {}
-            if (
-                boil is not None
-                and (remaining := _boil_remaining(boil, fact["occurred_at"]))
-                is not None
-            ):
+            if remaining is not None:
                 recorded = {
                     "use": "add_to_boil",
                     "time": {"unit": "sec", "value": remaining},
@@ -498,6 +512,26 @@ def _apply_hops(
                 notes,
             )
         hops[index] = addition
+
+
+def _note_unknown_hop(
+    notes: list[str],
+    index: int,
+    name: str,
+    dose: MassType | VolumeType | None,
+    remaining: int | None,
+) -> None:
+    amount = "dose unknown" if dose is None else f"{dose['value']:g} {dose['unit']}"
+    timing = ""
+    if remaining is not None:
+        duration = (
+            f"{remaining // 60} min" if remaining % 60 == 0 else f"{remaining} sec"
+        )
+        timing = f" Recorded {duration} before end of boil."
+    notes.append(
+        f"{name} (hop #{index + 1}), {amount}: "
+        f"AA unknown.{timing} Original recipe position retained."
+    )
 
 
 def _apply_recipe_addition(

@@ -481,6 +481,16 @@ class HopPlanTest(unittest.TestCase):
         )
         return json.loads(result["document"])["beerjson"]["recipes"][0]
 
+    def _create_recipe_from_brew(self):
+        return _export_command(
+            self.store,
+            {
+                "type": "brewery/batches/create_recipe",
+                "batch_id": self.batch_id,
+                "name": "Fact",
+            },
+        )
+
     def _prepare_export_plan(self, variety, origin=None):
         dry = _hop("Dry", 13, "g", "add_to_fermentation", 0)
         source = _hop("Saaz", 20, "g", "add_to_boil", 60)
@@ -584,16 +594,102 @@ class HopPlanTest(unittest.TestCase):
         self.assertEqual(completed["ingredients"]["hop_additions"], [dry, original])
         self.assertIn("B (hop #2), 35 g: AA unknown", completed["notes"])
         self.assertEqual(self._export_hops(), completed)
-        created = _export_command(
-            self.store,
-            {
-                "type": "brewery/batches/create_recipe",
-                "batch_id": self.batch_id,
-                "name": "Fact",
-            },
-        )["recipe"]["beerjson"]
+        self.assertIn("Recorded 42 min before end of boil", completed["notes"])
+        created = self._create_recipe_from_brew()["recipe"]["beerjson"]
+        self.assertIn("Recorded 42 min before end of boil", created["notes"])
         self.assertEqual(created["ingredients"]["hop_additions"], [dry, original])
         self.assertEqual(created["notes"], completed["notes"])
+        self.assertEqual(
+            self.catalog.read(self.recipe.payload["id"]).payload["beerjson"][
+                "ingredients"
+            ]["hop_additions"],
+            [dry, original],
+        )
+
+    def test_completed_exports_distinguish_skipped_and_unmeasured_hops(self):
+        dry, original = self._prepare_export_plan("B")
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        entries = completed_brew_batch()["brew"]["journal"]
+        legacy_fact = journal_entry(
+            90,
+            "boil",
+            "ingredient_added",
+            id="legacy-hop",
+            ingredient_kind="hop",
+            recipe_addition_index=1,
+            actual_hop={"variety": "B"},
+        )
+        for facts, expected in (
+            (entries, "B (hop #2): no recorded addition; planned 30 g"),
+            ([*entries, legacy_fact], "B (hop #2), dose unknown: AA unknown"),
+        ):
+            with self.subTest(expected=expected):
+                self._replace_brew(started, facts)
+                exported = self._export_hops()
+                created = self._create_recipe_from_brew()["recipe"]["beerjson"]
+                for recipe in (exported, created):
+                    self.assertEqual(
+                        recipe["ingredients"]["hop_additions"], [dry, original]
+                    )
+                    self.assertEqual(recipe["ibu_estimate"], self.beer["ibu_estimate"])
+                    self.assertIn(expected, recipe["notes"])
+                    self.assertNotIn("B (hop #2), 20 g", recipe["notes"])
+                started = self.planning.read(self.batch_id)
+
+    def test_same_sort_new_lot_survives_creation_and_reimport(self):
+        dry, original = self._prepare_export_plan("Saaz", "Žatec")
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        self._replace_brew(
+            started,
+            [
+                *completed_brew_batch()["brew"]["journal"],
+                journal_entry(
+                    90,
+                    "boil",
+                    "ingredient_added",
+                    id="saaz-lot",
+                    ingredient_kind="hop",
+                    recipe_addition_index=1,
+                    amount={"unit": "g", "value": 30},
+                ),
+            ],
+        )
+        result = self._create_recipe_from_brew()
+        created = result["recipe"]
+        reimported = self.catalog.reimport(
+            created["id"],
+            json.dumps(
+                {"beerjson": {"version": 3.0, "recipes": [self._export_hops()]}}
+            ),
+            0,
+            expected_revision=result["revision"],
+        ).payload["beerjson"]
+        expected = [
+            dry,
+            {
+                "name": "Saaz",
+                "form": "pellet",
+                "year": "2026",
+                "origin": "Žatec",
+                "alpha_acid": {"unit": "%", "value": 9},
+                "amount": {"unit": "g", "value": 30},
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": {"unit": "sec", "value": 2520},
+                },
+            },
+        ]
+        for recipe in (self._export_hops(), created["beerjson"], reimported):
+            self.assertEqual(recipe["ingredients"]["hop_additions"], expected)
+            self.assertEqual(recipe["ibu_estimate"], self.beer["ibu_estimate"])
         self.assertEqual(
             self.catalog.read(self.recipe.payload["id"]).payload["beerjson"][
                 "ingredients"

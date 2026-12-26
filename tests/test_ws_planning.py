@@ -28,6 +28,52 @@ from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class PlanningWebSocketTest(WebSocketTestCase):
+    async def test_start_rejects_recipe_fallback_for_current_hop_plan(self) -> None:
+        self.original["ingredients"]["hop_additions"] = [
+            {
+                "name": "A",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 20},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 60}},
+            }
+        ]
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-12-07T10:00:00Z")
+        storage = self.hass.data[STORAGE]
+
+        def accept_plan(store: DocumentStore):
+            planning = BatchPlanning(store, DocumentLoader())
+            return planning.accept_hop_plan(
+                planning.draft_hop_plan(
+                    batch_id,
+                    [
+                        {
+                            "recipe_addition_index": 0,
+                            "variety": "B",
+                            "grams": 30,
+                            "in_correction_group": False,
+                        }
+                    ],
+                    expected_revision=1,
+                )
+            )
+
+        accepted = await storage.async_run(accept_plan)
+        args = {
+            "batch_id": batch_id,
+            "expected_revision": accepted.revision,
+            "expected_recipe_revision": 1,
+        }
+        refused = await self._batch_command("start", **args, use_recipe_hops=True)
+        self.assertEqual(refused["error"]["code"], "invalid_planning")
+        self.assertEqual(
+            await storage.async_run(lambda store: store.read("batch", batch_id)),
+            accepted,
+        )
+        started = await self._batch_command("start", **args)
+        self.assertTrue(started["success"], started)
+        self.assertEqual(started["result"]["batch"]["hop_plan_at_start"], "plan")
+
     async def test_preparation_send_is_lazy_and_reports_each_service_call(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         created = (
