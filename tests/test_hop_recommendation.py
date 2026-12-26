@@ -239,7 +239,7 @@ class HopRecommendationTest(unittest.TestCase):
                 )
 
     def test_exact_binary64_rounding_point_and_crossing_bracket(self):
-        dosing = _Dosing((_HOPS,), (True,), Fraction(45), Fraction("2.25"))
+        dosing = _Dosing((_HOPS,), (True,), Fraction(45))
         below = _root(1.0025)
         above = _root(nextafter(below.factor, inf))
         self.assertEqual(dosing.localized(below), (20,))
@@ -331,12 +331,12 @@ class HopRecommendationTest(unittest.TestCase):
                     replace(_HOPS, minute=t, grams=g)
                     for t, g in zip(minutes, (14.96, 14.96, 15.08), strict=True)
                 )
-                dosing = _Dosing(recipe, (True,) * 3, Fraction(45), Fraction(1))
+                dosing = _Dosing(recipe, (True,) * 3, Fraction(45))
                 expected = (
                     (14.9, 15, 15.1) if minutes[1] < minutes[0] else (15, 14.9, 15.1)
                 )
                 self.assertEqual(dosing.rounded(Fraction(1)), expected)
-        dosing = _Dosing((_HOPS,), (True,), Fraction(45), Fraction("2.25"))
+        dosing = _Dosing((_HOPS,), (True,), Fraction(45))
         self.assertIsNone(
             dosing.localized(
                 Root(
