@@ -23,8 +23,18 @@ const groups = computed(() => {
   }
   return [...grouped];
 });
+const hoppingStatus = computed(() => {
+  const hopping = props.report.factual_ibu;
+  if (!hopping || hopping.actual?.status === "complete") return undefined;
+  return i18n.value.t(
+    hopping.actual?.status === "partial"
+      ? "brew.report.hops.summary_partial"
+      : "brew.report.hops.summary_unavailable",
+  );
+});
+const visible = computed(() => groups.value.length > 0 || Boolean(hoppingStatus.value));
 watch(
-  () => groups.value.length > 0,
+  visible,
   (visible) => {
     const panel = section.value;
     if (visible || !panel) return;
@@ -35,22 +45,26 @@ watch(
 );
 const summary = computed(() => {
   const subjects = [...new Set(groups.value.map(([, { subject }]) => subject))];
-  return i18n.value.t("brew.report.completeness_summary", {
-    count: groups.value.length,
-    subjects: subjects
-      .map((subject) => checkpointText(props.report, `subjects.${subject}`))
-      .join(", "),
-  });
+  const other = groups.value.length
+    ? i18n.value.t("brew.report.completeness_summary", {
+        count: groups.value.length,
+        subjects: subjects
+          .map((subject) => checkpointText(props.report, `subjects.${subject}`))
+          .join(", "),
+      })
+    : undefined;
+  return [other, hoppingStatus.value].filter(Boolean).join(" · ");
 });
 </script>
 
 <template>
-  <section v-if="groups.length" ref="section" class="report-limitations">
+  <section v-if="visible" ref="section" class="report-limitations">
     <ha-expansion-panel
       :header="i18n.t('brew.report.completeness') ?? ''"
       :secondary="summary ?? ''"
     >
       <ul>
+        <li v-if="hoppingStatus">{{ hoppingStatus }}</li>
         <li v-for="[key, { reason, subject, issues }] in groups" :key="key">
           <ContextMessage severity="info" inline quiet :code="reason">
             <strong>{{

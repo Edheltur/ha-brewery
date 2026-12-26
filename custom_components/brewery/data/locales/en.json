@@ -512,7 +512,7 @@
     "report": {
       "hops": {
         "title": "Hopping",
-        "accepted": "Plan · day 42",
+        "accepted": "Accepted plan · day 42",
         "actual": "Based on brew facts · day 42",
         "estimate": "Model estimate of bitterness. Laboratory IBU requires a measurement.",
         "addition": "Addition",
@@ -520,6 +520,9 @@
         "fact": "Actual",
         "basis": "Calculation basis",
         "author": "Recipe author's estimate",
+        "original_target": "Original SMPH target",
+        "summary_partial": "Factual IBU estimate is partial",
+        "summary_unavailable": "Factual IBU estimate unavailable",
         "recipe_dose": "Recipe dose",
         "plan_range": "Plan range",
         "planned_version": "Plan model version",

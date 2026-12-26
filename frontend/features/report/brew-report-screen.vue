@@ -47,12 +47,13 @@ const {
   stale,
   calculate,
   calculation,
+  reconciling,
   calculationNotice,
 } = useBrewReport(hass, props.batchId, onlineContext, props.initialSnapshot);
 const readError = computed(
   () =>
     failure.value ??
-    (!loading.value && (mismatch.value || (!snapshot.value && !live.value))
+    (!loading.value && (mismatch.value || (!live.value && (!snapshot.value || reconciling.value)))
       ? {
           message: i18n.value.t(
             mismatch.value ? "brew.report.revision_mismatch" : "brew.messages.disconnected",

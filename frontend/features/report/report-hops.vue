@@ -115,7 +115,9 @@ const rows = computed(() => {
             : grams(source?.amount),
         actual: portion?.grams ?? grams(fact?.amount),
         planAA,
-        factAA: portion?.aa_pct ?? replacement?.declared_aa_pct,
+        factAA: replacement
+          ? replacement.declared_aa_pct
+          : (portion?.aa_pct ?? (fact ? pin?.passport.facts.declared_aa_pct : undefined)),
         portion,
         pin,
       };
@@ -207,6 +209,10 @@ function calculate() {
         <dd>
           {{ ibu((plan?.author_ibu ?? recipe?.ibu_estimate)?.value?.value) }}
         </dd>
+        <template v-if="plan?.target_ibu !== undefined">
+          <dt>{{ t("original_target") }}</dt>
+          <dd>{{ ibu(plan.target_ibu) }}</dd>
+        </template>
         <dt>{{ t("planned_version") }}</dt>
         <dd>{{ accepted?.model_version ?? "—" }}</dd>
         <dt>{{ t("actual_version") }}</dt>
