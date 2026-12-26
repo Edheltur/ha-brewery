@@ -775,27 +775,31 @@ async def _async_hop_calculation(
             job.exception()
 
     connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
+    deadline = asyncio.timeout_at(expires)
     try:
-        require_current_session()
-        draft = await storage.async_run(snapshot)
-        require_current_session()
-        if search and _HOP_SEARCH in hass.data:
-            raise HopCalculationBusyError
-        job = hass.async_add_executor_job(calculate_hop_draft, draft, search)
-        if search:
-            hass.data[_HOP_SEARCH] = job
-        job.add_done_callback(release)
-        try:
-            async with asyncio.timeout_at(expires):
-                result = await asyncio.shield(job)
-        except TimeoutError as error:
-            raise HopCalculationStaleError from error
-        require_current_session()
-        await storage.async_run(
-            lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(draft)
-        )
-        require_current_session()
-        return result
+        async with deadline:
+            require_current_session()
+            draft = await storage.async_run(snapshot)
+            require_current_session()
+            if search and _HOP_SEARCH in hass.data:
+                raise HopCalculationBusyError
+            job = hass.async_add_executor_job(calculate_hop_draft, draft, search)
+            if search:
+                hass.data[_HOP_SEARCH] = job
+            job.add_done_callback(release)
+            result = await asyncio.shield(job)
+            require_current_session()
+            await storage.async_run(
+                lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(
+                    draft
+                )
+            )
+            require_current_session()
+            return result
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise HopCalculationStaleError from error
     finally:
         connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
 

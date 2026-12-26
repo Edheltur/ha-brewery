@@ -150,6 +150,7 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         "model": "smph-1",
         "target": {"status": "missing_input"},
         "current": {"status": "missing_input"},
+        "original": {"status": "missing_input"},
     }
     boil = recipe.get("boil")
     gravity = recipe.get("original_gravity")
@@ -178,7 +179,9 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         for row in recipe["ingredients"].get("hop_additions", [])
     )
     if any(row.use != HopUse.BOIL for row in rows):
-        result["target"] = result["current"] = {"status": "unsupported_addition"}
+        result["target"] = result["current"] = result["original"] = {
+            "status": "unsupported_addition"
+        }
         return result
     additions = plan["additions"]
     grams = tuple(
@@ -202,10 +205,12 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         )
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
-        result["target"] = result["current"] = {"status": "budget"}
+        result["target"] = result["current"] = result["original"] = {"status": "budget"}
         return result
     except ValueError, ProfileUnavailable, OverflowError:
-        result["target"] = result["current"] = {"status": "outside_model"}
+        result["target"] = result["current"] = result["original"] = {
+            "status": "outside_model"
+        }
         return result
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
@@ -223,6 +228,7 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
             selected=tuple(row["in_correction_group"] for row in additions),
         )
         result["target"] = _forecast(recommendation.target)
+        result["original"] = _forecast(recommendation.original.forecast)
         if recommendation.label is not None:
             result["label"] = _column(recommendation.label)
         if recommendation.aged is not None:
@@ -232,4 +238,7 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         result["limit_grams"] = recommendation.limit_grams
     else:
         result["target"] = _forecast(context.forecast(rows))
+        result["original"] = _forecast(
+            context.manual(rows, packages, tuple(row.grams for row in rows)).forecast
+        )
     return result

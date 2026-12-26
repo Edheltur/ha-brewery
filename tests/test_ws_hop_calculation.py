@@ -11,26 +11,75 @@ from ws_support import WebSocketTestCase, receive
 
 from custom_components.brewery.adapters import websocket
 from custom_components.brewery.adapters.hop_calculation import calculate_hop_draft
+from custom_components.brewery.adapters.storage import storage_access
+from custom_components.brewery.domain.calculations.hot_wort_profile import (
+    CoolingMethod,
+    build_hot_profile,
+)
+from custom_components.brewery.domain.calculations.smph_forecast import (
+    HopForm,
+    HopPortion,
+    HopUse,
+    forecast_batch,
+)
+from custom_components.brewery.domain.calculations.smph_kinetics import (
+    prepare_hot_kinetics,
+)
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
-    async def _draft(self):
-        self.original["batch_size"] = {"unit": "l", "value": 25}
+    async def _draft(self, *, scaled=False):
+        scale = 2 if scaled else 1
+        self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
         self.original["boil"] = {
             "boil_time": {"unit": "min", "value": 60},
-            "pre_boil_size": {"unit": "l", "value": 28},
+            "pre_boil_size": {"unit": "l", "value": 28 / scale},
         }
         self.original["ingredients"]["hop_additions"] = [
             {
                 "name": "A",
                 "alpha_acid": {"unit": "%", "value": 6},
-                "amount": {"unit": "g", "value": 20},
+                "amount": {"unit": "g", "value": 20 / scale},
                 "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 60}},
             }
         ]
-        recipe_id = await self._import_plannable_recipe()
-        batch_id = await self._create_batch_id(recipe_id, "2026-07-14T10:00:00Z")
+        if scaled:
+            temperature = {"unit": "C", "value": 65}
+            self.original["mash"] = {
+                "name": "Mash",
+                "grain_temperature": temperature,
+                "mash_steps": [
+                    {
+                        "name": kind,
+                        "type": kind,
+                        "step_temperature": temperature,
+                        "step_time": {"value": 10, "unit": "min"},
+                        "amount": {"value": 5, "unit": "l"},
+                    }
+                    for kind in ("infusion", "sparge")
+                ],
+            }
+            imported = await self._command(
+                "import", document=self._document(self.original), position=0
+            )
+            self.assertTrue(imported["success"], imported)
+            recipe_id = imported["result"]["recipe"]["id"]
+            created = await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                planned_at="2026-07-14T10:00:00Z",
+                mash_water_volume=10,
+                sparge_water_volume=10,
+                sparge_water_reserve_volume=2,
+                expected_recipe_revision=1,
+                recipe_scale=scale,
+            )
+            self.assertTrue(created["success"], created)
+            batch_id = created["result"]["batch"]["id"]
+        else:
+            recipe_id = await self._import_plannable_recipe()
+            batch_id = await self._create_batch_id(recipe_id, "2026-07-14T10:00:00Z")
         updated = await self._batch_command(
             "patch_cooling",
             batch_id=batch_id,
@@ -78,7 +127,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         }, recipe_id
 
     async def test_preview_and_search_are_read_only_and_save_never_searches(self):
-        request, _ = await self._draft()
+        request, _ = await self._draft(scaled=True)
         self.client = self._connect(admin=False)
         storage = self.hass.data[websocket.STORAGE]
 
@@ -93,13 +142,46 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(preview["result"]["target"]["status"], "available")
         self.assertEqual(preview["result"]["current"]["status"], "available")
         self.assertNotIn("label", preview["result"])
+        self.assertEqual(preview["result"]["draft"]["basis"]["scale"], 2)
+        package = next(iter(preview["result"]["draft"]["packages"].values()))
+        aging = package["aging"]
+        self.assertGreater(aging["factor"], 0)
+        self.assertLess(aging["factor"], 1)
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=25,
+            evaporation_l_hour=3,
+            method=CoolingMethod.PLATE,
+            event_minutes=(0,),
+        )
+        kinetics = prepare_hot_kinetics(profile)
+        for key, grams, alpha, retention in (
+            ("target", 20, 0.06, 1),
+            ("original", 20, 0.05, aging["factor"]),
+            ("current", 31.5, 0.05, aging["factor"]),
+        ):
+            portion = HopPortion(
+                HopUse.BOIL,
+                0,
+                grams,
+                alpha,
+                aging["ba"]["base"],
+                retention,
+                aging["loss"]["base"],
+                HopForm.PELLET,
+            )
+            expected = forecast_batch(profile, kinetics, (portion,), og=1.05)
+            self.assertAlmostEqual(preview["result"][key]["ibu_42"], expected.ibu_42)
+        self.assertNotEqual(preview["result"]["original"], preview["result"]["target"])
+        self.assertNotEqual(preview["result"]["original"], preview["result"]["current"])
         with patch(
             "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 0
         ):
             search = await self._batch_command("search_hop_calculation", **request)
         self.assertTrue(search["success"], search)
         self.assertEqual(search["result"]["label"]["status"], "budget")
-        self.assertEqual(search["result"]["current"], preview["result"]["current"])
+        for key in ("target", "original", "current"):
+            self.assertEqual(search["result"][key], preview["result"][key])
         self.assertEqual(await read(), before)
         with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
             save = await self._batch_command("save_hop_plan", **request)
@@ -219,6 +301,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 result = response["result"]
                 self.assertEqual(result["target"], {"status": "budget"})
                 self.assertEqual(result["current"], {"status": "budget"})
+                self.assertEqual(result["original"], {"status": "budget"})
                 self.assertNotIn("label", result)
 
     async def test_expired_request_never_launches_or_retries(self):
@@ -255,3 +338,73 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(response["error"]["code"], "hop_calculation_stale")
         current = await self._batch_command("get", batch_id=request["batch_id"])
         self.assertEqual(current["result"]["revision"], request["expected_revision"])
+
+    async def test_absolute_deadline_covers_each_backup_paused_read(self):
+        for blocked_read in (1, 2):
+            with self.subTest(blocked_read=blocked_read):
+                await self._check_backup_paused_read(blocked_read)
+
+    async def _check_backup_paused_read(self, blocked_read):
+        request, _ = await self._draft()
+        storage = self.hass.data[websocket.STORAGE]
+        access = storage_access(self.hass)
+        run = storage.async_run
+        timeout_at = asyncio.timeout_at
+        loop = asyncio.get_running_loop()
+        reads = 0
+        deadlines = []
+        waiting = asyncio.Event()
+        ready_wait = access.ready.wait
+
+        def capture_deadline(when):
+            deadline = timeout_at(when)
+            deadlines.append(deadline)
+            return deadline
+
+        async def wait_until_ready():
+            waiting.set()
+            return await ready_wait()
+
+        async def pause_read(operation):
+            nonlocal reads
+            reads += 1
+            if reads == blocked_read:
+                await access.async_pause_for_backup()
+            return await run(operation)
+
+        with (
+            patch.object(storage, "async_run", pause_read),
+            patch.object(access.ready, "wait", wait_until_ready),
+            patch.object(websocket.asyncio, "timeout_at", capture_deadline),
+            patch.object(
+                websocket, "calculate_hop_draft", wraps=calculate_hop_draft
+            ) as worker,
+            patch(
+                "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS",
+                0,
+            ),
+        ):
+            pending = asyncio.create_task(
+                self._batch_command("search_hop_calculation", **request)
+            )
+            try:
+                await asyncio.wait_for(waiting.wait(), 5)
+                self.assertEqual(len(deadlines), 1)
+                self.assertFalse(deadlines[0].expired())
+                deadlines[0].reschedule(loop.time() - 1)
+                response = await asyncio.wait_for(pending, 5)
+                self.assertEqual(response["error"]["code"], "hop_calculation_stale")
+                self.assertFalse(access.ready.is_set())
+                self.assertNotIn(
+                    websocket._HOP_CALCULATION_SESSION, self.client.subscriptions
+                )
+                self.assertNotIn(websocket._HOP_SEARCH, self.hass.data)
+                self.assertEqual(worker.call_count, blocked_read - 1)
+                self.assertEqual(reads, blocked_read)
+            finally:
+                access.resume_after_backup()
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+        loaded = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(loaded["result"]["revision"], request["expected_revision"])

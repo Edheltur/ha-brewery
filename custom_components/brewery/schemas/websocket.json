@@ -119,6 +119,9 @@
         "current": {
           "$ref": "#/$defs/HopCalculationForecast"
         },
+        "original": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        },
         "label": {
           "$ref": "#/$defs/HopCalculationColumn"
         },
@@ -147,7 +150,8 @@
         "recipe_revision",
         "model",
         "target",
-        "current"
+        "current",
+        "original"
       ],
       "additionalProperties": false
     },
