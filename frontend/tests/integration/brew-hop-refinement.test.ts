@@ -303,3 +303,75 @@ it.each([
     expect(fixture.callWS.mock.calls.some(([r]) => r.type === calculate)).toBe(false);
   },
 );
+
+it.each(["apply", "reset"] as const)(
+  "returns %s focus to the boil heading when a concurrent addition closes refinement",
+  async (kind) => {
+    const initial = { ...(kind === "apply" ? heating : corrected), stage: "boil" };
+    const pending = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
+    const fixture = brewFixture(initial, (request) => {
+      if (request.type === calculate) return proposal;
+      if (request.type === (kind === "apply" ? apply : reset)) return pending.promise;
+      throw new Error(String(request.type));
+    });
+    await fixture.open();
+    if (kind === "apply") await fixture.click("Refine hop doses");
+    const control = fixture.button(kind === "apply" ? "Apply" : "Restore start-plan doses")!;
+    control.tabIndex = 0;
+    control.focus();
+    await fixture.click(control.textContent!.trim());
+    expect(fixture.root.activeElement).toBe(fixture.root.querySelector(".refinement h3"));
+
+    const afterAddition = {
+      ...initial,
+      revision: initial.revision + 1,
+      hop_refinement: undefined,
+    };
+    fixture.push(afterAddition);
+    await vi.waitFor(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
+    const stage = fixture.root.querySelector(".stage h3");
+    expect(fixture.root.activeElement).toBe(stage);
+
+    pending.resolve({ outcome: "revision_conflict", state: afterAddition });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fixture.root.activeElement).toBe(stage);
+  },
+);
+
+it.each(["Apply", "Keep current doses", "outside"] as const)(
+  "preserves keyboard position when a new reading invalidates the offer with focus on %s",
+  async (focus) => {
+    const fixture = brewFixture(heating, (request) => {
+      if (request.type === calculate) return proposal;
+      throw new Error(String(request.type));
+    });
+    await fixture.open();
+    await fixture.click("Refine hop doses");
+    const heading = fixture.root.querySelector(".refinement h3");
+    const applyButton = fixture.button("Apply")!;
+    applyButton.tabIndex = 0;
+    applyButton.focus();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    try {
+      if (focus === "outside") outside.focus();
+      else {
+        const control = fixture.button(focus)!;
+        control.tabIndex = 0;
+        control.focus();
+      }
+      fixture.push({
+        ...heating,
+        revision: heating.revision + 1,
+        hop_refinement: { ...context, basis: { ...basis, post_boil_ph: 5.3 } },
+      });
+      await vi.waitFor(() => expect(fixture.button("Apply")).toBeUndefined());
+      expect(fixture.root.querySelector(".refinement h3")).toBe(heading);
+      if (focus === "outside") expect(document.activeElement).toBe(outside);
+      else expect(fixture.root.activeElement).toBe(heading);
+      expect(fixture.callWS.mock.calls.filter(([r]) => r.type === calculate)).toHaveLength(1);
+    } finally {
+      outside.remove();
+    }
+  },
+);

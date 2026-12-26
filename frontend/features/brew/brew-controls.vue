@@ -1262,6 +1262,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       :disabled="disabled"
       :mutate="mutate"
       :read-snapshot="readSnapshot"
+      :stage-focus="() => stageHeading"
     />
     <BrewAdditions
       v-if="!draft && additions.length"

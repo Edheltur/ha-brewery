@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { createRegionalNumberFormatter } from "../../shared/formatting/quantity-format";
+import { actionFocusAvailable } from "../../shared/ha/ha-confirm-deletion";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
@@ -14,6 +15,7 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   disabled: boolean;
+  stageFocus: () => HTMLElement | null;
   mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
   readSnapshot: (isCurrent?: () => boolean) => Promise<BrewState>;
 }>();
@@ -66,6 +68,7 @@ function invalidate() {
   notice.value = undefined;
   checked.value = undefined;
   checking.value = undefined;
+  restoreFocus();
 }
 
 watch(
@@ -94,13 +97,13 @@ function confirm(snapshot: BrewState) {
   const matches = attempt.proposal
     ? snapshot.hop_correction?.proposal_id === attempt.proposal
     : !snapshot.hop_correction;
-  restoreFocus();
   uncertain.value = undefined;
   if (!matches) notice.value = "revision_conflict";
   if (writing === attempt) {
     writing = undefined;
     action.value = undefined;
   }
+  restoreFocus();
 }
 watch(() => props.state, confirm, { flush: "sync" });
 watch(
@@ -168,6 +171,7 @@ async function calculate() {
         () => {
           clearResult();
           notice.value = "hop_calculation_stale";
+          restoreFocus();
         },
         Math.max(0, 15_000 - (performance.now() - started)),
       );
@@ -222,12 +226,17 @@ function stopWaiting() {
   restoreFocus();
 }
 
-function restoreFocus() {
-  const root = heading.value?.getRootNode() as Document | ShadowRoot | undefined;
+function restoreFocus(preferSearch = false) {
+  const panel = heading.value?.parentElement;
+  const root = panel?.getRootNode() as Document | ShadowRoot | undefined;
   const focused = root?.activeElement;
+  if (!focused || !panel?.contains(focused)) return;
   void nextTick(() => {
-    if (focused && !focused.isConnected && !root?.activeElement)
-      heading.value?.focus({ preventScroll: true });
+    if (focused.isConnected || root?.activeElement) return;
+    const target = (preferSearch ? search.value : heading.value) ?? props.stageFocus();
+    if (target?.isConnected && actionFocusAvailable(target)) {
+      target.focus({ preventScroll: true });
+    }
   });
 }
 
@@ -287,11 +296,9 @@ async function save(reset: boolean) {
   }
 }
 
-async function leave() {
-  const wasFocused = (heading.value?.getRootNode() as ShadowRoot | undefined)?.activeElement;
+function leave() {
   clearResult();
-  await nextTick();
-  if (wasFocused && !wasFocused.isConnected) search.value?.focus({ preventScroll: true });
+  restoreFocus(true);
 }
 </script>
 
