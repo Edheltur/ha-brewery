@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from fractions import Fraction
 from math import inf, isfinite, nextafter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ._smph_interval import Interval
 from .smph_forecast import (
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .smph_kinetics import HotKinetics
 
 type Forecast = BatchForecast | ForecastUnavailable
+type RefinementForecast = Forecast | Literal[SearchUnavailable.BUDGET]
 type Masses = tuple[float | None, ...]
 
 
@@ -64,11 +65,11 @@ class AgingDirection(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Dose:
+class Dose[Outcome: RefinementForecast = Forecast]:
     """Candidate masses and whole-batch forecast at base package retention."""
 
     grams: Masses
-    forecast: Forecast
+    forecast: Outcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,15 +116,17 @@ class PlanningForecast:
     flocculation: Flocculation | None = None
     volume_changes_l: tuple[float, ...] = ()
     refine_cells_per_minute: tuple[int, ...] = ()
+    post_boil_ph: float | None = None
 
     def forecast(self, rows: tuple[HopPortion, ...]) -> Forecast:
-        """Evaluate at default end-of-boil pH 5.25 and reference age 42 days."""
+        """Evaluate with the shared wort inputs and reference age of 42 days."""
         try:
             return forecast_batch(
                 self.profile,
                 self.kinetics,
                 rows,
                 og=self.og,
+                post_boil_ph=self.post_boil_ph,
                 flocculation=self.flocculation,
                 volume_changes_l=self.volume_changes_l,
             )
@@ -201,8 +204,7 @@ def _selection(
 class _Dosing:
     recipe: tuple[HopPortion, ...]
     selected: tuple[bool, ...]
-    limit: Fraction
-    upper: Fraction
+    limit: Fraction | None = None
 
     def _ordinary(self, factor: Fraction) -> tuple[dict[int, int], dict[int, Fraction]]:
         units = {}
@@ -220,7 +222,9 @@ class _Dosing:
 
     def rounded(self, factor: Fraction) -> Masses:
         units, increases = self._ordinary(factor)
-        excess = sum(units.values()) - int(self.limit * 10)
+        excess = (
+            sum(units.values()) - int(self.limit * 10) if self.limit is not None else 0
+        )
 
         def trim_order(index: int) -> tuple[Fraction, float, int]:
             minute = self.recipe[index].minute
@@ -304,6 +308,7 @@ class _Comparison:
     actual: tuple[HopPortion, ...]
     dosing: _Dosing
     target: float
+    upper: Fraction
     budget: int | WorkBudget
     cell_budget: int | WorkBudget
 
@@ -316,14 +321,14 @@ class _Comparison:
             else self.context.forecast(_with_masses(rows, fallback.grams))
         )
         try:
-            upper = float(self.dosing.upper)
+            upper = float(self.upper)
         except OverflowError:
             return Column(
                 None, fallback, baseline, SearchUnavailable.OUTSIDE_MODEL
             ), None
         # Enclose the exact limit for an exclusion proof and reject any root
         # whose localization extends beyond the exact allowed interval.
-        if Fraction(upper) < self.dosing.upper:
+        if Fraction(upper) < self.upper:
             upper = nextafter(upper, inf)
         found = find_closest_hop_scale(
             self.context.profile,
@@ -337,12 +342,13 @@ class _Comparison:
             budget=self.budget,
             cell_budget=self.cell_budget,
             refine_cells_per_minute=self.context.refine_cells_per_minute,
+            post_boil_ph=self.context.post_boil_ph,
             flocculation=self.context.flocculation,
             volume_changes_l=self.context.volume_changes_l,
         )
         if isinstance(found, Root):
             grams = self.dosing.localized(found)
-            if grams is None or Fraction(found.bracket.high) > self.dosing.upper:
+            if grams is None or Fraction(found.bracket.high) > self.upper:
                 return Column(
                     None, fallback, baseline, SearchUnavailable.UNCONFIRMED
                 ), None
@@ -358,14 +364,14 @@ class _Comparison:
         if found != SearchUnavailable.UNREACHABLE:
             return Column(None, fallback, baseline, found), None
 
-        grams = self.dosing.rounded(self.dosing.upper)
+        grams = self.dosing.rounded(self.upper)
         capped = self.context.forecast(_with_masses(rows, grams))
         if (
             isinstance(capped, BatchForecast)
             and isinstance(baseline, BatchForecast)
             and abs(capped.ibu_42 - self.target) < abs(baseline.ibu_42 - self.target)
         ):
-            scale = _Scale.point(self.dosing.upper)
+            scale = _Scale.point(self.upper)
             dose = (
                 Dose(grams, capped)
                 if rows is self.actual
@@ -408,8 +414,9 @@ def recommend_hop_doses(
     comparison = _Comparison(
         context,
         actual,
-        _Dosing(recipe, selection, limit, limit / weight),
+        _Dosing(recipe, selection, limit),
         target.ibu_42,
+        limit / weight,
         budget,
         cell_budget,
     )
@@ -441,3 +448,69 @@ def recommend_hop_doses(
             None, label.dose, label.dose.forecast, SearchUnavailable.UNCONFIRMED
         )
     return replace(result, aged=aged, direction=direction)
+
+
+@dataclass(frozen=True, slots=True)
+class Refinement:
+    """Direct forecast of the effective dose and the independently certified proposal."""
+
+    current: Dose[RefinementForecast]
+    proposed: Dose | None = None
+    root: Root | None = None
+    reason: SearchUnavailable | ForecastUnavailable | None = None
+
+
+def refine_hop_doses(
+    context: PlanningForecast,
+    accepted: tuple[HopPortion, ...],
+    selected: tuple[bool, ...],
+    current_grams: Masses,
+    *,
+    target_ibu_42: float | None,
+    budget: int | WorkBudget,
+    cell_budget: int | WorkBudget,
+) -> Refinement:
+    """Scale the start masses about k=1 with the pinned chemistry and timing."""
+    current_grams = tuple(
+        grams if adjustable else row.grams
+        for row, adjustable, grams in zip(
+            accepted, selected, current_grams, strict=True
+        )
+    )
+    current = context._dose(accepted, current_grams)
+    if isinstance(current.forecast, ForecastUnavailable):
+        return Refinement(current, reason=current.forecast)
+    if target_ibu_42 is None:
+        return Refinement(current, reason=SearchUnavailable.MISSING_INPUT)
+    if not isfinite(target_ibu_42) or target_ibu_42 < 0:
+        return Refinement(current, reason=SearchUnavailable.OUTSIDE_MODEL)
+    if any(
+        row.grams is not None and (not isfinite(row.grams) or row.grams < 0)
+        for row in accepted
+    ):
+        return Refinement(current, reason=SearchUnavailable.OUTSIDE_MODEL)
+    found = find_closest_hop_scale(
+        context.profile,
+        accepted,
+        selected,
+        og=context.og,
+        target=target_ibu_42,
+        anchor=1.0,
+        upper=2.0,
+        expand=True,
+        budget=budget,
+        cell_budget=cell_budget,
+        refine_cells_per_minute=context.refine_cells_per_minute,
+        post_boil_ph=context.post_boil_ph,
+        flocculation=context.flocculation,
+        volume_changes_l=context.volume_changes_l,
+    )
+    if isinstance(found, SearchUnavailable):
+        return Refinement(current, reason=found)
+    grams = _Dosing(accepted, selected).localized(found)
+    if grams is None:
+        return Refinement(current, reason=SearchUnavailable.UNCONFIRMED)
+    proposed = context._dose(accepted, grams)
+    if isinstance(proposed.forecast, ForecastUnavailable):
+        return Refinement(current, reason=proposed.forecast)
+    return Refinement(current, proposed, found)
