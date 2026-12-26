@@ -89,6 +89,9 @@ const referenceOnly = computed(
     props.batch.hop_plan_outdated ||
     (historical.value && props.batch.batch.hop_plan_at_start !== "plan"),
 );
+const savedRange = computed(() =>
+  referenceOnly.value ? saved.value?.forecast?.range : props.batch.effective_hop_range,
+);
 const basisChanged = computed(
   () =>
     base.value &&
@@ -721,8 +724,8 @@ function unavailableAging(row: Row) {
         <p v-if="saved.forecast">
           {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
         </p>
-        <p v-if="saved.forecast?.range">
-          {{ rangeText({ bounds: saved.forecast.range, coverage: saved.forecast.range.coverage }) }}
+        <p v-if="savedRange">
+          {{ rangeText({ bounds: savedRange, coverage: savedRange.coverage }) }}
         </p>
         <p v-if="referenceOnly">{{ t("hop_plan.reference") }}</p>
         <ul v-if="referenceOnly" class="summary">
