@@ -497,6 +497,8 @@ def _project_hops(
         if "recipe_id" in batch["brew"]:
             result["effective_recipe"] = scaled
         return
+    if forecast := plan.get("forecast"):
+        result["effective_hop_ibu"] = forecast["baseline_ibu"]
     hops = effective_hops(scaled, plan)
     result["effective_recipe"] = project_recipe(scaled, hops)
     result["unknown_hop_aa_indices"] = [hop.index for hop in hops if not hop.aa_known]

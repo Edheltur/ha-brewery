@@ -2090,6 +2090,81 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
   expect(percentage).toBe(0);
 });
 
+it("shows the effective hop forecast from the same overview revision", async () => {
+  const plannedAt = "2026-12-19T20:17:42Z";
+  const id = "hop-forecast-overview";
+  const initial = { forecast: { baseline_ibu: 21.3 } };
+  const started = {
+    id,
+    brew: { planned_at: plannedAt, started_at: plannedAt, recipe: stout.recipe, journal: [] },
+    hop_plan: initial,
+    hop_plan_at_start: "plan",
+  };
+  const planned = {
+    id,
+    brew: { planned_at: plannedAt, recipe_id: stout.recipe.id },
+    hop_plan: initial,
+  };
+  const replies = [
+    { batch: planned, effective_hop_ibu: 21.3 },
+    { batch: planned, hop_plan_outdated: true },
+    { batch: { ...planned, hop_plan: { unavailable_reason: "manual_plan" } } },
+    { batch: started, effective_hop_ibu: 21.3 },
+    { batch: started, effective_hop_ibu: 23.8 },
+    { batch: started, effective_hop_ibu: 21.3 },
+    { batch: started, effective_hop_ibu: 23.8, completed_brew: true },
+    { batch: { ...started, hop_plan_at_start: "recipe" }, completed_brew: true },
+    { batch: { ...planned, hop_plan: undefined } },
+    { batch: planned, effective_hop_ibu: 0 },
+  ];
+  let revision = 0;
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/batches/get")
+      return { ...replies[revision++], revision, recipe_revision: 1, recipe_name: "Dry stout" };
+    if (type === "brewery/batches/list")
+      return [
+        {
+          batch_id: id,
+          recipe_id: stout.recipe.id,
+          recipe_name: "Dry stout",
+          planned_at: plannedAt,
+          status: "planned",
+          revision: 1,
+        },
+      ];
+    if (type === "brewery/recipes/list") return [];
+    throw new Error(type);
+  });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = { language: "en", connection, callWS: callWS as HomeAssistant["callWS"] };
+  const root = card.shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const forecast = () =>
+    [...root.querySelectorAll("#batch-panel-overview > p")]
+      .find((item) => item.textContent?.includes("Saved day-42 forecast"))
+      ?.textContent?.trim();
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() => expect(forecast()).toBe("Saved day-42 forecast · 21.3 IBU"));
+  for (const [index, reply] of replies.entries()) {
+    if (index === 0) continue;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.dispatchEvent(new Event("ready"));
+    await vi.waitFor(() => {
+      expect(revision).toBe(index + 1);
+      expect(forecast()).toBe(
+        reply.effective_hop_ibu === undefined
+          ? undefined
+          : `Saved day-42 forecast · ${reply.effective_hop_ibu} IBU`,
+      );
+    });
+  }
+});
+
 it("shows only the current saved plan's resolved style through recipe reimports", async () => {
   const planned_at = "2026-12-19T20:17:42Z";
   const batch = {

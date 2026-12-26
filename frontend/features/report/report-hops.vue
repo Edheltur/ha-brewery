@@ -71,7 +71,7 @@ function grams(amount?: { value: number; unit: string }) {
 
 const rows = computed(() => {
   const sources = recipe.value?.ingredients.hop_additions ?? [];
-  const original = new Map(
+  const plannedByIndex = new Map(
     (props.snapshot.report.planned_hops ?? []).map((row) => [row.index, row]),
   );
   const effective = props.batchReading?.effective_recipe?.beerjson.ingredients.hop_additions;
@@ -91,7 +91,7 @@ const rows = computed(() => {
   const portions = new Map(actual.value?.contributions?.map((row) => [row.index, row]));
   const indices = new Set([
     ...sources.keys(),
-    ...original.keys(),
+    ...plannedByIndex.keys(),
     ...planned.keys(),
     ...facts.keys(),
     ...portions.keys(),
@@ -106,7 +106,7 @@ const rows = computed(() => {
       const fact = factGroup?.length === 1 ? factGroup[0] : undefined;
       const replacement = fact && "actual_hop" in fact ? fact.actual_hop : undefined;
       const portion = portions.get(index);
-      const reference = original.get(index);
+      const reference = plannedByIndex.get(index);
       const planAA = dose
         ? unknownAA.has(index)
           ? undefined
@@ -117,15 +117,14 @@ const rows = computed(() => {
       const time = timing?.time && display.value.quantity(timing.time);
       return {
         index,
-        name: dose?.variety ?? source?.name ?? reference?.name ?? replacement?.variety,
+        name: reference?.name ?? dose?.variety ?? source?.name ?? replacement?.variety,
         factName: replacement?.variety,
         timing: [use, time].filter(Boolean).join(" · "),
-        original: grams(reference?.amount ?? source?.amount),
-        planned: dose
-          ? (dose.grams ?? null)
-          : batch.value?.hop_plan_at_start === "plan" || !batch.value
-            ? null
-            : grams(source?.amount),
+        original: grams(source?.amount),
+        planned: grams(
+          reference?.amount ??
+            (batch.value?.hop_plan_at_start === "plan" ? undefined : source?.amount),
+        ),
         actual: portion?.grams ?? grams(fact?.amount),
         planAA,
         factAA: replacement
@@ -225,6 +224,12 @@ function calculate() {
         <template v-if="plan?.target_ibu !== undefined">
           <dt>{{ t("original_target") }}</dt>
           <dd>{{ ibu(plan.target_ibu) }}</dd>
+        </template>
+        <template v-if="projection?.at_start">
+          <dt>{{ t("at_start") }}</dt>
+          <dd>
+            {{ ibu(projection.at_start.baseline_ibu) }} · {{ projection.at_start.model_version }}
+          </dd>
         </template>
         <dt>{{ t("planned_version") }}</dt>
         <dd>{{ accepted?.model_version ?? "—" }}</dd>

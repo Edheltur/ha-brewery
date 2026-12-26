@@ -308,6 +308,11 @@ def project(
     )
     return {
         "batch_id": batch["id"],
+        **(
+            {"hop_correction": batch["hop_correction"]}
+            if "hop_correction" in batch
+            else {}
+        ),
         "cooling": [asdict(point) for point in cooling],
         "cooling_c_per_minute": cooling_rate(cooling),
         "revision": current.revision,

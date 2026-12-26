@@ -38,13 +38,14 @@ from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 from .factual_ibu import calculate_factual_ibu, completed_ibu_update
 from .hop_projection import project_brew, project_started_batch
+from .hop_refinement import require_refinement_window
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch
+    from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.brew import StartedBrew, Transfer
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
     from .schema_loader import DocumentLoader
@@ -549,6 +550,29 @@ class BrewJournal:
         if factual is not None:
             updated = self._loader.batch_payload({**updated, "factual_ibu": factual})
         return self._commit(updated, expected_revision)
+
+    def set_hop_correction(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        correction: HopCorrection | None,
+        verify: Callable[[], None] | None = None,
+    ) -> StoredDocument[Batch]:
+        """Replace only the last accepted correction at the current revision."""
+        with self._store.transaction():
+            batch, brew = self._read_for_update(batch_id, expected_revision)
+            updated = batch.copy()
+            if correction is None:
+                if updated.pop("hop_correction", None) is None:
+                    raise CommandUnavailable("no_hop_correction")
+            else:
+                updated["hop_correction"] = correction
+            validated = self._loader.batch_payload(updated)
+            require_refinement_window(brew, datetime.now(UTC))
+            if verify is not None:
+                verify()
+            return self._replace(validated, expected_revision)
 
     def calculate_factual_ibu(
         self, batch_id: str, *, expected_revision: int

@@ -28,16 +28,10 @@ function restoreOverviewFocus() {
 }
 
 const acceptedIbu = computed(() => {
-  const { batch, hop_plan_outdated } = props.batch;
-  const forecast = batch.hop_plan?.forecast;
-  if (
-    !forecast ||
-    hop_plan_outdated ||
-    ("recipe" in batch.brew && batch.hop_plan_at_start !== "plan")
-  )
-    return undefined;
+  const ibu = props.batch.effective_hop_ibu;
+  if (ibu === undefined) return undefined;
   const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
-  return format(Math.round(forecast.baseline_ibu * 10) / 10);
+  return format(Math.round(ibu * 10) / 10);
 });
 
 const historicalDates = computed(() => {

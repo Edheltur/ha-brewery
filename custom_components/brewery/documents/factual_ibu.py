@@ -25,7 +25,7 @@ from ..domain.efsm.pre_boil_context import KettlePlan
 from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
 from .actual_smph_context import Issue, build_actual_smph_context
-from .hop_projection import effective_plan
+from .hop_projection import effective_plan, start_plan
 
 if TYPE_CHECKING:
     from ..models.generated.batch import Batch, FactualIbu
@@ -303,7 +303,7 @@ def project_factual_ibu(
 ) -> dict[str, Any]:
     """Read archived values as stored and derive a live estimate for active brews."""
     plan = effective_plan(batch, brew["recipe"])
-    original = plan.get("forecast") if plan else None
+    accepted = plan.get("forecast") if plan else None
     actual: dict[str, Any] | FactualIbu | None
     if stage == "completed":
         actual = batch.get("factual_ibu")
@@ -311,13 +311,15 @@ def project_factual_ibu(
         actual = None
     else:
         actual = calculate_factual_ibu(batch, brew)
-    payload: dict[str, Any] = {"actual": actual, "accepted": original}
+    payload: dict[str, Any] = {"actual": actual, "accepted": accepted}
+    if "hop_correction" in batch and (initial := start_plan(batch)) is not None:
+        payload["at_start"] = initial["forecast"]
     if stage == "completed":
         stored = batch.get("factual_ibu")
         payload["calculation"] = _calculation_availability(batch, brew, stored)
         if observed_at is not None:
             payload["fermenters"] = _fermenter_forecasts(brew, stored, observed_at)
-    if not original:
+    if not accepted:
         payload["comparison_reason"] = (
             plan.get("unavailable_reason", "no_accepted_forecast")
             if plan
@@ -325,7 +327,7 @@ def project_factual_ibu(
         )
     elif actual is None or actual["status"] != "complete":
         payload["comparison_reason"] = "no_complete_factual_forecast"
-    elif original["model_version"] != actual["model_version"]:
+    elif accepted["model_version"] != actual["model_version"]:
         payload["comparison_reason"] = (
             "incompatible_model_versions_without_pinned_forecast_inputs"
         )
