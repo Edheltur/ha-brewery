@@ -24,6 +24,7 @@ from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     StoredDocument,
 )
+from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class PlanningWebSocketTest(WebSocketTestCase):
@@ -77,6 +78,16 @@ class PlanningWebSocketTest(WebSocketTestCase):
         ):
             plan = (await self._batch_command("get", batch_id=batch_id))["result"]
             name = self.original["name"]
+            # Use the shipped Russian catalog as the oracle, independently of HA
+            # language selection and the sender's template loading and rendering.
+            templates = read_json(DATA / "locales" / "ru.json")["tasks"]["preparation"]
+            ice_item = templates[ice].format(recipe_name=name)
+            water_item = templates[water].format(recipe_name=name)
+            water_payload = {
+                "entity_id": entity_id,
+                "item": water_item,
+                "description": "26,13 л",
+            }
             self.assertEqual(
                 plan["preparation_tasks"],
                 [
@@ -147,18 +158,14 @@ class PlanningWebSocketTest(WebSocketTestCase):
                         "add_item",
                         {
                             "entity_id": entity_id,
-                            "item": f"Заморозить лёд для предохладителя · {name}",
+                            "item": ice_item,
                             "due_date": "2026-12-03",
                         },
                     ),
                     (
                         "todo",
                         "add_item",
-                        {
-                            "entity_id": entity_id,
-                            "item": f"Набрать осмотическую воду · {name}",
-                            "description": "26,13 л",
-                        },
+                        water_payload,
                     ),
                 ],
             )
@@ -168,8 +175,8 @@ class PlanningWebSocketTest(WebSocketTestCase):
             self.assertEqual(
                 persisted,
                 [
-                    f"Заморозить лёд для предохладителя · {name}",
-                    f"Набрать осмотическую воду · {name}",
+                    ice_item,
+                    water_item,
                 ],
             )
             add.reset_mock()
@@ -240,10 +247,13 @@ class PlanningWebSocketTest(WebSocketTestCase):
             registry.async_get_entity_id.assert_called_with(
                 "todo", "local_todo", entry.entry_id
             )
-            self.assertEqual(add.await_args.args[2]["entity_id"], renamed)
+            add.assert_awaited_once()
             self.assertEqual(
-                persisted.count(f"Заморозить лёд для предохладителя · {name}"), 1
+                add.await_args.args,
+                ("todo", "add_item", {**water_payload, "entity_id": renamed}),
             )
+            self.assertTrue(add.await_args.kwargs["blocking"])
+            self.assertEqual(persisted.count(ice_item), 1)
 
             moved = await self._batch_command(
                 "reschedule",

@@ -209,14 +209,22 @@ class LocaleCatalogTest(unittest.TestCase):
 
 class ShippedLocaleTest(unittest.TestCase):
     def test_preparation_template_preserves_recipe_name(self) -> None:
-        name = "Porter {A} ' # <b>"
-        for language, prefix in (
-            ("en", "Freeze ice for the pre-chiller"),
-            ("ru", "Заморозить лёд для предохладителя"),
+        name = """Портер {A} ' " # <b>&"""
+        for language, ice, water in (
+            ("en", r"\bice\b", r"\bwater\b"),
+            ("ru", r"\bл[её]д\w*|\bльд\w*", r"\bвод[ауыое]\w*"),
         ):
-            with self.subTest(language=language):
-                locale = read_json(DATA / "locales" / f"{language}.json")
-                template = locale["tasks"]["preparation"]["freeze_prechiller_ice"]
-                self.assertEqual(
-                    template.format_map({"recipe_name": name}), f"{prefix} · {name}"
-                )
+            locale = read_json(DATA / "locales" / f"{language}.json")
+            templates = locale["tasks"]["preparation"]
+            for kind, purpose, other_purpose in (
+                ("freeze_prechiller_ice", ice, water),
+                ("collect_ro_water", water, ice),
+            ):
+                with self.subTest(language=language, kind=kind):
+                    # An unknown field raises KeyError. Count the complete, raw name
+                    # so missing, duplicate or escaped/truncated insertions fail.
+                    title = templates[kind].format_map({"recipe_name": name})
+                    self.assertEqual(title.count(name), 1)
+                    wording = title.replace(name, "").casefold()
+                    self.assertRegex(wording, purpose)
+                    self.assertNotRegex(wording, other_purpose)
