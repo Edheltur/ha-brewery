@@ -39,6 +39,7 @@ from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, manual_addition_rows, stage_program
+from .hop_refinement import project_refinement
 from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
@@ -306,8 +307,18 @@ def project(
         if stage.stage == "cooling"
         else []
     )
+    refinement = (
+        project_refinement(batch, brew, observed_at)
+        if stage.stage in {"pre_boil", "boil"}
+        else None
+    )
+    kettle_cooling = stage.stage == "cooling" and batch.get("clarifications", {}).get(
+        "chiller_type"
+    ) in {"immersion", "none"}
     return {
         "batch_id": batch["id"],
+        **({"hop_refinement": refinement} if refinement is not None else {}),
+        **({"kettle_cooling": True} if kettle_cooling else {}),
         **(
             {"hop_correction": batch["hop_correction"]}
             if "hop_correction" in batch

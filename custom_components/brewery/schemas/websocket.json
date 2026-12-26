@@ -685,6 +685,29 @@
     "BrewState": {
       "type": "object",
       "properties": {
+        "kettle_cooling": {"type": "boolean"},
+        "hop_refinement": {
+          "type": "object",
+          "properties": {
+            "reason": {"type": "string"},
+            "deadline": {"type": "string"},
+            "basis": {"$ref": "batch.json#/$defs/HopRefinementBasis"},
+            "target_ibu_42": {"type": "number"},
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type": "string"},
+                  "grams": {"type": ["number", "null"]}
+                },
+                "required": ["name", "grams"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "hop_correction": {"$ref": "batch.json#/properties/hop_correction"},
         "batch_id": {"type": "string"},
         "revision": {"type": "integer"},

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId, useTemplateRef, watch } from "vue";
+import { computed, onScopeDispose, useId, useTemplateRef, watch } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import { callBreweryWS } from "../../websocket/home-assistant";
 import { provideBrewClock } from "./brew-clock";
@@ -52,19 +52,33 @@ watch(
 
 provideBrewClock(state, live);
 
+let session = 0;
+watch([live, () => hass.value?.connection, () => hass.value?.user?.id], () => session++, {
+  flush: "sync",
+});
+onScopeDispose(() => session++);
+
 async function readSnapshot() {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
+  const epoch = session;
   const snapshot = await callBreweryWS(hass.value, {
     type: "brewery/brews/get",
     batch_id: props.batchId,
   });
-  accept(snapshot);
+  if (epoch !== session || !accept(snapshot)) throw new Error("Brew snapshot superseded");
   return snapshot;
 }
 
 async function mutate(request: BrewRequest) {
   if (!hass.value || !live.value) throw new Error("Brew connection unavailable");
+  const epoch = session;
   const result = await callBreweryWS(hass.value, request);
+  if (
+    request.type === "brewery/brews/apply_hop_refinement" ||
+    request.type === "brewery/brews/reset_hop_refinement"
+  ) {
+    if (epoch !== session) throw new Error("Brew session changed");
+  }
   accept(result.state);
   return result;
 }
@@ -119,6 +133,7 @@ async function mutate(request: BrewRequest) {
         :live="live"
         :mutate="mutate"
         :refresh="refresh"
+        :read-snapshot="readSnapshot"
         :notes-id="notesId"
         @open-report="emit('openReport', 'manual')"
         @open-journal="emit('openJournal', batchId)"

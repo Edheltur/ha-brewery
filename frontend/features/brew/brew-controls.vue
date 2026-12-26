@@ -18,6 +18,7 @@ import BrewAdditions from "./brew-additions.vue";
 import BrewClock from "./brew-clock.vue";
 import MoreActions from "../../shared/components/more-actions.vue";
 import BrewFormContext from "./brew-form-context.vue";
+import BrewHopRefinement from "./brew-hop-refinement.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
@@ -51,6 +52,7 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   refresh: () => void;
+  readSnapshot: () => Promise<BrewState>;
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
 }>();
 const { opening, hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
@@ -1116,6 +1118,9 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <dd class="sparge-end">{{ spargeVolumes.remaining }}</dd>
       </dl>
     </section>
+    <ContextMessage v-if="state.kettle_cooling" severity="info">
+      {{ i18n.t("brew.hop_refinement.cooling") }}
+    </ContextMessage>
     <BrewCooling v-if="state.stage === 'cooling'" :state="state" />
     <dl v-if="kettle" class="kettle">
       <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
@@ -1249,6 +1254,15 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </span>
       </BrewOperationRow>
     </div>
+    <BrewHopRefinement
+      v-if="state.stage === 'pre_boil' || state.stage === 'boil'"
+      v-show="!draft"
+      :state="state"
+      :live="live"
+      :disabled="disabled"
+      :mutate="mutate"
+      :read-snapshot="readSnapshot"
+    />
     <BrewAdditions
       v-if="!draft && additions.length"
       class="operations"

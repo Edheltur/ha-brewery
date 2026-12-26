@@ -1486,6 +1486,7 @@ async function run() {
             state: activeState.value,
             live: false,
             refresh: () => {},
+            readSnapshot: async () => activeState.value,
             mutate: async () => {
               throw Error("Unexpected mutation");
             },

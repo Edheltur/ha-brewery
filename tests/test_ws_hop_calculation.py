@@ -343,6 +343,12 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             self.assertTrue(response["success"], response)
             return response["result"]
 
+        with patch.object(websocket.hop_refinement, "calculate_refinement") as worker:
+            read = await self._command("get", namespace="brews", batch_id=batch_id)
+            before = read["result"]["hop_refinement"]
+            self.assertEqual(before["reason"], "no_control")
+            self.assertEqual(before["rows"][0]["grams"], 31.5)
+            worker.assert_not_called()
         original = await calculate(revision)
         self.assertEqual(original["basis"]["post_boil_l"], 28)
         self.assertEqual(original["basis"]["evaporation_l"], 3.5)
@@ -359,6 +365,9 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
         self.assertTrue(sample["success"], sample)
         after = await calculate(revision + 1)
+        light = sample["result"]["state"]["hop_refinement"]
+        self.assertEqual(light["basis"], after["basis"])
+        self.assertNotIn("reason", light)
         self.assertEqual(after["basis"]["post_boil_ph"], 5.4)
         self.assertIn("ph_id", after["basis"])
         self.assertEqual(after["current_grams"], [31.5])
@@ -651,6 +660,9 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             self.assertEqual(
                 deleted["result"]["state"]["hop_correction"]["grams"], {"0": 35}
             )
+            light = deleted["result"]["state"]["hop_refinement"]
+            self.assertEqual(light["reason"], "no_control")
+            self.assertEqual(light["rows"][0]["grams"], 35)
             before = await storage.async_run(
                 lambda store: store.read("batch", batch_id)
             )

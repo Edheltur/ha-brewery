@@ -270,6 +270,28 @@ if (params.has("spacingJournal")) {
 
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 const hopReport = params.has("hopReport");
+const brewHopRefinement = params.has("brewHopRefinement");
+const brewHopBasis = {
+  post_boil_l: 28,
+  volume_source: "plan",
+  post_boil_sg: 1.047,
+  density_source: "plan",
+  post_boil_ph: 5.2,
+  ph_source: "sample",
+};
+if (brewHopRefinement) {
+  state = {
+    ...snapshot("pre_boil"),
+    hop_refinement: {
+      basis: brewHopBasis,
+      target_ibu_42: 26.1,
+      rows: [
+        { name: "Northern Brewer Cascade", grams: 31.5 },
+        { name: "Saaz", grams: 12 },
+      ],
+    },
+  };
+}
 const hopRefinementReport = hopReport && params.has("hopRefinementReport");
 const reportHopName = "Northern Brewer Cascade with a long cultivar designation";
 const reportHopAdditions = [
@@ -981,6 +1003,19 @@ const callWS = async (msg) => {
       };
     case "brewery/brews/get":
       return hopReport ? { ...state, batch_id: msg.batch_id } : state;
+    case "brewery/brews/calculate_hop_refinement":
+      if (!brewHopRefinement || msg.expected_revision !== state.revision) throw Error(msg.type);
+      return {
+        batch_id: state.batch_id,
+        revision: state.revision,
+        basis: brewHopBasis,
+        current: { status: "available", ibu_42: 25.3 },
+        current_grams: [31.5, 12],
+        target_ibu_42: 26.1,
+        proposal_id: "native-refinement",
+        proposed_grams: [35, 12],
+        proposed_ibu_42: 26.1,
+      };
     case "brewery/brews/calculate_factual_ibu":
       if (!hopReport || reportHopCalculated || msg.expected_revision !== state.revision) {
         throw Error(msg.type);
