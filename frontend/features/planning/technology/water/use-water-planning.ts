@@ -46,6 +46,7 @@ export function useWaterPlanning({
   clearOnConfirmation,
   saving,
   resetDraft,
+  draftGeneration,
   finish,
 }: {
   session: ReturnType<typeof useBatchSession>;
@@ -62,6 +63,7 @@ export function useWaterPlanning({
   clearOnConfirmation: (id: string) => (() => void) | undefined;
   saving: (value: boolean) => void;
   resetDraft: () => void;
+  draftGeneration: () => number | undefined;
   finish: () => void;
 }) {
   const { batch, reloadRequired, read, run } = session;
@@ -138,6 +140,7 @@ export function useWaterPlanning({
             !removeLegacySalts.value && keepsWaterPlan ? previousWater : undefined,
           );
 
+      const submittedGeneration = draftGeneration();
       const clearConfirmed = clearOnConfirmation(current.batch.id);
       const mark = marker();
       const confirm = () => {
@@ -216,7 +219,12 @@ export function useWaterPlanning({
                   ) &&
                   expectedMineralization !== undefined &&
                   mineralizationSnapshot(latest.batch.water_plan) === expectedMineralization;
-                if (confirmed) {
+                // Readback can prove the write after the user edits or closes its form.
+                if (
+                  confirmed &&
+                  submittedGeneration !== undefined &&
+                  submittedGeneration === draftGeneration()
+                ) {
                   confirm();
                   finish();
                 } else mark?.(current.batch.id, "confirmed");

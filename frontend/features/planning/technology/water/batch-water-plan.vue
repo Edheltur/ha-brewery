@@ -40,6 +40,7 @@ const emit = defineEmits<{
   edit: [];
   draftChange: [NonNullable<PlanningDraft["form"]>];
   draftFocus: [string | undefined];
+  editorChange: [];
   confirm: [FormValues];
   cancel: [];
   retryTechnology: [];
@@ -259,8 +260,18 @@ const {
           (scaleRequired && !scaling) ||
           (calculation && !currentQuote)
         "
-        @change="changePlanningForm"
-        @number-text-change="changeVolumeText"
+        @change="
+          (name, values) => {
+            emit('editorChange');
+            changePlanningForm(name, values);
+          }
+        "
+        @number-text-change="
+          (name, values) => {
+            emit('editorChange');
+            changeVolumeText(name, values);
+          }
+        "
         @confirm="emit('confirm', $event)"
         @cancel="emit('cancel')"
       >

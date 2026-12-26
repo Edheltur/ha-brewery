@@ -175,6 +175,7 @@ const { attempt, uncertainCreate, creationFields, canRepeatCreate, repeatCreate,
 const restored = shallowRef(hass.value?.user ? props.drafts?.read(props.recipeId, id) : undefined);
 let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
+let waterDraftGeneration = 0;
 const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
 const resumeStart = id && startDraft.value?.batchId === id && Boolean(hass.value?.user);
 
@@ -201,14 +202,20 @@ function animateSection(section: AnimatedSection) {
 function saveDraft(update: Partial<PlanningDraft>, source?: "derived") {
   if (session.disposed || savingVolumes || !hass.value?.user || (id && entry.value !== "volumes"))
     return;
+  const derived = source === "derived" || scalePreview.applying;
+  if (!derived) markWaterDraftEdited();
   draft = { ...draft, ...update };
-  props.drafts?.save(props.recipeId, id, draft, scalePreview.applying ? "derived" : source);
+  props.drafts?.save(props.recipeId, id, draft, derived ? "derived" : undefined);
 }
 function saveDraftFocus(focus?: string) {
   saveDraft({ focus }, "derived");
   if (restored.value?.focus) restored.value = { ...restored.value, focus: undefined };
 }
+function markWaterDraftEdited() {
+  waterDraftGeneration++;
+}
 function resetDraft() {
+  markWaterDraftEdited();
   draft = undefined;
   restored.value = undefined;
 }
@@ -594,6 +601,7 @@ const saveWaterVolumes = useWaterPlanning({
     savingVolumes = value;
   },
   resetDraft,
+  draftGeneration: () => (entry.value === "volumes" ? waterDraftGeneration : undefined),
   finish() {
     if (planningVolumes.value) animateSection("volumes");
     entry.value = undefined;
@@ -937,6 +945,7 @@ watch(technologyEditable, (editable) => {
           @edit="editVolumes"
           @draft-change="saveDraft({ form: $event })"
           @draft-focus="saveDraftFocus"
+          @editor-change="markWaterDraftEdited"
           @confirm="submit"
           @cancel="cancelForm"
           @retry-technology="retryTechnology"

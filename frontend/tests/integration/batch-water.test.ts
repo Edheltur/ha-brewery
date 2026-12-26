@@ -105,6 +105,83 @@ it.each([
   expect(plan.writes()).toHaveLength(1);
 });
 
+it.each(["edit", "masonry", "cancel"] as const)(
+  "keeps the editor action %s during delayed confirmation of the original residue",
+  async (action) => {
+    const user = `kettle-readback-${action}`;
+    const submitted = Promise.withResolvers<null>();
+    const readback = Promise.withResolvers<void>();
+    const expected = { ...storedWater(), ...storedMineralization };
+    const plan = planningReviewFixture(user, user, 15, () => {
+      plan.state.savedResidual = 3;
+      plan.state.batchRevision++;
+      plan.state.readGate = readback.promise;
+      return submitted.promise;
+    });
+    plan.state.kettleResidualEnabled = true;
+    plan.state.waterPlan = expected;
+    if (action === "masonry") {
+      plan.state.layout = "masonry";
+      plan.replace();
+    }
+    await plan.open(true, "Edit water preparation");
+    await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+    plan.enter(residueInput, "3");
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    onTestFinished(() => timers.mockRestore());
+    const readsBeforeSave = plan.requests("brewery/batches/get").length;
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    const timeout = timers.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
+    expect(timeout).toBeTypeOf("function");
+    (timeout as () => void)();
+    await vi.waitFor(() => {
+      expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+      expect(plan.input(residueInput).disabled).toBe(false);
+      expect(plan.confirm().disabled).toBe(true);
+    });
+
+    const key = Object.keys(sessionStorage).find(
+      (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
+    )!;
+    if (action !== "cancel") {
+      plan.enter(residueInput, "4");
+      if (action === "edit")
+        expect(
+          JSON.parse(sessionStorage.getItem(key)!).form.numbers.expected_kettle_residual_volume,
+        ).toBe("4");
+    } else {
+      plan.button("Discard changes")!.click();
+      await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+      expect(sessionStorage.getItem(key)).toBeNull();
+    }
+    const currentDraft = sessionStorage.getItem(key);
+    readback.resolve();
+    if (action !== "cancel") {
+      await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+      expect(plan.input(residueInput).value).toBe("4");
+    } else {
+      await vi.waitFor(() =>
+        expect(plan.button("Edit water preparation")).toMatchObject({ disabled: false }),
+      );
+    }
+
+    submitted.resolve(null);
+    await nextTick();
+    expect(sessionStorage.getItem(key)).toBe(currentDraft);
+    if (action !== "cancel") expect(plan.input(residueInput).value).toBe("4");
+    else {
+      plan.button("Edit water preparation")!.click();
+      await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("3"));
+    }
+    expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({ expected_kettle_residual_volume: 3 }),
+    ]);
+  },
+);
+
 it("recognizes its reviewed mineralization after an unacknowledged Save", async () => {
   const submitted = Promise.withResolvers<never>();
   const expected = { ...storedWater(), ...storedMineralization };
