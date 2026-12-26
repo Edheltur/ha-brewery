@@ -833,6 +833,21 @@
             "comparison_reason": {
               "type": "string"
             },
+            "fermenters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"type": "string"},
+                  "name": {"type": "string"},
+                  "today_ibu": {"type": "number"},
+                  "in_30_days_ibu": {"type": "number"}
+                },
+                "required": ["id"],
+                "dependentRequired": {"in_30_days_ibu": ["today_ibu"]},
+                "additionalProperties": false
+              }
+            },
             "calculation": {
               "type": "object",
               "properties": {

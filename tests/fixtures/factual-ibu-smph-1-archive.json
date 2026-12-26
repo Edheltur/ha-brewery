@@ -1,0 +1,57 @@
+{
+  "basis_version": 1,
+  "input_basis": "389e91ae991241f8d703e91d745ae2191826b4062d030e9521c4069b78d0ea5e",
+  "model_version": "smph-1",
+  "age_days": 42,
+  "inputs": {
+    "volume": {
+      "value": 22,
+      "source": "kettle",
+      "fact_ids": [
+        "entry_16"
+      ],
+      "issue": null
+    },
+    "gravity": {
+      "value": 1.05,
+      "source": "transfer_gravity",
+      "fact_ids": [
+        "entry_23"
+      ],
+      "issue": null
+    },
+    "ph": {
+      "value": 5.25,
+      "source": "default_ph",
+      "fact_ids": [],
+      "issue": null
+    },
+    "evaporation": {
+      "value": 2.9999999999999964,
+      "source": "balance",
+      "fact_ids": [
+        "entry_9",
+        "entry_16"
+      ],
+      "issue": null
+    }
+  },
+  "issues": [],
+  "status": "complete",
+  "ibu_42": 9.230487764473114,
+  "age_a": 7.950204833534321,
+  "age_b": 2.267189367349071,
+  "malt_ibu": 2.1271857142857162,
+  "contributions": [
+    {
+      "index": 0,
+      "ibu": 7.103302050187398,
+      "grams": 25,
+      "minute": 30,
+      "fact_id": "hop",
+      "evaluated_on": "2026-12-09",
+      "aa_pct": 6,
+      "remaining_aa_pct": 5.918562712154774
+    }
+  ]
+}

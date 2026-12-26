@@ -282,7 +282,14 @@ const reportHopAdditions = [
     amount: { value: 0, unit: "g" },
   },
 ];
-let reportHopCalculated = false;
+let reportHopCalculated = params.has("hopCalendar");
+let reportObservedAt = date;
+let holdCalendarRead = false;
+let reportFermenters = [
+  { id: "first", name: "Cornelius A", today_ibu: 28.1, in_30_days_ibu: 24.7 },
+  { id: "second", name: "Cornelius B", today_ibu: 22.8 },
+  { id: "legacy", name: "Legacy" },
+];
 
 if (hopReport) {
   recipe.beerjson.ingredients.hop_additions = [
@@ -319,6 +326,18 @@ window.fixture = {
     connection.dispatchEvent(new Event("disconnected"));
     connection.connected = true;
     connection.dispatchEvent(new Event("ready"));
+  },
+  holdCalendarReport(observedAt, rows) {
+    reportObservedAt = observedAt;
+    reportFermenters = rows;
+    holdCalendarRead = true;
+    delete this.releaseCalendarReport;
+    this.reconnect();
+  },
+  refreshFermenters(rows) {
+    reportFermenters = rows;
+    state = { ...state, revision: state.revision + 1 };
+    publish(state);
   },
   refuseRecipeRefresh() {
     failRecipeRead = true;
@@ -674,7 +693,7 @@ const connection = Object.assign(new EventTarget(), {
         throw { code: "unauthorized" };
       }
       publish = cb;
-      cb(state);
+      cb(hopReport ? { ...state, batch_id: msg.batch_id } : state);
     }
     return async () => {};
   },
@@ -734,6 +753,18 @@ const callWS = async (msg) => {
               status: batchStatus,
               revision: 5,
             },
+            ...(hopReport
+              ? [
+                  {
+                    batch_id: "batch-2",
+                    recipe_id: "stout",
+                    recipe_name: "Other stout",
+                    planned_at: date,
+                    status: batchStatus,
+                    revision: 5,
+                  },
+                ]
+              : []),
           ]
         : [];
     case "brewery/batches/create_form":
@@ -817,7 +848,7 @@ const callWS = async (msg) => {
       }
       return {
         batch: {
-          id: "batch-1",
+          id: hopReport ? msg.batch_id : "batch-1",
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           brew:
             batchStatus === "planned" || notesBeforeStart
@@ -896,7 +927,7 @@ const callWS = async (msg) => {
         }),
       };
     case "brewery/brews/get":
-      return state;
+      return hopReport ? { ...state, batch_id: msg.batch_id } : state;
     case "brewery/brews/calculate_factual_ibu":
       if (!hopReport || reportHopCalculated || msg.expected_revision !== state.revision) {
         throw Error(msg.type);
@@ -915,9 +946,10 @@ const callWS = async (msg) => {
         potential_kg: null,
         efficiency_pct: null,
       };
-      return {
-        batch_id: state.batch_id,
+      const report = {
+        batch_id: hopReport ? msg.batch_id : state.batch_id,
         revision: state.revision,
+        observed_at: reportObservedAt,
         stage: state.stage,
         elapsed_seconds: 0,
         stages: [],
@@ -928,6 +960,12 @@ const callWS = async (msg) => {
         ...(hopReport && {
           factual_ibu: {
             accepted: null,
+            ...(reportHopCalculated && {
+              fermenters:
+                msg.batch_id === "batch-2"
+                  ? [{ id: "other", name: "Other fermenter" }]
+                  : reportFermenters,
+            }),
             comparison_reason: "no_accepted_forecast",
             calculation: { action: reportHopCalculated ? null : "first" },
             actual: reportHopCalculated
@@ -954,6 +992,13 @@ const callWS = async (msg) => {
           fermenters_estimate: unknownExtract,
         },
       };
+      if (hopReport && msg.batch_id === "batch-1" && holdCalendarRead) {
+        holdCalendarRead = false;
+        return new Promise((resolve) => {
+          window.fixture.releaseCalendarReport = () => resolve(report);
+        });
+      }
+      return report;
     }
     case "brewery/batches/preview_grain":
       if (technologyInline)

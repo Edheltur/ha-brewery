@@ -3,18 +3,25 @@
 # ruff: noqa: TID252
 import logging
 from dataclasses import asdict
+from datetime import UTC, datetime
 from hashlib import sha256
 from json import dumps
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from ..domain.calculations._smph_model import BudgetExhausted, WorkBudget
-from ..domain.calculations.smph_forecast import ForecastUnavailable, forecast_batch
+from ..domain.calculations.smph_forecast import (
+    BEER_AGE_LIMIT_DAYS,
+    ForecastUnavailable,
+    forecast_batch,
+    smph_1_ibu_at_age,
+)
 from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
 from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.pre_boil_context import KettlePlan
+from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
 from .actual_smph_context import Issue, build_actual_smph_context
 from .hop_projection import effective_plan
@@ -236,7 +243,48 @@ def _calculation_availability(
     return {"action": "first" if stored is None else "retry"}
 
 
-def project_factual_ibu(batch: Batch, brew: StartedBrew, stage: str) -> dict[str, Any]:
+def _pitch_age(timestamp: str | None, observed_at: datetime) -> float | None:
+    if timestamp is None:
+        return None
+    try:
+        pitched_at = datetime.fromisoformat(timestamp.upper())
+    except ValueError:
+        return None
+    if pitched_at.utcoffset() is None or pitched_at > observed_at:
+        return None
+    return (observed_at - pitched_at.astimezone(UTC)).total_seconds() / 86_400
+
+
+def _fermenter_forecasts(
+    brew: StartedBrew, stored: FactualIbu | None, observed_at: datetime
+) -> list[dict[str, Any]]:
+    compatible = (
+        stored is not None
+        and stored["model_version"] == "smph-1"
+        and stored["status"] in {"complete", "partial"}
+    )
+    age_a = stored.get("age_a") if compatible and stored is not None else None
+    age_b = stored.get("age_b") if compatible and stored is not None else None
+    rows = []
+    for transfer in transfers(brew):
+        row: dict[str, Any] = {"id": transfer["id"]}
+        if "name" in transfer:
+            row["name"] = transfer["name"]
+        age = _pitch_age(transfer.get("yeast_occurred_at"), observed_at)
+        if age is not None and age_a is not None and age_b is not None:
+            today = smph_1_ibu_at_age(age_a, age_b, age)
+            later = smph_1_ibu_at_age(age_a, age_b, age + 30)
+            if isfinite(today) and isfinite(later):
+                row["today_ibu"] = today
+                if age < BEER_AGE_LIMIT_DAYS:
+                    row["in_30_days_ibu"] = later
+        rows.append(row)
+    return rows
+
+
+def project_factual_ibu(
+    batch: Batch, brew: StartedBrew, stage: str, *, observed_at: datetime | None = None
+) -> dict[str, Any]:
     """Read archived values as stored and derive a live estimate for active brews."""
     plan = effective_plan(batch, brew["recipe"])
     original = plan.get("forecast") if plan else None
@@ -249,9 +297,10 @@ def project_factual_ibu(batch: Batch, brew: StartedBrew, stage: str) -> dict[str
         actual = calculate_factual_ibu(batch, brew)
     payload: dict[str, Any] = {"actual": actual, "accepted": original}
     if stage == "completed":
-        payload["calculation"] = _calculation_availability(
-            batch, brew, batch.get("factual_ibu")
-        )
+        stored = batch.get("factual_ibu")
+        payload["calculation"] = _calculation_availability(batch, brew, stored)
+        if observed_at is not None:
+            payload["fermenters"] = _fermenter_forecasts(brew, stored, observed_at)
     if not original:
         payload["comparison_reason"] = (
             plan.get("unavailable_reason", "no_accepted_forecast")

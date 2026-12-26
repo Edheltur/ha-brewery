@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark) {
+async function open(page, url, language, dark, calendar = false) {
   const params = new URLSearchParams({ batch: "completed", hopReport: "", lang: language });
   if (dark) params.set("dark", "");
+  if (calendar) params.set("hopCalendar", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
-  await card.locator(".batches ha-list-item-button").click();
+  await card.locator(".batches ha-list-item-button").first().click();
   await card
     .getByRole("button", {
       name: await page.evaluate(() => fixture.message("brew.report.title")),
@@ -15,6 +16,22 @@ async function open(page, url, language, dark) {
   const section = card.locator(".report-hops");
   const button = section.locator("ha-button").getByRole("button");
   const details = section.locator("ha-expansion-panel #summary");
+  if (calendar) {
+    await details.click();
+    const forecasts = section.locator(".fermenter-forecast");
+    async function check() {
+      assert.deepEqual(
+        (await forecasts.locator("dd").allTextContents()).map((value) =>
+          parseFloat(value.replace(",", ".")),
+        ),
+        [28.1, 24.7, 22.8],
+      );
+      assert.equal(await forecasts.count(), 3);
+      assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    }
+    await forecasts.first().waitFor();
+    return { card, check };
+  }
   await button.waitFor();
   async function check() {
     assert.equal(await button.isEnabled(), true);
@@ -48,6 +65,19 @@ async function behavior(page, state) {
       .shadowRoot.querySelector(".report-hops > dl dd:last-child")
       .textContent.includes("0"),
   );
+  const forecasts = section.locator(".fermenter-forecast");
+  await forecasts.first().waitFor();
+  assert.deepEqual(await forecasts.locator("strong").allTextContents(), [
+    "Cornelius A",
+    "Cornelius B",
+    "Legacy",
+  ]);
+  assert.equal(await forecasts.nth(0).locator("dd").count(), 2);
+  assert.match(await forecasts.nth(0).locator("dd").first().innerText(), /28[,.]1/);
+  assert.equal(await forecasts.nth(1).locator("dd").count(), 1);
+  assert.match(await forecasts.nth(1).locator("dt").innerText(), /105/);
+  assert.equal(await forecasts.nth(2).locator("dd").count(), 0);
+  assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   assert.equal(
     await detailsHeader.evaluate((node) => node === node.getRootNode().activeElement),
     true,
@@ -60,6 +90,95 @@ async function behavior(page, state) {
     ),
     [{ type: "brewery/brews/calculate_factual_ibu", batch_id: "batch-1", expected_revision: 5 }],
   );
+  await page.evaluate(() =>
+    fixture.refreshFermenters([
+      { id: "first", name: "Cornelius A", today_ibu: 22.8, in_30_days_ibu: 21.3 },
+    ]),
+  );
+  await forecasts.nth(1).waitFor({ state: "detached" });
+  assert.equal(await forecasts.first().locator("dd").count(), 2);
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
+  await details.click();
+  assert.equal(
+    await section.locator("ha-expansion-panel").evaluate((node) => node.expanded),
+    false,
+  );
+  await details.click();
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
+  const traceStart = await page.evaluate(() => calls.length);
+  const observation = section.locator("time");
+  const originalObservation = await observation.getAttribute("datetime");
+  assert.equal(originalObservation, "2026-10-25T02:00:00Z");
+  const oldLabel = await observation.innerText();
+  const observationLabel = await page.evaluate(() =>
+    fixture.message("brew.report.hops.at_observation"),
+  );
+  await page.clock.setFixedTime(new Date("2026-10-26T02:05:00Z"));
+  await page.evaluate(() =>
+    fixture.holdCalendarReport("2026-10-26T02:00:00Z", [
+      { id: "first", name: "Cornelius A", today_ibu: 21.3 },
+    ]),
+  );
+  await page.waitForFunction(() => typeof fixture.releaseCalendarReport === "function");
+  assert.equal(await observation.getAttribute("datetime"), originalObservation);
+  assert.equal(await observation.innerText(), oldLabel);
+  assert.equal(await forecasts.first().locator("dt").first().innerText(), observationLabel);
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
+  assert.equal(await forecasts.first().locator("dd").count(), 2);
+  assert.equal(await section.locator("ha-expansion-panel").evaluate((node) => node.expanded), true);
+
+  await page.evaluate(() => fixture.releaseCalendarReport());
+  await section.locator('time[datetime="2026-10-26T02:00:00Z"]').waitFor();
+  assert.notEqual(await observation.innerText(), oldLabel);
+  assert.match(await forecasts.first().locator("dd").innerText(), /21[,.]3/);
+  assert.match(await forecasts.first().locator("dt").innerText(), /105/);
+  assert.equal(await section.locator("ha-expansion-panel").evaluate((node) => node.expanded), true);
+
+  await page.clock.setFixedTime(new Date("2026-10-27T02:05:00Z"));
+  await page.evaluate(() =>
+    fixture.holdCalendarReport("2026-10-27T02:00:00Z", [
+      { id: "late", name: "Late fermenter", today_ibu: 19 },
+    ]),
+  );
+  await page.waitForFunction(() => typeof fixture.releaseCalendarReport === "function");
+  await state.card.locator(".navigation ha-button").first().click();
+  await state.card.locator(".navigation ha-button").first().click();
+  await state.card.locator(".batches ha-list-item-button").nth(1).click();
+  await state.card
+    .getByRole("button", {
+      name: await page.evaluate(() => fixture.message("brew.report.title")),
+      exact: true,
+    })
+    .click();
+  await details.click();
+  await forecasts.getByText("Other fermenter", { exact: true }).waitFor();
+  assert.deepEqual(await forecasts.locator("strong").allTextContents(), ["Other fermenter"]);
+  assert.equal(await forecasts.locator("dd").count(), 0);
+  await page.evaluate(async () => {
+    fixture.releaseCalendarReport();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.deepEqual(await forecasts.locator("strong").allTextContents(), ["Other fermenter"]);
+  assert.deepEqual(
+    await page.evaluate(
+      (from) =>
+        [...new Set(calls.slice(from).map(({ type }) => type))].filter(
+          (type) =>
+            ![
+              "brewery/batches/list",
+              "brewery/batches/get",
+              "brewery/brews/get",
+              "brewery/brews/report",
+              "brewery/recipes/list",
+              "brewery/recipes/get",
+              "brewery/recipes/water",
+              "brewery/brews/subscribe",
+            ].includes(type),
+        ),
+      traceStart,
+    ),
+    [],
+  );
 }
 
 module.exports = {
@@ -68,5 +187,13 @@ module.exports = {
   targets: {
     section: { selector: ".report-hops", properties: ["width", "font-size"] },
     doses: { selector: ".report-hops table", properties: ["width", "table-layout"] },
+  },
+};
+
+module.exports.calendar = {
+  open: (page, url, language, dark) => open(page, url, language, dark, true),
+  targets: {
+    section: { selector: ".report-hops", properties: ["width", "font-size"] },
+    first: { selector: ".fermenter-forecast:first-of-type", properties: ["width", "font-size"] },
   },
 };
