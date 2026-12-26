@@ -1,0 +1,325 @@
+"""Directed checks for reconstructing the factual SMPH basis."""
+
+from copy import deepcopy
+from unittest import TestCase
+
+from brew_fixtures import (
+    completed_brew_batch,
+    journal_entry,
+    quantity,
+    tempered_volume_at,
+)
+
+from custom_components.brewery.documents.actual_smph_context import (
+    Issue,
+    Source,
+    build_actual_smph_context,
+)
+from custom_components.brewery.domain.calculations.hot_wort_profile import CoolingSource
+from custom_components.brewery.domain.efsm.pre_boil_context import KettlePlan
+
+
+def _entry(minute, stage, kind, ident, **fields):
+    return journal_entry(minute, stage, kind, id=ident, **fields)
+
+
+def _volume(minute, stage, liters, *, temperature=20, checkpoint="end"):
+    return _entry(
+        minute,
+        stage,
+        "measurement",
+        f"{stage}-{minute}",
+        metric="volume",
+        value=tempered_volume_at(liters, temperature),
+        checkpoint=checkpoint,
+    )
+
+
+def _transfer(minute, liters=14, temperature=20):
+    return _entry(
+        minute,
+        "transfer",
+        "transfer",
+        f"to-fermenter-{minute}",
+        volume=tempered_volume_at(liters, temperature),
+    )
+
+
+def _temperature(minute, value, **fields):
+    return _entry(
+        minute,
+        "cooling",
+        "measurement",
+        f"T-{minute}",
+        metric="temperature",
+        value=quantity(value, "C"),
+        **fields,
+    )
+
+
+def _brew(*entries):
+    """Use actual boundaries and a pinned hydrometer profile."""
+    brew = completed_brew_batch()["brew"]
+    brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = []
+    brew["journal"] = [
+        _entry(72, "pre_boil", "transition", "boil-start", to="boil"),
+        _entry(132, "boil", "transition", "flameout", to="cooling"),
+        _entry(154, "cooling", "transition", "transfer-start", to="transfer"),
+        *entries,
+    ]
+    return brew
+
+
+class ActualSmphContextTest(TestCase):
+    def test_strict_volume_priority_and_sources(self):
+        for residual, expected, source in (
+            (1.5, 29.5, Source.TRANSFERS_AND_RESIDUAL),
+            (0, 28, Source.TRANSFERS_AND_RESIDUAL),
+            (None, 28, Source.TRANSFERS_ONLY),
+        ):
+            with self.subTest(residual=residual):
+                brew = _brew(_transfer(155), _transfer(156))
+                if residual is not None:
+                    brew["journal"].append(_volume(157, "transfer", residual))
+                result = build_actual_smph_context(brew, KettlePlan(post_boil_l=25))
+                self.assertAlmostEqual(result.post_boil_volume.value, expected)
+                self.assertEqual(result.post_boil_volume.source, source)
+                self.assertEqual(
+                    result.post_boil_volume.issue,
+                    Issue.MISSING_RESIDUAL if residual is None else None,
+                )
+                brew["journal"].append(_volume(131, "boil", 30, temperature=100))
+                direct = build_actual_smph_context(brew, KettlePlan())
+                self.assertAlmostEqual(direct.post_boil_volume.value, 30)
+                self.assertEqual(direct.post_boil_volume.source, Source.KETTLE)
+
+    def test_stale_residual_or_end_reading_and_independent_normalization(self):
+        water = _entry(
+            131, "boil", "top_up_water_added", "water", volume=tempered_volume_at(2, 80)
+        )
+        brew = _brew(
+            _volume(131, "boil", 30),
+            water,
+            _transfer(155, temperature=75),
+            _volume(156, "transfer", 1.5, temperature=38),
+            _transfer(157, temperature=40),
+        )
+        result = build_actual_smph_context(brew, KettlePlan(post_boil_l=25))
+        self.assertAlmostEqual(result.post_boil_volume.value, 28)
+        self.assertEqual(result.post_boil_volume.issue, Issue.MISSING_RESIDUAL)
+
+    def test_partial_transfer_and_changed_post_boil_make_sum_unusable(self):
+        first = _transfer(155)
+        second = _transfer(156)
+        del second["volume"]
+        result = build_actual_smph_context(
+            _brew(first, second), KettlePlan(post_boil_l=25)
+        )
+        self.assertIsNone(result.post_boil_volume.value)
+        self.assertEqual(result.post_boil_volume.issue, Issue.INCOMPLETE_TRANSFER)
+        sample = _entry(145, "cooling", "note", "sample-loss", text="sample")
+        brew = _brew(first, _transfer(156), sample)
+        loss = build_actual_smph_context(
+            brew, KettlePlan(), losses_l={"sample-loss": None}
+        )
+        self.assertEqual(loss.post_boil_volume.issue, Issue.CHANGED_WORT)
+        brew["journal"].append(
+            _entry(
+                146,
+                "cooling",
+                "top_up_water_added",
+                "water",
+                volume=tempered_volume_at(1, 25),
+            )
+        )
+        self.assertEqual(
+            build_actual_smph_context(brew, KettlePlan()).post_boil_volume.issue,
+            Issue.CHANGED_WORT,
+        )
+
+    def test_sg_ph_and_evaporation_use_actual_order(self):
+        end_sg = _entry(
+            130,
+            "boil",
+            "sample",
+            "end-sg",
+            checkpoint="end",
+            hydrometer={
+                "instrument": "hydrometer_sg_20c",
+                "value": quantity(1.054, "sg"),
+                "temperature": quantity(20, "C"),
+            },
+        )
+        end_og = deepcopy(end_sg)
+        end_og.update(_entry(157, "transfer", "sample", "og", checkpoint="end"))
+        end_og["hydrometer"]["value"]["value"] = 1.05
+        pre_ph = _entry(
+            71, "pre_boil", "sample", "pre-ph", ph={"value": quantity(5.5, "pH")}
+        )
+        brew = _brew(
+            _volume(72, "boil", 32, checkpoint="start"),
+            pre_ph,
+            end_sg,
+            _volume(131, "boil", 30),
+            _transfer(155),
+            end_og,
+        )
+        context = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        self.assertEqual(context.gravity.source, Source.TRANSFER_GRAVITY)
+        self.assertAlmostEqual(context.gravity.value, 1.05)
+        self.assertAlmostEqual(context.ph.value, 5.4)
+        self.assertEqual(context.ph.source, Source.PRE_BOIL_PH)
+        self.assertAlmostEqual(context.evaporation.value, 2)
+        self.assertIsNotNone(context.profile)
+        brew["journal"].append(
+            _entry(
+                130,
+                "boil",
+                "top_up_water_added",
+                "water",
+                volume=tempered_volume_at(2, 80),
+            )
+        )
+        context = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
+        self.assertAlmostEqual(context.evaporation.value, 4)
+        self.assertEqual(context.evaporation.source, Source.BALANCE)
+        self.assertEqual(context.profile_issue, Issue.UNSUPPORTED_VOLUME_HISTORY)
+        brew["journal"].remove(end_og)
+        self.assertIsNone(build_actual_smph_context(brew, KettlePlan()).gravity.value)
+
+    def test_late_extract_without_volume_does_not_turn_into_evaporation(self):
+        brew = _brew(
+            _volume(72, "boil", 32, checkpoint="start"), _volume(131, "boil", 30)
+        )
+        ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        ingredients.append(
+            {
+                "name": "Lactose",
+                "type": "sugar",
+                "amount": quantity(1, "kg"),
+                "yield": {"fine_grind": quantity(80, "%")},
+            }
+        )
+        brew["journal"].append(
+            _entry(
+                125,
+                "boil",
+                "ingredient_added",
+                "extract",
+                ingredient_kind="fermentable",
+                recipe_addition_index=len(ingredients) - 1,
+                amount=quantity(1, "kg"),
+            )
+        )
+        unknown = build_actual_smph_context(brew, KettlePlan())
+        self.assertIsNone(unknown.evaporation.value)
+        fallback = build_actual_smph_context(brew, KettlePlan(evaporation_l=3))
+        self.assertEqual(fallback.evaporation.issue, Issue.PLANNED_EVAPORATION)
+        known = build_actual_smph_context(
+            brew, KettlePlan(actual_extract_volume_l={"extract": 0.25})
+        )
+        self.assertAlmostEqual(known.evaporation.value, 2.25)
+
+    def test_cooling_delegates_interpolation_and_stops_at_gap_or_crossing(self):
+        brew = _brew(
+            _volume(131, "boil", 30),
+            _temperature(132, 100, automatic=True),
+            _volume(135, "cooling", 30, temperature=85, checkpoint="start"),
+            _temperature(140, 65),
+            _temperature(145, 45),
+        )
+        original = deepcopy(brew)
+        none = KettlePlan(chiller="none", boiling_c=98, evaporation_l=0)
+        context = build_actual_smph_context(brew, none)
+        self.assertEqual(brew, original)
+        self.assertEqual(
+            [point.celsius for point in context.cooling_samples], [85, 65, 45]
+        )
+        self.assertEqual(context.profile.cooling_source, CoolingSource.MEASURED)
+        self.assertEqual(context.profile.spans[0].temperature.celsius(1), 98)
+        self.assertGreater(context.profile.boundaries[-1], 68)
+        self.assertLess(context.profile.boundaries[-1], 73)
+        brew["journal"].append(_temperature(140, 64))
+        self.assertIsNone(build_actual_smph_context(brew, none).profile)
+        immersion = build_actual_smph_context(
+            brew, KettlePlan(chiller="immersion", evaporation_l=0)
+        )
+        self.assertEqual(
+            immersion.profile.cooling_source, CoolingSource.MEASURED_AND_MODEL
+        )
+        plate = build_actual_smph_context(
+            brew, KettlePlan(chiller="plate", evaporation_l=0)
+        )
+        self.assertEqual(plate.profile.cooling_source, CoolingSource.MODEL)
+
+    def test_hop_facts_require_compatible_pin_and_keep_explicit_zero(self):
+        brew = _brew(_volume(131, "boil", 30))
+        brew["recipe"]["beerjson"]["ingredients"]["hop_additions"] = [
+            {
+                "name": "Saaz",
+                "timing": {"use": "add_to_boil"},
+                "amount": quantity(20, "g"),
+            }
+            for _ in range(3)
+        ]
+        dose = _entry(
+            90,
+            "boil",
+            "ingredient_added",
+            "dose",
+            ingredient_kind="hop",
+            recipe_addition_index=0,
+            amount=quantity(32, "g"),
+        )
+        brew["journal"].extend(
+            [
+                dose,
+                _entry(
+                    95,
+                    "boil",
+                    "ingredient_added",
+                    "zero",
+                    ingredient_kind="hop",
+                    recipe_addition_index=1,
+                    amount=quantity(0, "g"),
+                ),
+            ]
+        )
+        pinned = {
+            "additions": [{"recipe_addition_index": 0, "package_id": "saaz"}],
+            "packages": {
+                "saaz": {
+                    "evaluated_on": "2026-01-20",
+                    "passport": {"facts": {"name": "Saaz", "declared_aa_pct": 6}},
+                    "aging": {
+                        "factor": 0.75,
+                        "ba": {"base": 0.04},
+                        "loss": {"base": 0.3},
+                    },
+                }
+            },
+        }
+        no_pin = build_actual_smph_context(brew, KettlePlan())
+        self.assertEqual(no_pin.hops[0].issue, Issue.HOP_PACKAGE)
+        self.assertEqual(no_pin.hops[0].grams, 32)
+        self.assertEqual(no_pin.hops[1].grams, 0)
+        self.assertIsNone(no_pin.hops[1].issue)
+        self.assertEqual(no_pin.hops[2].issue, Issue.HOP_FACT)
+        context = build_actual_smph_context(brew, KettlePlan(), pinned_plan=pinned)
+        self.assertEqual(context.hops[0].evaluated_on, "2026-01-20")
+        self.assertEqual(context.hops[0].minute, 18)
+        (portion,) = context.modeled_portions
+        self.assertEqual(
+            (
+                portion.grams,
+                portion.alpha,
+                portion.beta,
+                portion.retention,
+                portion.reference_loss,
+            ),
+            (32, 0.06, 0.04, 0.75, 0.3),
+        )
+        self.assertFalse(context.complete)
+        dose["actual_hop"] = {"variety": "Other", "declared_aa_pct": 6}
+        changed = build_actual_smph_context(brew, KettlePlan(), pinned_plan=pinned)
+        self.assertEqual(changed.hops[0].issue, Issue.HOP_PACKAGE)
