@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Value extends string">
-import { shallowRef } from "vue";
+import { computed, shallowRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { useHaComponents } from "../../shared/ha/ha-components";
 
@@ -17,8 +17,19 @@ const { state } = useHaComponents(
   () => props.hass,
 );
 
+// HA uses an empty value to mean no selection and does not render its label.
+const unspecified = "__brewery_unspecified__";
+const optional = computed(() => props.options.some(({ value }) => value === ""));
+const displayOptions = computed(() =>
+  props.options.map((option) => (option.value === "" ? { ...option, value: unspecified } : option)),
+);
+const displayValue = computed(() =>
+  props.value === "" && optional.value ? unspecified : props.value,
+);
+
 function change(value: unknown) {
-  const option = props.options.find((item) => item.value === value);
+  const domainValue = value === unspecified || value === undefined ? "" : value;
+  const option = props.options.find((item) => item.value === domainValue);
   if (option) emit("change", option.value);
 }
 </script>
@@ -29,23 +40,23 @@ function change(value: unknown) {
     <ha-selector
       v-if="state === 'ready' && !native"
       :hass.prop="hass"
-      :selector.prop="{ select: { options, mode: 'dropdown' } }"
-      :value.prop="value"
+      :selector.prop="{ select: { options: displayOptions, mode: 'dropdown' } }"
+      :value.prop="displayValue"
       :disabled.prop="disabled ?? false"
       :label.prop="label"
       :name.prop="label"
-      :required.prop="false"
+      :required.prop="!optional"
       @value-changed="change($event.detail?.value)"
     />
     <select
       v-else
-      :value="value"
+      :value="displayValue"
       :disabled="disabled"
       @focus="native = true"
       @blur="native = false"
       @change="change(($event.currentTarget as HTMLSelectElement).value)"
     >
-      <option v-for="option in options" :key="option.value" :value="option.value">
+      <option v-for="option in displayOptions" :key="option.value" :value="option.value">
         {{ option.label }}
       </option>
     </select>

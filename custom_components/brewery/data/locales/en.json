@@ -1345,7 +1345,7 @@
     "vacuum": "Vacuum",
     "air": "Air",
     "notes": "Notes",
-    "zero_retail": "Without a repacking date, retail period is 0 days.",
+    "zero_retail": "Retail period is 0 days.",
     "retail_default": "If unknown, +4 °C is the base estimate.",
     "home_default": "If unknown, −18 °C is used for estimation.",
     "packaging_default": "If unknown, estimation assumes vacuum.",

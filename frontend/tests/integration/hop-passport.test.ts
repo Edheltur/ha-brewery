@@ -170,3 +170,112 @@ it("confirms deletion, preserves the passport after refusal and disables deletio
     ),
   ).toBe(false);
 });
+
+it.each([
+  [update, "before"],
+  [update, "after"],
+  [remove, "before"],
+  [remove, "after"],
+])(
+  "reconciles %s on a replacement ready connection with old ACK %s the read",
+  async (command, ack) => {
+    const row = passport("first");
+    const readyConnection = (): NonNullable<HomeAssistant["connection"]> => ({
+      connected: true,
+      addEventListener() {},
+      removeEventListener() {},
+      subscribeMessage: async () => async () => {},
+    });
+    const reply = Promise.withResolvers<HopPassport | null>();
+    const freshRead = Promise.withResolvers<HopPassport[]>();
+    const ui = await mount((message) => (message.type === list ? [row] : reply.promise), true);
+    ui.client.value = { ...ui.client.value, connection: readyConnection() };
+    await flush();
+    if (command === update) {
+      await ui.click("Edit passport");
+      await ui.input("textarea", "Draft on A");
+      await ui.click("Save");
+    } else {
+      await ui.click("Delete");
+      await ui.click("Delete", 1);
+    }
+    expect(ui.request.mock.calls.filter(([request]) => request.type === command)).toEqual([
+      [expect.objectContaining({ type: command, package_id: "first", expected_revision: 1 })],
+    ]);
+
+    const requestB = vi.fn((_message: Record<string, unknown>) => freshRead.promise);
+    ui.client.value = {
+      ...ui.client.value,
+      connection: readyConnection(),
+      callWS: <T>(message: Record<string, unknown>) => requestB(message) as Promise<T>,
+    };
+    await flush();
+    expect(ui.host.textContent).toContain("The outcome is unknown");
+    expect(requestB).not.toHaveBeenCalled();
+    const resolveOld = async () => {
+      reply.resolve(
+        command === update
+          ? {
+              ...row,
+              revision: 2,
+              package: { ...row.package, facts: { ...row.package.facts, name: "Old ACK from A" } },
+            }
+          : null,
+      );
+      await flush();
+    };
+    if (ack === "before") {
+      await resolveOld();
+      expect(ui.host.textContent).toContain("The outcome is unknown");
+      expect(ui.host.querySelector("code")?.textContent).toBe("first");
+    }
+
+    await ui.click("Read current passports");
+    const fresh = {
+      ...row,
+      package: { ...row.package, facts: { ...row.package.facts, name: "Read from B" } },
+    };
+    freshRead.resolve([fresh]);
+    await flush();
+    if (ack === "after") await resolveOld();
+    expect(requestB.mock.calls).toEqual([[{ type: list }]]);
+    expect(ui.request.mock.calls.filter(([request]) => request.type !== list)).toHaveLength(1);
+    expect(ui.host.querySelector("li strong")?.textContent).toBe("Read from B");
+    if (command === update) {
+      expect(ui.host.querySelector("textarea")?.value).toBe("Draft on A");
+    } else {
+      expect(ui.host.textContent).toContain("Permanently delete the selected passport?");
+    }
+  },
+);
+
+it.each(["day", "month"] as const)(
+  "shows a zero retail period with a recorded %s date",
+  async (precision) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const row = passport("first");
+    row.package.facts.purchased = { precision: "day", value: "2026-12-26", source: "reported" };
+    const retailDate = precision === "month" ? "2026-12" : "2026-12-26";
+    row.package.facts.retail_repacked = {
+      precision,
+      value: retailDate,
+      source: "label",
+    };
+    const ui = await mount((message) =>
+      message.type === list
+        ? [row]
+        : {
+            evaluated_on: row.package.facts.observed_on,
+            aging: { period_days: [0, 0, 0], factor: 1, remaining_aa: null },
+          },
+    );
+    await ui.click("Edit passport");
+    const zeroPeriod = () => ui.host.textContent?.includes("Retail period is 0 days.");
+    expect(zeroPeriod()).toBe(precision === "day");
+    await vi.advanceTimersByTimeAsync(350);
+    await flush();
+    expect(zeroPeriod()).toBe(true);
+    expect(ui.host.textContent).not.toContain("Without a repacking date");
+    expect(ui.host.querySelector<HTMLInputElement>("fieldset input")?.value).toBe(retailDate);
+  },
+);

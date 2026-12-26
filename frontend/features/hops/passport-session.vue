@@ -58,7 +58,7 @@ const blocked = computed(() => pending.value || loading.value || Boolean(attempt
 let timer: ReturnType<typeof setTimeout> | undefined;
 let live = true;
 let readVersion = 0;
-let permissionVersion = 0;
+let writeVersion = 0;
 onScopeDispose(() => {
   live = false;
   clearTimeout(timer);
@@ -73,7 +73,7 @@ function setUncertain() {
 watch(
   [canWrite, canDelete],
   () => {
-    permissionVersion++;
+    writeVersion++;
     setUncertain();
     if (!attempt.value && !canDelete.value) closeConfirmation();
   },
@@ -81,10 +81,13 @@ watch(
 );
 watch(
   () => props.hass.connection,
-  (connection, _, cleanup) => {
+  (connection, previous, cleanup) => {
     invalidateRead();
     connected.value = connection?.connected ?? true;
-    if (!connected.value) setUncertain();
+    if (connection !== previous) {
+      writeVersion++;
+      setUncertain();
+    }
     const ready = () => {
       connected.value = true;
       if (!attempt.value && !editor.value) void load();
@@ -191,8 +194,8 @@ async function write(change: Change) {
     (change.kind === "delete" && !canDelete.value)
   )
     return;
-  const permission = permissionVersion;
-  const isCurrent = () => live && attempt.value === change && permission === permissionVersion;
+  const version = writeVersion;
+  const isCurrent = () => live && attempt.value === change && version === writeVersion;
   attempt.value = change;
   pending.value = true;
   failure.value = undefined;
