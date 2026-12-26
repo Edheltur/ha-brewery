@@ -1341,7 +1341,12 @@ it("reports pinned label AA and the original target independently of hop contrib
     aging_version: "test",
     unavailable_reason: "missing_start",
   };
+  const planned = (grams: number) => [
+    { index: 0, name: "Northern Brewer", amount: { value: grams, unit: "g" as const } },
+    { index: 1, name: "Saaz", amount: { value: 2, unit: "g" as const } },
+  ];
   let report = brewReport(state.revision, {
+    planned_hops: planned(31.5),
     additions: [addition],
     conclusion_issues: [],
     factual_ibu: projection,
@@ -1359,7 +1364,19 @@ it("reports pinned label AA and the original target independently of hop contrib
         completed_brew: true,
         batch: {
           id: "batch-1",
-          brew: { started_at: brewStart, recipe: stout.recipe },
+          brew: {
+            started_at: brewStart,
+            recipe: {
+              ...stout.recipe,
+              beerjson: {
+                ...stout.recipe.beerjson,
+                ingredients: {
+                  ...stout.recipe.beerjson.ingredients,
+                  hop_additions: [{ name: "Northern Brewer", amount: { value: 20, unit: "g" } }],
+                },
+              },
+            },
+          },
           hop_plan_at_start: "plan",
           hop_plan: {
             additions: [
@@ -1384,33 +1401,58 @@ it("reports pinned label AA and the original target independently of hop contrib
   const fact = () => section.querySelector("tbody tr td:last-child")!;
   await vi.waitFor(() => expect(fact().textContent).toContain("9.1"));
   expect(fact().textContent).toContain("31.5");
-  const values = [...section.querySelectorAll("ha-expansion-panel dt")].map((element) => [
-    element.textContent?.trim(),
-    element.nextElementSibling?.textContent?.trim(),
-  ]);
-  expect(values).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
-  expect(values).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
-  expect(values.some(([, value]) => value?.startsWith("24 "))).toBe(true);
+  const values = () =>
+    [...section.querySelectorAll("ha-expansion-panel dt")].map((element) => [
+      element.textContent?.trim(),
+      element.nextElementSibling?.textContent?.trim(),
+    ]);
+  expect(values()).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
+  expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
+  expect(values().some(([, value]) => value?.startsWith("24 "))).toBe(true);
   expect(section.querySelector("dd")?.textContent).toContain("25.3");
   expect(section.querySelector(".portion")?.textContent).not.toContain("Remaining AA");
   const limitations = fixture.root.querySelector(".report-limitations")!;
   expect(limitations.textContent).toContain("Factual IBU estimate unavailable");
   expect(limitations.textContent).not.toContain("pinned F");
 
+  const planCells = () =>
+    [...section.querySelectorAll("tbody tr td:first-of-type")].map((cell) =>
+      cell.textContent?.trim(),
+    );
+  expect(planCells()).toEqual([expect.stringMatching(/^31.5 g/), "2 g"]);
   report = brewReport(state.revision + 1, {
+    planned_hops: planned(35),
     additions: [{ ...addition, actual_hop: { variety: "Saaz" } }],
     conclusion_issues: [],
     factual_ibu: {
       ...projection,
+      accepted: { ...projection.accepted, baseline_ibu: 26.2 },
       actual: { ...projection.actual, status: "partial", ibu_42: 0 },
     },
   });
   fixture.push({ ...state, revision: report.revision });
-  await vi.waitFor(() => expect(section.textContent).toContain("Saaz"));
+  await vi.waitFor(() =>
+    expect(section.querySelector("tbody tr:first-child th")?.textContent).toContain("Saaz"),
+  );
   expect(fact().textContent).toContain("31.5");
   expect(fact().querySelector("small")).toBeNull();
   expect(fixture.root.querySelector(".report-limitations")).toBe(limitations);
   expect(limitations.textContent).toContain("Factual IBU estimate is partial");
+  expect(planCells()).toEqual([expect.stringMatching(/^35 g/), "2 g"]);
+  expect(values()).toContainEqual(["Recipe dose", "20 g"]);
+  expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26.1.*smph-1/)]);
+  expect(section.querySelector("dd")?.textContent).toContain("26.2");
+
+  report = brewReport(state.revision + 2, {
+    planned_hops: planned(31.5),
+    additions: [addition],
+    factual_ibu: { ...projection, accepted: projection.at_start, at_start: undefined },
+  });
+  fixture.push({ ...state, revision: report.revision });
+  await vi.waitFor(() => expect(planCells()).toEqual([expect.stringMatching(/^31.5 g/), "2 g"]));
+  expect(section.querySelector("dd")?.textContent).toContain("26.1");
+  expect(values()).toContainEqual(["Recipe dose", "20 g"]);
+  expect(section.textContent).not.toContain("Start plan · day 42");
 });
 
 it("reconciles an IBU timeout on the same socket across a mismatched report and a failed read", async () => {

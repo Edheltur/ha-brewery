@@ -1074,6 +1074,7 @@ class _HopProposal:
     user: object
     token: str | None
     storage: BreweryStorage
+    time_zone: str
     active: bool = True
 
     def __call__(self) -> None:
@@ -1141,6 +1142,7 @@ async def _async_calculate_hop_refinement(
             connection.user,
             connection.refresh_token_id,
             storage,
+            time_zone,
         )
         connection.subscriptions[_HOP_PROPOSAL] = proposal
 
@@ -1193,10 +1195,12 @@ async def _async_mutate_hop_refinement(
                 and (
                     not isinstance(proposal, _HopProposal)
                     or not proposal.active
+                    or zone != proposal.time_zone
                     or monotonic() >= proposal.expires
                     or user is not proposal.user
                     or token != proposal.token
                     or storage is not proposal.storage
+                    or connection.subscriptions.get(_HOP_PROPOSAL) is not proposal
                 )
             )
         ):

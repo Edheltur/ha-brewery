@@ -569,9 +569,9 @@ class BrewJournal:
             else:
                 updated["hop_correction"] = correction
             validated = self._loader.batch_payload(updated)
+            require_refinement_window(brew, datetime.now(UTC))
             if verify is not None:
                 verify()
-            require_refinement_window(brew, datetime.now(UTC))
             return self._replace(validated, expected_revision)
 
     def calculate_factual_ibu(

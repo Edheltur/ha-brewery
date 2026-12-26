@@ -3,10 +3,12 @@
 import asyncio
 import json
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
+from uuid import uuid4
 
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
@@ -339,6 +341,98 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(current.revision, revision + 1)
         self.assertNotIn("hop_correction", current.payload)
 
+    async def test_poststart_recalculates_from_start_with_latest_current_doses(self):
+        storage, batch_id, revision = await self._started_refinement()
+        from tests.test_hop_refinement import _direct
+
+        def configure(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            beer = batch["brew"]["recipe"]["beerjson"]
+            plan = batch["hop_plan"]
+            conditions = plan["basis"]["conditions"]
+            conditions.pop("expected_kettle_residual_volume")
+            batch["clarifications"].pop("expected_kettle_residual_volume")
+            conditions["chiller_type"] = "immersion"
+            batch["clarifications"]["chiller_type"] = "immersion"
+            beer["original_gravity"]["value"] = 1.06
+            beer["boil"]["pre_boil_size"]["value"] = 29
+            beer["batch_size"]["value"] = 25
+            row = plan["additions"][0]
+            row["grams"] = 4
+            pack = plan["packages"][row["package_id"]]
+            pack["passport"]["facts"]["declared_aa_pct"] = 0.01
+            pack["aging"]["factor"] = 0.8
+            pack["aging"]["ba"]["base"] = 0
+            pack["aging"]["loss"]["base"] = 0.35
+            fixed_id = str(uuid4())
+            fixed = deepcopy(pack)
+            fixed["passport"]["id"] = fixed_id
+            fixed["aging"]["factor"] = 0.75
+            plan["packages"][fixed_id] = fixed
+            plan["additions"].append(
+                {
+                    **row,
+                    "recipe_addition_index": 1,
+                    "in_correction_group": False,
+                    "grams": 2,
+                    "package_id": fixed_id,
+                }
+            )
+            hops = beer["ingredients"]["hop_additions"]
+            late = deepcopy(hops[0])
+            late["timing"]["time"]["value"] = 30
+            hops.append(late)
+            plan["basis"]["additions"] = deepcopy(hops)
+            plan["forecast"]["baseline_ibu"] = _direct(4, 25, 1.06, 5.25).ibu_42
+            return self._write_refinement_fixture(store, before, batch)
+
+        revision = await storage.async_run(configure)
+        sample = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=False,
+            values={"ph": 5.36},
+        )
+        self.assertTrue(sample["success"], sample)
+
+        async def command(name, rev, **fields):
+            response = await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=rev,
+                **fields,
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        from custom_components.brewery.domain.calculations import hop_recommendation
+
+        with patch.object(
+            hop_recommendation,
+            "find_closest_hop_scale",
+            wraps=hop_recommendation.find_closest_hop_scale,
+        ) as search:
+            first = await command("calculate_hop_refinement", revision + 1)
+            applied = await command(
+                "apply_hop_refinement", revision + 1, proposal_id=first["proposal_id"]
+            )
+            self.assertEqual(applied["outcome"], "applied")
+            second = await command("calculate_hop_refinement", revision + 2)
+        self.assertNotEqual(first["proposed_grams"], first["current_grams"])
+        self.assertEqual(second["current_grams"], first["proposed_grams"])
+        self.assertEqual(second["proposed_grams"], first["proposed_grams"])
+        self.assertEqual(second["target_ibu_42"], first["target_ibu_42"])
+        self.assertEqual(second["current_grams"][1], 2)
+        self.assertEqual(search.call_count, 2)
+        for call in search.call_args_list:
+            self.assertEqual(call.kwargs["anchor"], 1)
+            self.assertEqual(tuple(row.grams for row in call.args[1]), (4, 2))
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision + 2)
+
     async def test_poststart_proposal_rejects_late_fact_and_previous_session(self):
         storage, batch_id, revision = await self._started_refinement()
 
@@ -542,6 +636,186 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         del expected["hop_correction"]
         self.assertEqual(after.payload, expected)
         self.assertEqual(after.revision, before.revision + 1)
+
+    async def test_poststart_apply_rechecks_credentials_and_proposal_at_write(self):
+        storage, batch_id, revision = await self._started_refinement()
+        from custom_components.brewery.documents import brew_journal
+
+        require_window = brew_journal.require_refinement_window
+        loop = asyncio.get_running_loop()
+        client = self.client
+        user, token, zone = (
+            client.user,
+            client.refresh_token_id,
+            self.hass.config.time_zone,
+        )
+
+        async def calculate():
+            response = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+            )
+            self.assertTrue(response["success"], response)
+
+        with patch.object(
+            websocket.hop_refinement, "calculate_refinement", self._refinement_proposal
+        ):
+            for changed in ("user", "token", "zone", "superseded", "expired"):
+                with self.subTest(changed=changed):
+                    await calculate()
+                    proposal = client.subscriptions[websocket._HOP_PROPOSAL]
+                    entered, release = asyncio.Event(), Event()
+
+                    def pause(brew, observed_at, entered=entered, release=release):
+                        loop.call_soon_threadsafe(entered.set)
+                        if not release.wait(5):
+                            raise AssertionError("Write was not released")
+                        return require_window(brew, observed_at)
+
+                    with patch.object(brew_journal, "require_refinement_window", pause):
+                        pending = asyncio.create_task(
+                            self._command(
+                                "apply_hop_refinement",
+                                namespace="brews",
+                                batch_id=batch_id,
+                                expected_revision=revision,
+                                proposal_id=proposal.proposal_id,
+                            )
+                        )
+                        try:
+                            await asyncio.wait_for(entered.wait(), 5)
+                            if changed == "user":
+                                client.user = User(
+                                    name="Another brewer",
+                                    perm_lookup=None,
+                                    is_active=True,
+                                )
+                            elif changed == "token":
+                                client.refresh_token_id = str(uuid4())
+                            elif changed == "zone":
+                                self.hass.config.time_zone = (
+                                    "Europe/Riga" if zone != "Europe/Riga" else "UTC"
+                                )
+                            elif changed == "superseded":
+                                client.subscriptions[websocket._HOP_PROPOSAL] = replace(
+                                    proposal
+                                )
+                            else:
+                                proposal.expires = 0
+                        finally:
+                            release.set()
+                        response = await pending
+                    client.user, client.refresh_token_id, self.hass.config.time_zone = (
+                        user,
+                        token,
+                        zone,
+                    )
+                    self.assertEqual(response["error"]["code"], "hop_calculation_stale")
+                    current = await storage.async_run(
+                        lambda store: store.read("batch", batch_id)
+                    )
+                    self.assertEqual(current.revision, revision)
+                    self.assertNotIn("hop_correction", current.payload)
+
+            await calculate()
+            proposal = client.subscriptions[websocket._HOP_PROPOSAL]
+            self.hass.config.time_zone = (
+                "Europe/Riga" if zone != "Europe/Riga" else "UTC"
+            )
+            try:
+                stale = await self._command(
+                    "apply_hop_refinement",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    expected_revision=revision,
+                    proposal_id=proposal.proposal_id,
+                )
+            finally:
+                self.hass.config.time_zone = zone
+            self.assertEqual(stale["error"]["code"], "hop_calculation_stale")
+            unchanged = await self._command(
+                "apply_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+                proposal_id=proposal.proposal_id,
+            )
+            self.assertEqual(unchanged["result"]["outcome"], "applied")
+            self.assertEqual(unchanged["result"]["state"]["revision"], revision + 1)
+
+    async def test_prestart_and_poststart_share_worker_after_timeout(self):
+        prestart, _ = await self._draft()
+        storage, batch_id, revision = await self._started_refinement()
+        loop = asyncio.get_running_loop()
+        timeout_at = asyncio.timeout_at
+
+        def poststart():
+            return self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+            )
+
+        def search():
+            return self._batch_command("search_hop_calculation", **prestart)
+
+        for poststart_first in (True, False):
+            with self.subTest(poststart_first=poststart_first):
+                first, second = (
+                    (poststart, search) if poststart_first else (search, poststart)
+                )
+                entered, release = asyncio.Event(), Event()
+                deadlines = []
+
+                def capture(when, deadlines=deadlines):
+                    deadline = timeout_at(when)
+                    deadlines.append(deadline)
+                    return deadline
+
+                def worker(*args, entered=entered, release=release):
+                    loop.call_soon_threadsafe(entered.set)
+                    if not release.wait(5):
+                        raise AssertionError("Search was not released")
+                    return (
+                        self._refinement_proposal(args[0])
+                        if len(args) == 1
+                        else calculate_hop_draft(*args)
+                    )
+
+                with (
+                    patch.object(websocket.asyncio, "timeout_at", capture),
+                    patch.object(
+                        websocket, "calculate_hop_draft", side_effect=worker
+                    ) as pre,
+                    patch.object(
+                        websocket.hop_refinement,
+                        "calculate_refinement",
+                        side_effect=worker,
+                    ) as post,
+                ):
+                    pending = asyncio.create_task(first())
+                    try:
+                        await asyncio.wait_for(entered.wait(), 5)
+                        live = self.hass.data[websocket._HOP_SEARCH]
+                        deadlines[0].reschedule(loop.time() - 1)
+                        self.assertEqual(
+                            (await pending)["error"]["code"], "hop_calculation_stale"
+                        )
+                        self.assertFalse(live.done())
+                        self.assertEqual(
+                            (await second())["error"]["code"], "hop_calculation_busy"
+                        )
+                        self.assertEqual(pre.call_count + post.call_count, 1)
+                    finally:
+                        release.set()
+                    await live
+                self.assertNotIn(websocket._HOP_SEARCH, self.hass.data)
+                self.assertNotIn(websocket._HOP_PROPOSAL, self.client.subscriptions)
+        current = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(current.revision, revision)
 
     async def test_poststart_lost_ack_is_resolved_by_readback_without_a_write(self):
         storage, batch_id, revision = await self._started_refinement()
@@ -898,13 +1172,32 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(current["result"]["revision"], request["expected_revision"])
 
     async def test_absolute_deadline_covers_each_backup_paused_read(self):
-        for blocked_read in (1, 2):
-            with self.subTest(blocked_read=blocked_read):
-                await self._check_backup_paused_read(blocked_read)
+        for poststart in (False, True):
+            for blocked_read in (1, 2):
+                with self.subTest(blocked_read=blocked_read, poststart=poststart):
+                    await self._check_backup_paused_read(blocked_read, poststart)
 
-    async def _check_backup_paused_read(self, blocked_read):
-        request, _ = await self._draft()
-        storage = self.hass.data[websocket.STORAGE]
+    async def _check_backup_paused_read(self, blocked_read, poststart):
+        if poststart:
+            storage, batch_id, revision = await self._started_refinement()
+            request = {"batch_id": batch_id, "expected_revision": revision}
+            command = self._command(
+                "calculate_hop_refinement", namespace="brews", **request
+            )
+            worker_module, worker_name, calculation = (
+                websocket.hop_refinement,
+                "calculate_refinement",
+                self._refinement_proposal,
+            )
+        else:
+            request, _ = await self._draft()
+            storage = self.hass.data[websocket.STORAGE]
+            command = self._batch_command("search_hop_calculation", **request)
+            worker_module, worker_name, calculation = (
+                websocket,
+                "calculate_hop_draft",
+                calculate_hop_draft,
+            )
         access = storage_access(self.hass)
         run = storage.async_run
         timeout_at = asyncio.timeout_at
@@ -934,17 +1227,13 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             patch.object(storage, "async_run", pause_read),
             patch.object(access.ready, "wait", wait_until_ready),
             patch.object(websocket.asyncio, "timeout_at", capture_deadline),
-            patch.object(
-                websocket, "calculate_hop_draft", wraps=calculate_hop_draft
-            ) as worker,
+            patch.object(worker_module, worker_name, wraps=calculation) as worker,
             patch(
                 "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS",
                 0,
             ),
         ):
-            pending = asyncio.create_task(
-                self._batch_command("search_hop_calculation", **request)
-            )
+            pending = asyncio.create_task(command)
             try:
                 await asyncio.wait_for(waiting.wait(), 5)
                 self.assertEqual(len(deadlines), 1)
