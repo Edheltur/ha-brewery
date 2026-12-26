@@ -190,15 +190,19 @@ def _can_reduce(
     final_volume = apply_volume_changes(post_boil, volume_changes_l).volume_l
     if not (0 < og <= scale and 1 / scale <= final_volume <= scale):
         return False
-    try:
-        if fsum(row.grams * 1000 for row in rows if row.grams is not None) > scale:
-            return False
-    except OverflowError:
-        return False
     for key, row in zip(ids, rows, strict=True):
-        if row.minute is None or row.grams is None or row.alpha is None:
+        if (
+            row.minute is None
+            or row.grams is None
+            or not 0 <= row.grams * 1000 <= scale
+            or row.alpha is None
+            or not 0 <= row.alpha <= 1
+        ):
             return False
-        volume = volume_at(row.minute)
+        try:
+            volume = volume_at(row.minute)
+        except ValueError:
+            return False
         if not 1 / scale <= volume <= scale:
             return False
         package = choices[key]
@@ -211,9 +215,13 @@ def _can_reduce(
                 0 <= loss < 1 and 0 <= factor <= 1 and (load == 0 or load >= 1 / scale)
             ):
                 return False
-    return all(0 <= cell.transition.a <= 1 for cell in kinetics.intervals) and all(
-        0 <= boundary.to_end.b + boundary.to_end.withdrawn_from_aa <= scale
-        for boundary in kinetics.boundaries
+    return (
+        fsum(row.grams * 1000 for row in rows if row.grams is not None) <= scale
+        and all(0 <= cell.transition.a <= 1 for cell in kinetics.intervals)
+        and all(
+            0 <= boundary.to_end.b + boundary.to_end.withdrawn_from_aa <= scale
+            for boundary in kinetics.boundaries
+        )
     )
 
 
@@ -367,6 +375,12 @@ def forecast_ibu_range(
             )
         except OverflowError:
             return ForecastUnavailable.OUTSIDE_MODEL
+        except ValueError as error:
+            # fsum raises ValueError when opposite infinities meet. Keep
+            # unrelated ValueErrors visible to callers.
+            if error.args != ("-inf + inf in fsum",):
+                raise
+            return ForecastUnavailable.OUTSIDE_MODEL
 
     base_rows = tuple(
         _portion(
@@ -402,8 +416,7 @@ def forecast_ibu_range(
         return direct(rows)
 
     if (
-        not isinstance(base, BatchForecast)
-        or profile is None
+        profile is None
         or kinetics is None
         or og is None
         or not _can_reduce(
@@ -421,7 +434,13 @@ def forecast_ibu_range(
             [_evaluate_block(portions, choices, evaluate, reduce_beta=False)],
             total,
         )
-    joint = _find_joint(profile, kinetics, portions, base_rows, choices, og)
+    # A rejected base says nothing about alternative aging trajectories.
+    # Preserve the whole-batch checks while still eliminating BA duplicates.
+    joint = (
+        _find_joint(profile, kinetics, portions, base_rows, choices, og)
+        if isinstance(base, BatchForecast)
+        else set(ids)
+    )
     blocks = ([joint] if joint else []) + [{key} for key in ids if key not in joint]
     bounds = [
         _evaluate_block(

@@ -107,6 +107,10 @@ def _exhaustive(
             )
         except OverflowError:
             forecast = ForecastUnavailable.OUTSIDE_MODEL
+        except ValueError as error:
+            if error.args != ("-inf + inf in fsum",):
+                raise
+            forecast = ForecastUnavailable.OUTSIDE_MODEL
         values.append(
             forecast.ibu_42 if isinstance(forecast, BatchForecast) else forecast
         )
@@ -215,8 +219,16 @@ class SmphRangeTest(TestCase):
             profile, kinetics, (late,), self.packages, og=1.116
         )
         together = forecast_ibu_range(
-            profile, kinetics, (first, late), self.packages, og=1.116
+            profile,
+            kinetics,
+            (first, late),
+            self.packages,
+            og=1.116,
+            max_evaluations=81,
         )
+        oracle = _exhaustive(profile, kinetics, (first, late), self.packages, og=1.116)
+        valid = [item for item in oracle if isinstance(item, float)]
+        self.assertEqual(together.covered, len(valid))
         self.assertIsInstance(first_only.base, BatchForecast)
         self.assertIsInstance(second_only.base, BatchForecast)
         self.assertEqual(together.base, ForecastUnavailable.AMBIGUOUS_GRAVITY)
@@ -278,16 +290,81 @@ class SmphRangeTest(TestCase):
         )
         kinetics = prepare_hot_kinetics(profile)
         rows = (_hop("a", 0, 170), _hop("b", 60, 10))
-        oracle = _exhaustive(profile, kinetics, rows, self.packages)
+        packages = {**self.packages, "c": _aging(aa0=0.07)}
+        for additions, budget, count in (
+            (rows, 81, 648),
+            ((*rows, _hop("c", 60, 10)), 1024, 17_496),
+        ):
+            with self.subTest(budget=budget):
+                oracle = _exhaustive(profile, kinetics, additions, packages)
+                valid = [item for item in oracle if isinstance(item, float)]
+                result = forecast_ibu_range(
+                    profile,
+                    kinetics,
+                    additions,
+                    packages,
+                    og=1.05,
+                    max_evaluations=budget,
+                )
+                self.assertEqual(len(valid), count)
+                self.assertEqual(oracle[0], ForecastUnavailable.OUTSIDE_MODEL)
+                self.assertEqual(result.base, oracle[0])
+                self.assertEqual((result.covered, result.total), (count, len(oracle)))
+                self.assertEqual(result.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
+                self.assertAlmostEqual(result.minimum, min(valid), places=11)
+                self.assertAlmostEqual(result.maximum, max(valid), places=11)
+
+    def test_mixed_infinities_exclude_only_unavailable_scenarios(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=0.01,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(60, 100), TemperatureSample(61, 50)),
+        )
+        kinetics = prepare_hot_kinetics(profile)
+        packages = {
+            "a": replace(
+                _aging(aa0=0.02),
+                ba=AcidChoices(0.0, (), None),
+                loss=AcidChoices(0.0, (0.25,), None),
+                exposures=(Exposure(None, 4000),),
+            ),
+            "b": replace(
+                _aging(aa0=0.0),
+                ba=AcidChoices(0.5, (0.0, 1.0), None),
+                loss=AcidChoices(0.25, (), None),
+                exposures=(Exposure(None, 4000),),
+            ),
+        }
+        rows = (_hop("a", 0, 8e304), _hop("b", 0, 4e304))
+        factor = packages["b"].factor
+        with self.assertRaisesRegex(ValueError, r"-inf \+ inf in fsum"):
+            forecast_batch(
+                profile,
+                kinetics,
+                (
+                    HopPortion(
+                        HopUse.BOIL, 0, 8e304, 0.02, 0.0, factor, 0.25, HopForm.PELLET
+                    ),
+                    HopPortion(
+                        HopUse.BOIL, 0, 4e304, 0.0, 1.0, factor, 0.25, HopForm.PELLET
+                    ),
+                ),
+                og=3,
+                post_boil_ph=14,
+            )
+        oracle = _exhaustive(profile, kinetics, rows, packages, og=3, post_boil_ph=14)
         valid = [item for item in oracle if isinstance(item, float)]
-        result = forecast_ibu_range(profile, kinetics, rows, self.packages, og=1.05)
-        self.assertEqual(len(valid), 648)
-        self.assertEqual(oracle[0], ForecastUnavailable.OUTSIDE_MODEL)
-        self.assertEqual(result.base, oracle[0])
-        self.assertEqual((result.covered, result.total), (648, 729))
+        result = forecast_ibu_range(
+            profile, kinetics, rows, packages, og=3, post_boil_ph=14
+        )
+        self.assertEqual(len(valid), 2)
+        assert isinstance(result.base, BatchForecast)
+        self.assertEqual(result.base.ibu_42, oracle[0])
+        self.assertEqual((result.covered, result.total), (2, 6))
         self.assertEqual(result.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
-        self.assertAlmostEqual(result.minimum, min(valid), places=11)
-        self.assertAlmostEqual(result.maximum, max(valid), places=11)
+        self.assertEqual((result.minimum, result.maximum), (min(valid), max(valid)))
 
     def test_overflow_falls_back_to_available_whole_scenarios(self) -> None:
         profile = build_hot_profile(
