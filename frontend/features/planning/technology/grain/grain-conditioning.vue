@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
-import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import { createQuantityFormatter } from "../../../../shared/formatting/quantity-format";
+import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 
 type Quantity = Readonly<{ value: number; unit: string }>;
 const props = defineProps<{

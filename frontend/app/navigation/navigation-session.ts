@@ -6,11 +6,14 @@ import {
   type WriteMarker,
 } from "./card-navigation";
 import { shallowRef, toRaw } from "vue";
-import { batchTabs } from "../../features/planning/batch-creation";
-import { planningDrafts } from "../../features/planning/planning-draft";
+import { batchTabs } from "../../features/planning/batch-tabs";
+import { planningDrafts } from "../../features/planning/session/planning-draft";
 import { createShoppingDraft, type ShoppingSession } from "../../features/recipe/shopping-draft";
-import type { StartBrewDraft, StartBrewSession } from "../../features/planning/start-brew-draft";
-import type { PreparationSession } from "../../features/planning/preparation-draft";
+import type {
+  StartBrewDraft,
+  StartBrewSession,
+} from "../../features/planning/start/start-brew-draft";
+import type { PreparationSession } from "../../features/planning/overview/preparation-draft";
 import type { HistoryBinding } from "./navigation-history";
 
 const version = 1;

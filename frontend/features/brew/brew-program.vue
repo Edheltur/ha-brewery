@@ -8,8 +8,8 @@ import BrewNoteBody from "./brew-note-body.vue";
 import BrewNoteTrigger from "./brew-note-trigger.vue";
 import { useBrewNoteReading } from "./brew-note-reading";
 import { brewDisplay } from "./brew-display";
-import GrainConditioning from "../planning/grain-conditioning.vue";
-import GrainSummary from "../planning/grain-summary.vue";
+import GrainConditioning from "../planning/technology/grain/grain-conditioning.vue";
+import GrainSummary from "../planning/technology/grain/grain-summary.vue";
 import WaterSaltTable from "../water/water-salt-table.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 

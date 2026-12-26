@@ -14,10 +14,10 @@ import {
 } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
-import type { StartBrewSession } from "../features/planning/start-brew-draft";
-import type { PreparationSession } from "../features/planning/preparation-draft";
+import type { StartBrewSession } from "../features/planning/start/start-brew-draft";
+import type { PreparationSession } from "../features/planning/overview/preparation-draft";
 import type { ShoppingSession } from "../features/recipe/shopping-draft";
-import type { PlanningDrafts } from "../features/planning/planning-draft";
+import type { PlanningDrafts } from "../features/planning/session/planning-draft";
 import { useDelayedPending } from "../shared/components/use-delayed-pending";
 import type { CardNavigation, Screen } from "./navigation/card-navigation";
 import { useCardScroll } from "./navigation/card-scroll";

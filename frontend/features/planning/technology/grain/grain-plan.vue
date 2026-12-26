@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import IngredientIcon from "../recipe/ingredient-icon.vue";
+import IngredientIcon from "../../../recipe/ingredient-icon.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import type { GrainInput } from "./planning-draft";
-import { numberLimitMessage } from "../../shared/forms/error-message";
-import DecimalInput from "../../shared/forms/decimal-input.vue";
-import { decimalFormatter, parseDecimal } from "../../shared/forms/form-values";
-import { createQuantityFormatter, massInGrams } from "../../shared/formatting/quantity-format";
-import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
-import type { Commands } from "../../websocket/models.jsonschema";
+import type { GrainInput } from "../../session/planning-draft";
+import { numberLimitMessage } from "../../../../shared/forms/error-message";
+import DecimalInput from "../../../../shared/forms/decimal-input.vue";
+import { decimalFormatter, parseDecimal } from "../../../../shared/forms/form-values";
+import {
+  createQuantityFormatter,
+  massInGrams,
+} from "../../../../shared/formatting/quantity-format";
+import { callBreweryWS, wsErrorCode } from "../../../../websocket/home-assistant";
+import type { Commands } from "../../../../websocket/models.jsonschema";
 import GrainConditioning from "./grain-conditioning.vue";
 import GrainSummary from "./grain-summary.vue";
-import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 
 type Preview = Commands["brewery/batches/preview_grain"]["result"];
 type Draft = Pick<

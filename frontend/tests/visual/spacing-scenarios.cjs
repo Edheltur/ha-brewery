@@ -520,6 +520,38 @@ module.exports = {
     behavior: layout,
     targets: { scale: target(".scale-unavailable", "gap") },
   },
+  "batch-overview-menu": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        waterPlanning: "target",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      const overview = card.locator("#batch-panel-overview");
+      const menu = overview.locator(".batch-actions ha-dropdown");
+      const callCount = await page.evaluate(() => window.calls.length);
+      await menu.locator('ha-icon-button[slot="trigger"]').getByRole("button").press("Enter");
+      const exportItem = menu.getByText(
+        language === "ru" ? "Экспорт плана партии в BeerJSON" : "Export batch plan as BeerJSON",
+        { exact: true },
+      );
+      await exportItem.waitFor();
+      return {
+        card,
+        async check() {
+          await within(overview);
+          assert.equal(await overview.getAttribute("aria-labelledby"), "batch-tab-overview");
+          assert.ok(await exportItem.isVisible());
+          assert.deepEqual(await page.evaluate((from) => window.calls.slice(from), callCount), []);
+          assert.ok(await card.locator("#batch-panel-technology").isHidden());
+        },
+      };
+    },
+    behavior: layout,
+    targets: {
+      actions: target("#batch-panel-overview .batch-actions", "gap", "grid-template-columns"),
+    },
+  },
   "technology-inline": {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, {

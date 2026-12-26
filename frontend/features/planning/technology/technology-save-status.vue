@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 
 defineProps<{ saving: boolean; failure?: "rejected" | "uncertain"; disabled: boolean }>();
 const emit = defineEmits<{ retry: []; discard: [] }>();

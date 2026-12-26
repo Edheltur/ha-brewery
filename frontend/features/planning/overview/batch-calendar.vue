@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { formatDateTime } from "../../shared/formatting/date-time-format";
-import type { HomeAssistant } from "../../websocket/home-assistant";
+import { formatDateTime } from "../../../shared/formatting/date-time-format";
+import type { HomeAssistant } from "../../../websocket/home-assistant";
 
 const props = defineProps<{
   date?: string | undefined;

@@ -12,7 +12,7 @@ import { sameLovelaceView } from "./app/navigation/lovelace-view";
 import { watchFrontendUpdate } from "./app/frontend-update";
 import { stylesheetUrl } from "./app/stylesheet-url";
 
-import type { PreparationSession } from "./features/planning/preparation-draft";
+import type { PreparationSession } from "./features/planning/overview/preparation-draft";
 import type { HomeAssistant } from "./websocket/home-assistant";
 
 declare global {

@@ -1,6 +1,6 @@
-import type { FormDraft } from "../../shared/forms/form-values";
+import type { FormDraft } from "../../../shared/forms/form-values";
 
-import type { MineralizationDraft } from "../water/mineralization-draft";
+import type { MineralizationDraft } from "../../water/mineralization-draft";
 
 export type ScaleIntent = "preview" | "restore";
 type ScalePreview = { intent: ScaleIntent; phase: "pending" | "failed" | "invalid" | "ready" };

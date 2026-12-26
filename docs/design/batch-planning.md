@@ -4,7 +4,7 @@
 
 ## 1. Целевое размещение
 
-Группировка по функциональности, а не типу файлов. Компоненты, специализированные composables, локальные типы и модульные тесты рядом с владельцем ответственности. Существующие имена по возможности сохраняются.
+Группировка по функциональности, а не типу файлов. Компоненты, специализированные composables, локальные типы и модульные тесты рядом с владельцем ответственности. Существующие имена по возможности сохраняются. Общая сессия предоставляет чтение и шлюз мутаций, а экран связывает его события с редакторами. Основное представление технологии задаёт порядок секций. Контроллер объёмов связывает ввод формы с масштабированием и минерализацией, а отдельная операция сохранения выполняет их единым CAS-запросом.
 
 ```text
 frontend/features/planning/
@@ -22,6 +22,8 @@ frontend/features/planning/
 │   └── use-batch-creation.ts
 ├── overview/
 │   ├── batch-overview.vue
+│   ├── batch-overview-actions.vue
+│   ├── use-batch-overview.ts
 │   ├── batch-calendar.vue
 │   ├── batch-calendar.ts
 │   ├── batch-preparation.vue
@@ -37,6 +39,7 @@ frontend/features/planning/
     ├── water/
     │   ├── batch-water-plan.vue
     │   ├── use-water-planning.ts
+    │   ├── use-water-volume-editor.ts
     │   ├── use-scaling-preview.ts
     │   ├── use-mineralization-preview.ts
     │   └── water-volumes.ts
