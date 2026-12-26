@@ -10,7 +10,7 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
 from schema_support import stock_validators
-from ws_support import _START_MASH, WebSocketTestCase
+from ws_support import _START_MASH, DelayedStorageReply, WebSocketTestCase, receive
 
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
@@ -37,10 +37,6 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         tablet.async_handle(
             {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
         )
-
-        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
-            message = await asyncio.wait_for(queue.get(), 5)
-            return message if isinstance(message, dict) else json.loads(message)
 
         self.assertTrue((await receive(tablet_replies))["success"])
         initial = (await receive(tablet_replies))["event"]
@@ -105,11 +101,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         reader_replies = self.replies
         reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
 
-        async def receive():
-            reply = await asyncio.wait_for(reader_replies.get(), 5)
-            return reply if isinstance(reply, dict) else json.loads(reply)
-
-        self.assertTrue((await receive())["success"])
+        self.assertTrue((await receive(reader_replies))["success"])
         self.client, self.replies = admin, admin_replies
         validator = stock_validators()["websocket.json"]
         event_schema = validator.evolve(
@@ -117,7 +109,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         )
 
         async def changed(*catalogs):
-            reply = await receive()
+            reply = await receive(reader_replies)
             self.assertEqual((reply["type"], reply["id"]), ("event", 1))
             event_schema.validate(reply["event"])
             self.assertEqual(reply["event"], {"catalogs": sorted(catalogs)})
@@ -185,11 +177,9 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
 
         async def execute(action, **values):
             nonlocal revision
-            reply = await self._command(
-                "execute",
-                namespace="brews",
-                batch_id=batch_id,
-                action=action,
+            reply = await self._execute_brew(
+                batch_id,
+                action,
                 expected_revision=revision,
                 confirm_skips=True,
                 values=values,
@@ -356,7 +346,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         reader.async_handle(
             {"id": reader.last_id + 1, "type": "unsubscribe_events", "subscription": 1}
         )
-        self.assertTrue((await receive())["success"])
+        self.assertTrue((await receive(reader_replies))["success"])
         await self._import_plannable_recipe()
         await unchanged()
         reader.async_handle_close()
@@ -368,14 +358,11 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         reader = self._connect(admin=False)
         reader_replies = self.replies
         reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
-        ack = await asyncio.wait_for(reader_replies.get(), 5)
-        self.assertTrue((ack if isinstance(ack, dict) else json.loads(ack))["success"])
+        self.assertTrue((await receive(reader_replies))["success"])
         self.client, self.replies = admin, admin_replies
 
         async def changed():
-            event = await asyncio.wait_for(reader_replies.get(), 5)
-            if not isinstance(event, dict):
-                event = json.loads(event)
+            event = await receive(reader_replies)
             self.assertEqual(event["event"], {"catalogs": ["recipes"]})
 
         def style(category, letter, name):
@@ -513,12 +500,8 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         tablet_replies = self.replies
         self.client, self.replies = phone, phone_replies
 
-        async def receive() -> dict[str, Any]:
-            message = await asyncio.wait_for(tablet_replies.get(), 5)
-            return message if isinstance(message, dict) else json.loads(message)
-
         async def membership() -> list[dict[str, Any]]:
-            event = (await receive())["event"]
+            event = (await receive(tablet_replies))["event"]
             validator = stock_validators()["websocket.json"]
             validator.evolve(
                 schema={**validator.schema, "$ref": "#/$defs/ActiveBrewEvent"}
@@ -526,7 +509,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             return event["brews"]
 
         tablet.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
-        self.assertTrue((await receive())["success"])
+        self.assertTrue((await receive(tablet_replies))["success"])
         self.assertEqual(await membership(), [])
 
         first = await self._start_brew_for_ws()
@@ -642,7 +625,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         self.assertEqual(await self.hass.data[STORAGE].async_run(active_brews), [])
 
         tablet.async_handle({"id": 2, "type": "unsubscribe_events", "subscription": 1})
-        self.assertTrue((await receive())["success"])
+        self.assertTrue((await receive(tablet_replies))["success"])
         new_brew = await self._start_brew_for_ws(recipe_id=brew["recipe"]["id"])
         await self.hass.async_block_till_done()
         self.assertTrue(tablet_replies.empty())
@@ -653,7 +636,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             side_effect=AssertionError("Active membership must not project BrewState"),
         ):
             tablet.async_handle({"id": 3, "type": "brewery/brews/subscribe_active"})
-            self.assertTrue((await receive())["success"])
+            self.assertTrue((await receive(tablet_replies))["success"])
             self.assertEqual(
                 [row["batch_id"] for row in await membership()],
                 [new_brew["batch"]["id"]],
@@ -669,10 +652,6 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         desktop = self._connect(admin=False)
         desktop_replies = self.replies
         self.client, self.replies = phone, phone_replies
-
-        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
-            message = await asyncio.wait_for(queue.get(), 5)
-            return message if isinstance(message, dict) else json.loads(message)
 
         with patch(
             "custom_components.brewery.adapters.websocket.active_brews",
@@ -712,32 +691,17 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         tablet_replies = self.replies
         self.client, self.replies = phone, phone_replies
         storage = self.hass.data[STORAGE]
-        run = storage.async_run
         captured, release = asyncio.Event(), asyncio.Event()
-        pause_next = True
+        delayed = DelayedStorageReply(storage.async_run, captured, release)
 
-        async def hold_reply(operation: Any) -> Any:
-            nonlocal pause_next
-            pause = pause_next
-            pause_next = False
-            result = await run(operation)
-            if pause:
-                captured.set()
-                await asyncio.wait_for(release.wait(), 10)
-            return result
-
-        async def receive() -> dict[str, Any]:
-            message = await asyncio.wait_for(tablet_replies.get(), 5)
-            return message if isinstance(message, dict) else json.loads(message)
-
-        with patch.object(storage, "async_run", side_effect=hold_reply):
+        with patch.object(storage, "async_run", side_effect=delayed.hold_reply):
             tablet.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
-            self.assertTrue((await receive())["success"])
+            self.assertTrue((await receive(tablet_replies))["success"])
             await asyncio.wait_for(captured.wait(), 5)
             started = await self._start_brew_for_ws()
             self.assertTrue(tablet_replies.empty())
             release.set()
-            event = (await receive())["event"]
+            event = (await receive(tablet_replies))["event"]
             self.assertEqual(
                 [row["batch_id"] for row in event["brews"]],
                 [started["batch"]["id"]],
@@ -766,23 +730,8 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         second_replies = self.replies
         async_register_command(self.hass, handle_unsubscribe_events)
         storage = self.hass.data[STORAGE]
-        run = storage.async_run
         captured, release = asyncio.Event(), asyncio.Event()
-        pause_next = True
-
-        async def hold_reply(operation: Any) -> Any:
-            nonlocal pause_next
-            pause = pause_next
-            pause_next = False
-            result = await run(operation)
-            if pause:
-                captured.set()
-                await asyncio.wait_for(release.wait(), 10)
-            return result
-
-        async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
-            message = await asyncio.wait_for(queue.get(), 5)
-            return message if isinstance(message, dict) else json.loads(message)
+        delayed = DelayedStorageReply(storage.async_run, captured, release)
 
         def execute(action: str, expected_revision: int) -> None:
             writer.async_handle(
@@ -797,7 +746,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             )
 
         subscribe = {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
-        with patch.object(storage, "async_run", side_effect=hold_reply):
+        with patch.object(storage, "async_run", side_effect=delayed.hold_reply):
             first.async_handle(dict(subscribe))
             await asyncio.wait_for(captured.wait(), 5)
             execute("start_mashing", revision)
@@ -821,7 +770,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
 
             captured.clear()
             release.clear()
-            pause_next = True
+            delayed.pause_next = True
             execute("finish_lautering", revision + 2)
             older_reply_id = writer.last_id
             await asyncio.wait_for(captured.wait(), 5)

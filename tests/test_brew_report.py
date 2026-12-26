@@ -2,243 +2,37 @@
 
 import json
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 from unittest import TestCase
+
+from brew_fixtures import (
+    BREW_START as _START,
+)
+from brew_fixtures import (
+    boil_readings as _readings,
+)
+from brew_fixtures import (
+    completed_brew_batch as _batch,
+)
+from brew_fixtures import (
+    completed_brew_with_mash_water_on_heating as _batch_with_mash_water_on_heating,
+)
+from brew_fixtures import (
+    journal_entry as _entry,
+)
+from brew_fixtures import (
+    quantity as _quantity,
+)
+from brew_fixtures import (
+    tempered_volume_at as _volume,
+)
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.efsm.brew_report import (
     BrewReport,
     calculate_brew_report,
 )
-from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from scripts.catalog_validation.schemas import SCHEMAS
-
-_START = datetime(2026, 12, 9, 10, tzinfo=UTC)
-
-
-def _quantity(value: float, unit: str) -> dict[str, object]:
-    return {"value": value, "unit": unit}
-
-
-def _volume(liters_at_20: float, temperature: float) -> dict[str, object]:
-    return {
-        "volume": _quantity(recalculate_volume_l(liters_at_20, 20, temperature), "l"),
-        "temperature": _quantity(temperature, "C"),
-    }
-
-
-def _entry(minute: int, stage: str, kind: str, **fields: object) -> dict[str, object]:
-    return {
-        "stage": stage,
-        "type": kind,
-        "occurred_at": (_START + timedelta(minutes=minute)).isoformat(),
-        **fields,
-    }
-
-
-def _readings(
-    minute: int, checkpoint: str, liters: float, sg: float
-) -> list[dict[str, object]]:
-    return [
-        _entry(
-            minute,
-            "boil",
-            "measurement",
-            metric="volume",
-            value=_volume(liters, 100),
-            checkpoint=checkpoint,
-        ),
-        _entry(
-            minute,
-            "boil",
-            "measurement",
-            metric="density",
-            value=_quantity(sg, "sg"),
-            checkpoint=checkpoint,
-            instrument="hydrometer_sg_20c",
-            temperature=_quantity(20, "C"),
-        ),
-    ]
-
-
-def _example(name: str) -> dict:
-    return json.loads((SCHEMAS / f"{name}.json").read_text())["examples"][0]
-
-
-def _batch() -> dict:
-    recipe = _example("recipe")
-    recipe["beerjson"].update(
-        boil={"boil_time": _quantity(60, "min")},
-        original_gravity=_quantity(1.06, "sg"),
-    )
-    data = SCHEMAS.parent / "data"
-    instruments = json.loads((data / "instruments.json").read_text())["profiles"]
-    entries = [
-        _entry(1, "preparation", "transition", to="mashing"),
-        _entry(
-            2,
-            "mashing",
-            "measurement",
-            metric="mash_water_volume",
-            value=_volume(21, 65),
-        ),
-        _entry(
-            3,
-            "mashing",
-            "ingredient_added",
-            ingredient_kind="malt",
-            recipe_addition_index=0,
-        ),
-        _entry(4, "mashing", "measurement", metric="ph", value=_quantity(5.5, "pH")),
-        _entry(
-            5,
-            "mashing",
-            "ingredient_added",
-            ingredient_kind="acid",
-            ingredient="citric_acid",
-            amount=_quantity(500, "mg"),
-        ),
-        _entry(61, "mashing", "transition", to="lautering"),
-        _entry(65, "lautering", "sparge_water_added", volume=_volume(8, 80)),
-        _entry(70, "lautering", "transition", to="pre_boil"),
-        _entry(72, "pre_boil", "transition", to="boil"),
-        *_readings(72, "start", 25, 1.048),
-        _entry(73, "boil", "boil_conditions", power_w=2400, lid_open=True),
-        _entry(100, "boil", "top_up_water_added", volume=_volume(2, 20)),
-        _entry(131, "boil", "boil_conditions", power_w=0, lid_open=False),
-        _entry(
-            131,
-            "boil",
-            "measurement",
-            id="hydro_sample",
-            metric="density",
-            value=_quantity(1.054, "sg"),
-            instrument="hydrometer_sg_20c",
-            temperature=_quantity(20, "C"),
-        ),
-        _entry(
-            132,
-            "boil",
-            "measurement",
-            metric="density",
-            value=_quantity(13.9, "brix"),
-            instrument="refractometer_brix_atc_32",
-            temperature=_quantity(20, "C"),
-            paired_with="hydro_sample",
-        ),
-        *_readings(132, "end", 22, 1.054),
-        _entry(132, "boil", "transition", to="cooling"),
-        _entry(
-            154,
-            "cooling",
-            "measurement",
-            metric="temperature",
-            value=_quantity(68, "F"),
-        ),
-        _entry(
-            134,
-            "cooling",
-            "measurement",
-            metric="temperature",
-            value=_quantity(80, "C"),
-        ),
-        _entry(155, "cooling", "transition", to="transfer"),
-        _entry(156, "transfer", "transfer", volume=_volume(20, 25)),
-        _entry(
-            158,
-            "transfer",
-            "sample",
-            checkpoint="end",
-            hydrometer={
-                "instrument": "hydrometer_sg_20c",
-                "value": _quantity(1.05, "sg"),
-                "temperature": _quantity(20, "C"),
-            },
-        ),
-        _entry(
-            160,
-            "transfer",
-            "measurement",
-            metric="volume",
-            checkpoint="end",
-            value=_volume(0, 20),
-        ),
-        _entry(161, "transfer", "transition", to="completed"),
-    ]
-    batch = _example("batch")
-    batch["brew"] = {
-        "started_at": _START.isoformat(),
-        "planned_at": _START.isoformat(),
-        "recipe": recipe,
-        "journal": [
-            {"id": f"entry_{index}", **entry} for index, entry in enumerate(entries)
-        ],
-        "process": json.loads(
-            (
-                Path(__file__).parent
-                / "fixtures"
-                / "process-with-separate-measurements.json"
-            ).read_text()
-        ),
-        "instruments": [
-            i
-            for i in instruments
-            if i["name"] in {"hydrometer_sg_20c", "refractometer_brix_atc_32"}
-        ],
-    }
-    transfer = next(
-        stage
-        for stage in batch["brew"]["process"]["stages"]
-        if stage["name"] == "transfer"
-    )
-    transfer["commands"].append(
-        {
-            "name": "measure_og_sample",
-            "type": "measurement",
-            "parameters": {"metric": "sample", "checkpoint": "end"},
-            "on_stage_exit": "warn",
-        }
-    )
-    return batch
-
-
-def _batch_with_mash_water_on_heating() -> dict:
-    batch = _batch()
-    batch["water_plan"] = {
-        "mash_water_volume": _volume(40, 20),
-        "sparge_water_volume": _volume(8, 20),
-        "sparge_water_reserve_volume": _volume(0, 20),
-    }
-    brew = batch["brew"]
-    stages = brew["process"]["stages"]
-    mashing = next(stage for stage in stages if stage["name"] == "mashing")
-    [measurement] = [
-        action
-        for action in mashing["commands"]
-        if action["name"] == "confirm_mash_water"
-    ]
-    mashing["commands"].remove(measurement)
-    preparation = stages[0]
-    [transition] = [
-        action for action in preparation["commands"] if action.get("to") == "mashing"
-    ]
-    transition["to"] = "mash_water_heating"
-    stages.insert(
-        1,
-        {
-            "name": "mash_water_heating",
-            "commands": [measurement, {"name": "start_mashing", "to": "mashing"}],
-        },
-    )
-    journal = brew["journal"]
-    journal[0]["to"] = "mash_water_heating"
-    journal[1]["stage"] = "mash_water_heating"
-    journal.insert(
-        2,
-        _entry(2, "mash_water_heating", "transition", id="start_mashing", to="mashing"),
-    )
-    return batch
 
 
 class BrewReportTest(TestCase):

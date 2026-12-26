@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from sqlite3 import OperationalError
 from tempfile import TemporaryDirectory
@@ -33,6 +33,35 @@ _START_MASH = (
     "start_mash_water_heating",
     "start_mashing",
 )
+
+
+async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
+    message = await asyncio.wait_for(queue.get(), timeout=5)
+    return message if isinstance(message, dict) else json.loads(message)
+
+
+class DelayedStorageReply:
+    """Capture a completed operation and pause delivery of its result once."""
+
+    def __init__(
+        self,
+        run: Callable[..., Awaitable[Any]],
+        captured: asyncio.Event,
+        release: asyncio.Event,
+    ) -> None:
+        self.run = run
+        self.captured = captured
+        self.release = release
+        self.pause_next = True
+
+    async def hold_reply(self, operation: Any) -> Any:
+        pause = self.pause_next
+        self.pause_next = False
+        result = await self.run(operation)
+        if pause:
+            self.captured.set()
+            await asyncio.wait_for(self.release.wait(), timeout=10)
+        return result
 
 
 class WebSocketTestCase(IsolatedAsyncioTestCase):
@@ -73,10 +102,28 @@ class WebSocketTestCase(IsolatedAsyncioTestCase):
         self.client.async_handle(
             {"id": msg_id, "type": f"brewery/{namespace}/{command}", **fields}
         )
-        reply = await asyncio.wait_for(self.replies.get(), timeout=5)
-        response = reply if isinstance(reply, dict) else json.loads(reply)
+        response = await receive(self.replies)
         self.assertEqual(response["id"], msg_id)
         return response
+
+    async def _execute_brew(
+        self,
+        batch_id: str,
+        action: str,
+        *,
+        expected_revision: int,
+        confirm_skips: bool,
+        values: dict[str, object],
+    ) -> dict:
+        return await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action=action,
+            expected_revision=expected_revision,
+            confirm_skips=confirm_skips,
+            values=values,
+        )
 
     def _document(self, *recipes: dict) -> str:
         return json.dumps({"beerjson": {"version": 2.06, "recipes": recipes}})

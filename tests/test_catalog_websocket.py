@@ -1,4 +1,3 @@
-import asyncio
 import json
 import sqlite3
 from contextlib import closing
@@ -7,7 +6,7 @@ from sqlite3 import OperationalError
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
-from ws_support import _START_MASH, WebSocketTestCase
+from ws_support import _START_MASH, WebSocketTestCase, receive
 from ws_support import WebSocketTestCase as CatalogWebSocketTest
 
 from custom_components import brewery
@@ -491,11 +490,7 @@ class CatalogAndDeletionWebSocketTest(WebSocketTestCase):
         reader_replies = self.replies
         reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
 
-        async def receive():
-            reply = await asyncio.wait_for(reader_replies.get(), 5)
-            return reply if isinstance(reply, dict) else json.loads(reply)
-
-        self.assertTrue((await receive())["success"])
+        self.assertTrue((await receive(reader_replies))["success"])
         self.client, self.replies = admin, admin_replies
         with self._denied_sqlite_commit(), self.assertLogs(self._logger, level="ERROR"):
             failed = await self._batch_command("delete", **target)
@@ -514,7 +509,7 @@ class CatalogAndDeletionWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             (await self._batch_command("get", batch_id=other_id))["result"], other
         )
-        event = await receive()
+        event = await receive(reader_replies)
         self.assertEqual(
             (event["type"], event["event"]), ("event", {"catalogs": ["batches"]})
         )
