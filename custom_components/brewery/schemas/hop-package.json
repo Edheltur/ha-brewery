@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/hop-package.json",
+  "title": "HopPackage",
+  "type": "object",
+  "properties": {
+    "id": {"$ref": "#/$defs/HopPackageId"},
+    "facts": {"$ref": "#/$defs/HopPackageFacts"},
+    "catalog": {"$ref": "#/$defs/HopPackageCardSnapshot"}
+  },
+  "required": ["id", "facts"],
+  "additionalProperties": false,
+  "$defs": {
+    "HopPackageId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "HopPackageDate": {
+      "oneOf": [
+        {
+          "title": "HopPackageDay",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "day"},
+            "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "HopPackageMonth",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "month"},
+            "value": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 7,
+              "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HopPackageForm": {
+      "oneOf": [
+        {
+          "title": "SupportedHopPackageForm",
+          "type": "object",
+          "properties": {"kind": {"enum": ["pellet", "cone"]}, "source": {"enum": ["label", "reported"]}},
+          "required": ["kind", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "UnsupportedHopPackageForm",
+          "type": "object",
+          "properties": {
+            "kind": {"const": "unsupported"},
+            "label": {"type": "string", "pattern": "\\S"},
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["kind", "label", "source"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HopGrowingOrigin": {
+      "title": "HopGrowingOrigin",
+      "type": "object",
+      "properties": {"place": {"type": "string", "pattern": "\\S"}, "source": {"enum": ["label", "reported"]}},
+      "required": ["place", "source"],
+      "additionalProperties": false
+    },
+    "HopHarvestYear": {
+      "title": "HopHarvestYear",
+      "type": "object",
+      "properties": {
+        "value": {"type": "integer", "minimum": 1, "maximum": 9999},
+        "source": {"enum": ["label", "reported"]}
+      },
+      "required": ["value", "source"],
+      "additionalProperties": false
+    },
+    "HopRetailStorage": {
+      "title": "HopRetailStorage",
+      "type": "object",
+      "properties": {"temperature_c": {"enum": [4, 12, 20]}, "packaging": {"enum": ["vacuum", "air"]}},
+      "required": [],
+      "additionalProperties": false
+    },
+    "HopHomeStorage": {
+      "title": "HopHomeStorage",
+      "type": "object",
+      "properties": {"temperature_c": {"enum": [-18, 4, 20]}, "packaging": {"enum": ["vacuum", "air"]}},
+      "required": [],
+      "additionalProperties": false
+    },
+    "HopPackageFacts": {
+      "title": "HopPackageFacts",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S"},
+        "observed_on": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "declared_aa_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Label AA as a percentage, including zero."
+        },
+        "form": {"$ref": "#/$defs/HopPackageForm"},
+        "growing_origin": {
+          "$ref": "#/$defs/HopGrowingOrigin",
+          "description": "Place of cultivation, not the packer's address or a catalog country."
+        },
+        "harvest_year": {"$ref": "#/$defs/HopHarvestYear"},
+        "industrial_packed": {"$ref": "#/$defs/HopPackageDate"},
+        "retail_repacked": {"$ref": "#/$defs/HopRetailDate"},
+        "purchased": {"$ref": "#/$defs/HopPackageDate"},
+        "retail_storage": {"$ref": "#/$defs/HopRetailStorage"},
+        "home_storage": {"$ref": "#/$defs/HopHomeStorage"},
+        "notes": {"type": "string"}
+      },
+      "required": ["name", "observed_on"],
+      "additionalProperties": false,
+      "description": "Optional facts are unknown when omitted. Calendar values are kept at their reported precision."
+    },
+    "HopPackageCardKey": {
+      "title": "HopPackageCardKey",
+      "type": "object",
+      "properties": {
+        "source": {"type": "string", "pattern": "\\S"},
+        "slug": {"type": "string", "pattern": "\\S"},
+        "version": {"type": "string", "pattern": "\\S"}
+      },
+      "required": ["source", "slug", "version"],
+      "additionalProperties": false
+    },
+    "HopPackageCardSnapshot": {
+      "title": "HopPackageCardSnapshot",
+      "type": "object",
+      "properties": {
+        "key": {"$ref": "#/$defs/HopPackageCardKey"},
+        "card": {"$ref": "hops.json#/$defs/card"},
+        "source": {"$ref": "hops.json#/$defs/source"},
+        "ihgc": {"$ref": "hops.json#/$defs/ihgc"},
+        "storage_conditions": {"type": "string", "pattern": "\\S"}
+      },
+      "required": ["key", "card", "source", "ihgc", "storage_conditions"],
+      "additionalProperties": false,
+      "description": "Server snapshot of the exact selected card and source provenance."
+    },
+    "HopPackageSelection": {"oneOf": [{"$ref": "#/$defs/HopPackageCardKey"}, {"type": "null"}]},
+    "HopRetailDate": {
+      "oneOf": [
+        {
+          "title": "HopRetailDay",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "day"},
+            "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+            "source": {"enum": ["label", "reported", "retail_manufacture_assumption"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "HopRetailMonth",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "month"},
+            "value": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 7,
+              "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "source": {"enum": ["label", "reported", "retail_manufacture_assumption"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

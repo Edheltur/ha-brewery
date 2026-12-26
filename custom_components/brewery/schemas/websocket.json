@@ -2,6 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "HopPackageRevision": {"type": "integer", "minimum": 1},
+    "HopPackagePresets": {
+      "title": "HopPackagePresets",
+      "type": "object",
+      "properties": {
+        "home_temperature_c": {"type": "integer", "const": -18},
+        "retail_packaging": {"type": "string", "const": "vacuum"},
+        "home_packaging": {"type": "string", "const": "vacuum"}
+      },
+      "required": ["home_temperature_c", "retail_packaging", "home_packaging"],
+      "additionalProperties": false
+    },
+    "HopPackageResult": {
+      "title": "HopPackageResult",
+      "type": "object",
+      "properties": {
+        "package": {"$ref": "hop-package.json"},
+        "revision": {"type": "integer"},
+        "presets": {"$ref": "#/$defs/HopPackagePresets"}
+      },
+      "required": ["package", "revision", "presets"],
+      "additionalProperties": false
+    },
     "SelectedInstruments": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     "ActiveBrewEntry": {
       "title": "ActiveBrewEntry",
@@ -1086,6 +1109,87 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/hop_packages/list": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "result": {"type": "array", "items": {"$ref": "#/$defs/HopPackageResult"}}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/hop_packages/get": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"package_id": {"$ref": "hop-package.json#/$defs/HopPackageId"}},
+              "required": ["package_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/HopPackageResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/hop_packages/create": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "facts": {"$ref": "hop-package.json#/$defs/HopPackageFacts"},
+                "selection": {"$ref": "hop-package.json#/$defs/HopPackageSelection"}
+              },
+              "required": ["facts"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/HopPackageResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/hop_packages/update": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "package_id": {"$ref": "hop-package.json#/$defs/HopPackageId"},
+                "expected_revision": {"$ref": "#/$defs/HopPackageRevision"},
+                "facts": {"$ref": "hop-package.json#/$defs/HopPackageFacts"},
+                "selection": {"$ref": "hop-package.json#/$defs/HopPackageSelection"}
+              },
+              "required": ["package_id", "expected_revision", "facts"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/HopPackageResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/hop_packages/delete": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "package_id": {"$ref": "hop-package.json#/$defs/HopPackageId"},
+                "expected_revision": {"$ref": "#/$defs/HopPackageRevision"}
+              },
+              "required": ["package_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/recipes/list": {
           "type": "object",
           "properties": {
@@ -1568,6 +1672,11 @@
         "brewery/recipes/reimport",
         "brewery/recipes/set_water_targets",
         "brewery/recipes/diagnose_water_targets",
+        "brewery/hop_packages/list",
+        "brewery/hop_packages/get",
+        "brewery/hop_packages/create",
+        "brewery/hop_packages/update",
+        "brewery/hop_packages/delete",
         "brewery/recipes/list",
         "brewery/recipes/get", "brewery/recipes/delete",
         "brewery/recipes/export",

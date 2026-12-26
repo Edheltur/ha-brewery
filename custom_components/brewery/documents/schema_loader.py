@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     from ..models.generated.beer_glassware import BeerGlass, BeerGlassware
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
+    from ..models.generated.hop_package import (
+        HopPackage,
+        HopPackageFacts,
+        HopPackageSelection,
+    )
     from ..models.generated.hops import Hops
     from ..models.generated.instruments import (
         InstrumentCatalog,
@@ -43,7 +48,7 @@ if TYPE_CHECKING:
 type _Schema = dict[str, JsonValue]
 
 _SCHEMAS = Path(__file__).resolve().parents[1] / "schemas"
-_FORMATS = FormatChecker(formats=("date-time", "uri"))
+_FORMATS = FormatChecker(formats=("date", "date-time", "uri"))
 _REF = Draft202012Validator.VALIDATORS["$ref"]
 
 
@@ -308,6 +313,34 @@ class DocumentLoader:
     def hops(self, document: str) -> Hops:
         """Read the bundled hop catalog."""
         return cast("Hops", self._load(document, "hops.json"))
+
+    def hop_package(self, document: str) -> HopPackage:
+        """Read a persisted passport without consulting the current catalog."""
+        return cast("HopPackage", self._load(document, "hop-package.json"))
+
+    def hop_package_facts(self, document: object) -> HopPackageFacts:
+        """Validate facts independently of catalog and calculation availability."""
+        return cast(
+            "HopPackageFacts", self._hop_package_input(document, "HopPackageFacts")
+        )
+
+    def hop_package_selection(self, document: object) -> HopPackageSelection:
+        """Validate the exact card key or a request to clear the selection."""
+        return cast(
+            "HopPackageSelection",
+            self._hop_package_input(document, "HopPackageSelection"),
+        )
+
+    def _hop_package_input(self, document: object, definition: str) -> JsonValue:
+        try:
+            payload = strict_json.prepare_value(document)
+        except (TypeError, ValueError) as error:
+            raise DocumentValidationError("$", str(error)) from error
+        schema = self._schemas["hop-package.json"]
+        _validate(
+            payload, {"$ref": f"{schema['$id']}#/$defs/{definition}"}, self._registry
+        )
+        return _plain_numbers(payload)
 
     def recipe_summary_validator(self) -> Draft202012Validator:
         """Validate compact recipe projections against the original amount contracts."""

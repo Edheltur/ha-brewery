@@ -40,6 +40,21 @@
     "invalid_water_targets": {
       "message": "Недопустимая целевая концентрация: {path}"
     },
+    "invalid_hop_package": {
+      "message": "Недопустимое поле упаковки хмеля {path}"
+    },
+    "hop_package_revision_conflict": {
+      "message": "Ревизия упаковки изменилась"
+    },
+    "hop_packages_unavailable": {
+      "message": "Хранилище упаковок хмеля недоступно"
+    },
+    "hop_package_not_found": {
+      "message": "Упаковка хмеля не найдена"
+    },
+    "hop_card_unavailable": {
+      "message": "Выбранная карточка хмеля недоступна"
+    },
     "catalog_unavailable": {
       "message": "Каталог рецептов недоступен"
     },

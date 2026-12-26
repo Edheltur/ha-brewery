@@ -42,6 +42,11 @@ from ..documents.catalog_projection import (
     recipe_summaries,
     recipe_summary,
 )
+from ..documents.hop_packages import (
+    HopCardUnavailableError,
+    HopPackageNotFoundError,
+    HopPackages,
+)
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -80,6 +85,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
+    from ..models.generated.hop_package import HopPackage
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
     from ..models.generated.recipe_summary import RecipeSummary
@@ -90,6 +96,7 @@ if TYPE_CHECKING:
         BeerJsonExport,
         CatalogEvent,
         CatalogWaterProfileOption,
+        HopPackageResult,
         RecipeBjcpStyle,
         RecipeListEntry,
         RecipePreview,
@@ -1007,6 +1014,99 @@ async def _async_fermentation(
     connection.send_result(msg["id"], result)
 
 
+def _hop_package_result(document: StoredDocument[HopPackage]) -> HopPackageResult:
+    return {
+        "package": document.payload,
+        "revision": document.revision,
+        "presets": {
+            "home_temperature_c": -18,
+            "retail_packaging": "vacuum",
+            "home_packaging": "vacuum",
+        },
+    }
+
+
+def _hop_package_command(
+    store: DocumentStore, msg: dict[str, Any]
+) -> HopPackageResult | list[HopPackageResult] | None:
+    packages = HopPackages(store, _loader())
+    match msg["type"]:
+        case "brewery/hop_packages/list":
+            return [_hop_package_result(document) for document in packages.list()]
+        case "brewery/hop_packages/get":
+            return _hop_package_result(packages.get(msg["package_id"]))
+        case "brewery/hop_packages/create":
+            return _hop_package_result(
+                packages.create(msg["facts"], msg.get("selection"))
+            )
+        case "brewery/hop_packages/update":
+            document = packages.update(
+                msg["package_id"],
+                int(msg["expected_revision"]),
+                msg["facts"],
+                selection=msg.get("selection"),
+                preserve_selection="selection" not in msg,
+            )
+            return _hop_package_result(document)
+        case "brewery/hop_packages/delete":
+            packages.delete(msg["package_id"], int(msg["expected_revision"]))
+            return None
+        case _:
+            raise ValueError(f"Unknown hop package command {msg['type']!r}")
+
+
+@websocket_api.async_response
+async def _async_hop_package(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    if (storage := hass.data.get(STORAGE)) is None:
+        _send_error(
+            connection,
+            msg_id,
+            "hop_packages_unavailable",
+            "Hop package storage is unavailable",
+        )
+        return
+    try:
+        result = await storage.async_run(partial(_hop_package_command, msg=msg))
+    except RevisionConflictError as error:
+        if error.current is None:
+            _send_error(
+                connection, msg_id, "hop_package_not_found", "Hop package was not found"
+            )
+        else:
+            connection.send_error(
+                msg_id,
+                "revision_conflict",
+                "Hop package revision has changed",
+                translation_key="hop_package_revision_conflict",
+                translation_domain="brewery",
+            )
+    except HopPackageNotFoundError:
+        _send_error(
+            connection, msg_id, "hop_package_not_found", "Hop package was not found"
+        )
+    except HopCardUnavailableError:
+        _send_error(
+            connection,
+            msg_id,
+            "hop_card_unavailable",
+            "Selected hop card is unavailable",
+        )
+    except DocumentValidationError as error:
+        _send_error(
+            connection, msg_id, "invalid_hop_package", str(error), {"path": error.path}
+        )
+    except StorageFormatError as error:
+        connection.send_error(msg_id, "invalid_storage", str(error))
+    else:
+        connection.send_result(msg_id, result)
+
+
+_admin_delete_hop_package = websocket_api.require_admin(_async_hop_package)
+
+
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
     calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
@@ -1072,7 +1172,21 @@ def _command_schemas() -> dict[str, VolDictType]:
             }
         return schema_validator({**schema, "properties": properties}, "Invalid changes")
 
+    hop_package = json.loads(
+        _SCHEMA.with_name("hop-package.json").read_text(encoding="utf-8")
+    )
+
     fields = {
+        ("$ref", "#/$defs/HopPackageRevision"): definition_validator(
+            "HopPackageRevision", "Expected a positive hop package revision"
+        ),
+        ("$ref", "hop-package.json#/$defs/HopPackageId"): schema_validator(
+            hop_package["$defs"]["HopPackageId"], "Expected a hop package UUID"
+        ),
+        ("$ref", "hop-package.json#/$defs/HopPackageFacts"): dict,
+        ("$ref", "hop-package.json#/$defs/HopPackageSelection"): probatio.Any(
+            dict, None
+        ),
         ("$ref", "#/$defs/CoolingChanges"): changes_validator("CoolingChanges"),
         ("$ref", "#/$defs/GrainChanges"): changes_validator("GrainChanges"),
         ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(
@@ -1142,6 +1256,11 @@ def _command_schemas() -> dict[str, VolDictType]:
 async def async_register_commands(hass: HomeAssistant) -> None:
     """Register handlers with request validators from the shared contract."""
     handlers = {
+        "brewery/hop_packages/list": _async_hop_package,
+        "brewery/hop_packages/get": _async_hop_package,
+        "brewery/hop_packages/create": _async_hop_package,
+        "brewery/hop_packages/update": _async_hop_package,
+        "brewery/hop_packages/delete": _admin_delete_hop_package,
         "brewery/recipes/preview": _async_preview,
         "brewery/recipes/import": _async_import,
         "brewery/recipes/reimport": _async_reimport,
